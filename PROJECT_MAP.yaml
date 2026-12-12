@@ -1,0 +1,68 @@
+apps/:
+  web/:
+    src/:
+      main.tsx: Browser entry point
+      App.tsx: Application lifecycle, state, and composition
+      "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
+      PageWorkspace.tsx: Selected page and shared canvas integration
+      "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection and sharing controls
+      "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
+      useRepositorySynchronization.ts: Snapshot operation state and API calls
+      "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
+      "{host-access,application-preferences,latest-value-publisher}.ts": Browser access, preferences, and delivery helpers
+      "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
+      styles.css: Stylesheet entry point and cascade order
+      styles/: Theme, layout, canvas, and responsive styles
+    public/: Built-in help, service worker, and browser assets
+    e2e/: Playwright browser coverage
+  server/:
+    src/:
+      main.ts: Node host entry point
+      index.ts: Host service public exports
+      host-service.ts: Host and project lifecycle
+      app.ts: HTTP routes and static assets
+      "{authentication,security,logging}.ts": Profiles, request access, and logging
+      host-synchronization.ts: Live page rooms, presence, and persistence
+      "repository-{synchronization,merge}.ts": Git snapshots and canonical merge
+    e2e/: Browser test host
+packages/:
+  core-model/:
+    src/:
+      "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
+      "canvas-{elements,spatial-index}.ts": Canvas operations and spatial queries
+      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences
+      markdown-interoperability.ts: Canvas Markdown ordering and export
+  storage/:
+    src/:
+      index.ts: Canonical filesystem storage and public exports
+      project-lifecycle.ts: Project creation, sessions, locking, and recovery
+      hierarchy.ts: Section and page filesystem operations
+      "{profile-settings,diagnostics}.ts": Profile persistence and storage maintenance
+  synchronization/:
+    src/:
+      index.ts: Shared Yjs page documents and synchronization types
+      page-sync-client.ts: Client page synchronization
+  ui/:
+    src/:
+      SpatialCanvas.tsx: Canvas state, interaction, and history integration
+      "Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer}.tsx": Canvas controls and rendering
+      "canvas-{camera,history,clipboard,types}.ts": Camera, history, clipboard, and UI types
+      "{drawing-*,ink-*,geometry-preview}.ts": Drawing tools, preferences, ink, and shapes
+      "Markdown{Block,SearchControl}.tsx": Markdown editing, preview, and search controls
+      "markdown-*.ts": Markdown formatting, layout, keyboard, and search
+      "{visual-export,animated-menu,performance-*,random-id}.ts": Export and shared UI helpers
+      "{AppShell.tsx,index.ts}": Shell and public UI exports
+scripts/:
+  project-manager.mjs: Local project manager service
+  project-manager-ui/: Project manager browser interface
+  "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
+  check-package-boundaries.mjs: Workspace dependency checks
+launchers/: Local project launchers
+start-squillpad.sh: Project chooser entry point
+package.json: Workspace commands and toolchain requirements
+pnpm-workspace.yaml: Workspace layout
+pnpm-lock.yaml: Dependency lockfile
+"tsconfig*.json": TypeScript configuration
+eslint.config.mjs: Lint configuration
+CONTRIBUTING.md: Developer setup and checks
+SECURITY.md: Network trust model and security reporting
