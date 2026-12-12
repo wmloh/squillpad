@@ -1,4 +1,10 @@
-import { validateCanvasRecords } from "@squillpad/core-model";
+import {
+  duplicateElements,
+  elementsByZ,
+  insertElement,
+  validateCanvasRecords,
+  type CanvasElement,
+} from "@squillpad/core-model";
 import type { PageSnapshot } from "./canvas-history";
 
 const FORMAT = "squillpad/canvas-v2";
@@ -105,4 +111,73 @@ export function decodeClipboard(text: string): PageSnapshot | undefined {
   } catch {
     return;
   }
+}
+
+/** Pasted objects and Markdown prepared privately before any canvas change is emitted. */
+export interface ClipboardBatch {
+  /** New objects in z order, with group references remapped among the copies. */
+  readonly elements: readonly CanvasElement[];
+  /** Markdown sources keyed by the new object IDs. */
+  readonly sources: Readonly<Record<string, string>>;
+}
+
+export interface ClipboardBatchOptions {
+  readonly createId: () => string;
+  readonly saveImageAsset?: ((blob: Blob) => Promise<string>) | undefined;
+  /** Reports whether the paste target is still current after asynchronous work. */
+  readonly isCurrent?: () => boolean;
+  readonly readImageData?: (data: string) => Promise<Blob>;
+}
+
+const readDataUrl = async (data: string): Promise<Blob> => (await fetch(data)).blob();
+
+/**
+ * Copies clipboard objects with fresh IDs and stores embedded images as page assets.
+ * Resolves undefined when the target stops being current; rejects when an upload fails.
+ */
+export async function prepareClipboardBatch(
+  clipboard: PageSnapshot,
+  options: ClipboardBatchOptions,
+): Promise<ClipboardBatch | undefined> {
+  const isCurrent = options.isCurrent ?? (() => true);
+  const readImageData = options.readImageData ?? readDataUrl;
+  const result = duplicateElements(
+    clipboard.elements,
+    new Set(clipboard.elements.map((element) => element.id)),
+    options.createId,
+  );
+  const copies = new Map(result.elements.map((element) => [element.id, element]));
+  // duplicateElements visits sources in z order and records copy IDs in the same order.
+  const originals = elementsByZ(clipboard.elements);
+  const copyIds = [...result.duplicatedIds];
+  const elements: CanvasElement[] = [];
+  const sources: Record<string, string> = {};
+  for (let index = 0; index < copyIds.length; index += 1) {
+    const original = originals[index]!;
+    let copy = copies.get(copyIds[index]!)!;
+    if (original.kind === "markdown") sources[copy.id] = clipboard.sources[original.id] ?? "";
+    const data = original.kind === "image" ? clipboard.imageData?.[original.id] : undefined;
+    if (data !== undefined && copy.kind === "image") {
+      if (options.saveImageAsset === undefined) {
+        throw new Error("Image asset storage is unavailable");
+      }
+      const blob = await readImageData(data);
+      if (!isCurrent()) return;
+      const asset = await options.saveImageAsset(blob);
+      if (!isCurrent()) return;
+      copy = { ...copy, asset };
+    }
+    elements.push(copy);
+  }
+  return { elements, sources };
+}
+
+/** Adds a prepared batch on top of the latest page content without replacing other edits. */
+export function applyClipboardBatch(
+  current: PageSnapshot,
+  batch: ClipboardBatch,
+): { readonly elements: readonly CanvasElement[]; readonly sources: Record<string, string> } {
+  let elements = current.elements;
+  for (const copy of batch.elements) elements = insertElement(elements, copy);
+  return { elements, sources: { ...current.sources, ...batch.sources } };
 }

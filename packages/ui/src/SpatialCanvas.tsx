@@ -28,7 +28,6 @@ import {
   CanvasSpatialIndex,
   deleteElements,
   detachTextBoxGroupBlock,
-  duplicateElements,
   elementBounds,
   elementsByZ,
   expandGroupedSelection,
@@ -72,13 +71,19 @@ import {
 import { randomId } from "./random-id";
 import type { CanvasExportRegionMode } from "./CanvasFileMenu";
 import {
+  applyClipboardBatch,
   decodeClipboard,
   encodeClipboard,
   isSupportedClipboardImageType,
+  prepareClipboardBatch,
   readClipboardImage,
   type ClipboardImage,
 } from "./canvas-clipboard";
-import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
+import {
+  CanvasSession,
+  type CanvasHistorySnapshot,
+  type PageSnapshot,
+} from "./canvas-history";
 import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   closeAnimatedMenu,
@@ -639,6 +644,17 @@ function SpatialCanvasImpl(
   onGeometryPreviewChangeRef.current = onGeometryPreviewChange;
   const localSessionRef = useRef(new CanvasSession());
   const canvasSession = session ?? localSessionRef.current;
+  const canvasSessionRef = useRef(canvasSession);
+  canvasSessionRef.current = canvasSession;
+  const pageIdRef = useRef(pageId);
+  pageIdRef.current = pageId;
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const reportPerformance = useCallback(() => {
     onPerformanceMetrics?.(performanceRef.current!.snapshot());
   }, [onPerformanceMetrics]);
@@ -3241,7 +3257,7 @@ function SpatialCanvasImpl(
     [loadImageAsset],
   );
 
-  const copySelection = async (): Promise<string> => {
+  const captureSelection = async (): Promise<PageSnapshot> => {
     const copyIds = expandGroupedSelection(elementsRef.current, selectedIds);
     const copiedElements = elementsByZ(elementsRef.current).filter((element) =>
       copyIds.has(element.id),
@@ -3256,7 +3272,7 @@ function SpatialCanvasImpl(
           ),
       ),
     );
-    canvasSession.clipboard = structuredClone({
+    return structuredClone({
       elements: copiedElements,
       sources: Object.fromEntries(
         elementsRef.current
@@ -3265,44 +3281,43 @@ function SpatialCanvasImpl(
       ),
       ...(Object.keys(imageData).length === 0 ? {} : { imageData }),
     });
+  };
+  const copySelection = async (): Promise<string> => {
+    const copied = await captureSelection();
+    canvasSession.clipboard = copied;
     setClipboardRevision((current) => current + 1);
-    return encodeClipboard(canvasSession.clipboard);
+    return encodeClipboard(copied);
   };
-  const pasteSelection = async () => {
-    if (readOnlyRef.current) return;
-    const copied = canvasSession.clipboard;
-    if (!copied || copied.elements.length === 0) return;
+  const pasteSnapshot = async (copied: PageSnapshot | undefined) => {
+    if (readOnlyRef.current || !copied || copied.elements.length === 0) return;
+    // This closure belongs to the render that started the paste, so pageId is its origin.
+    const originPageId = pageId;
+    const originSession = canvasSession;
+    const isCurrent = () =>
+      mountedRef.current &&
+      !readOnlyRef.current &&
+      pageIdRef.current === originPageId &&
+      canvasSessionRef.current === originSession;
+    if (!isCurrent()) return;
+    const batch = await prepareClipboardBatch(copied, {
+      createId: randomId,
+      saveImageAsset,
+      isCurrent,
+    });
+    if (batch === undefined || !isCurrent()) return;
     const before = snapshot();
-    const result = duplicateElements(
-      copied.elements,
-      new Set(copied.elements.map((element) => element.id)),
-      () => randomId(),
+    const next = applyClipboardBatch(
+      { elements: elementsRef.current, sources: sourcesRef.current },
+      batch,
     );
-    let next = elementsRef.current;
-    const duplicatedIds = [...result.duplicatedIds];
-    for (let index = 0; index < duplicatedIds.length; index += 1) {
-      const id = duplicatedIds[index] as string;
-      let copy = result.elements.find((element) => element.id === id)!;
-      const original = copied.elements[index]!;
-      if (original.kind === "markdown") {
-        const source = copied.sources[original.id] ?? "";
-        sourcesRef.current = { ...sourcesRef.current, [id]: source };
-        emitSource?.(id, source);
-      }
-      if (original.kind === "image" && copy.kind === "image") {
-        const data = copied.imageData?.[original.id];
-        if (data !== undefined) {
-          if (saveImageAsset === undefined) throw new Error("Image asset storage is unavailable");
-          copy = { ...copy, asset: await saveImageAsset(await (await fetch(data)).blob()) };
-        }
-      }
-      next = insertElement(next, copy);
-    }
-    elementsRef.current = next;
-    canvasHistory.record(pageId, before, snapshot());
-    emitElements?.(next);
-    setSelectedIds(result.duplicatedIds);
+    sourcesRef.current = next.sources;
+    for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
+    elementsRef.current = next.elements;
+    originSession.history.record(originPageId, before, snapshot());
+    emitElements?.(next.elements);
+    setSelectedIds(new Set(batch.elements.map((element) => element.id)));
   };
+  const pasteSelection = () => pasteSnapshot(canvasSession.clipboard);
   const handlePaste = (event: ClipboardEvent) => {
     if (readOnlyRef.current || isEditableTarget(event.target)) return;
     const pendingCopy = pendingClipboardCopyRef.current;
@@ -3324,7 +3339,7 @@ function SpatialCanvasImpl(
     if (copied !== undefined) {
       event.preventDefault();
       canvasSession.clipboard = copied;
-      void pasteSelection();
+      void pasteSnapshot(copied).catch(() => undefined);
       return;
     }
     const item = [...clipboardData.items].find(
@@ -3356,12 +3371,10 @@ function SpatialCanvasImpl(
   });
   const duplicateSelection = () => {
     if (readOnlyRef.current) return;
-    const saved = canvasSession.clipboard;
-    void copySelection()
-      .then(() => pasteSelection())
-      .finally(() => {
-        canvasSession.clipboard = saved;
-      });
+    // Duplication pastes its own capture and leaves the session clipboard untouched.
+    void captureSelection()
+      .then((copied) => pasteSnapshot(copied))
+      .catch(() => undefined);
   };
   const cutSelection = async (): Promise<string | undefined> => {
     if (readOnlyRef.current) return;

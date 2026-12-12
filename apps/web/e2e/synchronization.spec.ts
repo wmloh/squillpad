@@ -18,8 +18,12 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
       expect(left.getByText("Synchronized", { exact: true })).toBeVisible(),
       expect(right.getByText("Synchronized", { exact: true })).toBeVisible(),
     ]);
+    const pages = left.locator(".page-list > li > .page-select");
+    const pageCount = await pages.count();
     await left.getByRole("button", { name: "New page", exact: true }).click();
-    await left.locator(".page-list > li > .page-select").last().click();
+    await expect(pages).toHaveCount(pageCount + 1);
+    await pages.last().click();
+    await expect(left.locator("[data-canvas-element-id]")).toHaveCount(0);
     await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
     await right.goto(left.url());
     await expect(right.getByText("Synchronized", { exact: true })).toBeVisible();

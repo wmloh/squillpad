@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
 async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
   await page.mouse.move(x, y);
@@ -828,4 +828,215 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   await page.waitForTimeout(550);
   await page.mouse.up();
   await expect(radialMenu).toHaveCount(0);
+});
+
+async function pasteImageFile(page: Page) {
+  await page.evaluate(async () => {
+    const source = document.createElement("canvas");
+    source.width = 4;
+    source.height = 3;
+    const context = source.getContext("2d");
+    if (context === null) throw new Error("Canvas context is unavailable");
+    context.fillStyle = "#2f7d6d";
+    context.fillRect(0, 0, source.width, source.height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      source.toBlob(
+        (value) => (value === null ? reject(new Error("PNG encoding failed")) : resolve(value)),
+        "image/png",
+      ),
+    );
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([blob], "clipboard.png", { type: "image/png" }));
+    document
+      .querySelector<HTMLElement>(".spatial-canvas")
+      ?.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }),
+      );
+  });
+}
+
+/** Routes image uploads once; each hold catches the next upload until released or failed. */
+async function controlUploads(page: Page) {
+  let hold: { readonly caught: () => void; readonly outcome: Promise<boolean> } | undefined;
+  await page.route("**/api/pages/*/*/assets", async (route) => {
+    const current = hold;
+    if (route.request().method() !== "PUT" || current === undefined) return route.fallback();
+    hold = undefined;
+    current.caught();
+    if (await current.outcome) {
+      return route.fulfill({ status: 500, json: { error: "Could not store image asset" } });
+    }
+    return route.continue();
+  });
+  return () => {
+    let caught: () => void = () => undefined;
+    let release: (fail: boolean) => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      caught = resolve;
+    });
+    const outcome = new Promise<boolean>((resolve) => {
+      release = resolve;
+    });
+    hold = { caught, outcome };
+    return { started, release: (fail = false) => release(fail) };
+  };
+}
+
+test("commits delayed clipboard pastes on top of concurrent edits", async ({ browser }) => {
+  const leftContext = await browser.newContext();
+  const rightContext = await browser.newContext();
+  const left = await leftContext.newPage();
+  const right = await rightContext.newPage();
+  const errors: Error[] = [];
+  left.on("pageerror", (error) => errors.push(error));
+  try {
+    await left.goto("/");
+    await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+    await newPage(left);
+    await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+    await right.goto(left.url());
+    await expect(right.getByText("Synchronized", { exact: true })).toBeVisible();
+    const canvas = left.getByLabel("Infinite page canvas");
+    const bounds = (await canvas.boundingBox())!;
+    const leftImages = left.locator("[data-canvas-element-id].kind-image");
+    const leftInk = left.locator("[data-canvas-element-id].kind-ink");
+    const leftMarkdown = left.locator("[data-canvas-element-id].kind-markdown");
+    const rightImages = right.locator("[data-canvas-element-id].kind-image");
+    const holdUploads = await controlUploads(left);
+    const rightInk = right.locator("[data-canvas-element-id].kind-ink");
+
+    await left.getByRole("button", { name: "Text", exact: true }).click();
+    await left.mouse.click(bounds.x + 420, bounds.y + 140);
+    await left.keyboard.insertText("# Pasted note");
+    await left.keyboard.press("Escape");
+    await left.getByRole("button", { name: "Select", exact: true }).click();
+    await left.mouse.move(bounds.x + 180, bounds.y + 140);
+    await pasteImageFile(left);
+    await expect(leftImages).toHaveCount(1);
+    await expect(rightImages).toHaveCount(1);
+
+    // Paste the image and note while the upload is held, then edit locally, remotely and copy.
+    await canvas.focus();
+    await left.keyboard.press("Control+a");
+    await left.keyboard.press("Control+c");
+    const delayed = holdUploads();
+    await left.keyboard.press("Control+v");
+    await delayed.started;
+    await left.getByRole("button", { name: "Pen", exact: true }).click();
+    await drag(left, bounds.x + 200, bounds.y + 420, 120, 24);
+    await right.getByRole("button", { name: "Pen", exact: true }).click();
+    const rightBounds = (await right.getByLabel("Infinite page canvas").boundingBox())!;
+    await drag(right, rightBounds.x + 200, rightBounds.y + 520, 120, 24);
+    await expect(leftInk).toHaveCount(2);
+    await left.getByRole("button", { name: "Select", exact: true }).click();
+    await leftInk.first().click();
+    await expect(left.locator(".canvas-element.is-selected")).toHaveCount(1);
+    await canvas.focus();
+    await left.keyboard.press("Control+c");
+    await expect(leftImages).toHaveCount(1);
+    await expect(leftMarkdown).toHaveCount(1);
+    delayed.release();
+
+    await expect(leftImages).toHaveCount(2);
+    await expect(leftMarkdown.filter({ hasText: "Pasted note" })).toHaveCount(2);
+    await expect(leftInk).toHaveCount(2);
+    await expect(rightImages).toHaveCount(2);
+    await expect(rightInk).toHaveCount(2);
+
+    await canvas.focus();
+    await left.keyboard.press("Control+z");
+    await expect(leftImages).toHaveCount(1);
+    await expect(leftMarkdown).toHaveCount(1);
+    await expect(leftInk).toHaveCount(2);
+    await expect(rightInk).toHaveCount(2);
+    await left.keyboard.press("Control+v");
+    await expect(leftInk).toHaveCount(3);
+    await expect(leftImages).toHaveCount(1);
+
+    // A failed upload adds nothing, including the Markdown prepared alongside it.
+    await left.keyboard.press("Control+a");
+    const failing = holdUploads();
+    await left.keyboard.press("Control+d");
+    await failing.started;
+    failing.release(true);
+    await left.waitForTimeout(300);
+    await expect(leftImages).toHaveCount(1);
+    await expect(leftMarkdown).toHaveCount(1);
+    await expect(leftInk).toHaveCount(3);
+
+    // Leaving the page during an upload abandons the duplicate on both pages.
+    await leftImages.first().click();
+    await canvas.focus();
+    const navigating = holdUploads();
+    await left.keyboard.press("Control+d");
+    await navigating.started;
+    const pages = left.locator(".page-list > li > .page-select");
+    const pasteTarget = (await pages.count()) - 1;
+    const pasteUrl = left.url();
+    const sourceId = await leftImages.first().getAttribute("data-canvas-element-id");
+    await pages.first().click();
+    await expect(left).not.toHaveURL(pasteUrl);
+    await expect(left.locator(`[data-canvas-element-id="${sourceId}"]`)).toHaveCount(0);
+    await expect(left.getByLabel("Infinite page canvas")).toBeVisible();
+    const otherImages = await leftImages.count();
+    navigating.release();
+    await left.waitForTimeout(300);
+    await expect(leftImages).toHaveCount(otherImages);
+    await pages.nth(pasteTarget).click();
+    await expect(leftInk).toHaveCount(3);
+    await expect(leftImages).toHaveCount(1);
+    await expect(rightImages).toHaveCount(1);
+    expect(errors).toEqual([]);
+  } finally {
+    await leftContext.close();
+    await rightContext.close();
+  }
+});
+
+test("abandons a delayed paste when the client becomes read-only", async ({ page }) => {
+  // Present this browser as a LAN client so a stopped host makes it read-only.
+  await page.route("**/api/auth/status", async (route) => {
+    const response = await route.fetch();
+    const status = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({
+      response,
+      status: 200,
+      json: {
+        ...status,
+        authenticated: true,
+        hostAuthorized: false,
+        username: "reader",
+        profileSettingsAvailable: false,
+      },
+    });
+  });
+  const sockets = new Set<WebSocketRoute>();
+  await page.routeWebSocket("**/sync/**", (socket) => {
+    sockets.add(socket);
+    const server = socket.connectToServer();
+    socket.onMessage((frame) => server.send(frame));
+    server.onMessage((frame) => socket.send(frame));
+  });
+  const holdUploads = await controlUploads(page);
+  await page.goto("/");
+  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await newPage(page);
+  const canvas = page.getByLabel("Infinite page canvas");
+  const bounds = (await canvas.boundingBox())!;
+  const images = page.locator("[data-canvas-element-id].kind-image");
+  await page.mouse.move(bounds.x + 180, bounds.y + 140);
+  await pasteImageFile(page);
+  await expect(images).toHaveCount(1);
+
+  await canvas.focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  const upload = holdUploads();
+  await page.keyboard.press("Control+v");
+  await upload.started;
+  for (const socket of sockets) await socket.close({ code: 4401, reason: "Host stopped" });
+  await expect(page.getByLabel("Read-only page canvas")).toBeVisible();
+  upload.release();
+  await page.waitForTimeout(300);
+  await expect(images).toHaveCount(1);
 });
