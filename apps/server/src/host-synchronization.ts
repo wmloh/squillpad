@@ -27,6 +27,7 @@ import {
   PAGE_DELETED_CLOSE_CODE,
   PAGE_UNAVAILABLE_CLOSE_CODE,
   PAGE_PERSISTENCE_MESSAGE,
+  PAGE_SYNC_SUBPROTOCOL,
   CLIENT_LIMIT_CLOSE_CODE,
   CLIENT_LIMIT_CLOSE_REASON,
   DEFAULT_CLIENT_LIMIT,
@@ -64,6 +65,7 @@ const RUNTIME_FLUSH_DELAY_MS = 1_000;
 const RUNTIME_FLUSH_SIZE_BYTES = 1024 * 1024;
 const MATERIALIZE_DELAY_MS = 250;
 const CANONICAL_RESCAN_DELAY_MS = 80;
+const IDLE_ROOM_RELEASE_MS = 30_000;
 const PROJECT_PRESENCE_STALE_AFTER_MS = 15_000;
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
@@ -134,6 +136,9 @@ interface HostPageRoom {
   readonly projectRoot: string;
   canonicalBlocked: boolean;
   deletionState?: "pending" | "retired";
+  idleTimer?: ReturnType<typeof setTimeout> | undefined;
+  /** Set once an idle room has left the room map; a joining client must load a fresh room. */
+  released?: boolean;
 }
 
 interface PageRevision {
@@ -157,6 +162,8 @@ export interface HostSynchronizationOptions {
   readonly runtimeFlushDelayMs?: number;
   readonly runtimeFlushSizeBytes?: number;
   readonly canonicalRescanDelayMs?: number;
+  /** How long a clean room stays loaded after its last client leaves. */
+  readonly idleRoomReleaseMs?: number;
   readonly logger?: StructuredLogger;
 }
 
@@ -165,12 +172,15 @@ export class HostSynchronizationService {
   readonly #options: HostSynchronizationOptions;
   readonly #logger: StructuredLogger;
   readonly #rooms = new Map<string, Promise<HostPageRoom>>();
+  /** Rooms released while clean; their runtime state matched canonical files at release. */
+  readonly #releasedRooms = new Set<string>();
   readonly #pageStatuses = new Map<string, CanonicalPageStatus>();
   readonly #webSockets = new WebSocketServer({
     noServer: true,
     maxPayload: 8 * 1024 * 1024,
     perMessageDeflate: false,
-    handleProtocols: (protocols) => (protocols.has("squillpad") ? "squillpad" : false),
+    handleProtocols: (protocols) =>
+      protocols.has(PAGE_SYNC_SUBPROTOCOL) ? PAGE_SYNC_SUBPROTOCOL : false,
   });
   readonly #watchers = new Map<string, FSWatcher>();
   readonly #expectedWrites = new Map<string, ExpectedFileWrite>();
@@ -257,7 +267,13 @@ export class HostSynchronizationService {
       }
       const localClient = isLoopbackAddress(request.socket.remoteAddress);
       if (this.#connectionLimitReached(localClient)) {
-        rejectClientLimitUpgrade(socket);
+        // Browsers cannot read the status of a rejected WebSocket handshake.
+        const protocols = request.headers["sec-websocket-protocol"]?.split(/\s*,\s*/);
+        if (protocols?.includes(PAGE_SYNC_SUBPROTOCOL)) {
+          this.#webSockets.handleUpgrade(request, socket, head, (client) =>
+            this.#closeAtClientLimit(client),
+          );
+        } else rejectClientLimitUpgrade(socket);
         return;
       }
       this.#webSockets.handleUpgrade(request, socket, head, (client) => {
@@ -485,6 +501,7 @@ export class HostSynchronizationService {
     room.deletionState = "retired";
     if (room.materializationTimer !== undefined) clearTimeout(room.materializationTimer);
     if (room.runtimeFlushTimer !== undefined) clearTimeout(room.runtimeFlushTimer);
+    this.#clearIdleTimer(room);
     this.#rooms.delete(room.roomId);
     this.#pageStatuses.delete(`${room.identity.projectId}:${room.identity.pageId}`);
     for (const client of room.clients) {
@@ -545,6 +562,7 @@ export class HostSynchronizationService {
     for (const room of rooms) {
       if (room.materializationTimer !== undefined) clearTimeout(room.materializationTimer);
       if (room.runtimeFlushTimer !== undefined) clearTimeout(room.runtimeFlushTimer);
+      this.#clearIdleTimer(room);
       for (const client of room.clients) client.terminate();
       room.clients.clear();
       room.localClients.clear();
@@ -553,6 +571,7 @@ export class HostSynchronizationService {
       room.document.destroy();
     }
     this.#rooms.clear();
+    this.#releasedRooms.clear();
     this.#connectedClients = 0;
     this.#localClientCount = 0;
     this.#projectPresence.clear();
@@ -630,6 +649,7 @@ export class HostSynchronizationService {
       await this.flush();
     } finally {
       for (const room of await Promise.all(this.#rooms.values())) {
+        this.#clearIdleTimer(room);
         room.awareness.destroy();
         room.document.destroy();
       }
@@ -725,7 +745,9 @@ export class HostSynchronizationService {
     };
     client.on("close", disconnect);
     client.on("error", disconnect);
-    const room = await this.#getRoom(roomId);
+    let room = await this.#getRoom(roomId);
+    // An idle release can complete while this join waits; the next lookup loads a fresh room.
+    while (room.released === true) room = await this.#getRoom(roomId);
     state.room = room;
     if (room.deletionState === "retired") {
       client.close(PAGE_DELETED_CLOSE_CODE, "Page deleted");
@@ -750,6 +772,7 @@ export class HostSynchronizationService {
       return;
     }
     room.clients.add(client);
+    this.#clearIdleTimer(room);
     if (localClient) {
       room.localClients.add(client);
       this.#localClientCount += 1;
@@ -839,6 +862,16 @@ export class HostSynchronizationService {
       canvas: canonical.canvas,
       markdown: canonical.markdown,
     };
+    // A released room stored its state while it matched the canonical files. Any difference now is
+    // an external change made while it was unloaded, so apply it as the watcher would have.
+    let reconciled = false;
+    if (this.#releasedRooms.delete(roomId)) {
+      const released = materializePageDocument(document);
+      if (!samePageContent(released, content)) {
+        reconcilePageContentById(document, released, content, "external-canonical");
+        reconciled = true;
+      }
+    }
     const room: HostPageRoom = {
       roomId,
       document,
@@ -865,7 +898,7 @@ export class HostSynchronizationService {
       canonicalBlocked: false,
     };
     // Persist hydration before incremental updates can refer to its Yjs structures.
-    if (this.#sharingEnabled) await compactRoom(room);
+    if (this.#sharingEnabled || reconciled) await compactRoom(room);
     this.#publishRoomStatus(room);
     document.on("update", (update: Uint8Array, origin: unknown) => {
       this.#onDocumentUpdate(room, update, origin);
@@ -889,6 +922,7 @@ export class HostSynchronizationService {
       room.dirtyRevision = 1;
       this.#scheduleMaterialization(room, this.#sharingEnabled ? 0 : undefined);
     }
+    this.#scheduleIdleRelease(room);
     return room;
   }
 
@@ -1104,6 +1138,74 @@ export class HostSynchronizationService {
     const ids = [...(room.controlledAwarenessIds.get(client) ?? [])];
     room.controlledAwarenessIds.delete(client);
     if (ids.length > 0) removeAwarenessStates(room.awareness, ids, client);
+    if (room.clients.size === 0) this.#scheduleIdleRelease(room);
+  }
+
+  #scheduleIdleRelease(room: HostPageRoom): void {
+    if (this.#closed || room.released || room.deletionState !== undefined) return;
+    this.#clearIdleTimer(room);
+    room.idleTimer = setTimeout(() => {
+      room.idleTimer = undefined;
+      void this.#releaseIdleRoom(room);
+    }, this.#options.idleRoomReleaseMs ?? IDLE_ROOM_RELEASE_MS);
+    room.idleTimer.unref?.();
+  }
+
+  #clearIdleTimer(room: HostPageRoom): void {
+    if (room.idleTimer === undefined) return;
+    clearTimeout(room.idleTimer);
+    room.idleTimer = undefined;
+  }
+
+  /** Reports whether nothing would be lost or interrupted by unloading the room now. */
+  #roomIsReleasable(room: HostPageRoom): boolean {
+    return (
+      !this.#closed &&
+      !room.released &&
+      room.deletionState === undefined &&
+      room.clients.size === 0 &&
+      this.#rooms.has(room.roomId) &&
+      !this.#repositoryOperationActive &&
+      this.#hierarchyDeletion === undefined &&
+      !this.#canonicalRescanInProgress &&
+      !this.#canonicalRescanPending &&
+      this.#runtimeCleanup === undefined &&
+      !room.canonicalBlocked &&
+      room.materializationError === undefined &&
+      room.materializationTimer === undefined &&
+      room.runtimeFlushTimer === undefined &&
+      room.bufferedRuntimeUpdates.length === 0 &&
+      !this.#roomIsDirty(room)
+    );
+  }
+
+  /**
+   * Unloads a clean room without clients after storing its exact Yjs state, so a returning client
+   * continues the same document history. Dirty or busy rooms stay loaded and are checked again.
+   */
+  async #releaseIdleRoom(room: HostPageRoom): Promise<void> {
+    if (!this.#roomIsReleasable(room)) {
+      if (room.clients.size === 0) this.#scheduleIdleRelease(room);
+      return;
+    }
+    const revision = room.dirtyRevision;
+    const compaction = room.pendingWrites.then(() =>
+      this.#roomIsReleasable(room) ? compactRoom(room) : Promise.reject(new Error("busy")),
+    );
+    room.pendingWrites = compaction.catch(() => undefined);
+    const stored = await compaction.then(
+      () => true,
+      () => false,
+    );
+    if (!stored || room.dirtyRevision !== revision || !this.#roomIsReleasable(room)) {
+      if (room.clients.size === 0) this.#scheduleIdleRelease(room);
+      return;
+    }
+    room.released = true;
+    this.#rooms.delete(room.roomId);
+    this.#releasedRooms.add(room.roomId);
+    room.awareness.destroy();
+    room.document.destroy();
   }
 
   #expireProjectPresence(now = Date.now()): void {
@@ -1119,7 +1221,12 @@ export class HostSynchronizationService {
     compactRuntime = false,
     submitted?: PageRevision,
   ): Promise<void> {
-    if (room.deletionState !== undefined || room.canonicalBlocked || this.#canonicalErrors.size > 0)
+    if (
+      room.deletionState !== undefined ||
+      room.released ||
+      room.canonicalBlocked ||
+      this.#canonicalErrors.size > 0
+    )
       return;
     const revision = submitted?.revision ?? room.dirtyRevision;
     if (revision < room.materializedRevision) return;
@@ -1196,7 +1303,7 @@ export class HostSynchronizationService {
       room.runtimeFlushTimer = undefined;
     }
     const flush = room.pendingWrites.then(async () => {
-      if (room.deletionState !== undefined) return;
+      if (room.deletionState !== undefined || room.released) return;
       const materialize =
         submitted === undefined || submitted.revision >= room.materializedRevision;
       if (materialize) await this.#materialize(room, false, submitted);

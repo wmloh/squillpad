@@ -186,6 +186,23 @@ export class CanvasHistory {
     this.future = [];
   }
 
+  /** Image assets that an undo or redo on any page could bring back. */
+  imageAssets(): Set<string> {
+    const assets = new Set<string>();
+    for (const entry of [...this.past, ...this.future]) {
+      for (const change of entry.changes) {
+        if (change.path.at(-1) === "asset") {
+          for (const value of [change.before, change.after]) {
+            if (typeof value === "string") assets.add(value);
+          }
+        }
+        collectImageAssets(change.before, assets);
+        collectImageAssets(change.after, assets);
+      }
+    }
+    return assets;
+  }
+
   private findApplicableIndex(entries: readonly CanvasEntry[], pageId: string): number {
     for (let index = entries.length - 1; index >= 0; index -= 1) {
       if (entryAppliesToPage(entries[index]!, pageId)) return index;
@@ -207,6 +224,14 @@ export class CanvasHistory {
     if (applied.length > 0) to.push({ changes: applied, time: Date.now() });
     return snapshot;
   }
+}
+
+function collectImageAssets(value: unknown, assets: Set<string>): void {
+  if (!container(value)) return;
+  if (!Array.isArray(value) && value.kind === "image" && typeof value.asset === "string") {
+    assets.add(value.asset);
+  }
+  for (const item of Object.values(value)) collectImageAssets(item, assets);
 }
 
 /** Reverts each change of an entry that still matches the current state. */

@@ -16,7 +16,8 @@ export const DEFAULT_CLIENT_LIMIT = 5;
 export const MIN_CLIENT_LIMIT = 1;
 /** The largest client limit a host can configure. */
 export const MAX_CLIENT_LIMIT = 20;
-/** Close code used when a connection loses a race for the last client slot. */
+export const PAGE_SYNC_SUBPROTOCOL = "squillpad";
+/** Close code used when no client slot is available. */
 export const CLIENT_LIMIT_CLOSE_CODE = 4429;
 export const CLIENT_LIMIT_CLOSE_REASON = "Client limit reached";
 

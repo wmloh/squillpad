@@ -73,6 +73,30 @@ describe("canvas history", () => {
     expect(history.preview("page-a", canvasInitial, true)).toEqual(without);
   });
 
+  it("reports image assets that undo or redo on any page can restore", () => {
+    const image = (id: string, asset: string): CanvasElement => ({
+      id,
+      kind: "image",
+      position: [0, 0],
+      width: 10,
+      height: 10,
+      z: 3,
+      asset,
+    });
+    const history = new CanvasHistory();
+    const deleted = canvasSnapshot({ elements: [text, image("a", "assets/a.png")], sources: {} });
+    history.record("page-a", deleted, canvasSnapshot({ elements: [text], sources: {} }));
+    const replaced = canvasSnapshot({ elements: [image("b", "assets/b.png")], sources: {} });
+    history.record(
+      "page-b",
+      replaced,
+      canvasSnapshot({ elements: [image("b", "assets/c.png")], sources: {} }),
+    );
+    expect(history.imageAssets()).toEqual(new Set(["assets/a.png", "assets/b.png", "assets/c.png"]));
+    history.clear();
+    expect(history.imageAssets()).toEqual(new Set());
+  });
+
   it("undoes and redoes a complete mixed drag as one transaction", () => {
     const history = new CanvasHistory();
     const ids = new Set(["text", "ink", "shape"]);

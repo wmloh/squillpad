@@ -2,7 +2,7 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
 
-import { pageRoomId } from "./index.js";
+import { CLIENT_LIMIT_CLOSE_CODE, PAGE_SYNC_SUBPROTOCOL, pageRoomId } from "./index.js";
 import {
   decodePagePersistencePayload,
   encodePagePersistenceMessage,
@@ -14,6 +14,7 @@ import {
 
 export type SynchronizationStatus =
   | "connecting"
+  | "waiting-for-slot"
   | "synchronized"
   | "offline"
   | "error"
@@ -62,6 +63,7 @@ export class PageSyncClient {
   #nextPersistenceRequest = 0;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   #reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
+  #clientLimitRefusals = 0;
   #clientOffline = false;
   #hostDisconnected = false;
   #stopped = false;
@@ -77,8 +79,8 @@ export class PageSyncClient {
       disableBc: options.accessToken !== undefined,
       protocols:
         options.accessToken === undefined
-          ? []
-          : ["squillpad", `squillpad-token.${options.accessToken}`],
+          ? [PAGE_SYNC_SUBPROTOCOL]
+          : [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${options.accessToken}`],
       ...(options.WebSocketPolyfill === undefined
         ? {}
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
@@ -92,10 +94,10 @@ export class PageSyncClient {
     this.provider.on("status", ({ status }: { status: string }) => {
       if (this.#stopped) return;
       if (status === "connected") {
-        this.#reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
         this.#clearReconnectTimer();
       }
       const next = status === "connecting" || status === "connected" ? "connecting" : "offline";
+      if (next === "offline" && this.#status === "waiting-for-slot") return;
       if (next === "offline" && this.#hostDisconnected && !this.#clientOffline) {
         this.#setStatus("host-disconnected");
         this.#scheduleReconnect();
@@ -106,6 +108,8 @@ export class PageSyncClient {
     });
     this.provider.on("sync", (synced: boolean) => {
       if (synced && !this.#stopped) {
+        this.#clientLimitRefusals = 0;
+        this.#reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
         this.#hostDisconnected = false;
         this.#setStatus("synchronized");
       }
@@ -138,6 +142,14 @@ export class PageSyncClient {
         this.#setStatus(terminalStatus);
         return;
       }
+      if (event.code === CLIENT_LIMIT_CLOSE_CODE) {
+        this.#clientLimitRefusals += 1;
+        this.#hostDisconnected = false;
+        this.#setStatus("waiting-for-slot");
+        this.provider.disconnect();
+        this.#scheduleReconnect();
+        return;
+      }
       if (event.code === REPOSITORY_OPERATION_CLOSE_CODE) {
         this.#setStatus("connecting");
         this.#scheduleReconnect();
@@ -159,6 +171,7 @@ export class PageSyncClient {
       this.#offlineHandler = () => {
         if (this.#stopped) return;
         this.#clientOffline = true;
+        this.#clientLimitRefusals = 0;
         this.#hostDisconnected = false;
         this.#clearReconnectTimer();
         this.provider.disconnect();
@@ -182,6 +195,11 @@ export class PageSyncClient {
 
   get status(): SynchronizationStatus {
     return this.#status;
+  }
+
+  /** Give ordinary inactive-page releases a chance to free a slot before dropping a warm page. */
+  get waitingForSlotAfterRetry(): boolean {
+    return this.#status === "waiting-for-slot" && this.#clientLimitRefusals > 1;
   }
 
   /** Observes host persistence after the preceding updates on this connection. */

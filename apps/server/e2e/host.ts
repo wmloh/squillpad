@@ -114,6 +114,8 @@ async function createE2eHost() {
     projectId: notebook.projectId,
     projectRoot: session.projectRoot,
     sharingEnabled,
+    // Short enough for browser checks to observe idle room release.
+    idleRoomReleaseMs: 1_000,
     autosaveIntervalSeconds:
       readAutosaveIntervalSeconds(notebook.settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
     materializePage: async (sectionId, pageId, content) => {

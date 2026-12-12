@@ -1119,6 +1119,87 @@ describe("host synchronization", () => {
   });
 });
 
+describe("idle host rooms", () => {
+  it("releases a clean room after its last client leaves and resumes the same document", async () => {
+    const fixture = await startHost(undefined, { idleRoomReleaseMs: 30 });
+    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
+      [MARKDOWN_ID]: "first",
+    });
+    const status = () =>
+      fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`];
+    for (const text of ["second", "third"]) {
+      const value = client(fixture.url, fixture.projectId, fixture.pageId);
+      cleanups.add(() => Promise.resolve(value.destroy()));
+      await synced(value);
+      expect(fixture.synchronization.status().activeRooms).toBe(1);
+      updateMarkdownSource(value.document, MARKDOWN_ID, text);
+      await eventually(() => status()?.status === "saved" && status()?.dirty === false);
+      value.destroy();
+      await eventually(() => fixture.synchronization.status().activeRooms === 0);
+    }
+    const value = client(fixture.url, fixture.projectId, fixture.pageId);
+    cleanups.add(() => Promise.resolve(value.destroy()));
+    await synced(value);
+    expect(materializePageDocument(value.document).markdown[MARKDOWN_ID]).toBe("third");
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("third");
+  });
+
+  it("keeps a room with unsaved edits loaded until they are saved", async () => {
+    const fixture = await startHost(undefined, {
+      idleRoomReleaseMs: 30,
+      sharingEnabled: false,
+      autosaveIntervalSeconds: 0,
+    });
+    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
+      [MARKDOWN_ID]: "saved",
+    });
+    const value = client(fixture.url, fixture.projectId, fixture.pageId);
+    cleanups.add(() => Promise.resolve(value.destroy()));
+    await synced(value);
+    updateMarkdownSource(value.document, MARKDOWN_ID, "unsaved");
+    await eventually(
+      () =>
+        fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`]
+          ?.dirty === true,
+    );
+    value.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(fixture.synchronization.status().activeRooms).toBe(1);
+    await fixture.synchronization.flush();
+    await eventually(() => fixture.synchronization.status().activeRooms === 0);
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("unsaved");
+  });
+
+  it("applies canonical changes made while a room was released", async () => {
+    const fixture = await startHost(undefined, { idleRoomReleaseMs: 30 });
+    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
+      [MARKDOWN_ID]: "before release",
+    });
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    cleanups.add(() => Promise.resolve(first.destroy()));
+    await synced(first);
+    first.destroy();
+    await eventually(() => fixture.synchronization.status().activeRooms === 0);
+    await writeFile(markdownPath(fixture, MARKDOWN_ID), "edited externally");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const second = client(fixture.url, fixture.projectId, fixture.pageId);
+    cleanups.add(() => Promise.resolve(second.destroy()));
+    await synced(second);
+    expect(materializePageDocument(second.document).markdown[MARKDOWN_ID]).toBe(
+      "edited externally",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("edited externally");
+  });
+});
+
 async function startHost(
   materializePage?: (
     sectionId: string,
@@ -1213,6 +1294,7 @@ type HostTimingOptions = Pick<
   | "sharingEnabled"
   | "clientLimit"
   | "autosaveIntervalSeconds"
+  | "idleRoomReleaseMs"
 >;
 
 function client(

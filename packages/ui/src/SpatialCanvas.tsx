@@ -448,6 +448,7 @@ function SpatialCanvasImpl(
   const elementsRef = useRef(elements);
   const imageBlobsRef = useRef(new Map<string, Blob>());
   const imageAssetsRef = useRef<ReadonlySet<string>>(imageAssetsOf(elements));
+  const imageAssetsPageRef = useRef(pageId);
   const historyRestoreActiveRef = useRef(false);
   const spaceHeldRef = useRef(false);
   const [preferences, setPreferences] = useState<DrawingPreferences>(
@@ -3419,6 +3420,20 @@ function SpatialCanvasImpl(
     const previous = imageAssetsRef.current;
     const current = imageAssetsOf(elements);
     imageAssetsRef.current = current;
+    if (imageAssetsPageRef.current !== pageId) {
+      imageAssetsPageRef.current = pageId;
+      // The previous page's images were not removed. Keep only bytes that undo, redo or paste in
+      // this session can still need, so visiting many pages does not accumulate every image.
+      const retained = new Set([
+        ...current,
+        ...canvasSession.history.imageAssets(),
+        ...imageAssetsOf(canvasSession.clipboard?.elements ?? []),
+      ]);
+      for (const asset of imageBlobsRef.current.keys()) {
+        if (!retained.has(asset)) imageBlobsRef.current.delete(asset);
+      }
+      return;
+    }
     if (loadImageAsset === undefined) return;
     // Retain removed images' bytes while the host still has them, so undo can restore them.
     for (const asset of previous) {
@@ -3426,7 +3441,7 @@ function SpatialCanvasImpl(
         void loadImageForCanvas(asset).catch(() => undefined);
       }
     }
-  }, [elements, loadImageAsset, loadImageForCanvas]);
+  }, [canvasSession, elements, loadImageAsset, loadImageForCanvas, pageId]);
 
   const captureSelection = async (): Promise<PageSnapshot> => {
     const copyIds = expandGroupedSelection(elementsRef.current, selectedIds);

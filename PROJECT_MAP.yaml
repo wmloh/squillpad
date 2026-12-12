@@ -3,6 +3,7 @@ apps/:
     src/:
       main.tsx: Browser entry point
       App.tsx: Application lifecycle, state, and composition
+      live-page-retention.ts: Browser live page retention policy
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       PageWorkspace.tsx: Selected page and shared canvas integration
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection and sharing controls

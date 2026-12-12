@@ -76,6 +76,7 @@ import {
   saveApplicationPreferences,
 } from "./application-preferences";
 import { LatestValuePublisher } from "./latest-value-publisher";
+import { LivePageRetention } from "./live-page-retention";
 import { HierarchyRequestOrder } from "./hierarchy-request-order";
 import { AppChrome, PowerIcon, type OperationFailureNotice } from "./AppChrome";
 import { AppNavigation, moveItem, navigateToPage } from "./AppNavigation";
@@ -101,6 +102,10 @@ import type {
 
 const LIVE_PREVIEW_INTERVAL_MS = 1_000 / 30;
 const PROJECT_PRESENCE_INTERVAL_MS = 5_000;
+/** Delay after navigation before inactive live pages are considered for release. */
+const LIVE_PAGE_RELEASE_DELAY_MS = 250;
+/** Retry interval for inactive pages that were pinned by pending work at the last check. */
+const LIVE_PAGE_RELEASE_INTERVAL_MS = 10_000;
 const PROFILE_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const PRESENCE_CLIENT_ID_HEADER = "x-squillpad-presence-id";
@@ -108,7 +113,7 @@ const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
 const PROJECT_PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const SAVE_STATUS_POSSIBILITIES = "Saving, Saved, Save error";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
-  "Connecting, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Host stopped";
+  "Connecting, Waiting for a connection slot, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Host stopped";
 let nextPictureInPictureId = 0;
 
 function withoutKeys<Value>(
@@ -309,6 +314,8 @@ export function App() {
   }, [selection.pageId]);
   const [pages, setPages] = useState<Readonly<Record<string, PageData>>>({});
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
+  /** Counts live page releases so a page released just as it was selected reconnects. */
+  const [livePageReleases, setLivePageReleases] = useState(0);
   const [syncStatuses, setSyncStatuses] = useState<Readonly<Record<string, SynchronizationStatus>>>(
     {},
   );
@@ -351,6 +358,12 @@ export function App() {
   const pagesRef = useRef<Readonly<Record<string, PageData>>>({});
   const pageFetchesRef = useRef(new Map<string, Promise<PageData>>());
   const livePagesRef = useRef(new Map<string, LivePage>());
+  const livePageRetentionRef = useRef(new LivePageRetention());
+  /** Pages with an in-flight operation that needs their live connection, by count. */
+  const livePageOperationsRef = useRef(new Map<string, number>());
+  const livePageReleaseRef = useRef<Promise<void> | undefined>(undefined);
+  const livePageReleaseTimerRef = useRef<number | undefined>(undefined);
+  const pictureInPicturesRef = useRef<readonly PictureInPictureView[]>([]);
   const pageEditVersionsRef = useRef(new Map<string, number>());
   const saveStatusEpochRef = useRef(0);
   const savingPageRef = useRef<string | undefined>(undefined);
@@ -411,6 +424,7 @@ export function App() {
   });
   clientReadOnlyRef.current = clientReadOnly;
   selectionRef.current = selection;
+  pictureInPicturesRef.current = pictureInPictures;
   const handleMarkdownEditingChange = useCallback((editing: boolean) => {
     markdownEditingRef.current = editing;
     setMarkdownEditing(editing);
@@ -708,6 +722,8 @@ export function App() {
         pageFetchesRef.current.delete(pageId);
         const livePage = livePagesRef.current.get(pageId);
         livePagesRef.current.delete(pageId);
+        livePageRetentionRef.current.forget(pageId);
+        forgetPageImageAssets(pageId);
         if (livePage !== undefined) {
           livePage.disposeObserver();
           livePage.client.destroy();
@@ -1091,10 +1107,13 @@ export function App() {
       cancelled = true;
     };
   }, [
+    // Reconnecting after a host interruption opens a page selected while it was read-only.
+    clientReadOnly,
     handleRemoteHostDisconnected,
     handleRemoteHostReconnected,
     handleRemoteHostStopped,
     hierarchy,
+    livePageReleases,
     loadCachedPage,
     markPageDirty,
     selection.pageId,
@@ -1177,6 +1196,111 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [hierarchy, hostSession]);
+
+  /** Pages whose live connection must stay open: visible, saving, or holding unconfirmed edits. */
+  const pinnedLivePageIds = useCallback((): Set<string> => {
+    const pinned = new Set<string>(livePageOperationsRef.current.keys());
+    const selected = selectionRef.current.pageId;
+    if (selected !== undefined) pinned.add(selected);
+    for (const view of pictureInPicturesRef.current) pinned.add(view.pageId);
+    if (savingPageRef.current !== undefined) pinned.add(savingPageRef.current);
+    if (laserPageRef.current !== undefined) pinned.add(laserPageRef.current);
+    for (const pageId of pendingMarkdownRef.current.keys()) pinned.add(pageId);
+    for (const pageId of pendingSynchronizedMarkdownRef.current.keys()) pinned.add(pageId);
+    // Offline or reconnecting pages keep their unsent edits in the live document until delivered.
+    for (const [pageId, livePage] of livePagesRef.current) {
+      if (livePage.client.status !== "synchronized") pinned.add(pageId);
+    }
+    return pinned;
+  }, []);
+
+  const releasableLivePageIds = useCallback(() => {
+    const pages = livePagesRef.current;
+    const retention = livePageRetentionRef.current;
+    const pinned = pinnedLivePageIds();
+    const inactive = retention.releasable(pages.keys(), pinned);
+    if (
+      inactive.length === 0 &&
+      [...pages.values()].some(({ client }) => client.waitingForSlotAfterRetry)
+    ) {
+      return retention.releasable(pages.keys(), pinned, 0);
+    }
+    return inactive;
+  }, [pinnedLivePageIds]);
+
+  /**
+   * Closes one inactive page's connection after the host confirms receipt of every edit sent on
+   * it. The page is reopened from its offline cache and the host when it is selected again.
+   */
+  const releaseLivePage = useCallback(
+    async (pageId: string) => {
+      const livePage = livePagesRef.current.get(pageId);
+      if (livePage === undefined) return;
+      const editVersion = pageEditVersionsRef.current.get(pageId);
+      try {
+        await livePage.client.readPersistence();
+      } catch {
+        return;
+      }
+      if (
+        livePagesRef.current.get(pageId) !== livePage ||
+        pageEditVersionsRef.current.get(pageId) !== editVersion ||
+        !releasableLivePageIds().includes(pageId)
+      )
+        return;
+      livePagesRef.current.delete(pageId);
+      livePageRetentionRef.current.forget(pageId);
+      geometryPublisherRef.current?.cancel(pageId);
+      livePage.disposeObserver();
+      livePage.client.destroy();
+      livePage.document.destroy();
+      forgetPageImageAssets(pageId);
+      const released = new Set([pageId]);
+      setReadyPageIds((current) =>
+        current.has(pageId) ? new Set([...current].filter((id) => id !== pageId)) : current,
+      );
+      setSyncStatuses((current) => withoutKeys(current, released));
+      setLaserPointersByPage((current) => withoutKeys(current, released));
+      setGeometryPreviewsByPage((current) => withoutKeys(current, released));
+      setLivePageReleases((count) => count + 1);
+    },
+    [releasableLivePageIds],
+  );
+
+  const releaseInactiveLivePages = useCallback(() => {
+    if (livePageReleaseRef.current !== undefined) return;
+    const release = (async () => {
+      for (const pageId of releasableLivePageIds()) await releaseLivePage(pageId);
+    })();
+    livePageReleaseRef.current = release;
+    void release.finally(() => {
+      livePageReleaseRef.current = undefined;
+    });
+  }, [releasableLivePageIds, releaseLivePage]);
+
+  useEffect(() => {
+    const retention = livePageRetentionRef.current;
+    for (const view of pictureInPictures) retention.touch(view.pageId);
+    if (selection.pageId !== undefined) retention.touch(selection.pageId);
+  }, [pictureInPictures, selection.pageId]);
+
+  useEffect(() => {
+    if (Object.values(syncStatuses).includes("waiting-for-slot")) releaseInactiveLivePages();
+    // Not reset by later navigation, so rapid page changes cannot postpone release indefinitely.
+    livePageReleaseTimerRef.current ??= window.setTimeout(() => {
+      livePageReleaseTimerRef.current = undefined;
+      releaseInactiveLivePages();
+    }, LIVE_PAGE_RELEASE_DELAY_MS);
+  }, [pictureInPictures, releaseInactiveLivePages, selection.pageId, syncStatuses]);
+
+  useEffect(() => {
+    const timer = window.setInterval(releaseInactiveLivePages, LIVE_PAGE_RELEASE_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(livePageReleaseTimerRef.current);
+      livePageReleaseTimerRef.current = undefined;
+    };
+  }, [releaseInactiveLivePages]);
 
   useEffect(
     () => () => {
@@ -1640,6 +1764,24 @@ export function App() {
    */
   const receiveLiveEdits = async (pageIds: readonly string[]) => {
     const receipts: Record<string, number> = {};
+    const operations = livePageOperationsRef.current;
+    for (const pageId of pageIds) operations.set(pageId, (operations.get(pageId) ?? 0) + 1);
+    try {
+      await receiveLiveEditReceipts(pageIds, receipts);
+    } finally {
+      for (const pageId of pageIds) {
+        const count = (operations.get(pageId) ?? 1) - 1;
+        if (count > 0) operations.set(pageId, count);
+        else operations.delete(pageId);
+      }
+    }
+    return receipts;
+  };
+
+  const receiveLiveEditReceipts = async (
+    pageIds: readonly string[],
+    receipts: Record<string, number>,
+  ) => {
     await Promise.all(
       pageIds.map(async (pageId) => {
         const livePage = livePagesRef.current.get(pageId);
@@ -1656,7 +1798,6 @@ export function App() {
         receipts[pageId] = (await livePage.client.readPersistence()).revision;
       }),
     );
-    return receipts;
   };
 
   const duplicateSection = (sectionId: string, targetIndex: number) => {
@@ -2250,6 +2391,14 @@ async function fetchPage(sectionId: string, pageId: string): Promise<PageData> {
 
 const imageAssetCache = new Map<string, Promise<Blob>>();
 
+/** Drops cached image bytes for a page whose live view was released or deleted. */
+function forgetPageImageAssets(pageId: string): void {
+  for (const path of imageAssetCache.keys()) {
+    // Paths have the form /api/pages/<section>/<page>/assets/<file>.
+    if (path.split("/")[4] === pageId) imageAssetCache.delete(path);
+  }
+}
+
 function fetchImageAsset(sectionId: string, pageId: string, asset: string): Promise<Blob> {
   const filename = asset.replace(/^assets\//, "");
   const path = `/api/pages/${sectionId}/${pageId}/assets/${filename}`;
@@ -2342,6 +2491,8 @@ function synchronizationStatusDescription(status: SynchronizationStatus): string
   switch (status) {
     case "connecting":
       return "Connecting to the host to synchronize this page.";
+    case "waiting-for-slot":
+      return "The host is at its connection limit. This page will retry automatically.";
     case "synchronized":
       return "This page is synchronized with the host.";
     case "offline":

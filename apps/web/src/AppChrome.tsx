@@ -539,6 +539,8 @@ function syncStatusLabel(status: SynchronizationStatus): string {
   switch (status) {
     case "connecting":
       return "Connecting…";
+    case "waiting-for-slot":
+      return "Waiting for a connection slot…";
     case "synchronized":
       return "Synchronized";
     case "offline":
