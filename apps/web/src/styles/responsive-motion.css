@@ -7,17 +7,10 @@
     padding: var(--ui-space-11);
   }
 }
+/* Follows the page heading flex shorthand in interactions.css. */
 @media (max-width: 900px) {
-  .notebook-layout {
-    flex: 1;
-  }
   .page-heading > .editable-title {
     flex-basis: 100%;
-  }
-  .canvas-toolbar {
-    max-height: 4.5rem;
-    overflow-x: auto;
-    overflow-y: hidden;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -3614,17 +3614,25 @@ function SpatialCanvasImpl(
     details.style.setProperty("--canvas-tool-menu-top", `${bounds.bottom + 6}px`);
   };
   useEffect(() => {
-    const repositionMiscellaneousMenu = () => {
-      const details = miscellaneousMenuRef.current;
-      if (details === null || !details.open) return;
-      positionMiscellaneousMenu(details);
-      refreshAnimatedMenuOrigin(details);
+    // Fixed toolbar menus follow their triggers through toolbar, layout and viewport changes.
+    const repositionToolbarMenus = () => {
+      for (const [details, position] of [
+        [shapeMenuRef.current, positionShapeMenu],
+        [shapeOpacityMenuRef.current, positionShapeMenu],
+        [miscellaneousMenuRef.current, positionMiscellaneousMenu],
+      ] as const) {
+        if (details === null || !details.open) continue;
+        position(details);
+        refreshAnimatedMenuOrigin(details);
+      }
     };
-    window.addEventListener("resize", repositionMiscellaneousMenu);
-    window.visualViewport?.addEventListener("resize", repositionMiscellaneousMenu);
+    window.addEventListener("resize", repositionToolbarMenus);
+    window.addEventListener("scroll", repositionToolbarMenus, true);
+    window.visualViewport?.addEventListener("resize", repositionToolbarMenus);
     return () => {
-      window.removeEventListener("resize", repositionMiscellaneousMenu);
-      window.visualViewport?.removeEventListener("resize", repositionMiscellaneousMenu);
+      window.removeEventListener("resize", repositionToolbarMenus);
+      window.removeEventListener("scroll", repositionToolbarMenus, true);
+      window.visualViewport?.removeEventListener("resize", repositionToolbarMenus);
     };
   }, []);
   const positionMarkdownStyleMenu = useCallback((details: HTMLDetailsElement) => {

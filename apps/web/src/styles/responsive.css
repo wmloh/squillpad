@@ -24,29 +24,36 @@
   .topbar-actions {
     margin-left: 0;
   }
+  /* Scroll the stacked panels rather than squeezing the canvas on short screens.
+     Positioning keeps absolute descendants inside this scroller instead of the document. */
   .notebook-layout {
+    position: relative;
     display: flex;
     height: auto;
     min-height: 0;
     flex-direction: column;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
   }
   .section-rail,
   .page-sidebar {
     flex: none;
     border-right: 0;
     border-bottom: 1px solid var(--app-border);
+    transition:
+      max-height 360ms var(--ui-motion-snappy),
+      opacity 220ms ease,
+      transform 360ms var(--ui-motion-snappy),
+      padding 360ms var(--ui-motion-snappy),
+      border-color 220ms ease;
   }
   .navigation-resize-handle {
     display: none;
   }
   .section-rail {
+    max-height: 12rem;
     padding: var(--ui-space-5) var(--ui-space-6) var(--ui-space-8);
-  }
-  .section-list,
-  .page-list {
-    flex: none;
-    overflow-y: hidden;
   }
   .rail-heading {
     padding-bottom: 0;
@@ -54,8 +61,10 @@
   .section-list,
   .page-list {
     display: flex;
+    flex: none;
     gap: var(--ui-space-3);
     overflow-x: auto;
+    overflow-y: hidden;
     padding-bottom: var(--ui-space-1);
   }
   .section-list li,
@@ -84,18 +93,6 @@
     padding: var(--ui-space-7) var(--ui-space-9);
     overflow-y: auto;
   }
-  .section-rail,
-  .page-sidebar {
-    transition:
-      max-height 360ms var(--ui-motion-snappy),
-      opacity 220ms ease,
-      transform 360ms var(--ui-motion-snappy),
-      padding 360ms var(--ui-motion-snappy),
-      border-color 220ms ease;
-  }
-  .section-rail {
-    max-height: 12rem;
-  }
   .notebook-layout.navigation-collapsed .section-rail,
   .notebook-layout.navigation-collapsed .page-sidebar {
     max-height: 0;
@@ -112,19 +109,13 @@
     width: auto;
   }
   .page-workspace {
-    flex: 1;
+    flex: 1 0 auto;
     min-height: 0;
     overflow: hidden;
     padding: var(--ui-space-8);
   }
-  .page-heading {
-    flex-wrap: wrap;
-  }
-  .page-heading > .editable-title {
-    flex-basis: 100%;
-  }
   .spatial-canvas-frame {
-    min-height: 0;
+    min-height: min(16rem, 70dvh);
     margin-top: var(--ui-space-8);
   }
   .canvas-toolbar {
@@ -142,6 +133,13 @@
   }
   .canvas-toolbar .tool-group {
     flex-wrap: nowrap;
+  }
+  /* The scrolling toolbar clips absolute menus, so anchor them to measured trigger bounds. */
+  .canvas-toolbar .canvas-tool-menu__content {
+    position: fixed;
+    top: var(--canvas-tool-menu-top, 0);
+    right: auto;
+    left: var(--canvas-tool-menu-left, 0.5rem);
   }
   .canvas-toolbar .canvas-export-menu {
     order: 20;
