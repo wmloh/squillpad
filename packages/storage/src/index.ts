@@ -7,6 +7,12 @@ export * from "./project-lifecycle.js";
 export * from "./hierarchy.js";
 export * from "./diagnostics.js";
 export * from "./profile-settings.js";
+export {
+  OperationRecoveryError,
+  type JournaledOperationKind,
+  type OperationStep,
+  type OperationStepHook,
+} from "./operation-journal.js";
 
 import {
   CANONICAL_SCHEMA_VERSION,
@@ -25,6 +31,17 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from "@squillpad/core-model";
+
+import {
+  completeOperation,
+  isOperationCommitted,
+  prepareOperation,
+  type JournaledOperationKind,
+  type OperationStepHook,
+  type PlannedDirectoryMove,
+  type PlannedFileChange,
+  type PreparedOperation,
+} from "./operation-journal.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
@@ -58,6 +75,8 @@ export interface StoredPageContent {
 /** Optional hooks used by tests and host integrations around atomic canonical writes. */
 export interface FileSystemProjectStorageOptions {
   readonly beforeAtomicWrite?: (relativePath: string, contents: string) => void | Promise<void>;
+  /** Called before each staging, commit, replacement and completion step of a journaled save. */
+  readonly beforeOperationStep?: OperationStepHook;
 }
 
 /** Typed persistence contract independent of browser UI code. */
@@ -128,6 +147,8 @@ export class FileSystemProjectStorage implements ProjectStorage {
   readonly #projectRoot: string;
   readonly #migrations: CanonicalMigrationRegistry;
   readonly #options: FileSystemProjectStorageOptions;
+  readonly #unresolvedOperations: PreparedOperation[] = [];
+  #operationQueue: Promise<void> = Promise.resolve();
   #realProjectRoot: string | undefined;
 
   constructor(
@@ -235,32 +256,8 @@ export class FileSystemProjectStorage implements ProjectStorage {
   async savePage(sectionId: string, page: StoredPage): Promise<void> {
     assertStableId(sectionId, "section ID");
     const manifest = validated("page.json", validatePageManifest(page.manifest));
-    const canvas = validated("canvas.jsonl", validateCanvasRecords(page.canvas));
-    const markdownIds = canvas
-      .filter((record) => record.kind === "markdown")
-      .map((record) => record.id)
-      .sort();
-    const suppliedIds = Object.keys(page.markdown).sort();
-    if (
-      markdownIds.length !== suppliedIds.length ||
-      markdownIds.some((id, index) => suppliedIds[index] !== id)
-    ) {
-      throw new CanonicalStorageError(
-        "Markdown sources must exactly match the page's Markdown canvas records",
-        pageManifestPath(sectionId, manifest.id),
-      );
-    }
-    for (const objectId of markdownIds) {
-      if (typeof page.markdown[objectId] !== "string") {
-        throw new CanonicalStorageError(
-          `Markdown source ${objectId} must be a string`,
-          pageManifestPath(sectionId, manifest.id),
-        );
-      }
-    }
-
-    await this.savePageManifest(sectionId, manifest);
-    await this.savePageContent(sectionId, manifest.id, { canvas, markdown: page.markdown });
+    const content = validatedPageContent(sectionId, manifest.id, page);
+    await this.#savePageRevision(sectionId, manifest.id, manifest, content);
   }
 
   async savePageContent(
@@ -269,43 +266,68 @@ export class FileSystemProjectStorage implements ProjectStorage {
     content: StoredPageContent,
   ): Promise<void> {
     validateHierarchyIds(sectionId, pageId);
-    const canvas = validated("canvas.jsonl", validateCanvasRecords(content.canvas));
-    const markdownIds = canvas
-      .filter((record) => record.kind === "markdown")
-      .map((record) => record.id)
-      .sort();
-    const suppliedIds = Object.keys(content.markdown).sort();
+    await this.#savePageRevision(
+      sectionId,
+      pageId,
+      undefined,
+      validatedPageContent(sectionId, pageId, content),
+    );
+  }
+
+  /**
+   * Moves a page directory and replaces both section manifests as one recoverable operation.
+   * The supplied manifests are the post-move source and target sections.
+   */
+  async movePage(source: SectionManifest, target: SectionManifest, pageId: string): Promise<void> {
+    const sourceSection = validated("section.json", validateSectionManifest(source));
+    const targetSection = validated("section.json", validateSectionManifest(target));
+    validateHierarchyIds(sourceSection.id, pageId);
     if (
-      markdownIds.length !== suppliedIds.length ||
-      markdownIds.some((id, index) => suppliedIds[index] !== id)
+      sourceSection.id === targetSection.id ||
+      sourceSection.pageIds.includes(pageId) ||
+      !targetSection.pageIds.includes(pageId)
     ) {
       throw new CanonicalStorageError(
-        "Markdown sources must exactly match the page's Markdown canvas records",
-        pageManifestPath(sectionId, pageId),
+        "A page move must remove the page from its source section and add it to a different target",
+        pageDirectory(sourceSection.id, pageId),
       );
     }
-    for (const objectId of markdownIds) {
-      if (typeof content.markdown[objectId] !== "string") {
+    await this.#journaled(async () => {
+      const from = pageDirectory(sourceSection.id, pageId);
+      const to = pageDirectory(targetSection.id, pageId);
+      await this.#assertRealDirectory(from);
+      await this.#assertRealDirectory(`sections/${targetSection.id}`);
+      const targetPath = await this.#safeWritePath(to);
+      await this.#assertNoSymlinks(targetPath);
+      try {
+        await lstat(targetPath);
         throw new CanonicalStorageError(
-          `Markdown source ${objectId} must be a string`,
-          pageManifestPath(sectionId, pageId),
+          "The page already exists in the target section",
+          targetPath,
         );
+      } catch (error) {
+        if (!isMissingFileError(error)) throw error;
       }
-    }
+      await this.#replaceFiles(
+        "page-move",
+        [
+          {
+            path: sectionManifestPath(sourceSection.id),
+            contents: serializeCanonicalJson(sourceSection),
+          },
+          {
+            path: sectionManifestPath(targetSection.id),
+            contents: serializeCanonicalJson(targetSection),
+          },
+        ],
+        { from, to },
+      );
+    });
+  }
 
-    const previousCanvas = await this.#loadOptionalCanvas(sectionId, pageId);
-    const previousMarkdownIds = new Set(
-      (previousCanvas ?? [])
-        .filter((record) => record.kind === "markdown")
-        .map((record) => record.id),
-    );
-    for (const objectId of markdownIds) {
-      await this.saveMarkdown(sectionId, pageId, objectId, content.markdown[objectId] as string);
-    }
-    await this.saveCanvas(sectionId, pageId, canvas);
-    for (const objectId of previousMarkdownIds) {
-      if (!markdownIds.includes(objectId)) await this.#removeMarkdown(sectionId, pageId, objectId);
-    }
+  /** Completes any journaled operation left unfinished by an earlier failed replacement. */
+  resolveInterruptedOperations(): Promise<void> {
+    return this.#journaled(() => Promise.resolve());
   }
 
   async saveMarkdown(
@@ -339,6 +361,126 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const asset = `assets/${digest}.${extension}`;
     await this.#atomicWriteBytes(pageAssetPath(sectionId, pageId, asset), bytes);
     return asset;
+  }
+
+  async #savePageRevision(
+    sectionId: string,
+    pageId: string,
+    manifest: PageManifest | undefined,
+    content: StoredPageContent,
+  ): Promise<void> {
+    await this.#journaled(async () => {
+      const previousCanvas = await this.#loadOptionalCanvas(sectionId, pageId);
+      const markdownIds = content.canvas
+        .filter((record) => record.kind === "markdown")
+        .map((record) => record.id)
+        .sort();
+      const changes: { readonly path: string; readonly contents: string | undefined }[] = [];
+      if (manifest !== undefined) {
+        changes.push({
+          path: pageManifestPath(sectionId, pageId),
+          contents: serializeCanonicalJson(manifest),
+        });
+      }
+      for (const objectId of markdownIds) {
+        changes.push({
+          path: markdownPath(sectionId, pageId, objectId),
+          contents: canonicalMarkdown(content.markdown[objectId] as string),
+        });
+      }
+      changes.push({
+        path: canvasPath(sectionId, pageId),
+        contents: serializeCanvasJsonLines(content.canvas),
+      });
+      for (const record of previousCanvas ?? []) {
+        if (record.kind === "markdown" && !markdownIds.includes(record.id)) {
+          changes.push({ path: markdownPath(sectionId, pageId, record.id), contents: undefined });
+        }
+      }
+      await this.#replaceFiles("page-save", changes);
+    });
+  }
+
+  /**
+   * Replaces related canonical files as one journaled revision, retiring removed files last.
+   * A lone file write keeps the cheaper single-file atomic replacement.
+   */
+  async #replaceFiles(
+    operation: JournaledOperationKind,
+    changes: readonly { readonly path: string; readonly contents: string | undefined }[],
+    move?: PlannedDirectoryMove,
+  ): Promise<void> {
+    const planned: PlannedFileChange[] = [];
+    for (const change of changes) {
+      const filePath = await this.#safeWritePath(change.path);
+      await this.#assertNoSymlinks(filePath);
+      let before: Uint8Array | undefined;
+      try {
+        before = await readFile(filePath);
+      } catch (error) {
+        if (!isMissingFileError(error)) throw error;
+      }
+      const unchanged =
+        change.contents === undefined
+          ? before === undefined
+          : before !== undefined &&
+            Buffer.compare(before, Buffer.from(change.contents, "utf8")) === 0;
+      if (!unchanged) planned.push({ path: change.path, before, after: change.contents });
+    }
+    if (move === undefined && planned.length === 0) return;
+    const only = planned[0];
+    if (move === undefined && planned.length === 1 && only?.after !== undefined) {
+      await this.#atomicWrite(only.path, only.after);
+      return;
+    }
+
+    const root = await this.#getRealProjectRoot();
+    const beforeStep = this.#options.beforeOperationStep;
+    const prepared = await prepareOperation(root, operation, planned, move, {
+      beforeStage: async (change) => {
+        if (change.after !== undefined) {
+          await this.#options.beforeAtomicWrite?.(change.path, change.after);
+        }
+      },
+      beforeStep,
+    });
+    try {
+      await completeOperation(root, prepared, { mode: "live", beforeStep });
+    } catch (error) {
+      if (await isOperationCommitted(prepared).catch(() => true)) {
+        this.#unresolvedOperations.push(prepared);
+      }
+      throw error;
+    }
+  }
+
+  /** Serializes journaled operations and finishes earlier failed ones before starting another. */
+  #journaled<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#operationQueue.then(async () => {
+      const root = await this.#getRealProjectRoot();
+      while (this.#unresolvedOperations.length > 0) {
+        await completeOperation(root, this.#unresolvedOperations[0] as PreparedOperation, {
+          mode: "live",
+          beforeStep: this.#options.beforeOperationStep,
+        });
+        this.#unresolvedOperations.shift();
+      }
+      return operation();
+    });
+    this.#operationQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  async #assertRealDirectory(relativePath: string): Promise<void> {
+    const directory = await this.#safeWritePath(relativePath);
+    await this.#assertNoSymlinks(directory);
+    const status = await lstat(directory);
+    if (!status.isDirectory()) {
+      throw new CanonicalStorageError("Canonical path must be a real directory", directory);
+    }
   }
 
   async #loadJson<T>(
@@ -448,16 +590,6 @@ export class FileSystemProjectStorage implements ProjectStorage {
       );
     }
     return validated(filePath, validateCanvasRecords(parseJsonLines(source, filePath)));
-  }
-
-  async #removeMarkdown(sectionId: string, pageId: string, objectId: string): Promise<void> {
-    const filePath = await this.#safeWritePath(markdownPath(sectionId, pageId, objectId));
-    await this.#assertNoSymlinks(filePath);
-    try {
-      await unlink(filePath);
-    } catch (error) {
-      if (!isMissingFileError(error)) throw error;
-    }
   }
 
   async #safeExistingPath(relativePath: string): Promise<string> {
@@ -583,6 +715,37 @@ function assertStableId(value: string, label: string): void {
 function canonicalMarkdown(markdown: string): string {
   const withoutBom = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown;
   return withoutBom.replace(/\r\n?/g, "\n");
+}
+
+function validatedPageContent(
+  sectionId: string,
+  pageId: string,
+  content: StoredPageContent,
+): StoredPageContent {
+  const canvas = validated("canvas.jsonl", validateCanvasRecords(content.canvas));
+  const markdownIds = canvas
+    .filter((record) => record.kind === "markdown")
+    .map((record) => record.id)
+    .sort();
+  const suppliedIds = Object.keys(content.markdown).sort();
+  if (
+    markdownIds.length !== suppliedIds.length ||
+    markdownIds.some((id, index) => suppliedIds[index] !== id)
+  ) {
+    throw new CanonicalStorageError(
+      "Markdown sources must exactly match the page's Markdown canvas records",
+      pageManifestPath(sectionId, pageId),
+    );
+  }
+  for (const objectId of markdownIds) {
+    if (typeof content.markdown[objectId] !== "string") {
+      throw new CanonicalStorageError(
+        `Markdown source ${objectId} must be a string`,
+        pageManifestPath(sectionId, pageId),
+      );
+    }
+  }
+  return { canvas, markdown: content.markdown };
 }
 
 function parseJsonLines(source: string, filePath: string): unknown[] {

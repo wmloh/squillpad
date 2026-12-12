@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, rename, rm } from "node:fs/promises";
+import { lstat, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
 import {
@@ -60,9 +60,13 @@ export class ProjectHierarchyService {
     this.#session = session;
   }
 
-  /** Resolves after hierarchy and direct page-content mutations already in flight have settled. */
+  /**
+   * Resolves after hierarchy and direct page-content mutations already in flight have settled and
+   * any page operation left half-applied by a failed replacement has been completed.
+   */
   async settled(): Promise<void> {
     await this.#pendingMutation;
+    await this.#session.resolveInterruptedOperations();
   }
 
   async load(): Promise<NotebookHierarchy> {
@@ -454,19 +458,19 @@ export class ProjectHierarchyService {
         throw new HierarchyError("invalid-order", "Target page index is out of range");
       }
 
-      await moveCanonicalPageDirectory(
+      await assertCanonicalPageMove(
         this.#session.projectRoot,
         sourceSectionId,
         targetSectionId,
         pageId,
       );
-      await this.#session.saveSection({
-        ...source,
-        pageIds: source.pageIds.filter((id) => id !== pageId),
-      });
       const targetPageIds = [...target.pageIds];
       targetPageIds.splice(insertionIndex, 0, pageId);
-      await this.#session.saveSection({ ...target, pageIds: targetPageIds });
+      await this.#session.movePage(
+        { ...source, pageIds: source.pageIds.filter((id) => id !== pageId) },
+        { ...target, pageIds: targetPageIds },
+        pageId,
+      );
     });
   }
 
@@ -599,14 +603,12 @@ async function removeCanonicalDirectory(projectRoot: string, relativePath: strin
   await rm(directory, { recursive: true });
 }
 
-async function moveCanonicalPageDirectory(
+async function assertCanonicalPageMove(
   projectRoot: string,
   sourceSectionId: string,
   targetSectionId: string,
   pageId: string,
 ): Promise<void> {
-  const source = join(projectRoot, pageDirectory(sourceSectionId, pageId));
-  const target = join(projectRoot, pageDirectory(targetSectionId, pageId));
   await assertRealDirectoryPath(projectRoot, pageDirectory(sourceSectionId, pageId));
   const targetSectionPath = sectionDirectory(targetSectionId);
   await assertRealDirectoryPath(projectRoot, targetSectionPath);
@@ -618,9 +620,7 @@ async function moveCanonicalPageDirectory(
     }
   } catch (error) {
     if (!isMissingPath(error)) throw error;
-    await mkdir(targetPages);
   }
-  await rename(source, target);
 }
 
 async function assertRealDirectoryPath(projectRoot: string, relativePath: string): Promise<void> {

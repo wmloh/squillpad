@@ -37,6 +37,7 @@ packages/:
       index.ts: Canonical filesystem storage and public exports
       project-lifecycle.ts: Project creation, sessions, locking, and recovery
       hierarchy.ts: Section and page filesystem operations
+      operation-journal.ts: Recoverable multi-file page saves and moves
       "{profile-settings,diagnostics}.ts": Profile persistence and storage maintenance
   synchronization/:
     src/:

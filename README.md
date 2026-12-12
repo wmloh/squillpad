@@ -145,7 +145,10 @@ The project folder uses versioned, deterministic text files rather than a databa
 objects. Markdown prose remains in ordinary `.md` files, and raster assets are stored under the
 owning page. The current canonical schema is version 2. Host-side runtime synchronization state,
 locks, caches, sessions, and other disposable project data live under `.squillpad-runtime/` and are
-not project content; browser offline state is kept separately by the browser.
+not project content; browser offline state is kept separately by the browser. Multi-file page saves
+and page moves stage their files under `.squillpad-runtime/recovery/` first, and an interrupted
+operation is completed the next time the project opens, so keep that directory while it is not
+empty.
 
 The React/Vite browser client is in `apps/web`; the Node.js host and its HTTP/WebSocket,
 authentication, and repository integration are in `apps/server`. Shared schemas and serialization,

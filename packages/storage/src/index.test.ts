@@ -45,8 +45,10 @@ import {
   createProject,
   openProject,
   inspectProjectStorage,
+  type OperationStep,
   type StoredPage,
 } from "./index.js";
+import { RECOVERY_DIRECTORY, recoverInterruptedOperations } from "./operation-journal.js";
 
 const PROJECT_ID = "018f1f2e-7c8a-7b1c-8d2e-3f4a5b6c7d8e";
 const SECTION_ID = "123e4567-e89b-42d3-a456-426614174000";
@@ -874,9 +876,7 @@ describe("project hierarchy", () => {
     const colored = await hierarchy.updateSectionColor(sectionId, "#ef4444");
     expect(colored.sections[0]?.manifest.metadata[SECTION_COLOR_METADATA_KEY]).toBe("#ef4444");
     expect(
-      JSON.parse(
-        await readFile(join(projectRoot, "sections", sectionId, "section.json"), "utf8"),
-      ),
+      JSON.parse(await readFile(join(projectRoot, "sections", sectionId, "section.json"), "utf8")),
     ).toMatchObject({ metadata: { [SECTION_COLOR_METADATA_KEY]: "#ef4444" } });
 
     const cleared = await hierarchy.updateSectionColor(sectionId, undefined);
@@ -909,10 +909,7 @@ describe("project hierarchy", () => {
     const id = "323e4567-e89b-42d3-a456-426614174002";
     const colors = Object.fromEntries(
       MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
-    ) as Record<
-      (typeof MARKDOWN_COLOR_KEYS)[number],
-      { light: string; dark: string }
-    >;
+    ) as Record<(typeof MARKDOWN_COLOR_KEYS)[number], { light: string; dark: string }>;
     const result = await hierarchy.updateMarkdownColorStyles({
       defaultStyleId: id,
       styles: [{ id, name: "Lecture", colors }],
@@ -992,6 +989,273 @@ describe("project hierarchy", () => {
     });
     expect((await hierarchy.load()).sections[0]?.pages[0]?.id).toBe(pageId);
     await session.close();
+  });
+});
+
+describe("interrupted operation recovery", () => {
+  const OLD_MARKDOWN_ID = "723e4567-e89b-42d3-a456-426614174006";
+  const NEW_MARKDOWN_ID = "823e4567-e89b-42d3-a456-426614174007";
+
+  const markdownAt = (id: string): CanvasRecord => ({
+    ...markdownRecord,
+    id,
+    source: `markdown/${id}.md`,
+  });
+  const pageRevision = (pageId: string, revision: "old" | "new"): StoredPage =>
+    revision === "old"
+      ? {
+          manifest: {
+            schemaVersion: CANONICAL_SCHEMA_VERSION,
+            id: pageId,
+            title: "Before",
+            metadata: {},
+          },
+          canvas: [shapeRecord, markdownAt(OLD_MARKDOWN_ID)],
+          markdown: { [OLD_MARKDOWN_ID]: "old\n" },
+        }
+      : {
+          manifest: {
+            schemaVersion: CANONICAL_SCHEMA_VERSION,
+            id: pageId,
+            title: "After",
+            metadata: {},
+          },
+          canvas: [{ ...shapeRecord, position: [5, 5] }, markdownAt(NEW_MARKDOWN_ID)],
+          markdown: { [NEW_MARKDOWN_ID]: "new\n" },
+        };
+
+  class Interruption extends Error {}
+  const interruptAt = (target: number) => {
+    let count = 0;
+    return () => {
+      if (count++ === target) throw new Interruption(`interrupted at step ${target}`);
+    };
+  };
+  const recordSteps = (steps: OperationStep[]) => (step: OperationStep) => {
+    steps.push(step);
+  };
+
+  async function newProjectRoot(): Promise<string> {
+    return join(await mkdtemp(join(tmpdir(), "squillpad-journal-")), "project");
+  }
+
+  async function savedPageProject() {
+    const root = await newProjectRoot();
+    const session = await createProject(root);
+    const sectionId = (await session.loadNotebook()).sectionIds[0] as string;
+    const pageId = (await session.loadSection(sectionId)).pageIds[0] as string;
+    await session.savePage(sectionId, pageRevision(pageId, "old"));
+    await session.close();
+    return { root, sectionId, pageId };
+  }
+
+  async function reopenedPage(root: string, sectionId: string, pageId: string) {
+    const session = await openProject(root);
+    try {
+      const page = await session.loadPage(sectionId, pageId);
+      const markdownFiles = (
+        await readdir(join(root, "sections", sectionId, "pages", pageId, "markdown"))
+      ).sort();
+      return { page, markdownFiles };
+    } finally {
+      await session.close();
+    }
+  }
+
+  async function expectCompleteRevision(
+    root: string,
+    sectionId: string,
+    pageId: string,
+    revision: "old" | "new",
+  ): Promise<void> {
+    for (let reopen = 0; reopen < 2; reopen += 1) {
+      const { page, markdownFiles } = await reopenedPage(root, sectionId, pageId);
+      const expected = pageRevision(pageId, revision);
+      expect(page).toEqual(expected);
+      expect(markdownFiles).toEqual(Object.keys(expected.markdown).map((id) => `${id}.md`));
+      expect(await readdir(join(root, RECOVERY_DIRECTORY))).toEqual([]);
+    }
+  }
+
+  async function interruptedSave(target: number) {
+    const fixture = await savedPageProject();
+    const storage = new FileSystemProjectStorage(fixture.root, [], {
+      beforeOperationStep: interruptAt(target),
+    });
+    await expect(
+      storage.savePage(fixture.sectionId, pageRevision(fixture.pageId, "new")),
+    ).rejects.toBeInstanceOf(Interruption);
+    return fixture;
+  }
+
+  async function countedSaveSteps(): Promise<OperationStep[]> {
+    const { root, sectionId, pageId } = await savedPageProject();
+    const steps: OperationStep[] = [];
+    await new FileSystemProjectStorage(root, [], {
+      beforeOperationStep: recordSteps(steps),
+    }).savePage(sectionId, pageRevision(pageId, "new"));
+    return steps;
+  }
+
+  it("recovers a complete old or new page after interruption at every save step", async () => {
+    const steps = await countedSaveSteps();
+    expect(steps.map((step) => step.phase)).toEqual([
+      ...Array<string>(4).fill("stage"),
+      "commit",
+      ...Array<string>(4).fill("apply"),
+      "complete",
+    ]);
+
+    for (const [index, step] of steps.entries()) {
+      const { root, sectionId, pageId } = await interruptedSave(index);
+      const committed = step.phase === "apply" || step.phase === "complete";
+      await expectCompleteRevision(root, sectionId, pageId, committed ? "new" : "old");
+    }
+  });
+
+  it("finishes a save when recovery itself is interrupted at each step", async () => {
+    const steps = await countedSaveSteps();
+    const committedSteps = steps.flatMap((step, index) =>
+      step.phase === "apply" || step.phase === "complete" ? [index] : [],
+    );
+    for (const index of committedSteps) {
+      for (let recoveryStep = 0; ; recoveryStep += 1) {
+        const { root, sectionId, pageId } = await interruptedSave(index);
+        let finished = true;
+        try {
+          await recoverInterruptedOperations(root, { beforeStep: interruptAt(recoveryStep) });
+        } catch (error) {
+          if (!(error instanceof Interruption)) throw error;
+          finished = false;
+        }
+        await expectCompleteRevision(root, sectionId, pageId, "new");
+        if (finished) break;
+      }
+    }
+  });
+
+  it("moves a page into exactly one section after interruption at every move step", async () => {
+    const createFixture = async () => {
+      const root = await newProjectRoot();
+      const session = await createProject(root);
+      const hierarchy = new ProjectHierarchyService(session);
+      const initial = await hierarchy.load();
+      const sourceId = initial.sections[0]?.manifest.id as string;
+      const pageId = initial.sections[0]?.pages[0]?.id as string;
+      await session.savePage(sourceId, pageRevision(pageId, "old"));
+      const withTarget = await hierarchy.createSection("Target");
+      const targetId = withTarget.sections[1]?.manifest.id as string;
+      const withExisting = await hierarchy.createPage(targetId, "Existing");
+      const existingId = withExisting.sections[1]?.pages[0]?.id as string;
+      const source = await session.loadSection(sourceId);
+      const target = await session.loadSection(targetId);
+      await session.close();
+      const moved = {
+        source: { ...source, pageIds: [] },
+        target: { ...target, pageIds: [pageId, existingId] },
+      };
+      return { root, sourceId, targetId, pageId, existingId, source, moved };
+    };
+
+    const steps: OperationStep[] = [];
+    const counted = await createFixture();
+    await new FileSystemProjectStorage(counted.root, [], {
+      beforeOperationStep: recordSteps(steps),
+    }).movePage(counted.moved.source, counted.moved.target, counted.pageId);
+    expect(steps.map((step) => step.phase)).toEqual([
+      "stage",
+      "stage",
+      "commit",
+      "apply",
+      "apply",
+      "apply",
+      "complete",
+    ]);
+
+    for (const [index, step] of steps.entries()) {
+      const committed = step.phase === "apply" || step.phase === "complete";
+      for (const interruptRecoveryAt of committed ? [undefined, 0, 1, 2] : [undefined]) {
+        const fixture = await createFixture();
+        const storage = new FileSystemProjectStorage(fixture.root, [], {
+          beforeOperationStep: interruptAt(index),
+        });
+        await expect(
+          storage.movePage(fixture.moved.source, fixture.moved.target, fixture.pageId),
+        ).rejects.toBeInstanceOf(Interruption);
+        if (interruptRecoveryAt !== undefined) {
+          await recoverInterruptedOperations(fixture.root, {
+            beforeStep: interruptAt(interruptRecoveryAt),
+          }).catch((error: unknown) => {
+            if (!(error instanceof Interruption)) throw error;
+          });
+        }
+        const ownerId = committed ? fixture.targetId : fixture.sourceId;
+        const otherId = committed ? fixture.sourceId : fixture.targetId;
+        for (let reopen = 0; reopen < 2; reopen += 1) {
+          const session = await openProject(fixture.root);
+          const sections = await Promise.all(
+            [fixture.sourceId, fixture.targetId].map((id) => session.loadSection(id)),
+          );
+          expect(sections.filter((section) => section.pageIds.includes(fixture.pageId))).toEqual([
+            committed ? fixture.moved.target : fixture.source,
+          ]);
+          expect(await session.loadPage(ownerId, fixture.pageId)).toEqual(
+            pageRevision(fixture.pageId, "old"),
+          );
+          await session.close();
+          await expect(
+            access(join(fixture.root, "sections", otherId, "pages", fixture.pageId)),
+          ).rejects.toThrow();
+          expect(await readdir(join(fixture.root, RECOVERY_DIRECTORY))).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("preserves an external change instead of guessing during recovery", async () => {
+    const steps = await countedSaveSteps();
+    const firstApply = steps.findIndex((step) => step.phase === "apply");
+    const { root, sectionId, pageId } = await interruptedSave(firstApply);
+    const canvasFile = join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl");
+    const external = serializeCanvasJsonLines([shapeRecord]);
+    await writeFile(canvasFile, external, "utf8");
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const failure = openProject(root);
+      await expect(failure).rejects.toMatchObject({ code: "malformed-project" });
+      await expect(failure).rejects.toThrow("changed after the operation began");
+    }
+    expect(await readFile(canvasFile, "utf8")).toBe(external);
+    expect(await readdir(join(root, RECOVERY_DIRECTORY))).toHaveLength(1);
+  });
+
+  it("completes a failed live save before the next operation and keeps it from cleanup", async () => {
+    const steps = await countedSaveSteps();
+    const secondApply = steps.findIndex((step) => step.phase === "apply") + 1;
+    const { root, sectionId, pageId } = await savedPageProject();
+    const storage = new FileSystemProjectStorage(root, [], {
+      beforeOperationStep: interruptAt(secondApply),
+    });
+    await expect(storage.savePage(sectionId, pageRevision(pageId, "new"))).rejects.toBeInstanceOf(
+      Interruption,
+    );
+
+    await cleanupRuntimeCache(root);
+    expect(await readdir(join(root, RECOVERY_DIRECTORY))).toHaveLength(1);
+
+    await storage.resolveInterruptedOperations();
+    await expectCompleteRevision(root, sectionId, pageId, "new");
+  });
+
+  it("discards uncommitted staging on reopen without changing canonical files", async () => {
+    const { root, sectionId, pageId } = await savedPageProject();
+    const before = await canonicalSnapshot(root);
+    const staging = join(root, RECOVERY_DIRECTORY, `${Date.now()}-${PROJECT_ID}`);
+    await mkdir(staging, { recursive: true });
+    await writeFile(join(staging, "staged-0"), "partial", "utf8");
+
+    await expectCompleteRevision(root, sectionId, pageId, "old");
+    expect(await canonicalSnapshot(root)).toEqual(before);
   });
 });
 

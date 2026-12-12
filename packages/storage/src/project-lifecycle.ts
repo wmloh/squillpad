@@ -46,6 +46,7 @@ import {
   type ProjectStorageDiagnostics,
   type RuntimeCacheCleanupResult,
 } from "./diagnostics.js";
+import { OperationRecoveryError, recoverInterruptedOperations } from "./operation-journal.js";
 
 const RUNTIME_DIRECTORY = ".squillpad-runtime";
 const LOCK_FILENAME = "project.lock";
@@ -210,6 +211,16 @@ export class ProjectSession implements ProjectStorage {
     return this.#trackWrite(() => this.#storage.saveImageAsset(sectionId, pageId, bytes));
   }
 
+  /** Moves a page directory and writes both post-move section manifests recoverably. */
+  movePage(source: SectionManifest, target: SectionManifest, pageId: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.movePage(source, target, pageId));
+  }
+
+  /** Completes any page operation left unfinished by an earlier failed replacement. */
+  resolveInterruptedOperations(): Promise<void> {
+    return this.#trackWrite(() => this.#storage.resolveInterruptedOperations());
+  }
+
   /** Reports canonical and disposable runtime bytes for the open project. */
   storageDiagnostics(): Promise<ProjectStorageDiagnostics> {
     this.#assertOpen();
@@ -349,6 +360,8 @@ export async function openProject(
   const lock = await acquireLock(root);
   const storage = new FileSystemProjectStorage(root, options.migrations);
   try {
+    // Journaled operations reference staged data that temporary-file cleanup must not see first.
+    await recoverInterruptedOperations(root);
     await recoverInterruptedWrites(root);
     await validateProject(storage);
     return new ProjectSession(root, storage, lock);
@@ -747,6 +760,9 @@ function lifecycleError(
   operation: string,
 ): ProjectLifecycleError {
   if (error instanceof ProjectLifecycleError) return error;
+  if (error instanceof OperationRecoveryError) {
+    return new ProjectLifecycleError("malformed-project", error.message, error.filePath, error);
+  }
   if (isPermissionError(error)) {
     return new ProjectLifecycleError(
       "permissions",
