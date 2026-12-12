@@ -31,22 +31,16 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 
 import { markdownBlockHeightFromContent } from "./markdown-layout";
+import {
+  MARKDOWN_PREVIEW_REHYPE_PLUGINS,
+  MARKDOWN_PREVIEW_REMARK_PLUGINS,
+  type MarkdownAstNode,
+} from "./markdown-preview-pipeline";
+import { highlightMarkdownSearchMatches } from "./markdown-search";
 import { insertMarkdownLink, toggleMarkdownInlineFormatting } from "./markdown-formatting";
 import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
-
-const KATEX_OPTIONS = {
-  errorColor: "#a3203e",
-  output: "htmlAndMathml" as const,
-  strict: "error" as const,
-  throwOnError: false,
-  trust: false,
-};
 
 const MARKDOWN_EDITOR_SETUP = [
   highlightSpecialChars(),
@@ -88,265 +82,6 @@ function insertMarkdownHardBreak(view: EditorView): boolean {
 }
 
 type MarkdownEditorPhase = "closed" | "opening" | "open" | "closing";
-
-interface MarkdownSearchNode {
-  type: string;
-  value?: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: MarkdownSearchNode[];
-}
-
-interface MarkdownAstNode {
-  type: string;
-  value?: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  data?: {
-    hName?: string;
-    hChildren?: MarkdownAstNode[];
-    hProperties?: Record<string, unknown>;
-  };
-  position?: { start?: { offset?: number }; end?: { offset?: number } };
-  children?: MarkdownAstNode[];
-}
-
-function remarkMarkdownHardBreaks() {
-  return (tree: MarkdownAstNode, file: { readonly value: unknown }): void => {
-    if (typeof file.value !== "string") return;
-    normalizeMarkdownHardBreaks(tree, file.value);
-  };
-}
-
-/** Adds explicit `{#id}` attributes to Markdown headings. */
-function remarkMarkdownHeadingIds() {
-  return (tree: MarkdownAstNode): void => {
-    addMarkdownHeadingIds(tree);
-  };
-}
-
-function addMarkdownHeadingIds(node: MarkdownAstNode): void {
-  if (node.type === "heading" && node.children !== undefined && node.children.length > 0) {
-    const lastIndex = node.children.length - 1;
-    const last = node.children[lastIndex];
-    if (last?.type === "text" && last.value !== undefined) {
-      const match = last.value.match(/(?:^|\s)\{#([A-Za-z][A-Za-z0-9._:-]*)\}\s*$/u);
-      const id = match?.[1];
-      const matchIndex = match?.index;
-      if (id !== undefined && matchIndex !== undefined) {
-        const label = last.value.slice(0, matchIndex).replace(/\s+$/u, "");
-        if (label.length === 0) node.children.splice(lastIndex, 1);
-        else node.children[lastIndex] = { ...last, value: label };
-        node.data = {
-          ...node.data,
-          hProperties: { ...node.data?.hProperties, id },
-        };
-      }
-    }
-  }
-  node.children?.forEach(addMarkdownHeadingIds);
-}
-
-const MARKDOWN_CARET_TARGET_TYPES = new Set([
-  "heading",
-  "paragraph",
-  "math",
-  "inlineMath",
-  "code",
-  "inlineCode",
-  "listItem",
-  "blockquote",
-  "tableCell",
-]);
-
-/** Keeps edit locations on rendered constructs without changing notebook source. */
-function remarkMarkdownEditPositions() {
-  return (tree: MarkdownAstNode): void => {
-    addMarkdownEditPositions(tree);
-  };
-}
-
-function addMarkdownEditPositions(node: MarkdownAstNode): void {
-  const endOffset = node.position?.end?.offset;
-  if (MARKDOWN_CARET_TARGET_TYPES.has(node.type) && endOffset !== undefined) {
-    node.data = {
-      ...node.data,
-      hProperties: {
-        ...node.data?.hProperties,
-        "data-markdown-source-end": String(endOffset),
-      },
-    };
-  }
-  node.children?.forEach(addMarkdownEditPositions);
-}
-
-/** KaTeX replaces math nodes, so retain their source ends on a surrounding element. */
-function rehypeWrapMarkdownMath() {
-  return (tree: MarkdownAstNode): void => {
-    wrapMarkdownMath(tree);
-  };
-}
-
-function wrapMarkdownMath(node: MarkdownAstNode): void {
-  if (node.children === undefined) return;
-  node.children = node.children.map((child) => {
-    let mathCode: MarkdownAstNode | undefined;
-    if (child.tagName === "pre") mathCode = child.children?.find(isMarkdownMathCode);
-    else if (isMarkdownMathCode(child)) mathCode = child;
-    const endOffset = child.properties?.["data-markdown-source-end"] ??
-      mathCode?.properties?.["data-markdown-source-end"];
-    if (mathCode !== undefined && endOffset !== undefined) {
-      return {
-        type: "element",
-        tagName: child.tagName === "pre" ? "div" : "span",
-        properties: {
-          className: ["markdown-math-source-position"],
-          "data-markdown-source-end": endOffset,
-        },
-        children: [child],
-      };
-    }
-    wrapMarkdownMath(child);
-    return child;
-  });
-}
-
-function isMarkdownMathCode(node: MarkdownAstNode): boolean {
-  if (node.tagName !== "code") return false;
-  const className = node.properties?.className;
-  return Array.isArray(className) && className.includes("language-math");
-}
-
-/** Converts `==text==` spans to semantic HTML marks after Markdown parsing. */
-function rehypeMarkdownHighlights() {
-  return (tree: MarkdownAstNode): void => {
-    transformMarkdownHighlights(tree, false);
-  };
-}
-
-function transformMarkdownHighlights(node: MarkdownAstNode, insideCode: boolean): void {
-  if (node.children === undefined) return;
-  const skipChildren = insideCode || node.tagName === "code" || node.tagName === "pre";
-  const children: MarkdownAstNode[] = [];
-  for (const child of node.children) {
-    if (!skipChildren && child.type === "text" && child.value !== undefined) {
-      children.push(...highlightMarkdownText(child.value));
-      continue;
-    }
-    transformMarkdownHighlights(child, skipChildren);
-    children.push(child);
-  }
-  node.children = children;
-}
-
-function highlightMarkdownText(value: string): MarkdownAstNode[] {
-  const pattern = /(^|[^\\=])==([^=\n]+)==/gu;
-  const highlighted: MarkdownAstNode[] = [];
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(value)) !== null) {
-    const content = match[2];
-    const matchIndex = match.index;
-    const markerStart = matchIndex + (match[1]?.length ?? 0);
-    if (content === undefined || markerStart < cursor) continue;
-    if (markerStart > cursor) {
-      highlighted.push({ type: "text", value: value.slice(cursor, markerStart) });
-    }
-    highlighted.push({
-      type: "element",
-      tagName: "mark",
-      properties: { className: ["markdown-highlight"] },
-      children: [{ type: "text", value: content }],
-    });
-    cursor = markerStart + content.length + 4;
-  }
-  if (highlighted.length === 0) return [{ type: "text", value }];
-  if (cursor < value.length) highlighted.push({ type: "text", value: value.slice(cursor) });
-  return highlighted;
-}
-
-/** Promotes standalone same-line double-dollar math to the display-math AST shape. */
-function remarkSingleLineDisplayMath() {
-  return (tree: MarkdownAstNode, file: { readonly value: unknown }): void => {
-    if (typeof file.value !== "string") return;
-    promoteSingleLineDisplayMath(tree, file.value);
-  };
-}
-
-function promoteSingleLineDisplayMath(node: MarkdownAstNode, source: string): void {
-  if (node.children === undefined) return;
-  node.children = node.children.map((child) => {
-    const displayMath = singleLineDisplayMathNode(child, source);
-    if (displayMath !== undefined) return displayMath;
-    promoteSingleLineDisplayMath(child, source);
-    return child;
-  });
-}
-
-function singleLineDisplayMathNode(
-  node: MarkdownAstNode,
-  source: string,
-): MarkdownAstNode | undefined {
-  if (node.type !== "paragraph" || node.children?.length !== 1) return undefined;
-  const child = node.children[0];
-  if (child === undefined || child.type !== "inlineMath" || child.value === undefined) {
-    return undefined;
-  }
-  const startOffset = child.position?.start?.offset;
-  const endOffset = child.position?.end?.offset;
-  if (startOffset === undefined || endOffset === undefined) return undefined;
-  const raw = source.slice(startOffset, endOffset);
-  if (!raw.startsWith("$$") || !raw.endsWith("$$")) return undefined;
-  return {
-    type: "math",
-    value: child.value,
-    data: {
-      hName: "pre",
-      hChildren: [
-        {
-          type: "element",
-          tagName: "code",
-          properties: { className: ["language-math", "math-display"] },
-          children: [{ type: "text", value: child.value }],
-        },
-      ],
-    },
-    ...(node.position === undefined ? {} : { position: node.position }),
-  };
-}
-
-function normalizeMarkdownHardBreaks(node: MarkdownAstNode, source: string): void {
-  if (node.children === undefined) return;
-  const children: MarkdownAstNode[] = [];
-  for (const child of node.children) {
-    if (isTrailingMarkdownHardBreak(child, source)) {
-      const value = child.value ?? "";
-      if (value.length > 1) children.push({ ...child, value: value.slice(0, -1) });
-      children.push({ type: "break" });
-      continue;
-    }
-    normalizeMarkdownHardBreaks(child, source);
-    children.push(child);
-  }
-  node.children = children;
-}
-
-function isTrailingMarkdownHardBreak(node: MarkdownAstNode, source: string): boolean {
-  if (node.type !== "text" || node.value === undefined || !node.value.endsWith("\\")) {
-    return false;
-  }
-  const endOffset = node.position?.end?.offset;
-  if (endOffset === undefined) return false;
-  const slashOffset = endOffset - 1;
-  if (source[slashOffset] !== "\\") return false;
-  if (source[slashOffset + 1] !== "\n" && source[slashOffset + 1] !== "\r") return false;
-
-  let slashCount = 0;
-  for (let offset = slashOffset; offset >= 0 && source[offset] === "\\"; offset -= 1) {
-    slashCount += 1;
-  }
-  return slashCount % 2 === 1;
-}
 
 const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:"]);
 const MARKDOWN_EDITOR_LAYOUT_PREFIX = "squillpad:markdown-editor-layout:";
@@ -454,21 +189,12 @@ export const MarkdownPreview = memo(function MarkdownPreview({
         <p className="markdown-empty">Double-click to edit Markdown</p>
       ) : (
         <ReactMarkdown
-          remarkPlugins={[
-            remarkGfm,
-            remarkMath,
-            remarkMarkdownHeadingIds,
-            remarkSingleLineDisplayMath,
-            remarkMarkdownHardBreaks,
-            remarkMarkdownEditPositions,
-          ]}
-          rehypePlugins={[
-            [rehypeHighlight, { detect: true }],
-            rehypeMarkdownHighlights,
-            rehypeWrapMarkdownMath,
-            [rehypeKatex, KATEX_OPTIONS],
-            ...(searchPlugin === undefined ? [] : [searchPlugin]),
-          ]}
+          remarkPlugins={MARKDOWN_PREVIEW_REMARK_PLUGINS}
+          rehypePlugins={
+            searchPlugin === undefined
+              ? MARKDOWN_PREVIEW_REHYPE_PLUGINS
+              : [...MARKDOWN_PREVIEW_REHYPE_PLUGINS, searchPlugin]
+          }
           skipHtml
           components={{ a: SafeMarkdownLink }}
         >
@@ -502,64 +228,9 @@ function createMarkdownSearchPlugin(
   matchOffset: number,
   activeMatch: number | undefined,
 ) {
-  const needle = query.trim().toLocaleLowerCase();
   return () =>
-    (tree: MarkdownSearchNode): void => {
-      if (needle.length === 0) return;
-      let nextMatch = matchOffset;
-      transformChildren(tree);
-
-      function transformChildren(node: MarkdownSearchNode): void {
-        if (node.children === undefined) return;
-        const children: MarkdownSearchNode[] = [];
-        for (const child of node.children) {
-          if (
-            child.type === "text" &&
-            typeof child.value === "string" &&
-            node.tagName !== "script" &&
-            node.tagName !== "style"
-          ) {
-            children.push(...highlightTextNode(child.value));
-          } else {
-            transformChildren(child);
-            children.push(child);
-          }
-        }
-        node.children = children;
-      }
-
-      function highlightTextNode(value: string): MarkdownSearchNode[] {
-        const lowerValue = value.toLocaleLowerCase();
-        const highlighted: MarkdownSearchNode[] = [];
-        let cursor = 0;
-        while (cursor < value.length) {
-          const matchStart = lowerValue.indexOf(needle, cursor);
-          if (matchStart < 0) break;
-          if (matchStart > cursor) {
-            highlighted.push({ type: "text", value: value.slice(cursor, matchStart) });
-          }
-          const matchIndex = nextMatch;
-          nextMatch += 1;
-          highlighted.push({
-            type: "element",
-            tagName: "mark",
-            properties: {
-              "data-markdown-search-match": String(matchIndex),
-              className: [
-                "markdown-search-match",
-                ...(matchIndex === activeMatch ? ["is-active"] : []),
-              ],
-            },
-            children: [
-              { type: "text", value: value.slice(matchStart, matchStart + needle.length) },
-            ],
-          });
-          cursor = matchStart + needle.length;
-        }
-        if (cursor === 0) return [{ type: "text", value }];
-        if (cursor < value.length) highlighted.push({ type: "text", value: value.slice(cursor) });
-        return highlighted;
-      }
+    (tree: MarkdownAstNode): void => {
+      highlightMarkdownSearchMatches(tree, query, matchOffset, activeMatch);
     };
 }
 

@@ -118,7 +118,7 @@ import {
   type DrawingPaletteKind,
   type DrawingTool,
 } from "./drawing-preferences";
-import { searchMarkdown } from "./markdown-search";
+import { searchMarkdown, type MarkdownSearchResult } from "./markdown-search";
 import { applyGeometryPreviews, type GeometryPreview } from "./geometry-preview";
 import { createInkRecord, pointerSampleToWorld, renderInkPath } from "./ink-engine";
 import { InkShapeGesture } from "./ink-shape-gesture";
@@ -173,6 +173,11 @@ export interface SpatialCanvasProps {
   readonly markdownSearchActiveIndex?: number;
   readonly markdownSearchInputRef?: RefObject<HTMLInputElement | null>;
   readonly markdownSearchQuery?: string;
+  /**
+   * Precomputed `searchMarkdown` result for these elements, sources and query, so a parent's
+   * search controls share the same ordered matches. Computed locally when omitted.
+   */
+  readonly markdownSearchResult?: MarkdownSearchResult;
   readonly markdownBoxAppearance?: MarkdownBoxAppearance;
   readonly markdownColorStyles?: MarkdownColorStyleLibrary;
   readonly markdownSources?: Readonly<Record<string, string>>;
@@ -341,6 +346,7 @@ function SpatialCanvasImpl(
     markdownSearchActiveIndex: controlledMarkdownSearchActiveIndex,
     markdownSearchInputRef: providedMarkdownSearchInputRef,
     markdownSearchQuery: controlledMarkdownSearchQuery,
+    markdownSearchResult: providedMarkdownSearchResult,
     markdownSources = {},
     loadImageAsset,
     saveImageAsset,
@@ -1182,15 +1188,55 @@ function SpatialCanvasImpl(
   }, [derivedContentBounds, setCamera]);
   const homeRef = useRef(home);
   homeRef.current = home;
+  const revealMarkdownSearchFrameRef = useRef<number | undefined>(undefined);
   const centerMarkdownSearchMatch = useCallback(
-    (match: { readonly elementId: string } | undefined) => {
+    (match: { readonly elementId: string; readonly index: number } | undefined) => {
       const element =
         match === undefined
           ? undefined
           : elementsRef.current.find((candidate) => candidate.id === match.elementId);
       centerCanvasElement(element);
+      if (match === undefined || element === undefined) return;
+      if (revealMarkdownSearchFrameRef.current !== undefined) {
+        window.cancelAnimationFrame(revealMarkdownSearchFrameRef.current);
+      }
+      // Wait for the centred block to mount, then bring the match itself into a tall block's view.
+      revealMarkdownSearchFrameRef.current = window.requestAnimationFrame(() => {
+        revealMarkdownSearchFrameRef.current = window.requestAnimationFrame(() => {
+          revealMarkdownSearchFrameRef.current = undefined;
+          const surface = surfaceRef.current;
+          const mark = surface?.querySelector<HTMLElement>(
+            `[data-markdown-search-match="${match.index}"]`,
+          );
+          if (surface === null || surface === undefined || mark === null || mark === undefined) {
+            return;
+          }
+          const view = surface.getBoundingClientRect();
+          const target = mark.getBoundingClientRect();
+          const outsideX = target.left < view.left || target.right > view.right;
+          const outsideY = target.top < view.top || target.bottom > view.bottom;
+          if (!outsideX && !outsideY) return;
+          setCamera((current) => ({
+            ...current,
+            x: outsideX
+              ? current.x + view.left + view.width / 2 - (target.left + target.width / 2)
+              : current.x,
+            y: outsideY
+              ? current.y + view.top + view.height / 2 - (target.top + target.height / 2)
+              : current.y,
+          }));
+        });
+      });
     },
-    [centerCanvasElement],
+    [centerCanvasElement, setCamera],
+  );
+  useEffect(
+    () => () => {
+      if (revealMarkdownSearchFrameRef.current !== undefined) {
+        window.cancelAnimationFrame(revealMarkdownSearchFrameRef.current);
+      }
+    },
+    [],
   );
   const moveMarkdownSearch = (direction: number) => {
     const count = markdownSearch.matches.length;
@@ -2787,10 +2833,14 @@ function SpatialCanvasImpl(
     };
   }, []);
   const selectedElements = elements.filter((element) => effectiveSelectedIds.has(element.id));
-  const markdownSearch = useMemo(
-    () => searchMarkdown(elements, markdownSources, markdownSearchQuery),
-    [elements, markdownSearchQuery, markdownSources],
+  const localMarkdownSearch = useMemo(
+    () =>
+      providedMarkdownSearchResult === undefined
+        ? searchMarkdown(elements, markdownSources, markdownSearchQuery)
+        : undefined,
+    [elements, markdownSearchQuery, markdownSources, providedMarkdownSearchResult],
   );
+  const markdownSearch = providedMarkdownSearchResult ?? localMarkdownSearch!;
   const activeMarkdownSearchMatch =
     markdownSearch.matches[activeMarkdownSearchIndex] ?? markdownSearch.matches[0];
   const activeMarkdownSearchElementId = activeMarkdownSearchMatch?.elementId;

@@ -2092,6 +2092,7 @@ export function App() {
           profileDrawingPalettes={profileDrawingPalettes}
           markdownSearchQuery={markdownSearchQuery}
           markdownSearchActiveIndex={markdownSearchActiveIndex}
+          markdownSearch={markdownSearch}
           markdownSearchInputRef={markdownSearchInputRef}
           markdownBoxAppearance={markdownBoxAppearance}
           markdownColorStyles={markdownColorStyles}

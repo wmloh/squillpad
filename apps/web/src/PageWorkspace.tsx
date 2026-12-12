@@ -12,12 +12,12 @@ import {
   CanvasFileMenu,
   CanvasSession,
   MarkdownSearchControl,
-  searchMarkdown,
   SpatialCanvas,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
   type DrawingPreferences,
   type GeometryPreview,
+  type MarkdownSearchResult,
   type LaserPointer,
   type PictureInPictureCapture,
   type SpatialCanvasHandle,
@@ -52,6 +52,8 @@ export interface PageWorkspaceProps {
   readonly profileDrawingPalettes: ProfileDrawingPalettes;
   readonly markdownSearchQuery: string;
   readonly markdownSearchActiveIndex: number;
+  /** Ordered matches shared by the page and canvas search controls, highlighting and navigation. */
+  readonly markdownSearch: MarkdownSearchResult;
   readonly markdownSearchInputRef: RefObject<HTMLInputElement | null>;
   readonly markdownBoxAppearance: MarkdownBoxAppearance;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
@@ -114,6 +116,7 @@ export function PageWorkspace({
   profileDrawingPalettes,
   markdownSearchQuery,
   markdownSearchActiveIndex,
+  markdownSearch,
   markdownSearchInputRef,
   markdownBoxAppearance,
   markdownColorStyles,
@@ -147,8 +150,6 @@ export function PageWorkspace({
   loadPictureInPictureImageAsset,
   onOperationError,
 }: PageWorkspaceProps) {
-  const markdownSearch = searchMarkdownForPage(selectedPageData, markdownSearchQuery);
-
   return (
     <section className="page-workspace" aria-label="Active page">
       {selectedSection !== undefined && selectedPage !== undefined ? (
@@ -209,6 +210,7 @@ export function PageWorkspace({
               onProfileDrawingPalettesChange={onProfileDrawingPalettesChange}
               markdownSearchQuery={markdownSearchQuery}
               markdownSearchActiveIndex={markdownSearchActiveIndex}
+              markdownSearchResult={markdownSearch}
               markdownSearchInputRef={markdownSearchInputRef}
               onMarkdownSearchQueryChange={(query) => {
                 onMarkdownSearchQueryChange(query);
@@ -259,9 +261,4 @@ export function PageWorkspace({
       )}
     </section>
   );
-}
-
-function searchMarkdownForPage(page: PageData | undefined, query: string) {
-  if (page === undefined) return { blocks: [], matches: [] };
-  return searchMarkdown(page.canvas, page.markdown, query);
 }

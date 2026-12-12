@@ -52,7 +52,7 @@ packages/:
       "canvas-{camera,history,clipboard,operation-failure,types}.ts": Camera, history, clipboard, failure reporting, and UI types
       "{drawing-*,ink-*,geometry-preview}.ts": Drawing tools, preferences, ink, and shapes
       "Markdown{Block,SearchControl}.tsx": Markdown editing, preview, and search controls
-      "markdown-*.ts": Markdown formatting, layout, keyboard, and search
+      "markdown-*.ts": Markdown formatting, layout, keyboard, preview pipeline, and preview-text search
       "{visual-export,animated-menu,performance-*,random-id}.ts": Export and shared UI helpers
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:

@@ -16,6 +16,7 @@ import {
 import {
   CanvasFileMenu,
   CanvasSession,
+  countMarkdownMatches,
   DEFAULT_DRAWING_PREFERENCES,
   DEFAULT_PROFILE_DRAWING_PALETTES,
   DRAWING_PREFERENCES_KEY,
@@ -1186,6 +1187,110 @@ describe("App", () => {
       expect(container.querySelector(".markdown-content")?.textContent).toBe("Beta");
     } finally {
       act(() => root.unmount());
+    }
+  });
+
+  it("highlights exactly the visible matches that search counts", () => {
+    const source = [
+      "[Guide](https://example.com/guide) with a **Guide**book",
+      "",
+      "```python",
+      "guide = 'Guide'",
+      "```",
+      "",
+      "$guide$ and İstanbul guide",
+    ].join("\n");
+    const html = renderToStaticMarkup(
+      <MarkdownPreview source={source} searchQuery="guide" searchMatchOffset={3} />,
+    );
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const indexes = new Set(
+      [...container.querySelectorAll("[data-markdown-search-match]")].map((mark) =>
+        mark.getAttribute("data-markdown-search-match"),
+      ),
+    );
+
+    expect(countMarkdownMatches(source, "guide")).toBe(6);
+    expect([...indexes]).toEqual(["3", "4", "5", "6", "7", "8"]);
+    expect(container.querySelector(".katex-mathml mark")).toBeNull();
+    expect(container.querySelector('a[href="https://example.com/guide"] mark')?.textContent).toBe(
+      "Guide",
+    );
+  });
+
+  it("navigates rendered Markdown matches forward, backward and after edits", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const first: CanvasElement = {
+      kind: "markdown",
+      id: "first",
+      position: [0, 0],
+      z: 0,
+      width: 240,
+      height: 120,
+      source: "markdown/first.md",
+    };
+    const offscreen: CanvasElement = { ...first, id: "second", position: [4_000, 3_000], z: 1 };
+    const render = (sources: Record<string, string>) =>
+      act(() => {
+        root.render(
+          <SpatialCanvas pageId={PAGE_ID} elements={[first, offscreen]} markdownSources={sources} />,
+        );
+      });
+    const input = () => container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const press = (label: string) =>
+      act(() => {
+        container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+      });
+    const activeMatch = () =>
+      [...container.querySelectorAll(".markdown-search-match.is-active")].map(
+        (mark) => mark.textContent,
+      );
+    const status = () => container.querySelector(".markdown-search output")?.textContent;
+
+    try {
+      const second = "Split again and [split](https://split.example)";
+      render({ first: "One **sp**lit term", second });
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input(),
+          "split",
+        );
+        input().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(status()).toBe("1 / 3");
+      expect(activeMatch()).toEqual(["sp", "lit"]);
+
+      press("Previous Markdown match");
+      expect(status()).toBe("3 / 3");
+      expect(activeMatch()).toEqual(["split"]);
+
+      press("Next Markdown match");
+      press("Next Markdown match");
+      expect(status()).toBe("2 / 3");
+      expect(activeMatch()).toEqual(["Split"]);
+
+      // Removing earlier text renumbers the remaining offscreen matches without losing navigation.
+      render({ first: "One term", second });
+      expect(status()).toBe("2 / 2");
+      expect(activeMatch()).toEqual(["split"]);
+      press("Next Markdown match");
+      expect(status()).toBe("1 / 2");
+      expect(activeMatch()).toEqual(["Split"]);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
     }
   });
 
