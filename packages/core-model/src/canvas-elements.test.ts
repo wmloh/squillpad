@@ -414,4 +414,29 @@ describe("canvas element model", () => {
       MARKDOWN_ID,
     ]);
   });
+
+  it("matches exhaustive queries in input order for sparse, dense and oversized viewports", () => {
+    const large = { ...image, position: [-9000, -30] as const, width: 18000 };
+    const back = { ...markdown, z: shape.z };
+    const front = { ...shape, position: [32, 32] as const };
+    const cluster = Array.from({ length: 24 }, (_, i) => ({
+      ...ink,
+      id: `cluster-${i}`,
+      position: [1000 + i * 2, 1000] as const,
+    }));
+    const elements = [front, ...cluster, back, large, back];
+    const index = new CanvasSpatialIndex(elements, { cellSize: 32 });
+    const queries = [
+      { x: -34, y: -32, width: 120, height: 75 },
+      { x: 900, y: 990, width: 250, height: 40 },
+      { x: -9000, y: -9000, width: 18000, height: 18000 },
+      { x: -20, y: 10, width: 0, height: 0 },
+    ];
+    for (const query of queries) {
+      expect(index.query(query)).toEqual(
+        elements.filter((element) => boundsOverlap(elementBounds(element), query)),
+      );
+    }
+    expect(index.hitCandidates({ x: 40, y: 40 })).toEqual([large, front, back, back]);
+  });
 });

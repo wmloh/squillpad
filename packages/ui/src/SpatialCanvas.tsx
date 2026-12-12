@@ -930,9 +930,9 @@ function SpatialCanvasImpl(
   };
   const onMarkdownSourceChange = (id: string, source: string) => {
     if (readOnlyRef.current) return;
-    const before = snapshot();
+    const before = sourcesRef.current[id];
     sourcesRef.current = { ...sourcesRef.current, [id]: source };
-    canvasHistory.record(pageId, before, snapshot(), `typing:${id}`);
+    canvasHistory.recordMarkdownSource(pageId, id, before, source);
     emitSource?.(id, source);
   };
   const removeMarkdown = (id: string) => {

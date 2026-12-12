@@ -30,6 +30,12 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   await expect(editor).toHaveCount(0);
   await expect(canvas).toBeFocused();
   const markdown = page.locator('[data-canvas-element-id].kind-markdown');
+  await expect(markdown).toContainText("Ink belongs over this text.");
+  await page.keyboard.press("Control+z");
+  await expect(markdown).toHaveCount(1);
+  await expect(markdown).not.toContainText("Ink belongs over this text.");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(markdown).toContainText("Ink belongs over this text.");
   const box = (await markdown.boundingBox())!;
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await drag(page, box.x + 40, box.y + 35, 180, 15);

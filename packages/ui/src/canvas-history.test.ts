@@ -151,11 +151,40 @@ describe("canvas history", () => {
     const a = { ...initial, sources: { text: "a" } };
     const ab = { ...initial, sources: { text: "ab" } };
     const abc = { ...initial, sources: { text: "abc" } };
-    history.record("page-a", canvasSnapshot(initial), canvasSnapshot(a), "typing:text", 0);
-    history.record("page-a", canvasSnapshot(a), canvasSnapshot(ab), "typing:text", 100);
-    history.record("page-a", canvasSnapshot(ab), canvasSnapshot(abc), "typing:text", 1000);
+    history.recordMarkdownSource("page-a", "text", initial.sources.text, "a", 0);
+    history.recordMarkdownSource("page-a", "text", "a", "ab", 100);
+    history.recordMarkdownSource("page-a", "text", "ab", "abc", 1000);
     expect(history.undo("page-a", canvasSnapshot(abc))).toEqual(canvasSnapshot(ab));
     expect(history.undo("page-a", canvasSnapshot(ab))).toEqual(canvasSnapshot(initial));
+  });
+
+  it("rebases grouped typing after a remote edit and preserves unrelated remote changes", () => {
+    const history = new CanvasHistory();
+    history.recordMarkdownSource("page-a", "text", initial.sources.text, "Local", 0);
+    history.recordMarkdownSource("page-a", "text", "Remote", "Remote plus local", 100);
+    const remoteElements = [{ ...text, height: 200 }, shape, ink];
+    const latest = canvasSnapshot({
+      elements: remoteElements,
+      sources: { text: "Remote plus local", other: "Another remote edit" },
+    });
+    const undone = history.undo("page-a", latest);
+    expect(undone.elements).toEqual(remoteElements);
+    expect(undone.sources).toEqual({ ...latest.sources, text: "Remote" });
+    expect(history.redo("page-a", undone)).toEqual(latest);
+
+    const conflict = { ...latest, sources: { ...latest.sources, text: "A later remote edit" } };
+    expect(history.undo("page-a", conflict)).toEqual(conflict);
+    expect(history.canRedo("page-a")).toBe(false);
+  });
+
+  it("keeps consecutive typing on different pages in separate undo entries", () => {
+    const history = new CanvasHistory();
+    history.recordMarkdownSource("page-a", "text", undefined, "First page", 0);
+    history.recordMarkdownSource("page-b", "text", undefined, "Second page", 100);
+    const second = { ...canvasInitial, sources: { text: "Second page" } };
+    expect(history.undo("page-b", second).sources).toEqual({});
+    expect(history.canUndo("page-a")).toBe(true);
+    expect(history.redo("page-b", { ...second, sources: {} })).toEqual(second);
   });
 
   it("preserves remote objects and unrelated fields and skips conflicting fields", () => {

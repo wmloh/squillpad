@@ -28,7 +28,7 @@ const serialize = (value: unknown) =>
     // Markdown height is derived from rendered content, not an editable field.
     return key === "height" && this.kind === "markdown" ? undefined : item;
   });
-const equal = (a: unknown, b: unknown) => serialize(a) === serialize(b);
+const equal = (a: unknown, b: unknown) => a === b || serialize(a) === serialize(b);
 type MutableContainer = Record<string, unknown> | unknown[];
 const container = (value: unknown): value is MutableContainer =>
   value !== null && typeof value === "object";
@@ -145,7 +145,31 @@ export class CanvasHistory {
     group?: string,
     time = Date.now(),
   ): void {
-    const changes = canvasChanges(pageId, before, after);
+    this.recordChanges(pageId, canvasChanges(pageId, before, after), group, time);
+  }
+
+  recordMarkdownSource(
+    pageId: string,
+    id: string,
+    before: string | undefined,
+    after: string,
+    time = Date.now(),
+  ): void {
+    if (before === after) return;
+    this.recordChanges(
+      pageId,
+      [{ pageId, path: ["page", "sources", id], before, after }],
+      `typing:${pageId}:${id}`,
+      time,
+    );
+  }
+
+  private recordChanges(
+    pageId: string,
+    changes: CanvasChange[],
+    group: string | undefined,
+    time: number,
+  ): void {
     if (changes.length === 0) return;
     const previous = this.past.at(-1);
     if (group !== undefined && previous?.group === group && time - previous.time < 750) {

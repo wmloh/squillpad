@@ -15,6 +15,12 @@ export interface CanvasSpatialIndexOptions {
   readonly cellSize?: number;
 }
 
+interface IndexedElement {
+  readonly element: CanvasElement;
+  readonly bounds: CanvasBounds;
+  readonly order: number;
+}
+
 /**
  * A disposable broad-phase index for viewport and pointer queries.
  *
@@ -22,25 +28,30 @@ export interface CanvasSpatialIndexOptions {
  * immutable element collection changes.
  */
 export class CanvasSpatialIndex {
-  readonly #elements: readonly CanvasElement[];
+  readonly #entries: readonly IndexedElement[];
   readonly #cellSize: number;
-  readonly #cells = new Map<string, Set<CanvasElement>>();
-  readonly #largeElements = new Set<CanvasElement>();
-  readonly #bounds = new Map<CanvasElement, CanvasBounds>();
+  readonly #cells = new Map<string, IndexedElement[]>();
+  readonly #largeElements: IndexedElement[] = [];
 
   constructor(elements: readonly CanvasElement[], options: CanvasSpatialIndexOptions = {}) {
-    this.#elements = [...elements];
     this.#cellSize = validCellSize(options.cellSize ?? DEFAULT_CELL_SIZE);
-    for (const element of this.#elements) this.#index(element);
+    this.#entries = elements.map((element, order) => ({
+      element,
+      bounds: elementBounds(element),
+      order,
+    }));
+    for (const entry of this.#entries) this.#index(entry);
   }
 
   /** Returns all objects whose cached bounds overlap the query rectangle. */
   query(bounds: CanvasBounds): readonly CanvasElement[] {
     const candidates = this.#candidateSet(bounds);
-    return this.#elements.filter((element) => {
-      if (candidates !== undefined && !candidates.has(element)) return false;
-      return boundsOverlap(this.#bounds.get(element) as CanvasBounds, bounds);
-    });
+    const matches: IndexedElement[] = [];
+    for (const entry of candidates ?? this.#entries) {
+      if (boundsOverlap(entry.bounds, bounds)) matches.push(entry);
+    }
+    if (candidates !== undefined) matches.sort((left, right) => left.order - right.order);
+    return matches.map((entry) => entry.element);
   }
 
   /** Returns all objects whose cached bounds contain a world-space point. */
@@ -60,40 +71,43 @@ export class CanvasSpatialIndex {
     );
   }
 
-  #index(element: CanvasElement): void {
-    const bounds = elementBounds(element);
-    this.#bounds.set(element, bounds);
-    const range = cellRange(bounds, this.#cellSize);
+  #index(entry: IndexedElement): void {
+    const range = cellRange(entry.bounds, this.#cellSize);
     const cellCount = (range.maxX - range.minX + 1) * (range.maxY - range.minY + 1);
     if (
       !Object.values(range).every(Number.isSafeInteger) ||
       cellCount > MAX_INDEX_CELLS_PER_ELEMENT
     ) {
-      this.#largeElements.add(element);
+      this.#largeElements.push(entry);
       return;
     }
     for (let x = range.minX; x <= range.maxX; x += 1) {
       for (let y = range.minY; y <= range.maxY; y += 1) {
         const key = cellKey(x, y);
-        const cell = this.#cells.get(key) ?? new Set<CanvasElement>();
-        cell.add(element);
-        this.#cells.set(key, cell);
+        const cell = this.#cells.get(key);
+        if (cell === undefined) this.#cells.set(key, [entry]);
+        else cell.push(entry);
       }
     }
   }
 
-  #candidateSet(bounds: CanvasBounds): Set<CanvasElement> | undefined {
+  #candidateSet(bounds: CanvasBounds): Set<IndexedElement> | undefined {
     const range = cellRange(bounds, this.#cellSize);
     const cellCount = (range.maxX - range.minX + 1) * (range.maxY - range.minY + 1);
     if (!Object.values(range).every(Number.isSafeInteger) || cellCount > MAX_QUERY_CELLS)
       return undefined;
 
+    // For dense queries a scan also avoids building and sorting a large candidate list.
+    const scanThreshold = Math.ceil(this.#entries.length / 2);
+    if (this.#largeElements.length >= scanThreshold) return undefined;
     const candidates = new Set(this.#largeElements);
     for (let x = range.minX; x <= range.maxX; x += 1) {
       for (let y = range.minY; y <= range.maxY; y += 1) {
         const cell = this.#cells.get(cellKey(x, y));
         if (cell === undefined) continue;
-        for (const element of cell) candidates.add(element);
+        if (cell.length >= scanThreshold) return undefined;
+        for (const entry of cell) candidates.add(entry);
+        if (candidates.size >= scanThreshold) return undefined;
       }
     }
     return candidates;
