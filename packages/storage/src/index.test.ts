@@ -182,6 +182,30 @@ describe("filesystem canonical persistence", () => {
     expect(await storage.loadImageAsset(SECTION_ID, PAGE_ID, referencedAsset)).toEqual(
       referencedBytes,
     );
+
+    // An undo after cleanup re-uploads retained bytes, recreating the same content-addressed name.
+    expect(await storage.saveImageAsset(SECTION_ID, PAGE_ID, orphanBytes)).toBe(orphanAsset);
+    await storage.savePageContent(SECTION_ID, PAGE_ID, {
+      canvas: [
+        {
+          kind: "image",
+          id: IMAGE_ID,
+          position: [0, 0],
+          z: 0,
+          width: 320,
+          height: 180,
+          asset: orphanAsset,
+        },
+      ],
+      markdown: {},
+    });
+    expect(await cleanupOrphanImageAssets(projectRoot)).toEqual({
+      removedBytes: referencedBytes.byteLength,
+      removedFileCount: 1,
+    });
+    const reopened = new FileSystemProjectStorage(projectRoot);
+    expect(await reopened.loadImageAsset(SECTION_ID, PAGE_ID, orphanAsset)).toEqual(orphanBytes);
+    await expect(reopened.loadImageAsset(SECTION_ID, PAGE_ID, referencedAsset)).rejects.toThrow();
   });
 
   it("rejects unsupported image bytes", async () => {
@@ -839,6 +863,37 @@ describe("project hierarchy", () => {
         asset,
       ),
     ).toEqual(imageBytes);
+    await session.close();
+  });
+
+  it("reports each created item's own ID when interleaved commands insert at the front", async () => {
+    const session = await createProject(projectRoot, { starterPageTitle: "Source page" });
+    const hierarchy = new ProjectHierarchyService(session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]?.manifest.id as string;
+    const sourcePageId = initial.sections[0]?.pages[0]?.id as string;
+
+    // Two clients' commands are in flight together; each lands before the other's chosen entry.
+    const [mine, peer, myCopy, peerSection] = await Promise.all([
+      hierarchy.createPage(sectionId, "Mine", 0),
+      hierarchy.createPage(sectionId, "Peer", 0),
+      hierarchy.duplicatePage(sectionId, sourcePageId, sectionId, 0),
+      hierarchy.duplicateSection(sectionId, 0),
+    ]);
+    const final = await hierarchy.load();
+    const titleOf = (pageId: string) =>
+      final.sections.flatMap((section) => section.pages).find((page) => page.id === pageId)?.title;
+    expect(titleOf(mine.createdId)).toBe("Mine");
+    expect(titleOf(peer.createdId)).toBe("Peer");
+    expect(titleOf(myCopy.createdId)).toBe("Copy of Source page");
+    expect(new Set([mine, peer, myCopy].map((result) => result.createdId)).size).toBe(3);
+    expect(peerSection.sections[0]?.manifest.id).toBe(peerSection.createdId);
+    expect(final.sections[1]?.pages.map((page) => page.id)).toEqual([
+      myCopy.createdId,
+      peer.createdId,
+      mine.createdId,
+      sourcePageId,
+    ]);
     await session.close();
   });
 

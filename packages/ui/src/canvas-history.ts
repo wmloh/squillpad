@@ -174,6 +174,13 @@ export class CanvasHistory {
     return this.apply(pageId, current, this.future, this.past);
   }
 
+  /** Returns the snapshot an undo or redo would produce now, without changing history. */
+  preview(pageId: string, current: CanvasHistorySnapshot, redo: boolean): CanvasHistorySnapshot {
+    const entries = redo ? this.future : this.past;
+    const entry = entries[this.findApplicableIndex(entries, pageId)];
+    return entry === undefined ? current : applyEntry(entry, current).snapshot;
+  }
+
   clear(): void {
     this.past = [];
     this.future = [];
@@ -196,29 +203,38 @@ export class CanvasHistory {
     if (index < 0) return current;
     const [entry] = from.splice(index, 1);
     if (entry === undefined) return current;
-    const next = structuredClone(canvasState(current));
-    const applied: CanvasChange[] = [];
-    for (const change of entry.changes) {
-      let target: MutableContainer = next;
-      let reachable = true;
-      for (const key of change.path.slice(0, -1)) {
-        const child = valueAt(target, key);
-        if (!container(child)) {
-          reachable = false;
-          break;
-        }
-        target = child;
-      }
-      if (!reachable) continue;
-      const key = change.path.at(-1)!;
-      if (!equal(valueAt(target, key), change.after)) continue;
-      if (change.before === undefined) deleteValueAt(target, key);
-      else setValueAt(target, key, structuredClone(change.before));
-      applied.push({ ...change, before: change.after, after: change.before });
-    }
+    const { snapshot, applied } = applyEntry(entry, current);
     if (applied.length > 0) to.push({ changes: applied, time: Date.now() });
-    return canvasSnapshot(next);
+    return snapshot;
   }
+}
+
+/** Reverts each change of an entry that still matches the current state. */
+function applyEntry(
+  entry: CanvasEntry,
+  current: CanvasHistorySnapshot,
+): { readonly snapshot: CanvasHistorySnapshot; readonly applied: CanvasChange[] } {
+  const next = structuredClone(canvasState(current));
+  const applied: CanvasChange[] = [];
+  for (const change of entry.changes) {
+    let target: MutableContainer = next;
+    let reachable = true;
+    for (const key of change.path.slice(0, -1)) {
+      const child = valueAt(target, key);
+      if (!container(child)) {
+        reachable = false;
+        break;
+      }
+      target = child;
+    }
+    if (!reachable) continue;
+    const key = change.path.at(-1)!;
+    if (!equal(valueAt(target, key), change.after)) continue;
+    if (change.before === undefined) deleteValueAt(target, key);
+    else setValueAt(target, key, structuredClone(change.before));
+    applied.push({ ...change, before: change.after, after: change.before });
+  }
+  return { snapshot: canvasSnapshot(next), applied };
 }
 
 /** Transient project session state survives page component unmounts. */

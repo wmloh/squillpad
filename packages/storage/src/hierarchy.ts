@@ -60,6 +60,9 @@ export interface DuplicationOptions {
   readonly content?: ReadonlyMap<string, StoredPageContent>;
 }
 
+/** A hierarchy returned by a create or duplicate command, with the ID of the item it added. */
+export type CreatedHierarchy = NotebookHierarchy & { readonly createdId: string };
+
 /** Canonical project/section/page commands for one locked project session. */
 export class ProjectHierarchyService {
   readonly #session: ProjectSession;
@@ -246,8 +249,8 @@ export class ProjectHierarchyService {
     });
   }
 
-  createSection(title: string, targetIndex?: number): Promise<NotebookHierarchy> {
-    return this.#mutate(async () => {
+  createSection(title: string, targetIndex?: number): Promise<CreatedHierarchy> {
+    return this.#mutateCreating(async () => {
       const notebook = await this.#session.loadNotebook();
       const insertionIndex = validInsertionIndex(targetIndex, notebook.sectionIds.length);
       const section: SectionManifest = {
@@ -264,6 +267,7 @@ export class ProjectHierarchyService {
         ...notebook,
         sectionIds,
       });
+      return section.id;
     });
   }
 
@@ -271,8 +275,8 @@ export class ProjectHierarchyService {
     sectionId: string,
     targetIndex?: number,
     options: DuplicationOptions = {},
-  ): Promise<NotebookHierarchy> {
-    return this.#mutate(async () => {
+  ): Promise<CreatedHierarchy> {
+    return this.#mutateCreating(async () => {
       const notebook = await this.#session.loadNotebook();
       assertIncludes(notebook.sectionIds, sectionId, "section");
       const insertionIndex = validInsertionIndex(targetIndex, notebook.sectionIds.length);
@@ -302,6 +306,7 @@ export class ProjectHierarchyService {
         sectionIds.splice(insertionIndex, 0, duplicatedSection.id);
         await this.#session.saveNotebook({ ...notebook, sectionIds });
       });
+      return duplicatedSection.id;
     });
   }
 
@@ -358,8 +363,8 @@ export class ProjectHierarchyService {
     });
   }
 
-  createPage(sectionId: string, title: string, targetIndex?: number): Promise<NotebookHierarchy> {
-    return this.#mutate(async () => {
+  createPage(sectionId: string, title: string, targetIndex?: number): Promise<CreatedHierarchy> {
+    return this.#mutateCreating(async () => {
       await this.#assertSectionReferenced(sectionId);
       const section = await this.#session.loadSection(sectionId);
       const insertionIndex = validInsertionIndex(targetIndex, section.pageIds.length);
@@ -380,6 +385,7 @@ export class ProjectHierarchyService {
         ...section,
         pageIds,
       });
+      return page.manifest.id;
     });
   }
 
@@ -389,8 +395,8 @@ export class ProjectHierarchyService {
     targetSectionId: string,
     targetIndex?: number,
     options: DuplicationOptions = {},
-  ): Promise<NotebookHierarchy> {
-    return this.#mutate(async () => {
+  ): Promise<CreatedHierarchy> {
+    return this.#mutateCreating(async () => {
       await this.#loadReferencedPage(sourceSectionId, sourcePageId);
       await this.#assertSectionReferenced(targetSectionId);
       const targetSection = await this.#session.loadSection(targetSectionId);
@@ -410,6 +416,7 @@ export class ProjectHierarchyService {
         pageIds.splice(insertionIndex, 0, duplicatedPageId);
         await this.#session.saveSection({ ...targetSection, pageIds });
       });
+      return duplicatedPageId;
     });
   }
 
@@ -568,6 +575,14 @@ export class ProjectHierarchyService {
     return this.#mutateContent(async () => {
       await operation();
       return this.load();
+    });
+  }
+
+  /** Runs a mutation that allocates an item inside the serialized mutation and reports its ID. */
+  #mutateCreating(operation: () => Promise<string>): Promise<CreatedHierarchy> {
+    return this.#mutateContent(async () => {
+      const createdId = await operation();
+      return { ...(await this.load()), createdId };
     });
   }
 

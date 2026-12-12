@@ -9,7 +9,7 @@ apps/:
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
-      "{host-access,application-preferences,latest-value-publisher}.ts": Browser access, preferences, and delivery helpers
+      "{host-access,application-preferences,latest-value-publisher,hierarchy-request-order}.ts": Browser access, preferences, delivery, and hierarchy response ordering helpers
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
@@ -66,5 +66,6 @@ pnpm-workspace.yaml: Workspace layout
 pnpm-lock.yaml: Dependency lockfile
 "tsconfig*.json": TypeScript configuration
 eslint.config.mjs: Lint configuration
+.prettierrc.json: Formatting configuration
 CONTRIBUTING.md: Developer setup and checks
 SECURITY.md: Network trust model and security reporting

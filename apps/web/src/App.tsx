@@ -61,6 +61,7 @@ import {
   type CanvasExportRegionMode,
   type DrawingPreferences,
   type PictureInPictureCapture,
+  type RestorableImageAsset,
   type SpatialCanvasHandle,
 } from "@squillpad/ui";
 
@@ -74,6 +75,7 @@ import {
   saveApplicationPreferences,
 } from "./application-preferences";
 import { LatestValuePublisher } from "./latest-value-publisher";
+import { HierarchyRequestOrder } from "./hierarchy-request-order";
 import { AppChrome, PowerIcon } from "./AppChrome";
 import { AppNavigation, moveItem, navigateToPage } from "./AppNavigation";
 import { PageWorkspace } from "./PageWorkspace";
@@ -82,6 +84,7 @@ import type {
   AuthenticationStatusResponse,
   CanvasFullscreenPhase,
   HierarchyCommand,
+  HierarchyCommandResult,
   LivePage,
   PageData,
   PageRoute,
@@ -293,6 +296,11 @@ export function App() {
   const profileSettingsSaveQueueRef = useRef(Promise.resolve());
   const profileCacheHasAuthenticatedUserRef = useRef(false);
   const hierarchyRef = useRef<NotebookHierarchy | undefined>(undefined);
+  const hierarchyRequestOrderRef = useRef(new HierarchyRequestOrder());
+  /** Title to focus once the item a hierarchy command created is selected and rendered. */
+  const pendingTitleFocusRef = useRef<{ readonly kind: "section" | "page"; readonly id: string }>(
+    undefined,
+  );
   const knownPageIdsRef = useRef<ReadonlySet<string>>(new Set());
   const hostSessionRef = useRef(false);
   const clientHostingStoppedRef = useRef(false);
@@ -633,7 +641,19 @@ export function App() {
     setMarkdownSearchActiveIndex(0);
   }, [selection.pageId]);
 
-  const applyHierarchy = useCallback((next: NotebookHierarchy) => {
+  useEffect(() => {
+    const pending = pendingTitleFocusRef.current;
+    if (pending === undefined) return;
+    pendingTitleFocusRef.current = undefined;
+    const selected = pending.kind === "page" ? selection.pageId : selection.sectionId;
+    if (selected !== pending.id || (pending.kind === "section" && selection.pageId !== undefined)) {
+      return;
+    }
+    focusEditableTitle(pending.kind === "page" ? "Page title" : "Section title");
+  }, [selection]);
+
+  const applyHierarchy = useCallback((result: NotebookHierarchy | HierarchyCommandResult) => {
+    const next: NotebookHierarchy = { notebook: result.notebook, sections: result.sections };
     const pageIds = new Set(next.sections.flatMap((section) => section.manifest.pageIds));
     const deleted = new Set([...knownPageIdsRef.current].filter((id) => !pageIds.has(id)));
     knownPageIdsRef.current = pageIds;
@@ -789,16 +809,11 @@ export function App() {
     let cancelled = false;
     const refresh = async () => {
       try {
-        const current = hierarchyRef.current;
+        const ticket = hierarchyRequestOrderRef.current.beginRefresh();
         const next = await fetchHierarchy();
-        if (
-          cancelled ||
-          current === undefined ||
-          hierarchyRef.current !== current ||
-          JSON.stringify(current) === JSON.stringify(next)
-        ) {
-          return;
-        }
+        if (cancelled || !hierarchyRequestOrderRef.current.acceptRefresh(ticket)) return;
+        const current = hierarchyRef.current;
+        if (current === undefined || JSON.stringify(current) === JSON.stringify(next)) return;
         applyHierarchy(next);
       } catch {
         // A hierarchy refresh failure must not interrupt local notebook editing.
@@ -1226,17 +1241,22 @@ export function App() {
   const command = useCallback(
     async (
       value: HierarchyCommand | (() => Promise<HierarchyCommand>),
-      after?: (next: NotebookHierarchy) => void,
+      after?: (next: HierarchyCommandResult) => void,
     ) => {
       if (clientReadOnlyRef.current) return;
       setBusy(true);
+      const order = hierarchyRequestOrderRef.current;
+      const ticket = order.beginMutation();
       try {
         const next = await sendCommand(typeof value === "function" ? await value() : value);
+        // A newer response already reflects this command, so only its follow-up is skipped.
+        if (!order.acceptMutation(ticket)) return;
         applyHierarchy(next);
         after?.(next);
       } catch (reason) {
         setError(errorMessage(reason));
       } finally {
+        order.endMutation();
         setBusy(false);
       }
     },
@@ -1519,27 +1539,39 @@ export function App() {
     );
   };
 
+  /** Selects the section or page a hierarchy command created and focuses its title. */
+  const selectCreatedItem = (next: HierarchyCommandResult, kind: "section" | "page") => {
+    const createdId = next.createdId;
+    if (createdId === undefined) return;
+    const section =
+      kind === "section"
+        ? next.sections.find((candidate) => candidate.manifest.id === createdId)
+        : next.sections.find((candidate) => candidate.manifest.pageIds.includes(createdId));
+    if (section === undefined) return;
+    const pageId = kind === "page" ? createdId : section.pages[0]?.id;
+    const nextSelection = {
+      sectionId: section.manifest.id,
+      ...(pageId === undefined ? {} : { pageId }),
+    };
+    pendingTitleFocusRef.current =
+      pageId === undefined
+        ? { kind: "section", id: section.manifest.id }
+        : kind === "page"
+          ? { kind: "page", id: pageId }
+          : undefined;
+    setSelection(nextSelection);
+    history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
+  };
+
   const createSection = (targetIndex?: number) => {
     if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
     flushSync(() => setBusy(true));
-    const existingIds = new Set(hierarchy.sections.map((section) => section.manifest.id));
     void command(
       {
         action: "create-section",
         ...(targetIndex === undefined ? {} : { targetIndex }),
       },
-      (next) => {
-        const created = next.sections.find((section) => !existingIds.has(section.manifest.id));
-        if (created === undefined) return;
-        const firstPageId = created.pages[0]?.id;
-        const nextSelection = {
-          sectionId: created.manifest.id,
-          ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
-        };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        if (firstPageId === undefined) focusEditableTitle("Section title");
-      },
+      (next) => selectCreatedItem(next, "section"),
     );
   };
 
@@ -1552,23 +1584,13 @@ export function App() {
     )
       return;
     flushSync(() => setBusy(true));
-    const sectionId = selectedSection.manifest.id;
-    const existingIds = new Set(selectedSection.pages.map((page) => page.id));
     void command(
       {
         action: "create-page",
-        sectionId,
+        sectionId: selectedSection.manifest.id,
         ...(targetIndex === undefined ? {} : { targetIndex }),
       },
-      (next) => {
-        const section = next.sections.find((candidate) => candidate.manifest.id === sectionId);
-        const created = section?.pages.find((page) => !existingIds.has(page.id));
-        if (section === undefined || created === undefined) return;
-        const nextSelection = { sectionId, pageId: created.id };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        focusEditableTitle("Page title");
-      },
+      (next) => selectCreatedItem(next, "page"),
     );
   };
 
@@ -1600,7 +1622,6 @@ export function App() {
   const duplicateSection = (sectionId: string, targetIndex: number) => {
     if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
     flushSync(() => setBusy(true));
-    const existingIds = new Set(hierarchy.sections.map((section) => section.manifest.id));
     const pageIds =
       hierarchy.sections
         .find((section) => section.manifest.id === sectionId)
@@ -1612,18 +1633,7 @@ export function App() {
         targetIndex,
         receipts: await receiveLiveEdits(pageIds),
       }),
-      (next) => {
-        const duplicated = next.sections.find((section) => !existingIds.has(section.manifest.id));
-        if (duplicated === undefined) return;
-        const firstPageId = duplicated.pages[0]?.id;
-        const nextSelection = {
-          sectionId: duplicated.manifest.id,
-          ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
-        };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        if (firstPageId === undefined) focusEditableTitle("Section title");
-      },
+      (next) => selectCreatedItem(next, "section"),
     );
   };
 
@@ -1634,10 +1644,8 @@ export function App() {
     targetIndex: number,
   ) => {
     if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    const target = hierarchy.sections.find((section) => section.manifest.id === targetSectionId);
-    if (target === undefined) return;
+    if (!hierarchy.sections.some((section) => section.manifest.id === targetSectionId)) return;
     flushSync(() => setBusy(true));
-    const existingIds = new Set(target.pages.map((page) => page.id));
     void command(
       async () => ({
         action: "duplicate-page",
@@ -1647,15 +1655,7 @@ export function App() {
         targetIndex,
         receipts: await receiveLiveEdits([sourcePageId]),
       }),
-      (next) => {
-        const nextTarget = next.sections.find((section) => section.manifest.id === targetSectionId);
-        const duplicated = nextTarget?.pages.find((page) => !existingIds.has(page.id));
-        if (nextTarget === undefined || duplicated === undefined) return;
-        const nextSelection = { sectionId: targetSectionId, pageId: duplicated.id };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        focusEditableTitle("Page title");
-      },
+      (next) => selectCreatedItem(next, "page"),
     );
   };
 
@@ -1788,14 +1788,20 @@ export function App() {
       if (!isProjectSettingsExport(parsed)) {
         throw new Error("Choose a valid SquillPad project-settings export file");
       }
-      const next = await withRepositoryOperationRetry(() =>
-        requestJson<NotebookHierarchy>("/api/project/settings/import", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ export: parsed }),
-        }),
-      );
-      applyHierarchy(next);
+      const order = hierarchyRequestOrderRef.current;
+      const ticket = order.beginMutation();
+      try {
+        const next = await withRepositoryOperationRetry(() =>
+          requestJson<NotebookHierarchy>("/api/project/settings/import", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ export: parsed }),
+          }),
+        );
+        if (order.acceptMutation(ticket)) applyHierarchy(next);
+      } finally {
+        order.endMutation();
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -2115,6 +2121,11 @@ export function App() {
               ? Promise.reject(new Error("Page is unavailable"))
               : uploadImageAsset(selectedSection.manifest.id, selectedPage.id, blob)
           }
+          restoreImageAssets={(assets) =>
+            selectedSection === undefined || selectedPage === undefined
+              ? Promise.reject(new Error("Page is unavailable"))
+              : restoreImageAssets(selectedSection.manifest.id, selectedPage.id, assets)
+          }
           loadPictureInPictureImageAsset={(sectionId, pageId, asset) =>
             fetchImageAsset(sectionId, pageId, asset)
           }
@@ -2226,9 +2237,42 @@ async function uploadImageAsset(sectionId: string, pageId: string, blob: Blob): 
   return result.asset;
 }
 
-async function sendCommand(command: HierarchyCommand): Promise<NotebookHierarchy> {
+/**
+ * Re-uploads retained bytes for any asset storage cleanup removed from the host. Content-addressed
+ * uploads recreate the same asset name, so restored references resolve again.
+ */
+async function restoreImageAssets(
+  sectionId: string,
+  pageId: string,
+  assets: readonly RestorableImageAsset[],
+): Promise<void> {
+  await Promise.all(
+    assets.map(async ({ asset, blob }) => {
+      const path = `/api/pages/${sectionId}/${pageId}/assets/${asset.replace(/^assets\//, "")}`;
+      // Bypass the browser cache: a cached response does not show whether the file still exists.
+      const present = await fetch(path, {
+        method: "HEAD",
+        cache: "no-store",
+        headers: accessHeaders(),
+      }).then(
+        (response) => response.ok,
+        () => false,
+      );
+      if (present) return;
+      const bytes = blob ?? (await imageAssetCache.get(path)?.catch(() => undefined));
+      if (bytes === undefined) {
+        throw new Error("An image needed to undo this change is unavailable");
+      }
+      if ((await uploadImageAsset(sectionId, pageId, bytes)) !== asset) {
+        throw new Error("A restored image does not match its original contents");
+      }
+    }),
+  );
+}
+
+async function sendCommand(command: HierarchyCommand): Promise<HierarchyCommandResult> {
   return withRepositoryOperationRetry(() =>
-    requestJson<NotebookHierarchy>(`${API_PATH}/commands`, {
+    requestJson<HierarchyCommandResult>(`${API_PATH}/commands`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(command),

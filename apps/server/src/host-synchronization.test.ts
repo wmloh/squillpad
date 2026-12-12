@@ -451,6 +451,9 @@ describe("host synchronization", () => {
     });
     expect(sectionResponse.ok).toBe(true);
     const copiedSection = (await fixture.hierarchy.load()).sections[1]!;
+    expect(((await sectionResponse.json()) as { createdId?: string }).createdId).toBe(
+      copiedSection.manifest.id,
+    );
     const [liveCopy, secondCopy, unloadedCopy] = await Promise.all(
       copiedSection.manifest.pageIds.map((pageId) =>
         fixture.hierarchy.loadPage(copiedSection.manifest.id, pageId),
@@ -474,6 +477,7 @@ describe("host synchronization", () => {
     });
     expect(pasteResponse.ok).toBe(true);
     const pastedId = (await fixture.hierarchy.load()).sections[1]!.manifest.pageIds[0]!;
+    expect(((await pasteResponse.json()) as { createdId?: string }).createdId).toBe(pastedId);
     expect(
       (await fixture.hierarchy.loadPage(copiedSection.manifest.id, pastedId)).markdown,
     ).toEqual({ [MARKDOWN_ID]: "requester unsaved" });

@@ -13,6 +13,7 @@ export {
   type CanvasBackground,
   type LaserPointer,
   type PictureInPictureCapture,
+  type RestorableImageAsset,
   type SpatialCanvasHandle,
   type SpatialCanvasProps,
 } from "./SpatialCanvas";
@@ -30,6 +31,7 @@ export {
 export {
   MarkdownBlock,
   MarkdownPreview,
+  renderMarkdownPreviewHtml,
   type MarkdownBlockProps,
   type MarkdownPreviewProps,
 } from "./MarkdownBlock";
@@ -126,8 +128,13 @@ export {
   type GeometryPreview,
 } from "./geometry-preview";
 export {
+  assertPngExportSize,
   downloadExport,
+  exportImageAssets,
   exportPageToSvg,
+  exportSceneElements,
+  MAX_PNG_EXPORT_EDGE,
+  MAX_PNG_EXPORT_PIXELS,
   readMarkdownFile,
   rasterizeSvgToPng,
   type MarkdownFileLike,

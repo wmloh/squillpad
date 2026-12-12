@@ -36,6 +36,27 @@ const server = createServer((request, response) => {
     response.end(String(saveGate?.reached ?? false));
     return;
   }
+  if (request.url === "/e2e/flush" && request.method === "POST") {
+    void synchronization.flush().then(
+      () => response.end("Flushed"),
+      (error: unknown) => {
+        response.statusCode = 500;
+        response.end(String(error));
+      },
+    );
+    return;
+  }
+  if (request.url === "/e2e/cleanup-assets" && request.method === "POST") {
+    // Mirrors the flush and orphan-image cleanup each repository snapshot operation runs first.
+    void (async () => {
+      await synchronization.flush();
+      response.end(JSON.stringify(await session.cleanupOrphanImageAssets()));
+    })().catch((error: unknown) => {
+      response.statusCode = 500;
+      response.end(String(error));
+    });
+    return;
+  }
   if (request.url !== "/e2e/reopen") {
     host.emit("request", request, response);
     return;

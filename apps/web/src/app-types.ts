@@ -1,5 +1,6 @@
 import type {
   CanvasElement,
+  NotebookHierarchy,
   PageManifest,
   ProfileDrawingPalettes,
   ProfileSettings,
@@ -7,6 +8,9 @@ import type {
 import type { PageSyncClient } from "@squillpad/synchronization";
 
 export type HierarchyCommand = Readonly<Record<string, unknown>> & { readonly action: string };
+
+/** A hierarchy command response; create and duplicate commands also name the item they added. */
+export type HierarchyCommandResult = NotebookHierarchy & { readonly createdId?: string };
 
 export interface Selection {
   readonly sectionId?: string;

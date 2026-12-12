@@ -716,11 +716,15 @@ function LazyCanvasImage({
     if (loader === undefined) return;
     let disposed = false;
     let url: string | undefined;
-    void loader(asset).then((blob) => {
-      if (disposed) return;
-      url = URL.createObjectURL(blob);
-      setSource(url);
-    });
+    loader(asset).then(
+      (blob) => {
+        if (disposed) return;
+        url = URL.createObjectURL(blob);
+        setSource(url);
+      },
+      // An unavailable asset leaves the image empty rather than an unhandled rejection.
+      () => undefined,
+    );
     return () => {
       disposed = true;
       if (url !== undefined) URL.revokeObjectURL(url);

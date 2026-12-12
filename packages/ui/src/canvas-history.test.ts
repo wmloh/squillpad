@@ -60,6 +60,19 @@ const canvasSnapshot = (snapshot: PageSnapshot): CanvasHistorySnapshot => ({
 });
 
 describe("canvas history", () => {
+  it("previews an undo or redo without consuming history", () => {
+    const history = new CanvasHistory();
+    const without = canvasSnapshot({ elements: [text, ink], sources: initial.sources });
+    history.record("page-a", canvasInitial, without);
+
+    expect(history.preview("page-a", without, false)).toEqual(canvasInitial);
+    expect(history.preview("page-a", without, true)).toEqual(without);
+    expect(history.preview("page-b", without, false)).toEqual(without);
+    expect(history.canUndo("page-a")).toBe(true);
+    expect(history.undo("page-a", without)).toEqual(canvasInitial);
+    expect(history.preview("page-a", canvasInitial, true)).toEqual(without);
+  });
+
   it("undoes and redoes a complete mixed drag as one transaction", () => {
     const history = new CanvasHistory();
     const ids = new Set(["text", "ink", "shape"]);

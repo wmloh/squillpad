@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { CanvasElement } from "@squillpad/core-model";
 
-import { exportPageToSvg, readMarkdownFile } from "./visual-export";
+import {
+  exportImageAssets,
+  exportPageToSvg,
+  exportSceneElements,
+  MAX_PNG_EXPORT_EDGE,
+  rasterizeSvgToPng,
+  readMarkdownFile,
+} from "./visual-export";
 
 const MARKDOWN_ID = "323e4567-e89b-42d3-a456-426614174002";
 const INK_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -151,6 +158,61 @@ describe("visual export", () => {
     expect(exported.svg).toContain("background:#222322");
     expect(exported.svg).toContain("color:#eceeea");
     expect(exported.svg).not.toContain("background:#fff;color:#27252b");
+  });
+
+  it("resolves each relevant image once for a selection or region", () => {
+    const image = (id: string, letter: string, x: number): CanvasElement => ({
+      kind: "image",
+      id,
+      position: [x, 0],
+      z: 0,
+      width: 50,
+      height: 50,
+      asset: `assets/${letter.repeat(64)}.png`,
+    });
+    const repeated = image("a", "a", 0);
+    const elements = [repeated, image("b", "a", 60), image("c", "b", 1_000), ...page];
+
+    expect(exportImageAssets(elements)).toEqual([
+      `assets/${"a".repeat(64)}.png`,
+      `assets/${"b".repeat(64)}.png`,
+    ]);
+    // The unselected image elsewhere on the page is never requested.
+    expect(exportImageAssets(exportSceneElements(elements, new Set(["a", "b", SHAPE_ID])))).toEqual(
+      [`assets/${"a".repeat(64)}.png`],
+    );
+    expect(
+      exportSceneElements(elements, undefined, { x: 900, y: 0, width: 200, height: 100 }).map(
+        (element) => element.id,
+      ),
+    ).toEqual(["c"]);
+  });
+
+  it("clips a region export while keeping a partly visible text-group frame", () => {
+    const grouped = page.map((element) =>
+      element.kind === "markdown" ? { ...element, textGroupId: TEXT_GROUP_ID } : element,
+    );
+    const exported = exportPageToSvg({
+      elements: grouped,
+      markdownSources: { [MARKDOWN_ID]: "Visible" },
+      region: { x: 100, y: 0, width: 150, height: 80 },
+    });
+
+    expect(exported.svg).toContain(`id="text-group-${TEXT_GROUP_ID}"`);
+    expect(exported.svg).toContain("<foreignObject");
+    expect(exported.svg).toContain('fill="#38245f"');
+    expect(exported.svg).not.toContain("#d9cff0");
+  });
+
+  it("rejects an oversized PNG before allocating a canvas", async () => {
+    const exported = exportPageToSvg({
+      elements: page,
+      region: { x: 0, y: 0, width: MAX_PNG_EXPORT_EDGE + 1, height: 10 },
+    });
+    await expect(rasterizeSvgToPng(exported)).rejects.toThrow("too large to export");
+    await expect(
+      rasterizeSvgToPng(exportPageToSvg({ elements: page, scale: 40 })),
+    ).rejects.toBeInstanceOf(RangeError);
   });
 
   it("reads an imported Markdown file without rewriting its source", async () => {

@@ -28,7 +28,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
@@ -477,6 +478,24 @@ export const MarkdownPreview = memo(function MarkdownPreview({
     </div>
   );
 });
+
+/**
+ * Renders Markdown through the preview pipeline into detached HTML for export, independent of
+ * whether its block is mounted and without search marks or editor decorations. Returns undefined
+ * outside a browser document.
+ */
+export function renderMarkdownPreviewHtml(source: string): string | undefined {
+  if (source.length === 0) return "";
+  if (typeof document === "undefined") return undefined;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    flushSync(() => root.render(<MarkdownPreview source={source} />));
+    return container.querySelector(".markdown-content")?.innerHTML;
+  } finally {
+    root.unmount();
+  }
+}
 
 function createMarkdownSearchPlugin(
   query: string,

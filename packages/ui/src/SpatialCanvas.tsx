@@ -140,10 +140,13 @@ import {
   type RadialSectorGlow,
 } from "./CanvasRadialToolbar";
 import { CanvasToolbar } from "./CanvasToolbar";
-import type { LaserPointer } from "./canvas-types";
+import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+import { renderMarkdownPreviewHtml } from "./MarkdownBlock";
 import {
   downloadExport,
+  exportImageAssets,
   exportPageToSvg,
+  exportSceneElements,
   readMarkdownFile,
   rasterizeSvgToPng,
   type SvgExportResult,
@@ -168,6 +171,12 @@ export interface SpatialCanvasProps {
   readonly markdownSources?: Readonly<Record<string, string>>;
   readonly loadImageAsset?: (asset: string) => Promise<Blob>;
   readonly saveImageAsset?: (blob: Blob) => Promise<string>;
+  /**
+   * Ensures the host has these image assets before an undo or redo republishes references to them,
+   * re-uploading retained bytes when storage cleanup removed a file. Rejects when one cannot be
+   * restored, leaving the history step unapplied.
+   */
+  readonly restoreImageAssets?: (assets: readonly RestorableImageAsset[]) => Promise<void>;
   readonly laserPointerDecaySeconds?: number;
   readonly keyboardPanSpeedMultiplier?: number;
   readonly remoteGeometryPreviews?: readonly GeometryPreview[];
@@ -230,7 +239,7 @@ export function clampCanvasToolbarHeight(value: number): number {
   );
 }
 
-export type { LaserPointer } from "./canvas-types";
+export type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 
 interface PointerSample extends Point {
   readonly pointerType: string;
@@ -323,6 +332,7 @@ function SpatialCanvasImpl(
     markdownSources = {},
     loadImageAsset,
     saveImageAsset,
+    restoreImageAssets,
     laserPointerDecaySeconds = DEFAULT_LASER_POINTER_SETTINGS.decaySeconds,
     keyboardPanSpeedMultiplier = DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
     remoteGeometryPreviews = [],
@@ -418,6 +428,8 @@ function SpatialCanvasImpl(
   }
   const elementsRef = useRef(elements);
   const imageBlobsRef = useRef(new Map<string, Blob>());
+  const imageAssetsRef = useRef<ReadonlySet<string>>(imageAssetsOf(elements));
+  const historyRestoreActiveRef = useRef(false);
   const spaceHeldRef = useRef(false);
   const [preferences, setPreferences] = useState<DrawingPreferences>(
     () =>
@@ -944,9 +956,42 @@ function SpatialCanvasImpl(
     gestureHistoryRef.current = undefined;
   };
   const travelHistory = (redo: boolean) => {
-    if (readOnlyRef.current) return;
+    if (readOnlyRef.current || historyRestoreActiveRef.current) return;
     cancelActiveInk();
     finishGesture();
+    const before = snapshot();
+    const known = imageAssetsOf(before.elements);
+    const returning = [
+      ...imageAssetsOf(canvasHistory.preview(pageId, before, redo).elements),
+    ].filter((asset) => !known.has(asset));
+    if (returning.length === 0 || restoreImageAssets === undefined) {
+      applyHistoryStep(redo);
+      return;
+    }
+    // Cleanup may have removed these files since the history step was recorded.
+    historyRestoreActiveRef.current = true;
+    const restoredPageId = pageId;
+    void restoreImageAssets(
+      returning.map((asset) => {
+        const blob = imageBlobsRef.current.get(asset);
+        return blob === undefined ? { asset } : { asset, blob };
+      }),
+    )
+      .then(
+        () => {
+          if (readOnlyRef.current || pageIdRef.current !== restoredPageId) return;
+          applyHistoryStep(redo);
+        },
+        (reason: unknown) => {
+          console.warn("Could not restore image assets needed by undo or redo", reason);
+        },
+      )
+      .finally(() => {
+        historyRestoreActiveRef.current = false;
+      });
+  };
+  /** Applies one history step to the latest canvas state. */
+  const applyHistoryStep = (redo: boolean) => {
     const before = snapshot();
     const next = redo
       ? canvasHistory.redo(pageId, before)
@@ -2839,45 +2884,43 @@ function SpatialCanvasImpl(
   const inkDimensionAriaLabel = inkHighlighterForControls ? "Ink height" : "Ink thickness";
   const hasGroupedSelection = selectedElements.some((element) => element.groupId !== undefined);
 
-  const renderedMarkdownHtml = (): Readonly<Record<string, string>> => {
-    const rendered: Record<string, string> = {};
-    for (const element of elementsRef.current) {
-      if (element.kind !== "markdown") continue;
-      const node = surfaceRef.current?.querySelector(
-        `[data-canvas-element-id="${element.id}"] .markdown-content`,
-      );
-      if (node instanceof HTMLElement) rendered[element.id] = node.innerHTML;
-    }
-    return rendered;
-  };
   const createVisualExport = async (): Promise<SvgExportResult> => {
-    const selected = exportRegionMode === "selection" ? effectiveSelectedIds : undefined;
+    // Capture one snapshot before any asynchronous work so edits, panning and theme changes made
+    // while images load cannot mix into the exported scene.
+    const elements = elementsRef.current;
+    const sources = sourcesRef.current;
+    const selected = exportRegionMode === "selection" ? new Set(effectiveSelectedIds) : undefined;
     const region =
       exportRegionMode === "visible"
         ? viewportWorldBounds(cameraRef.current, effectiveViewportSize)
         : undefined;
-    const imageSources = Object.fromEntries(
-      await Promise.all(
-        elementsRef.current
-          .filter((element) => element.kind === "image")
-          .map(
-            async (element) =>
-              [
-                element.asset,
-                loadImageAsset === undefined
-                  ? element.asset
-                  : await blobDataUrl(await loadImageForCanvas(element.asset)),
-              ] as const,
-          ),
-      ),
-    );
+    const exportTheme = theme;
+    const markdownFontSize = effectiveMarkdownBoxAppearance.fontSize;
+    const scene = exportSceneElements(elements, selected, region);
+    const imageSources =
+      loadImageAsset === undefined
+        ? {}
+        : Object.fromEntries(
+            await Promise.all(
+              exportImageAssets(scene).map(
+                async (asset) =>
+                  [asset, await blobDataUrl(await loadImageForCanvas(asset))] as const,
+              ),
+            ),
+          );
+    const markdownHtml: Record<string, string> = {};
+    for (const element of scene) {
+      if (element.kind !== "markdown") continue;
+      const html = renderMarkdownPreviewHtml(sources[element.id] ?? "");
+      if (html !== undefined) markdownHtml[element.id] = html;
+    }
     return exportPageToSvg({
-      elements: elementsRef.current,
+      elements,
       imageSources,
-      markdownSources: sourcesRef.current,
-      markdownHtml: renderedMarkdownHtml(),
-      markdownFontSize: effectiveMarkdownBoxAppearance.fontSize,
-      theme,
+      markdownSources: sources,
+      markdownHtml,
+      markdownFontSize,
+      theme: exportTheme,
       ...(selected === undefined ? {} : { selectedIds: selected }),
       ...(region === undefined ? {} : { region }),
     });
@@ -3256,6 +3299,18 @@ function SpatialCanvasImpl(
     },
     [loadImageAsset],
   );
+  useEffect(() => {
+    const previous = imageAssetsRef.current;
+    const current = imageAssetsOf(elements);
+    imageAssetsRef.current = current;
+    if (loadImageAsset === undefined) return;
+    // Retain removed images' bytes while the host still has them, so undo can restore them.
+    for (const asset of previous) {
+      if (!current.has(asset) && !imageBlobsRef.current.has(asset)) {
+        void loadImageForCanvas(asset).catch(() => undefined);
+      }
+    }
+  }, [elements, loadImageAsset, loadImageForCanvas]);
 
   const captureSelection = async (): Promise<PageSnapshot> => {
     const copyIds = expandGroupedSelection(elementsRef.current, selectedIds);
@@ -4115,6 +4170,12 @@ function appendDistinctPoints(
     if (previous?.x !== point.x || previous.y !== point.y) result.push(point);
   }
   return result;
+}
+
+function imageAssetsOf(elements: readonly CanvasElement[]): ReadonlySet<string> {
+  const assets = new Set<string>();
+  for (const element of elements) if (element.kind === "image") assets.add(element.asset);
+  return assets;
 }
 
 function blobDataUrl(blob: Blob): Promise<string> {

@@ -20,6 +20,7 @@ import {
   type LaserPointer,
   type PictureInPictureCapture,
   type SpatialCanvasHandle,
+  type RestorableImageAsset,
 } from "@squillpad/ui";
 
 import { EditableTitle } from "./AppChrome";
@@ -79,6 +80,7 @@ export interface PageWorkspaceProps {
   readonly onMarkdownCommit: (elementId: string, source: string) => void;
   readonly loadImageAsset: (asset: string) => Promise<Blob>;
   readonly saveImageAsset: (blob: Blob) => Promise<string>;
+  readonly restoreImageAssets: (assets: readonly RestorableImageAsset[]) => Promise<void>;
   readonly loadPictureInPictureImageAsset: (
     sectionId: string,
     pageId: string,
@@ -139,6 +141,7 @@ export function PageWorkspace({
   onMarkdownCommit,
   loadImageAsset,
   saveImageAsset,
+  restoreImageAssets,
   loadPictureInPictureImageAsset,
 }: PageWorkspaceProps) {
   const markdownSearch = searchMarkdownForPage(selectedPageData, markdownSearchQuery);
@@ -222,6 +225,7 @@ export function PageWorkspace({
               markdownSources={selectedPageData.markdown}
               loadImageAsset={loadImageAsset}
               saveImageAsset={saveImageAsset}
+              restoreImageAssets={restoreImageAssets}
               remoteGeometryPreviews={geometryPreviews}
               remoteLaserPointers={laserPointers}
               onGeometryPreviewChange={onGeometryPreviewChange}

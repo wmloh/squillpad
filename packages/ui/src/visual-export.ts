@@ -1,4 +1,5 @@
 import {
+  boundsOverlap,
   DEFAULT_MARKDOWN_FONT_SIZE,
   elementBounds,
   elementsByZ,
@@ -11,6 +12,11 @@ import {
 } from "@squillpad/core-model";
 
 import { renderInkPath } from "./ink-engine";
+
+/** Largest PNG edge, in pixels, that export will allocate. */
+export const MAX_PNG_EXPORT_EDGE = 16_384;
+/** Largest PNG area, in pixels, that export will allocate. */
+export const MAX_PNG_EXPORT_PIXELS = 8_192 * 8_192;
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const XHTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
@@ -51,6 +57,44 @@ export interface MarkdownFileLike {
   readonly text: () => Promise<string>;
 }
 
+/**
+ * Returns the objects a selection or region export draws: the selection when given, limited to
+ * objects that overlap an explicit region. Resolve images and Markdown for these objects only.
+ */
+export function exportSceneElements(
+  elements: readonly CanvasElement[],
+  selectedIds?: ReadonlySet<string>,
+  region?: CanvasBounds,
+): readonly CanvasElement[] {
+  return elements.filter(
+    (element) =>
+      (selectedIds === undefined || selectedIds.has(element.id)) &&
+      (region === undefined || boundsOverlap(elementBounds(element), region)),
+  );
+}
+
+/** Lists each image asset the given objects reference once, in first-use order. */
+export function exportImageAssets(elements: readonly CanvasElement[]): readonly string[] {
+  return [
+    ...new Set(elements.flatMap((element) => (element.kind === "image" ? [element.asset] : []))),
+  ];
+}
+
+/** Rejects raster dimensions a browser canvas cannot reliably allocate, before allocating it. */
+export function assertPngExportSize(width: number, height: number): void {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width > MAX_PNG_EXPORT_EDGE ||
+    height > MAX_PNG_EXPORT_EDGE ||
+    width * height > MAX_PNG_EXPORT_PIXELS
+  ) {
+    throw new RangeError(
+      `A ${Math.ceil(width)}×${Math.ceil(height)} PNG is too large to export. Export a selection or the visible region instead.`,
+    );
+  }
+}
+
 /** Reads Markdown as text without normalizing syntax, line endings, or relative asset paths. */
 export async function readMarkdownFile(file: MarkdownFileLike): Promise<string> {
   return file.text();
@@ -59,9 +103,9 @@ export async function readMarkdownFile(file: MarkdownFileLike): Promise<string> 
 /**
  * Serializes selected or full-page canvas objects without changing their canonical coordinates.
  *
- * Markdown uses rendered DOM HTML when supplied by the live editor. If a block is off-screen or
- * no rendered HTML is available, its original source is shown in a readable `<pre>` fallback;
- * this keeps math delimiters and unsupported Markdown visible rather than silently dropping them.
+ * Markdown uses the supplied preview HTML. Where none is available, its original source is shown in
+ * a readable `<pre>` fallback; this keeps math delimiters and unsupported Markdown visible rather
+ * than silently dropping them. With an explicit region, objects outside it are omitted.
  */
 export function exportPageToSvg(options: SvgExportOptions): SvgExportResult {
   const scale = positiveScale(options.scale ?? 1);
@@ -70,14 +114,16 @@ export function exportPageToSvg(options: SvgExportOptions): SvgExportResult {
   const sourceElements = options.selectedIds
     ? options.elements.filter((element) => options.selectedIds?.has(element.id))
     : [...options.elements];
-  const elements = elementsByZ(sourceElements);
-  const textGroups = textGroupFrames(sourceElements);
+  const allTextGroups = textGroupFrames(sourceElements);
   const content = unionBounds([
-    ...elements.map(elementBounds),
-    ...textGroups.map((group) => group.bounds),
+    ...sourceElements.map(elementBounds),
+    ...allTextGroups.map((group) => group.bounds),
   ]);
   const padding = Math.max(0, options.padding ?? 16);
   const bounds = options.region ?? paddedBounds(content, padding);
+  const elements = elementsByZ(exportSceneElements(sourceElements, undefined, options.region));
+  // Frames come from every grouped block, so a partly visible group keeps its full outline.
+  const textGroups = allTextGroups.filter((group) => boundsOverlap(group.bounds, bounds));
   const width = Math.max(1, Math.ceil(bounds.width * scale));
   const height = Math.max(1, Math.ceil(bounds.height * scale));
   const markdownSources = options.markdownSources ?? {};
@@ -139,12 +185,12 @@ export async function rasterizeSvgToPng(
   scale = 1,
 ): Promise<PngExportResult> {
   const rasterScale = positiveScale(scale);
+  const width = Math.max(1, Math.ceil(exported.width * rasterScale));
+  const height = Math.max(1, Math.ceil(exported.height * rasterScale));
+  assertPngExportSize(width, height);
   if (typeof document === "undefined" || typeof Image === "undefined") {
     throw new Error("PNG export requires a browser canvas");
   }
-
-  const width = Math.max(1, Math.ceil(exported.width * rasterScale));
-  const height = Math.max(1, Math.ceil(exported.height * rasterScale));
   const canvasSafeSvg = sanitizeSvgForCanvas(exported.svg, true);
   const url = URL.createObjectURL(new Blob([canvasSafeSvg], { type: "image/svg+xml" }));
   try {

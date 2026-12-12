@@ -15,6 +15,7 @@ import {
 } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
+  CanvasSession,
   DEFAULT_DRAWING_PREFERENCES,
   DEFAULT_PROFILE_DRAWING_PALETTES,
   DRAWING_PREFERENCES_KEY,
@@ -23,6 +24,7 @@ import {
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
   SpatialCanvas,
+  type SpatialCanvasHandle,
 } from "@squillpad/ui";
 
 import {
@@ -333,6 +335,315 @@ describe("App", () => {
       container.remove();
       vi.useRealTimers();
       vi.restoreAllMocks();
+    }
+  });
+
+  it("selects the section a command created and ignores an older poll delivered last", async () => {
+    vi.useFakeTimers();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    document.body.append(container);
+    const PEER_SECTION_ID = "323e4567-e89b-42d3-a456-426614174002";
+    const CREATED_SECTION_ID = "423e4567-e89b-42d3-a456-426614174003";
+    const notebookWith = (sections: readonly [string, string][]): NotebookHierarchy => ({
+      notebook: {
+        schemaVersion: CANONICAL_SCHEMA_VERSION,
+        projectId: PROJECT_ID,
+        title: "Interleaved",
+        sectionIds: sections.map(([id]) => id),
+        settings: { defaultZoom: 1, metadata: {} },
+      },
+      sections: sections.map(([id, title]) => ({
+        manifest: { schemaVersion: CANONICAL_SCHEMA_VERSION, id, title, pageIds: [], metadata: {} },
+        pages: [],
+      })),
+    });
+    const empty = notebookWith([]);
+    // A peer inserted its section first, so the first unfamiliar entry is not this client's.
+    const created = notebookWith([
+      [PEER_SECTION_ID, "Peer section"],
+      [CREATED_SECTION_ID, "My section"],
+    ]);
+    let hierarchyRequests = 0;
+    let releaseOldPoll: (() => void) | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      switch (String(input)) {
+        case "/api/auth/status":
+          return appResponse({ authenticated: true, hostAuthorized: true, username: "owner" });
+        case "/api/hierarchy":
+          hierarchyRequests += 1;
+          if (hierarchyRequests === 2) {
+            await new Promise<void>((resolve) => (releaseOldPoll = resolve));
+            return appResponse(empty);
+          }
+          return appResponse(hierarchyRequests === 1 ? empty : created);
+        case "/api/hierarchy/commands":
+          return appResponse({ ...created, createdId: CREATED_SECTION_ID });
+        case "/api/sync/status":
+          return appResponse({ synchronizationGeneration: "018f1f2e-7c8a-7b1c-8d2e-3f4a5b6c7d8f" });
+        case "/api/sharing":
+          return appResponse({ enabled: false, connections: [] });
+        case "/api/storage/diagnostics":
+          return appResponse({
+            canonicalBytes: 0,
+            canonicalFileCount: 0,
+            runtimeCacheBytes: 0,
+            runtimeCacheFileCount: 0,
+          });
+        case "/api/presence":
+          return appResponse({ participants: [] });
+        case "/api/repository-sync/status":
+          return appResponse({ error: "host only" }, 403);
+        default:
+          throw new Error(`Unexpected request: ${String(input)}`);
+      }
+    });
+    const sectionTitle = () =>
+      container.querySelector<HTMLInputElement>('input[aria-label="Section title"]');
+
+    try {
+      await act(async () => {
+        root.render(<App />);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(releaseOldPoll).toBeDefined();
+      const newSection = [...container.querySelectorAll("button")].find(
+        (button) => button.textContent === "New section",
+      );
+      await act(async () => {
+        newSection?.click();
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      // Title focus is deferred until the selected section renders.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(sectionTitle()?.value).toBe("My section");
+      expect(document.activeElement).toBe(sectionTitle());
+
+      await act(async () => {
+        releaseOldPoll?.();
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(sectionTitle()?.value).toBe("My section");
+      expect(container.textContent).toContain("Peer section");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("restores a cleaned-up image before undo republishes it and keeps a failed undo retryable", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    document.body.append(container);
+    const asset = `assets/${"a".repeat(64)}.png`;
+    const image: CanvasElement = {
+      kind: "image",
+      id: "323e4567-e89b-42d3-a456-426614174009",
+      position: [0, 0],
+      z: 0,
+      width: 120,
+      height: 80,
+      asset,
+    };
+    const session = new CanvasSession();
+    const styles = { styles: [] };
+    // The image was deleted earlier in this session; storage cleanup has since removed its file.
+    session.history.record(
+      PAGE_ID,
+      {
+        elements: [image],
+        sources: {},
+        markdownColorStyles: styles,
+        profileDrawingPalettes: DEFAULT_PROFILE_DRAWING_PALETTES,
+      },
+      {
+        elements: [],
+        sources: {},
+        markdownColorStyles: styles,
+        profileDrawingPalettes: DEFAULT_PROFILE_DRAWING_PALETTES,
+      },
+    );
+    const published: (readonly CanvasElement[])[] = [];
+    const restores: { asset: string; resolve: () => void; reject: (reason: Error) => void }[] = [];
+    const restoreImageAssets = vi.fn(
+      (assets: readonly { readonly asset: string }[]) =>
+        new Promise<void>((resolve, reject) => {
+          restores.push({ asset: assets[0]!.asset, resolve, reject });
+        }),
+    );
+    const undo = () =>
+      act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            key: "z",
+          }),
+        );
+      });
+
+    try {
+      await act(async () => {
+        root.render(
+          <SpatialCanvas
+            pageId={PAGE_ID}
+            session={session}
+            elements={[]}
+            loadImageAsset={() => Promise.resolve(new Blob([]))}
+            restoreImageAssets={restoreImageAssets}
+            onElementsChange={(elements) => published.push(elements)}
+          />,
+        );
+      });
+
+      await undo();
+      // A repeated shortcut while the restore is pending must not start a second step.
+      await undo();
+      expect(restores.map((restore) => restore.asset)).toEqual([asset]);
+      expect(published).toEqual([]);
+      await act(async () => restores[0]!.reject(new Error("offline")));
+      expect(published).toEqual([]);
+      expect(session.history.canUndo(PAGE_ID)).toBe(true);
+
+      await undo();
+      expect(restores).toHaveLength(2);
+      await act(async () => restores[1]!.resolve());
+      expect(published).toEqual([[image]]);
+      expect(session.history.canRedo(PAGE_ID)).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("exports the same scene at any camera position and skips unselected images", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    document.body.append(container);
+    const markdown: CanvasElement = {
+      kind: "markdown",
+      id: "523e4567-e89b-42d3-a456-426614174010",
+      position: [5_000, 40],
+      z: 0,
+      width: 240,
+      height: 120,
+      source: "markdown/523e4567-e89b-42d3-a456-426614174010.md",
+    };
+    const ink: CanvasElement = {
+      kind: "ink",
+      id: "623e4567-e89b-42d3-a456-426614174011",
+      position: [20, 20],
+      z: 1,
+      points: [
+        [0, 0],
+        [40, 20],
+      ],
+      style: { color: "#38245f", width: 4, opacity: 1, highlighter: false },
+    };
+    const missingImage: CanvasElement = {
+      kind: "image",
+      id: "723e4567-e89b-42d3-a456-426614174012",
+      position: [400, 400],
+      z: 2,
+      width: 60,
+      height: 60,
+      asset: `assets/${"b".repeat(64)}.png`,
+    };
+    const downloads: Blob[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      downloads.push(blob as Blob);
+      return "blob:export";
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const loadImageAsset = vi.fn(() => Promise.reject(new Error("Image asset is unavailable")));
+    const handle = createRef<SpatialCanvasHandle>();
+    const render = (
+      elements: readonly CanvasElement[],
+      camera: { x: number; y: number; zoom: number },
+      exportRegionMode: "content" | "selection",
+    ) =>
+      act(async () => {
+        root.render(
+          <SpatialCanvas
+            ref={handle}
+            pageId={PAGE_ID}
+            elements={elements}
+            markdownSources={{ [markdown.id]: "# Offscreen heading\n\nSearchable **text**" }}
+            markdownSearchQuery="text"
+            camera={camera}
+            exportRegionMode={exportRegionMode}
+            loadImageAsset={loadImageAsset}
+          />,
+        );
+      });
+    const exportSvg = async () => {
+      const count = downloads.length;
+      await act(async () => {
+        handle.current?.exportSvg();
+        // The handle starts the export; let its asynchronous scene capture finish.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(downloads).toHaveLength(count + 1);
+      const reader = new FileReader();
+      const text = new Promise<string>((resolve) => {
+        reader.onload = () => resolve(reader.result as string);
+      });
+      reader.readAsText(downloads.at(-1)!);
+      return text;
+    };
+
+    try {
+      await render([markdown, ink], { x: 0, y: 0, zoom: 1 }, "content");
+      const atOrigin = await exportSvg();
+      await render([markdown, ink], { x: -4_900, y: 0, zoom: 1 }, "content");
+      const panned = await exportSvg();
+      expect(panned).toBe(atOrigin);
+      expect(atOrigin).toContain("Offscreen heading</h1>");
+      expect(atOrigin).not.toContain('<pre class="markdown-export-source"');
+      expect(atOrigin).not.toContain("<mark");
+
+      const surface = container.querySelector<HTMLElement>('[aria-label="Infinite page canvas"]');
+      await act(async () => {
+        surface?.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            key: "a",
+          }),
+        );
+      });
+      // The image arrives after the selection was made, so it stays unselected.
+      await render([markdown, ink, missingImage], { x: 0, y: 0, zoom: 1 }, "selection");
+      // Only the canvas's own display of the image may request it; the export must not.
+      const displayRequests = loadImageAsset.mock.calls.length;
+      const selection = await exportSvg();
+      expect(loadImageAsset).toHaveBeenCalledTimes(displayRequests);
+      expect(selection).toContain('fill="#38245f"');
+      expect(selection).not.toContain("<image");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
     }
   });
 

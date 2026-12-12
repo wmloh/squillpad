@@ -31,6 +31,7 @@ import {
 } from "@squillpad/core-model";
 import {
   HierarchyError,
+  type CreatedHierarchy,
   type ProjectHierarchyService,
   type ProjectStorageDiagnostics,
   type RuntimeCacheCleanupResult,
@@ -1134,7 +1135,7 @@ function duplicateLiveContent(
   synchronization: HostSynchronizationService | undefined,
   action: "duplicate-page" | "duplicate-section",
   body: Record<string, unknown>,
-): Promise<NotebookHierarchy> {
+): Promise<CreatedHierarchy> {
   const sourceSectionId = requiredString(body, "sourceSectionId");
   const targetIndex = optionalInteger(body, "targetIndex");
   const sourcePageId = action === "duplicate-page" ? requiredString(body, "sourcePageId") : "";

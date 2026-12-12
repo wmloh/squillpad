@@ -370,10 +370,10 @@ export class HostSynchronizationService {
   }
 
   /** Keeps the watcher from observing a confirmed deletion before its rooms are retired. */
-  runHierarchyMutation(
-    mutate: () => Promise<NotebookHierarchy>,
+  runHierarchyMutation<T extends NotebookHierarchy>(
+    mutate: () => Promise<T>,
     deletion?: { readonly sectionId: string; readonly pageId?: string },
-  ): Promise<NotebookHierarchy> {
+  ): Promise<T> {
     const operation = this.#serializeCanonicalOperation(async () => {
       if (this.#closed || this.#repositoryOperationActive) {
         throw new Error("The host is stopping or busy with a repository snapshot");
@@ -447,11 +447,11 @@ export class HostSynchronizationService {
    * Duplicates pages from one capture of their loaded rooms without flushing or marking them saved.
    * Each receipt is a room revision a client observed after sending its edits on that page's socket.
    */
-  runPageDuplication(
+  runPageDuplication<T>(
     scope: () => Promise<readonly string[]>,
     receipts: ReadonlyMap<string, number>,
-    duplicate: (content: ReadonlyMap<string, StoredPageContent>) => Promise<NotebookHierarchy>,
-  ): Promise<NotebookHierarchy> {
+    duplicate: (content: ReadonlyMap<string, StoredPageContent>) => Promise<T>,
+  ): Promise<T> {
     return this.#serializeCanonicalOperation(async () => {
       if (this.#closed || this.#repositoryOperationActive) {
         throw new Error("The host is stopping or busy with a repository snapshot");
