@@ -14,6 +14,9 @@ const launcherDirectory = join(repositoryRoot, "launchers");
 const uiDirectory = join(scriptsDirectory, "project-manager-ui");
 const createProjectScript = join(scriptsDirectory, "create-new-project.sh");
 const maximumBodyBytes = 16 * 1024;
+const maximumLineLength = 8 * 1024;
+const commandOutputLimit = 64 * 1024;
+const launcherDiagnosticLimit = 16 * 1024;
 
 const contentTypes = {
   "/": ["index.html", "text/html; charset=utf-8"],
@@ -242,6 +245,71 @@ async function readJson(request) {
   }
 }
 
+/**
+ * Splits streamed text into complete lines without a trailing CR. A line
+ * longer than `maxLength` is delivered once, cut to that length and flagged as
+ * truncated; the rest of it is discarded up to the next line break.
+ */
+export function createLineFramer(onLine, maxLength = maximumLineLength) {
+  let pending = "";
+  let discarding = false;
+  const emit = (line, truncated) =>
+    onLine(line.endsWith("\r") ? line.slice(0, -1) : line, truncated);
+  return {
+    push(text) {
+      let start = 0;
+      for (;;) {
+        const end = text.indexOf("\n", start);
+        if (end === -1) break;
+        if (discarding) discarding = false;
+        else emit(pending + text.slice(start, end), false);
+        pending = "";
+        start = end + 1;
+      }
+      if (discarding) return;
+      pending += text.slice(start);
+      if (pending.length > maxLength) {
+        emit(pending.slice(0, maxLength), true);
+        pending = "";
+        discarding = true;
+      }
+    },
+    end() {
+      if (!discarding && pending !== "") emit(pending, false);
+      pending = "";
+      discarding = false;
+    },
+  };
+}
+
+function createTextTail(limit) {
+  let text = "";
+  let truncated = false;
+  return {
+    append(value) {
+      text += value;
+      if (text.length > limit) {
+        text = text.slice(-limit);
+        truncated = true;
+      }
+    },
+    clear() {
+      text = "";
+      truncated = false;
+    },
+    get length() {
+      return text.length;
+    },
+    toString() {
+      return truncated ? `…${text}` : text;
+    },
+  };
+}
+
+function redactCredentials(text) {
+  return text.replace(/((?:access_)?token=)[^\s&#]+/g, "$1[redacted]");
+}
+
 function runCommand(command, args, options = {}) {
   return new Promise((resolveCommand, rejectCommand) => {
     const pipeOutput =
@@ -253,20 +321,23 @@ function runCommand(command, args, options = {}) {
       env: options.env ?? process.env,
       stdio: pipeOutput ? ["ignore", "pipe", "pipe"] : "inherit",
     });
-    let output = "";
-    child.stdout?.on("data", (chunk) => {
-      const text = chunk.toString();
-      output += text;
-      options.onStdout?.(text);
-    });
-    child.stderr?.on("data", (chunk) => {
-      const text = chunk.toString();
-      output += text;
-      options.onStderr?.(text);
-    });
+    const outputLimit = options.outputLimit ?? commandOutputLimit;
+    const output = createTextTail(outputLimit);
+    const observe = (stream, forward) => {
+      if (stream === null) return;
+      // Decoding on the stream keeps multibyte characters split across chunks.
+      stream.setEncoding("utf8");
+      stream.on("data", (text) => {
+        if (outputLimit > 0) output.append(text);
+        forward?.(text);
+      });
+    };
+    observe(child.stdout, options.onStdout);
+    observe(child.stderr, options.onStderr);
     child.once("error", rejectCommand);
-    child.once("exit", (code, signal) =>
-      resolveCommand({ code, signal, output }),
+    // "close" follows the end of both output streams, unlike "exit".
+    child.once("close", (code, signal) =>
+      resolveCommand({ code, signal, output: output.toString() }),
     );
   });
 }
@@ -323,43 +394,69 @@ async function openBrowser(url) {
   child.unref();
 }
 
-function startProjectLauncher(project, launchPort) {
-  const hostUrlPattern = /SquillPad host:\s+(https?:\/\/\S+)/;
-  let output = "";
+function parseHostAnnouncement(line) {
+  // Runners such as pnpm may prefix the host's line.
+  const match = /(?:^|\s)SquillPad host:\s+(\S+)\s*$/.exec(line);
+  if (match === null) return undefined;
+  try {
+    const url = new URL(match[1]);
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? match[1]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Runs a project launcher, forwarding its output, and resolves `hostUrlReady`
+ * with the first complete host announcement. Until then only a bounded tail of
+ * output is kept for the failure message; after readiness nothing is kept.
+ */
+export function startProjectLauncher(command, args, options = {}) {
+  const stdout = options.stdout ?? process.stdout;
+  const stderr = options.stderr ?? process.stderr;
+  const diagnostics = createTextTail(launcherDiagnosticLimit);
   let hostUrl;
+  let exited = false;
   let resolveHostUrl;
   let rejectHostUrl;
   const hostUrlReady = new Promise((resolve, reject) => {
     resolveHostUrl = resolve;
     rejectHostUrl = reject;
   });
-  const observeOutput = (chunk) => {
-    output += chunk;
+  const observeLine = (line, truncated) => {
     if (hostUrl !== undefined) return;
-    const match = hostUrlPattern.exec(output);
-    if (match === null) return;
-    hostUrl = match[1];
-    resolveHostUrl(hostUrl);
+    diagnostics.append(`${line}${truncated ? "…" : ""}\n`);
+    // An unterminated final line may be cut short, and its host is gone.
+    if (truncated || exited) return;
+    const url = parseHostAnnouncement(line);
+    if (url === undefined) return;
+    hostUrl = url;
+    diagnostics.clear();
+    resolveHostUrl(url);
   };
-  const command = runCommand(
-    join(launcherDirectory, `${project.id}.sh`),
-    ["--port", String(launchPort.port)],
-    {
-      env: { ...process.env, SQUILLPAD_OPEN_BROWSER: "0" },
-      onStdout: (chunk) => {
-        process.stdout.write(chunk);
-        observeOutput(chunk);
-      },
-      onStderr: (chunk) => {
-        process.stderr.write(chunk);
-        observeOutput(chunk);
-      },
-    },
-  );
-  command
-    .then((result) => {
+  const framers = [
+    createLineFramer(observeLine),
+    createLineFramer(observeLine),
+  ];
+  const forward = (target, framer) => (text) => {
+    target.write(text);
+    if (hostUrl === undefined) framer.push(text);
+  };
+  const result = runCommand(command, args, {
+    env: { ...process.env, SQUILLPAD_OPEN_BROWSER: "0", ...options.env },
+    outputLimit: 0,
+    onStdout: forward(stdout, framers[0]),
+    onStderr: forward(stderr, framers[1]),
+  });
+  result
+    .then(() => {
+      exited = true;
+      for (const framer of framers) framer.end();
       if (hostUrl !== undefined) return;
-      const details = result.output.trim();
+      const details = redactCredentials(diagnostics.toString().trim());
+      diagnostics.clear();
       rejectHostUrl(
         new Error(
           details === ""
@@ -369,7 +466,13 @@ function startProjectLauncher(project, launchPort) {
       );
     })
     .catch(rejectHostUrl);
-  return { command, hostUrlReady };
+  return {
+    command: result,
+    hostUrlReady,
+    get retainedDiagnosticLength() {
+      return diagnostics.length;
+    },
+  };
 }
 
 export async function startProjectManager({ openBrowserWindow = true } = {}) {
@@ -454,7 +557,10 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
           throw new Error(project.problem ?? "Project is unavailable.");
         const launchPort = await chooseLaunchPort(project.defaultPort);
         handoffStarted = true;
-        const launch = startProjectLauncher(project, launchPort);
+        const launch = startProjectLauncher(
+          join(launcherDirectory, `${project.id}.sh`),
+          ["--port", String(launchPort.port)],
+        );
         pendingLaunch = { project, launchPort, command: launch.command };
         try {
           const hostUrl = await launch.hostUrlReady;
