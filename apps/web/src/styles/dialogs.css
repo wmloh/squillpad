@@ -213,26 +213,29 @@
   width: 1rem;
   height: 1rem;
 }
-.confirmation-overlay {
-  position: fixed;
-  z-index: 1000;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: var(--ui-space-11);
-  color: var(--app-text);
+/* Modal dialogs open with showModal(); their former overlays are native backdrops. */
+.confirmation-dialog::backdrop {
   background: var(--app-overlay);
+  -webkit-backdrop-filter: var(--app-overlay-backdrop);
   backdrop-filter: var(--app-overlay-backdrop);
 }
+.confirmation-dialog[data-confirmation-phase="opening"]::backdrop,
+.repository-sync-dialog[data-dialog-phase="opening"]::backdrop {
+  animation: dialog-backdrop-open 220ms var(--ui-motion-snappy) both;
+}
+.confirmation-dialog[data-confirmation-phase="closing"]::backdrop,
+.repository-sync-dialog[data-dialog-phase="closing"]::backdrop {
+  animation: dialog-backdrop-close 180ms var(--ui-motion-exit) both;
+}
 .confirmation-dialog {
-  --confirmation-origin-x: 50%;
-  --confirmation-origin-y: 50%;
-  position: relative;
+  --dialog-origin-x: 50%;
+  --dialog-origin-y: 50%;
   display: grid;
   width: min(31rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--ui-space-10) var(--ui-space-9);
-  margin: 0;
+  margin: auto;
   padding: var(--ui-space-12);
   border: var(--ui-control-border-width) solid var(--app-control-border);
   border-radius: var(--ui-radius-card);
@@ -240,8 +243,12 @@
   background: var(--app-frosted-surface);
   box-shadow: var(--app-shadow-confirmation);
   backdrop-filter: var(--app-frosted-backdrop);
-  transform-origin: var(--confirmation-origin-x) var(--confirmation-origin-y);
+  transform-origin: var(--dialog-origin-x) var(--dialog-origin-y);
   will-change: opacity, transform;
+}
+.confirmation-dialog:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 .confirmation-dialog[data-confirmation-phase="opening"] {
   animation: confirmation-dialog-open 220ms var(--ui-motion-snappy) both;
@@ -347,6 +354,22 @@
     transform: scale(0.92);
   }
 }
+@keyframes dialog-backdrop-open {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes dialog-backdrop-close {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
 .hosting-stopped-screen {
   display: grid;
   min-height: 100dvh;
@@ -433,33 +456,119 @@
   color: var(--app-text);
   background: var(--app-accent-soft);
 }
-.repository-sync-overlay {
+.operation-failure-notification {
   position: fixed;
-  z-index: 1000;
-  inset: 0;
+  z-index: 60;
+  bottom: var(--ui-space-11);
+  left: 50%;
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ui-space-9);
+  width: min(32rem, calc(100vw - 2rem));
   padding: var(--ui-space-11);
-  place-items: center;
+  border: var(--ui-control-border-width) solid
+    color-mix(in srgb, var(--app-danger) 40%, var(--app-control-border));
+  border-radius: var(--ui-radius-popover);
   color: var(--app-text);
+  background: var(--app-glass-surface);
+  box-shadow: var(--app-shadow-notification);
+  -webkit-backdrop-filter: var(--app-glass-backdrop);
+  backdrop-filter: var(--app-glass-backdrop);
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  animation: operation-failure-open 220ms var(--ui-motion-snappy) both;
+}
+.operation-failure-notification[data-notification-phase="closing"] {
+  animation: operation-failure-close 180ms var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+.operation-failure-notification__icon {
+  display: grid;
+  width: 2.1rem;
+  height: 2.1rem;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--app-danger) 45%, transparent);
+  border-radius: var(--ui-radius-popover);
+  color: var(--app-danger);
+  background: var(--app-danger-background);
+  font-weight: 800;
+}
+.operation-failure-notification__body {
+  min-width: 0;
+}
+.operation-failure-notification h2,
+.operation-failure-notification p {
+  margin: 0;
+}
+.operation-failure-notification h2 {
+  font-size: calc(var(--app-font-size-body) * var(--app-text-scale));
+}
+.operation-failure-notification p {
+  margin-top: var(--ui-space-3);
+  color: var(--app-muted);
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  line-height: 1.4;
+}
+.operation-failure-notification .operation-failure-notification__detail {
+  font-size: calc(var(--app-font-size-micro) * var(--app-text-scale));
+  overflow-wrap: anywhere;
+}
+.operation-failure-notification__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ui-space-6);
+  margin-top: var(--ui-space-8);
+}
+.operation-failure-notification__actions button {
+  min-height: 2rem;
+  padding: var(--ui-space-3) var(--ui-space-9);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: var(--app-surface-muted);
+}
+.operation-failure-notification__actions button:hover:not(:disabled),
+.operation-failure-notification__actions button:focus-visible {
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+@keyframes operation-failure-open {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(0.5rem) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+@keyframes operation-failure-close {
+  from {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-50%) translateY(0.5rem) scale(0.97);
+  }
+}
+.repository-sync-dialog::backdrop {
   background: var(--app-overlay);
 }
-.repository-sync-history-overlay {
-  position: fixed;
-  z-index: 1010;
-  inset: 0;
-  display: grid;
-  padding: var(--ui-space-11);
-  place-items: center;
-  color: var(--app-text);
+.repository-sync-history-dialog::backdrop {
   background: var(--app-overlay-soft);
 }
 .repository-sync-dialog {
-  position: relative;
+  --dialog-origin-x: 50%;
+  --dialog-origin-y: 50%;
   display: grid;
   gap: var(--ui-space-11);
   width: min(70rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
   max-height: calc(100dvh - 2rem);
-  margin: 0;
+  margin: auto;
   padding: 1.1rem;
   overflow: auto;
   border: 1px solid var(--app-control-border);
@@ -469,6 +578,18 @@
   box-shadow: var(--app-shadow-dialog);
   -webkit-backdrop-filter: var(--app-glass-backdrop);
   backdrop-filter: var(--app-glass-backdrop);
+  transform-origin: var(--dialog-origin-x) var(--dialog-origin-y);
+}
+.repository-sync-dialog[data-dialog-phase="opening"] {
+  animation: confirmation-dialog-open 220ms var(--ui-motion-snappy) both;
+}
+.repository-sync-dialog[data-dialog-phase="closing"] {
+  animation: confirmation-dialog-close 180ms var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+.repository-sync-dialog:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 .repository-sync-dialog > header {
   display: flex;

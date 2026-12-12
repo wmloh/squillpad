@@ -7,6 +7,7 @@ apps/:
       PageWorkspace.tsx: Selected page and shared canvas integration
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection and sharing controls
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
+      "{ConfirmationDialog.tsx,useModalDialog.ts}": Confirmations and shared native modal dialog lifecycle
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
       "{host-access,application-preferences,latest-value-publisher,hierarchy-request-order}.ts": Browser access, preferences, delivery, and hierarchy response ordering helpers
@@ -48,7 +49,7 @@ packages/:
     src/:
       SpatialCanvas.tsx: Canvas state, interaction, and history integration
       "Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer}.tsx": Canvas controls and rendering
-      "canvas-{camera,history,clipboard,types}.ts": Camera, history, clipboard, and UI types
+      "canvas-{camera,history,clipboard,operation-failure,types}.ts": Camera, history, clipboard, failure reporting, and UI types
       "{drawing-*,ink-*,geometry-preview}.ts": Drawing tools, preferences, ink, and shapes
       "Markdown{Block,SearchControl}.tsx": Markdown editing, preview, and search controls
       "markdown-*.ts": Markdown formatting, layout, keyboard, and search

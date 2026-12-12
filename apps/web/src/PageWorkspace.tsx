@@ -15,6 +15,7 @@ import {
   searchMarkdown,
   SpatialCanvas,
   type CanvasExportRegionMode,
+  type CanvasOperationFailure,
   type DrawingPreferences,
   type GeometryPreview,
   type LaserPointer,
@@ -86,6 +87,7 @@ export interface PageWorkspaceProps {
     pageId: string,
     asset: string,
   ) => Promise<Blob>;
+  readonly onOperationError: (failure: CanvasOperationFailure) => void;
 }
 
 export function PageWorkspace({
@@ -143,6 +145,7 @@ export function PageWorkspace({
   saveImageAsset,
   restoreImageAssets,
   loadPictureInPictureImageAsset,
+  onOperationError,
 }: PageWorkspaceProps) {
   const markdownSearch = searchMarkdownForPage(selectedPageData, markdownSearchQuery);
 
@@ -233,6 +236,7 @@ export function PageWorkspace({
               onElementsChange={onElementsChange}
               onMarkdownSourceChange={onMarkdownSourceChange}
               onMarkdownCommit={onMarkdownCommit}
+              onOperationError={onOperationError}
             />
           )}
           <PictureInPictureOverlay

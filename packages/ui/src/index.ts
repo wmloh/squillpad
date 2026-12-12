@@ -19,6 +19,13 @@ export {
 } from "./SpatialCanvas";
 export { MarkdownSearchControl, type MarkdownSearchControlProps } from "./MarkdownSearchControl";
 export {
+  CanvasOperationError,
+  describeCanvasOperationFailure,
+  type CanvasFailureKind,
+  type CanvasOperation,
+  type CanvasOperationFailure,
+} from "./canvas-operation-failure";
+export {
   ANIMATED_MENU_CLOSE,
   ANIMATED_MENU_OPEN,
   closeAnimatedMenu,

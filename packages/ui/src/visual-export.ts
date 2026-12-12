@@ -12,6 +12,7 @@ import {
 } from "@squillpad/core-model";
 
 import { renderInkPath } from "./ink-engine";
+import { CanvasOperationError, failAs } from "./canvas-operation-failure";
 
 /** Largest PNG edge, in pixels, that export will allocate. */
 export const MAX_PNG_EXPORT_EDGE = 16_384;
@@ -97,7 +98,12 @@ export function assertPngExportSize(width: number, height: number): void {
 
 /** Reads Markdown as text without normalizing syntax, line endings, or relative asset paths. */
 export async function readMarkdownFile(file: MarkdownFileLike): Promise<string> {
-  return file.text();
+  const text = await failAs("storage", file.text());
+  // NUL characters do not occur in text documents and mark binary files chosen by mistake.
+  if (text.includes("\u0000")) {
+    throw new CanvasOperationError("unsupported", "The selected file contains binary data");
+  }
+  return text;
 }
 
 /**

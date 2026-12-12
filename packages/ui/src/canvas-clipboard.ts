@@ -6,6 +6,7 @@ import {
   type CanvasElement,
 } from "@squillpad/core-model";
 import type { PageSnapshot } from "./canvas-history";
+import { CanvasOperationError, failAs } from "./canvas-operation-failure";
 
 const FORMAT = "squillpad/canvas-v2";
 const IMAGE_MIME_PATTERN = /^image\/(?:png|jpe?g|gif|webp)$/i;
@@ -44,9 +45,11 @@ export async function readClipboardImage(file: Blob): Promise<ClipboardImage> {
     canvas.width = Math.max(1, Math.floor(width * scale));
     canvas.height = Math.max(1, Math.floor(height * scale));
     const context = canvas.getContext("2d");
-    if (context === null) throw new Error("Browser image compression is unavailable");
+    if (context === null) {
+      throw new CanvasOperationError("rendering", "Browser image compression is unavailable");
+    }
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await canvasBlob(canvas, file.type);
+    const blob = await failAs("rendering", canvasBlob(canvas, file.type));
     if (blob.size <= MAX_IMAGE_BYTES) return { blob, height, width };
     scale *= 0.8;
   }
@@ -159,11 +162,11 @@ export async function prepareClipboardBatch(
     const data = original.kind === "image" ? clipboard.imageData?.[original.id] : undefined;
     if (data !== undefined && copy.kind === "image") {
       if (options.saveImageAsset === undefined) {
-        throw new Error("Image asset storage is unavailable");
+        throw new CanvasOperationError("upload", "Image asset storage is unavailable");
       }
-      const blob = await readImageData(data);
+      const blob = await failAs("unsupported", readImageData(data));
       if (!isCurrent()) return;
-      const asset = await options.saveImageAsset(blob);
+      const asset = await failAs("upload", options.saveImageAsset(blob));
       if (!isCurrent()) return;
       copy = { ...copy, asset };
     }

@@ -59,6 +59,7 @@ import {
   type LaserPointer,
   type GeometryPreview,
   type CanvasExportRegionMode,
+  type CanvasOperationFailure,
   type DrawingPreferences,
   type PictureInPictureCapture,
   type RestorableImageAsset,
@@ -76,7 +77,7 @@ import {
 } from "./application-preferences";
 import { LatestValuePublisher } from "./latest-value-publisher";
 import { HierarchyRequestOrder } from "./hierarchy-request-order";
-import { AppChrome, PowerIcon } from "./AppChrome";
+import { AppChrome, PowerIcon, type OperationFailureNotice } from "./AppChrome";
 import { AppNavigation, moveItem, navigateToPage } from "./AppNavigation";
 import { PageWorkspace } from "./PageWorkspace";
 import type { PictureInPictureView } from "./PictureInPictureOverlay";
@@ -262,11 +263,50 @@ export function App() {
   const [canvasSelectionCount, setCanvasSelectionCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion>();
+  const deletionFocusTargetRef = useRef<PendingDeletion>(undefined);
+  if (pendingDeletion !== undefined) deletionFocusTargetRef.current = pendingDeletion;
+  // The context menu that opened the confirmation is gone once it closes, so return focus to the
+  // affected row, or to the active row after the item itself was deleted.
+  const deletionDialogFallbackFocus = useCallback(() => {
+    const target = deletionFocusTargetRef.current;
+    const id = target?.kind === "section" ? target.sectionId : target?.pageId;
+    const row =
+      id === undefined
+        ? null
+        : [...document.querySelectorAll<HTMLElement>("li[data-reorder-id]")].find(
+            (candidate) => candidate.dataset.reorderId === id,
+          );
+    return (
+      row?.querySelector<HTMLElement>(".hierarchy-context-trigger") ??
+      document.querySelector<HTMLElement>("li.is-active .page-select") ??
+      document.querySelector<HTMLElement>("li.is-active .section-select")
+    );
+  }, []);
+
   const [stoppingHost, setStoppingHost] = useState(false);
   const [hostingStopped, setHostingStopped] = useState(false);
   const [clientHostingStopped, setClientHostingStopped] = useState(false);
   const [clientHostDisconnected, setClientHostDisconnected] = useState(false);
   const [hostStoppedNotificationOpen, setHostStoppedNotificationOpen] = useState(false);
+  const [operationFailure, setOperationFailure] = useState<OperationFailureNotice>();
+  const operationFailureIdRef = useRef(0);
+  const handleCanvasOperationError = useCallback((failure: CanvasOperationFailure) => {
+    operationFailureIdRef.current += 1;
+    setOperationFailure({ id: operationFailureIdRef.current, failure });
+  }, []);
+  const operationFailureRef = useRef(operationFailure);
+  operationFailureRef.current = operationFailure;
+  const dismissCanvasOperationFailure = useCallback(() => setOperationFailure(undefined), []);
+  const retryCanvasOperation = useCallback(() => {
+    const retry = operationFailureRef.current?.failure.retry;
+    setOperationFailure(undefined);
+    // A repeated failure reports a fresh notice after this one is cleared.
+    retry?.();
+  }, []);
+  useEffect(() => {
+    // A canvas failure and its retry belong to the page where it happened.
+    setOperationFailure(undefined);
+  }, [selection.pageId]);
   const [pages, setPages] = useState<Readonly<Record<string, PageData>>>({});
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
   const [syncStatuses, setSyncStatuses] = useState<Readonly<Record<string, SynchronizationStatus>>>(
@@ -1904,6 +1944,9 @@ export function App() {
         clientHostingStopped={clientHostingStopped}
         hostStoppedNotificationOpen={hostStoppedNotificationOpen}
         onDismissHostStoppedNotification={() => setHostStoppedNotificationOpen(false)}
+        operationFailure={operationFailure}
+        onRetryOperation={retryCanvasOperation}
+        onDismissOperationFailure={dismissCanvasOperationFailure}
       />
       <AppNavigation
         hierarchy={hierarchy}
@@ -2129,6 +2172,7 @@ export function App() {
           loadPictureInPictureImageAsset={(sectionId, pageId, asset) =>
             fetchImageAsset(sectionId, pageId, asset)
           }
+          onOperationError={handleCanvasOperationError}
         />
       </AppNavigation>
       <ConfirmationDialog
@@ -2152,6 +2196,7 @@ export function App() {
         busy={busy}
         onConfirm={confirmPendingDeletion}
         onCancel={() => setPendingDeletion(undefined)}
+        fallbackFocus={deletionDialogFallbackFocus}
       />
     </main>
   );

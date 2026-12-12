@@ -1,10 +1,18 @@
-import type { RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 import type { SynchronizationStatus } from "@squillpad/synchronization";
 
 import {
   finishAnimatedMenu,
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
+  type CanvasOperationFailure,
 } from "@squillpad/ui";
 
 import { LanSharing } from "./LanSharing";
@@ -53,6 +61,15 @@ export interface AppChromeProps {
   readonly clientHostingStopped: boolean;
   readonly hostStoppedNotificationOpen: boolean;
   readonly onDismissHostStoppedNotification: () => void;
+  readonly operationFailure: OperationFailureNotice | undefined;
+  readonly onRetryOperation: () => void;
+  readonly onDismissOperationFailure: () => void;
+}
+
+/** A reported canvas failure; each report has a new id so it is announced exactly once. */
+export interface OperationFailureNotice {
+  readonly id: number;
+  readonly failure: CanvasOperationFailure;
 }
 
 export function AppChrome({
@@ -93,6 +110,9 @@ export function AppChrome({
   clientHostingStopped,
   hostStoppedNotificationOpen,
   onDismissHostStoppedNotification,
+  operationFailure,
+  onRetryOperation,
+  onDismissOperationFailure,
 }: AppChromeProps) {
   return (
     <>
@@ -236,7 +256,105 @@ export function AppChrome({
       {clientHostingStopped && hostStoppedNotificationOpen && (
         <HostStoppedNotification onDismiss={onDismissHostStoppedNotification} />
       )}
+      <OperationFailureNotification
+        notice={operationFailure}
+        onRetry={onRetryOperation}
+        onDismiss={onDismissOperationFailure}
+      />
     </>
+  );
+}
+
+/**
+ * Explains a failed import, clipboard or export command with its recovery actions. It stays
+ * outside the hidden fullscreen chrome so it remains reachable while the canvas is fullscreen.
+ */
+export function OperationFailureNotification({
+  notice,
+  onRetry,
+  onDismiss,
+}: {
+  readonly notice: OperationFailureNotice | undefined;
+  readonly onRetry: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const elementRef = useRef<HTMLElement>(null);
+  const returnFocusRef = useRef<HTMLElement | undefined>(undefined);
+  const [shown, setShown] = useState(notice);
+  const [phase, setPhase] = useState<"open" | "closing">("open");
+
+  useEffect(() => {
+    if (notice !== undefined) {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        elementRef.current?.contains(active) !== true
+      ) {
+        returnFocusRef.current = active;
+      }
+      setShown(notice);
+      setPhase("open");
+      return;
+    }
+    const element = elementRef.current;
+    if (element !== null && element.contains(document.activeElement)) {
+      // Retry and Dismiss remove the focused button, so return to where the user was working.
+      const target = returnFocusRef.current;
+      if (target?.isConnected === true) target.focus({ preventScroll: true });
+      else document.querySelector<HTMLElement>(".page-workspace .spatial-canvas")?.focus();
+    }
+    setPhase("closing");
+    const reduced =
+      typeof window.matchMedia !== "function" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setShown(undefined), reduced ? 0 : 180);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  if (shown === undefined) return null;
+  const { failure } = shown;
+
+  return (
+    <aside
+      key={shown.id}
+      ref={elementRef}
+      className="operation-failure-notification"
+      data-notification-phase={phase}
+      role="alert"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      data-failure-kind={failure.kind}
+      onKeyDown={(event: ReactKeyboardEvent<HTMLElement>) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss();
+      }}
+    >
+      <span className="operation-failure-notification__icon" aria-hidden="true">
+        !
+      </span>
+      <div className="operation-failure-notification__body">
+        <h2 id={titleId}>{failure.title}</h2>
+        <p id={descriptionId}>{failure.explanation}</p>
+        {failure.detail !== undefined && (
+          <p className="operation-failure-notification__detail">{failure.detail}</p>
+        )}
+        <div className="operation-failure-notification__actions">
+          {failure.retry !== undefined && (
+            <button type="button" disabled={phase === "closing"} onClick={onRetry}>
+              Try again
+            </button>
+          )}
+          <button type="button" disabled={phase === "closing"} onClick={onDismiss}>
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </aside>
   );
 }
 

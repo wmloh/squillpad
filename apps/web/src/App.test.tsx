@@ -123,6 +123,9 @@ function appChromeProps(hostSession: boolean): AppChromeProps {
     clientHostingStopped: false,
     hostStoppedNotificationOpen: false,
     onDismissHostStoppedNotification: () => undefined,
+    operationFailure: undefined,
+    onRetryOperation: () => undefined,
+    onDismissOperationFailure: () => undefined,
   };
 }
 

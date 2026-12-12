@@ -223,4 +223,13 @@ describe("visual export", () => {
     });
     expect(imported).toBe(source);
   });
+
+  it("rejects binary files as unsupported Markdown and tags unreadable files as storage", async () => {
+    await expect(
+      readMarkdownFile({ name: "photo.md", text: () => Promise.resolve("PNG\u0000\u0001") }),
+    ).rejects.toMatchObject({ kind: "unsupported" });
+    await expect(
+      readMarkdownFile({ name: "gone.md", text: () => Promise.reject(new Error("NotReadable")) }),
+    ).rejects.toMatchObject({ kind: "storage" });
+  });
 });

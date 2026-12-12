@@ -141,6 +141,13 @@ import {
 } from "./CanvasRadialToolbar";
 import { CanvasToolbar } from "./CanvasToolbar";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+import {
+  CanvasOperationError,
+  describeCanvasOperationFailure,
+  failAs,
+  type CanvasOperation,
+  type CanvasOperationFailure,
+} from "./canvas-operation-failure";
 import { renderMarkdownPreviewHtml } from "./MarkdownBlock";
 import {
   downloadExport,
@@ -197,6 +204,11 @@ export interface SpatialCanvasProps {
   readonly onSelectionChange?: (selectedCount: number) => void;
   readonly onPictureInPictureCapture?: (capture: PictureInPictureCapture) => void;
   readonly onPerformanceMetrics?: (metrics: CanvasPerformanceSnapshot) => void;
+  /**
+   * Reports a failed import, clipboard or export command once. Cancellations are not reported, and
+   * a supplied retry only acts while the canvas still shows the page where the failure happened.
+   */
+  readonly onOperationError?: (failure: CanvasOperationFailure) => void;
   readonly drawingPreferences?: DrawingPreferences;
   readonly onDrawingPreferencesChange?: (preferences: DrawingPreferences) => void;
   readonly profileDrawingPalettes?: ProfileDrawingPalettes;
@@ -352,6 +364,7 @@ function SpatialCanvasImpl(
     onGeometryPreviewChange,
     onLaserPointerChange,
     onPerformanceMetrics,
+    onOperationError,
     drawingPreferences: controlledDrawingPreferences,
     onDrawingPreferencesChange,
     profileDrawingPalettes: controlledProfileDrawingPalettes,
@@ -661,6 +674,28 @@ function SpatialCanvasImpl(
   const pageIdRef = useRef(pageId);
   pageIdRef.current = pageId;
   const mountedRef = useRef(false);
+  const onOperationErrorRef = useRef(onOperationError);
+  onOperationErrorRef.current = onOperationError;
+  const reportOperationFailure = (
+    operation: CanvasOperation,
+    error: unknown,
+    retry?: () => void,
+  ) => {
+    const failure = describeCanvasOperationFailure(operation, error);
+    // Failures that finish after the user left the page are as quiet as an abandoned paste.
+    if (failure === undefined || !mountedRef.current || pageIdRef.current !== pageId) return;
+    const originPageId = pageId;
+    onOperationErrorRef.current?.({
+      ...failure,
+      ...(retry === undefined
+        ? {}
+        : {
+            retry: () => {
+              if (mountedRef.current && pageIdRef.current === originPageId) retry();
+            },
+          }),
+    });
+  };
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -939,18 +974,24 @@ function SpatialCanvasImpl(
     setEditingMarkdownId(id);
     setTool("select");
   };
-  const handleMarkdownImport = async (event: ChangeEvent<HTMLInputElement>) => {
+  const importMarkdownFile = async (file: File) => {
+    if (readOnlyRef.current) return;
+    const originPageId = pageId;
+    try {
+      const source = await readMarkdownFile(file);
+      if (readOnlyRef.current || !mountedRef.current || pageIdRef.current !== originPageId) return;
+      addMarkdownSource(source, cursorWorld);
+    } catch (error) {
+      reportOperationFailure("markdown-import", error, () => void importMarkdownFile(file));
+    }
+  };
+  const handleMarkdownImport = (event: ChangeEvent<HTMLInputElement>) => {
     if (readOnlyRef.current) return;
     const file = event.target.files?.[0];
     event.target.value = "";
+    // Closing the file picker without a choice is a cancellation and stays quiet.
     if (file === undefined) return;
-    try {
-      const source = await readMarkdownFile(file);
-      if (readOnlyRef.current) return;
-      addMarkdownSource(source, cursorWorld);
-    } catch {
-      // Ignore malformed local files without adding transient UI text.
-    }
+    void importMarkdownFile(file);
   };
   const finishGesture = () => {
     gestureHistoryRef.current = undefined;
@@ -1325,6 +1366,7 @@ function SpatialCanvasImpl(
 
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
+      if (isBehindModalDialog(surfaceRef.current)) return;
       const command = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       const canTravelHistoryFromControl =
@@ -1624,18 +1666,28 @@ function SpatialCanvasImpl(
   const addImageFromClipboard = async (file: Blob) => {
     if (readOnlyRef.current) return;
     const position = cursorWorld;
+    const originPageId = pageId;
+    const originSession = canvasSession;
+    const isCurrent = () =>
+      mountedRef.current &&
+      !readOnlyRef.current &&
+      pageIdRef.current === originPageId &&
+      canvasSessionRef.current === originSession;
     try {
-      const image = await readClipboardImage(file);
-      if (readOnlyRef.current) return;
-      if (saveImageAsset === undefined) throw new Error("Image asset storage is unavailable");
-      const asset = await saveImageAsset(image.blob);
+      const image = await failAs("unsupported", readClipboardImage(file));
+      if (!isCurrent()) return;
+      if (saveImageAsset === undefined) {
+        throw new CanvasOperationError("upload", "Image asset storage is unavailable");
+      }
+      const asset = await failAs("upload", saveImageAsset(image.blob));
+      if (!isCurrent()) return;
       const id = randomId();
       const element = createImageElement(id, position, image, asset);
       onElementsChange?.(insertElement(elementsRef.current, element));
       setSelectedIds(new Set([id]));
       setTool("select");
-    } catch {
-      // Ignore clipboard data that is not a decodable image.
+    } catch (error) {
+      reportOperationFailure("image-paste", error, () => void addImageFromClipboard(file));
     }
   };
 
@@ -2904,7 +2956,10 @@ function SpatialCanvasImpl(
             await Promise.all(
               exportImageAssets(scene).map(
                 async (asset) =>
-                  [asset, await blobDataUrl(await loadImageForCanvas(asset))] as const,
+                  [
+                    asset,
+                    await failAs("storage", loadImageForCanvas(asset).then(blobDataUrl)),
+                  ] as const,
               ),
             ),
           );
@@ -2926,22 +2981,33 @@ function SpatialCanvasImpl(
     });
   };
   const exportMarkdownPage = () => {
-    downloadExport(
-      `page-${pageId}.md`,
-      linearizeMarkdownBlocks(elementsRef.current, sourcesRef.current),
-      "text/markdown;charset=utf-8",
-    );
+    try {
+      downloadExport(
+        `page-${pageId}.md`,
+        linearizeMarkdownBlocks(elementsRef.current, sourcesRef.current),
+        "text/markdown;charset=utf-8",
+      );
+    } catch (error) {
+      reportOperationFailure("markdown-export", error, exportMarkdownPage);
+    }
   };
   const exportSvg = async () => {
-    const exported = await createVisualExport();
-    downloadExport(`page-${pageId}.svg`, exported.svg, "image/svg+xml;charset=utf-8");
+    try {
+      const exported = await createVisualExport();
+      downloadExport(`page-${pageId}.svg`, exported.svg, "image/svg+xml;charset=utf-8");
+    } catch (error) {
+      reportOperationFailure("svg-export", error, () => void exportSvg());
+    }
   };
   const exportPng = async () => {
     try {
-      const exported = await rasterizeSvgToPng(await createVisualExport());
+      const exported = await failAs(
+        "rendering",
+        createVisualExport().then((scene) => rasterizeSvgToPng(scene)),
+      );
       downloadExport(`page-${pageId}.png`, exported.blob, "image/png");
-    } catch {
-      // Keep failed exports quiet; the download itself is the user-facing action.
+    } catch (error) {
+      reportOperationFailure("png-export", error, () => void exportPng());
     }
   };
   const effectiveToolbarHeight = clampCanvasToolbarHeight(toolbarHeight);
@@ -3323,7 +3389,10 @@ function SpatialCanvasImpl(
           .filter((element) => element.kind === "image")
           .map(
             async (element) =>
-              [element.id, await blobDataUrl(await loadImageForCanvas(element.asset))] as const,
+              [
+                element.id,
+                await failAs("storage", loadImageForCanvas(element.asset).then(blobDataUrl)),
+              ] as const,
           ),
       ),
     );
@@ -3343,7 +3412,10 @@ function SpatialCanvasImpl(
     setClipboardRevision((current) => current + 1);
     return encodeClipboard(copied);
   };
-  const pasteSnapshot = async (copied: PageSnapshot | undefined) => {
+  const pasteSnapshot = async (
+    copied: PageSnapshot | undefined,
+    operation: CanvasOperation = "paste",
+  ) => {
     if (readOnlyRef.current || !copied || copied.elements.length === 0) return;
     // This closure belongs to the render that started the paste, so pageId is its origin.
     const originPageId = pageId;
@@ -3354,11 +3426,20 @@ function SpatialCanvasImpl(
       pageIdRef.current === originPageId &&
       canvasSessionRef.current === originSession;
     if (!isCurrent()) return;
-    const batch = await prepareClipboardBatch(copied, {
-      createId: randomId,
-      saveImageAsset,
-      isCurrent,
-    });
+    let batch: Awaited<ReturnType<typeof prepareClipboardBatch>>;
+    try {
+      batch = await prepareClipboardBatch(copied, {
+        createId: randomId,
+        saveImageAsset,
+        isCurrent,
+      });
+    } catch (error) {
+      // The batch is private until it is applied, so a retry starts from an unchanged page.
+      if (isCurrent()) {
+        reportOperationFailure(operation, error, () => void pasteSnapshot(copied, operation));
+      }
+      return;
+    }
     if (batch === undefined || !isCurrent()) return;
     const before = snapshot();
     const next = applyClipboardBatch(
@@ -3408,6 +3489,18 @@ function SpatialCanvasImpl(
       void addImageFromClipboard(file);
       return;
     }
+    const unsupportedFile = [...clipboardData.files][0];
+    if (unsupportedFile !== undefined && clipboardText === "") {
+      event.preventDefault();
+      reportOperationFailure(
+        "image-paste",
+        new CanvasOperationError(
+          "unsupported",
+          `Unsupported clipboard file type: ${unsupportedFile.type || "unknown"}`,
+        ),
+      );
+      return;
+    }
     if (
       pendingCopy !== undefined ||
       (clipboardText === "" && canvasSession.clipboard !== undefined)
@@ -3418,7 +3511,7 @@ function SpatialCanvasImpl(
   };
   useEffect(() => {
     const handleWindowPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || isBehindModalDialog(surfaceRef.current)) return;
       handlePaste(event);
     };
     window.addEventListener("paste", handleWindowPaste);
@@ -3427,9 +3520,21 @@ function SpatialCanvasImpl(
   const duplicateSelection = () => {
     if (readOnlyRef.current) return;
     // Duplication pastes its own capture and leaves the session clipboard untouched.
-    void captureSelection()
-      .then((copied) => pasteSnapshot(copied))
-      .catch(() => undefined);
+    void captureSelection().then(
+      (copied) => pasteSnapshot(copied, "duplicate"),
+      (error: unknown) => reportOperationFailure("duplicate", error, duplicateSelection),
+    );
+  };
+  const copyToSystemClipboard = () => {
+    const copy = copySelection()
+      .then((text) => navigator.clipboard.writeText(text))
+      .catch((error: unknown) => reportOperationFailure("copy", error, copyToSystemClipboard));
+    pendingClipboardCopyRef.current = copy;
+    void copy.finally(() => {
+      if (pendingClipboardCopyRef.current === copy) {
+        pendingClipboardCopyRef.current = undefined;
+      }
+    });
   };
   const cutSelection = async (): Promise<string | undefined> => {
     if (readOnlyRef.current) return;
@@ -3552,7 +3657,7 @@ function SpatialCanvasImpl(
         className="visually-hidden"
         type="file"
         accept=".md,text/markdown,text/plain"
-        onChange={(event) => void handleMarkdownImport(event)}
+        onChange={handleMarkdownImport}
       />
       {!presentationOnly && (
         <CanvasToolbar
@@ -3677,15 +3782,7 @@ function SpatialCanvasImpl(
         onCopy={(event) => {
           if (isEditableTarget(event.target) || effectiveSelectedIds.size === 0) return;
           event.preventDefault();
-          const copy = copySelection()
-            .then((text) => navigator.clipboard.writeText(text))
-            .catch(() => undefined);
-          pendingClipboardCopyRef.current = copy;
-          void copy.finally(() => {
-            if (pendingClipboardCopyRef.current === copy) {
-              pendingClipboardCopyRef.current = undefined;
-            }
-          });
+          copyToSystemClipboard();
         }}
         onCut={(event) => {
           if (
@@ -3695,8 +3792,14 @@ function SpatialCanvasImpl(
           )
             return;
           event.preventDefault();
-          void cutSelection().then((text) =>
-            text === undefined ? undefined : navigator.clipboard.writeText(text),
+          void cutSelection().then(
+            (text) =>
+              text === undefined
+                ? undefined
+                : navigator.clipboard
+                    .writeText(text)
+                    .catch((error: unknown) => reportOperationFailure("cut", error)),
+            (error: unknown) => reportOperationFailure("cut", error),
           );
         }}
         onPaste={(event) => {
@@ -3932,6 +4035,29 @@ function isCanvasHistoryControl(target: EventTarget | null): boolean {
     target.type !== "text" &&
     target.closest(".palette-editor, .markdown-style-editor") !== null
   );
+}
+
+/**
+ * Reports whether an open modal dialog other than one containing this canvas owns the keyboard.
+ * Window-level shortcuts would otherwise act on a canvas that the modal has made inert.
+ */
+function isBehindModalDialog(surface: HTMLElement | null): boolean {
+  if (surface === null || typeof document === "undefined") return false;
+  const modals = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].filter(
+    (dialog) => {
+      try {
+        return dialog.matches(":modal");
+      } catch {
+        return false;
+      }
+    },
+  );
+  if (modals.length === 0) return false;
+  const active = document.activeElement;
+  const focused = modals.find((dialog) => active !== null && dialog.contains(active));
+  return focused === undefined
+    ? modals.some((dialog) => !dialog.contains(surface))
+    : !focused.contains(surface);
 }
 
 function findMarkdownFragmentTarget(

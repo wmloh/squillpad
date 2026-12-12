@@ -150,6 +150,7 @@ describe("canvas clipboard", () => {
       });
       upload.reject(new Error("Could not store image asset"));
       await expect(pending).rejects.toThrow("Could not store image asset");
+      await expect(pending).rejects.toMatchObject({ kind: "upload" });
     });
   });
 });

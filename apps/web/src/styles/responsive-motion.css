@@ -80,6 +80,9 @@
   top: var(--ui-space-11);
   z-index: 1200;
 }
+.notebook-app.is-canvas-fullscreen > .operation-failure-notification {
+  z-index: 1200;
+}
 .notebook-app.is-canvas-fullscreen .notebook-layout {
   display: block;
   height: 100%;

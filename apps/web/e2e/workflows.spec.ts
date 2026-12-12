@@ -1262,16 +1262,13 @@ test("reorders navigation and uses hierarchy context actions", async ({ page }) 
   await pageMenu.getByRole("menuitem", { name: "Paste page below", exact: true }).click();
   await expect(pageItems).toHaveCount(pagesBeforePaste + 1);
 
-  const confirmation = page.locator(".confirmation-overlay");
+  const confirmation = page.locator("dialog.confirmation-dialog");
   await pageItems.nth(1).locator(".page-select").click({ button: "right" });
   await pageMenu.getByRole("menuitem", { name: "Delete page", exact: true }).click();
   await expect(confirmation).toBeVisible();
   await expect(pageMenu).toHaveCount(0);
-  await expect(confirmation.locator(".confirmation-dialog")).toHaveAttribute(
-    "data-confirmation-phase",
-    "open",
-  );
-  const confirmationBounds = await confirmation.locator(".confirmation-dialog").boundingBox();
+  await expect(confirmation).toHaveAttribute("data-confirmation-phase", "open");
+  const confirmationBounds = await confirmation.boundingBox();
   const viewport = page.viewportSize();
   if (confirmationBounds === null || viewport === null) {
     throw new Error("Confirmation dialog geometry is unavailable");
