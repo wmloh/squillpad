@@ -842,6 +842,91 @@ describe("project hierarchy", () => {
     await session.close();
   });
 
+  it("duplicates supplied live content and leaves nothing behind when an asset copy fails", async () => {
+    const session = await createProject(projectRoot, {
+      starterPageTitle: "Live page",
+    });
+    const hierarchy = new ProjectHierarchyService(session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]?.manifest.id as string;
+    const pageId = initial.sections[0]?.pages[0]?.id as string;
+    const sourceDirectory = join(projectRoot, "sections", sectionId, "pages", pageId);
+    const canonicalCanvas = await readFile(join(sourceDirectory, "canvas.jsonl"), "utf8");
+    // Uploaded for an unsaved live edit: present on disk but not yet in the canonical canvas.
+    const asset = await session.saveImageAsset(
+      sectionId,
+      pageId,
+      Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 7]),
+    );
+    const image: CanvasRecord = {
+      kind: "image",
+      id: IMAGE_ID,
+      position: [0, 0],
+      z: 3,
+      width: 10,
+      height: 10,
+      asset,
+    };
+    const content = new Map([
+      [
+        pageId,
+        {
+          canvas: [markdownRecord, image],
+          markdown: { [MARKDOWN_ID]: "live text" },
+        },
+      ],
+    ]);
+
+    const withPage = await hierarchy.duplicatePage(sectionId, pageId, sectionId, undefined, {
+      content,
+    });
+    const pageCopy = withPage.sections[0]?.pages[1];
+    expect(pageCopy?.title).toBe("Copy of Live page");
+    expect(await session.loadPage(sectionId, pageCopy?.id as string)).toMatchObject({
+      canvas: [markdownRecord, image],
+      markdown: { [MARKDOWN_ID]: "live text" },
+    });
+    const withSection = await hierarchy.duplicateSection(sectionId, undefined, {
+      content,
+    });
+    const sectionCopy = withSection.sections[1];
+    const copiedFromLive = sectionCopy?.pages.find((value) => value.title === "Copy of Live page");
+    expect(
+      await session.loadPage(sectionCopy?.manifest.id as string, copiedFromLive?.id as string),
+    ).toMatchObject({ markdown: { [MARKDOWN_ID]: "live text" } });
+    expect(await readFile(join(sourceDirectory, "canvas.jsonl"), "utf8")).toBe(canonicalCanvas);
+
+    // The failing page follows a complete one, so the section copy fails after writing files.
+    const withLast = await hierarchy.createPage(sectionId, "Last page");
+    const lastPageId = withLast.sections[0]?.pages.at(-1)?.id as string;
+    const missing = new Map([
+      [
+        lastPageId,
+        {
+          canvas: [{ ...image, asset: `assets/${"0".repeat(64)}.png` }],
+          markdown: {},
+        },
+      ],
+    ]);
+    const before = await hierarchy.load();
+    const sectionDirectories = await readdir(join(projectRoot, "sections"));
+    const pageDirectories = await readdir(join(projectRoot, "sections", sectionId, "pages"));
+    await expect(
+      hierarchy.duplicatePage(sectionId, lastPageId, sectionId, undefined, {
+        content: missing,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      hierarchy.duplicateSection(sectionId, undefined, { content: missing }),
+    ).rejects.toThrow();
+    expect(await hierarchy.load()).toEqual(before);
+    expect(await readdir(join(projectRoot, "sections"))).toEqual(sectionDirectories);
+    expect(await readdir(join(projectRoot, "sections", sectionId, "pages"))).toEqual(
+      pageDirectories,
+    );
+    await session.close();
+  });
+
   it("stores synchronized ink colors in the notebook settings metadata", async () => {
     const session = await createProject(projectRoot);
     const hierarchy = new ProjectHierarchyService(session);

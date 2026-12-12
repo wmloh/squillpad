@@ -5,24 +5,16 @@ import {
   useState,
   type ChangeEvent,
   type PointerEvent,
-  type Ref,
 } from "react";
 import { flushSync } from "react-dom";
 
 import {
-  AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   DEFAULT_LASER_POINTER_SETTINGS,
   DEFAULT_MARKDOWN_BOX_APPEARANCE,
   EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  LASER_POINTER_DECAY_MAX_SECONDS,
-  LASER_POINTER_DECAY_MIN_SECONDS,
-  LASER_POINTER_DECAY_STEP_SECONDS,
-  MARKDOWN_FONT_SIZE_MAX,
-  MARKDOWN_FONT_SIZE_MIN,
-  MARKDOWN_FONT_SIZE_STEP,
   readAutosaveIntervalSeconds,
   readApplicationTextScalePercent,
   readKeyboardPanSpeedMultiplier,
@@ -38,7 +30,6 @@ import {
   type MarkdownBoxAppearance,
   type MarkdownColorStyleLibrary,
   type NotebookHierarchy,
-  type NotebookSection,
   type ProfileDrawingPalettes,
   type ProfileSettings,
   type ProjectSettingsExport,
@@ -54,8 +45,6 @@ import {
   type SynchronizationStatus,
 } from "@squillpad/synchronization";
 import {
-  CANVAS_TOOLBAR_HEIGHT_MAX,
-  CANVAS_TOOLBAR_HEIGHT_MIN,
   CanvasSession,
   clampCanvasToolbarHeight,
   DEFAULT_CANVAS_TOOLBAR_HEIGHT,
@@ -1235,11 +1224,14 @@ export function App() {
   );
 
   const command = useCallback(
-    async (value: HierarchyCommand, after?: (next: NotebookHierarchy) => void) => {
+    async (
+      value: HierarchyCommand | (() => Promise<HierarchyCommand>),
+      after?: (next: NotebookHierarchy) => void,
+    ) => {
       if (clientReadOnlyRef.current) return;
       setBusy(true);
       try {
-        const next = await sendCommand(value);
+        const next = await sendCommand(typeof value === "function" ? await value() : value);
         applyHierarchy(next);
         after?.(next);
       } catch (reason) {
@@ -1580,12 +1572,46 @@ export function App() {
     );
   };
 
+  /**
+   * Sends pending Markdown on each live page and returns the host revision observed after it, so a
+   * duplicate includes this client's edits without saving the source pages.
+   */
+  const receiveLiveEdits = async (pageIds: readonly string[]) => {
+    const receipts: Record<string, number> = {};
+    await Promise.all(
+      pageIds.map(async (pageId) => {
+        const livePage = livePagesRef.current.get(pageId);
+        if (livePage === undefined) return;
+        for (const [elementId, source] of Object.entries(
+          pendingSynchronizedMarkdownRef.current.get(pageId) ?? {},
+        )) {
+          markdownPublisherRef.current?.flush(`${pageId}\u0000${elementId}`, {
+            pageId,
+            elementId,
+            source,
+          });
+        }
+        receipts[pageId] = (await livePage.client.readPersistence()).revision;
+      }),
+    );
+    return receipts;
+  };
+
   const duplicateSection = (sectionId: string, targetIndex: number) => {
     if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
     flushSync(() => setBusy(true));
     const existingIds = new Set(hierarchy.sections.map((section) => section.manifest.id));
+    const pageIds =
+      hierarchy.sections
+        .find((section) => section.manifest.id === sectionId)
+        ?.pages.map((page) => page.id) ?? [];
     void command(
-      { action: "duplicate-section", sourceSectionId: sectionId, targetIndex },
+      async () => ({
+        action: "duplicate-section",
+        sourceSectionId: sectionId,
+        targetIndex,
+        receipts: await receiveLiveEdits(pageIds),
+      }),
       (next) => {
         const duplicated = next.sections.find((section) => !existingIds.has(section.manifest.id));
         if (duplicated === undefined) return;
@@ -1613,13 +1639,14 @@ export function App() {
     flushSync(() => setBusy(true));
     const existingIds = new Set(target.pages.map((page) => page.id));
     void command(
-      {
+      async () => ({
         action: "duplicate-page",
         sourceSectionId,
         sourcePageId,
         targetSectionId,
         targetIndex,
-      },
+        receipts: await receiveLiveEdits([sourcePageId]),
+      }),
       (next) => {
         const nextTarget = next.sections.find((section) => section.manifest.id === targetSectionId);
         const duplicated = nextTarget?.pages.find((page) => !existingIds.has(page.id));
@@ -2186,7 +2213,10 @@ async function uploadImageAsset(sectionId: string, pageId: string, blob: Blob): 
     headers: { ...accessHeaders(), "content-type": blob.type },
     body: blob,
   });
-  const result = (await response.json()) as { readonly asset?: unknown; readonly error?: unknown };
+  const result = (await response.json()) as {
+    readonly asset?: unknown;
+    readonly error?: unknown;
+  };
   if (!response.ok || typeof result.asset !== "string") {
     throw new Error(
       typeof result.error === "string" ? result.error : "Could not store image asset",
@@ -2284,12 +2314,6 @@ export function saveStatusTooltip(
   return manualSaveActive
     ? description
     : `${description}\nPossible statuses: ${SAVE_STATUS_POSSIBILITIES}`;
-}
-
-function autosaveIntervalLabel(seconds: AutosaveIntervalSeconds): string {
-  if (seconds === 0) return "Never";
-  if (seconds < 60) return `${seconds} seconds`;
-  return `${seconds / 60} minute${seconds === 60 ? "" : "s"}`;
 }
 
 function pageStatusKey(projectId: string, pageId: string): string {

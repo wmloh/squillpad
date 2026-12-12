@@ -34,7 +34,7 @@ export interface AppChromeProps {
   readonly lanSharingEnabled: boolean | undefined;
   readonly hostSession: boolean;
   readonly clientReadOnly: boolean;
-  readonly saveCurrentPage: (pageId: string) => void;
+  readonly saveCurrentPage: (pageId: string) => Promise<void> | void;
   readonly lanSharingRef: RefObject<HTMLDetailsElement | null>;
   readonly onLanSharingEnabledChange: (enabled: boolean | undefined) => void;
   readonly storageDiagnosticsRef: RefObject<HTMLDetailsElement | null>;

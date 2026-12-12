@@ -34,7 +34,7 @@ import {
   withSynchronizedInkColors,
 } from "@squillpad/core-model";
 
-import type { StoredPage } from "./index.js";
+import type { StoredPage, StoredPageContent } from "./index.js";
 import type { ProjectSession } from "./project-lifecycle.js";
 
 /** Error raised when a hierarchy command is invalid or unsafe. */
@@ -49,6 +49,15 @@ export class HierarchyError extends Error {
     this.name = "HierarchyError";
     this.code = code;
   }
+}
+
+/** Optional inputs for a page or section duplication. */
+export interface DuplicationOptions {
+  /**
+   * Content captured from live pages, by source page ID, to copy in place of canonical files.
+   * Pages without an entry are copied from canonical storage.
+   */
+  readonly content?: ReadonlyMap<string, StoredPageContent>;
 }
 
 /** Canonical project/section/page commands for one locked project session. */
@@ -258,41 +267,41 @@ export class ProjectHierarchyService {
     });
   }
 
-  duplicateSection(sectionId: string, targetIndex?: number): Promise<NotebookHierarchy> {
+  duplicateSection(
+    sectionId: string,
+    targetIndex?: number,
+    options: DuplicationOptions = {},
+  ): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {
       const notebook = await this.#session.loadNotebook();
       assertIncludes(notebook.sectionIds, sectionId, "section");
       const insertionIndex = validInsertionIndex(targetIndex, notebook.sectionIds.length);
       const source = await this.#session.loadSection(sectionId);
       const sourcePages = await Promise.all(
-        source.pageIds.map((pageId) => this.#session.loadPage(sectionId, pageId)),
+        source.pageIds.map((pageId) => this.#loadDuplicationSource(sectionId, pageId, options)),
       );
-      const duplicatedPages = sourcePages.map((page) => ({
-        ...page,
-        manifest: {
-          ...page.manifest,
-          id: randomUUID(),
-          title: copiedTitle(page.manifest.title),
-        },
-      }));
       const duplicatedSection: SectionManifest = {
         ...source,
         id: randomUUID(),
         title: copiedTitle(source.title),
-        pageIds: duplicatedPages.map((page) => page.manifest.id),
+        pageIds: sourcePages.map(() => randomUUID()),
       };
 
-      await this.#session.saveSection(duplicatedSection);
-      for (const [index, page] of duplicatedPages.entries()) {
-        const sourcePage = sourcePages[index];
-        if (sourcePage === undefined) continue;
-        await this.#session.savePage(duplicatedSection.id, page);
-        await this.#copyPageAssets(sectionId, sourcePage, duplicatedSection.id, page.manifest.id);
-      }
-
-      const sectionIds = [...notebook.sectionIds];
-      sectionIds.splice(insertionIndex, 0, duplicatedSection.id);
-      await this.#session.saveNotebook({ ...notebook, sectionIds });
+      // Nothing references the new section until the notebook manifest is replaced last.
+      await this.#withPartialCleanup(sectionDirectory(duplicatedSection.id), async () => {
+        for (const [index, sourcePage] of sourcePages.entries()) {
+          await this.#writeDuplicatePage(
+            sectionId,
+            sourcePage,
+            duplicatedSection.id,
+            duplicatedSection.pageIds[index] as string,
+          );
+        }
+        await this.#session.saveSection(duplicatedSection);
+        const sectionIds = [...notebook.sectionIds];
+        sectionIds.splice(insertionIndex, 0, duplicatedSection.id);
+        await this.#session.saveNotebook({ ...notebook, sectionIds });
+      });
     });
   }
 
@@ -379,35 +388,28 @@ export class ProjectHierarchyService {
     sourcePageId: string,
     targetSectionId: string,
     targetIndex?: number,
+    options: DuplicationOptions = {},
   ): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {
-      const { page: sourceManifest } = await this.#loadReferencedPage(
-        sourceSectionId,
-        sourcePageId,
-      );
+      await this.#loadReferencedPage(sourceSectionId, sourcePageId);
       await this.#assertSectionReferenced(targetSectionId);
       const targetSection = await this.#session.loadSection(targetSectionId);
       const insertionIndex = validInsertionIndex(targetIndex, targetSection.pageIds.length);
-      const sourcePage = await this.#session.loadPage(sourceSectionId, sourcePageId);
-      const duplicatedPage: StoredPage = {
-        ...sourcePage,
-        manifest: {
-          ...sourceManifest,
-          id: randomUUID(),
-          title: copiedTitle(sourceManifest.title),
-        },
-      };
+      const sourcePage = await this.#loadDuplicationSource(sourceSectionId, sourcePageId, options);
+      const duplicatedPageId = randomUUID();
 
-      await this.#session.savePage(targetSectionId, duplicatedPage);
-      await this.#copyPageAssets(
-        sourceSectionId,
-        sourcePage,
-        targetSectionId,
-        duplicatedPage.manifest.id,
-      );
-      const pageIds = [...targetSection.pageIds];
-      pageIds.splice(insertionIndex, 0, duplicatedPage.manifest.id);
-      await this.#session.saveSection({ ...targetSection, pageIds });
+      // Nothing references the new page until the target section manifest is replaced last.
+      await this.#withPartialCleanup(pageDirectory(targetSectionId, duplicatedPageId), async () => {
+        await this.#writeDuplicatePage(
+          sourceSectionId,
+          sourcePage,
+          targetSectionId,
+          duplicatedPageId,
+        );
+        const pageIds = [...targetSection.pageIds];
+        pageIds.splice(insertionIndex, 0, duplicatedPageId);
+        await this.#session.saveSection({ ...targetSection, pageIds });
+      });
     });
   }
 
@@ -495,7 +497,10 @@ export class ProjectHierarchyService {
   async #loadReferencedPage(
     sectionId: string,
     pageId: string,
-  ): Promise<{ readonly section: SectionManifest; readonly page: PageManifest }> {
+  ): Promise<{
+    readonly section: SectionManifest;
+    readonly page: PageManifest;
+  }> {
     await this.#assertSectionReferenced(sectionId);
     const section = await this.#session.loadSection(sectionId);
     assertIncludes(section.pageIds, pageId, "page");
@@ -503,20 +508,59 @@ export class ProjectHierarchyService {
     return { section, page };
   }
 
-  async #copyPageAssets(
+  async #loadDuplicationSource(
+    sectionId: string,
+    pageId: string,
+    options: DuplicationOptions,
+  ): Promise<StoredPage> {
+    const content = options.content?.get(pageId);
+    if (content === undefined) return this.#session.loadPage(sectionId, pageId);
+    const manifest = await this.#session.loadPageManifest(sectionId, pageId);
+    return { manifest, canvas: content.canvas, markdown: content.markdown };
+  }
+
+  /** Copies referenced assets before the page files so a written page is always complete. */
+  async #writeDuplicatePage(
     sourceSectionId: string,
     sourcePage: StoredPage,
     targetSectionId: string,
     targetPageId: string,
   ): Promise<void> {
+    const assets = new Set<string>();
     for (const record of sourcePage.canvas) {
-      if (record.kind !== "image") continue;
+      if (record.kind === "image") assets.add(record.asset);
+    }
+    for (const asset of assets) {
       const bytes = await this.#session.loadImageAsset(
         sourceSectionId,
         sourcePage.manifest.id,
-        record.asset,
+        asset,
       );
-      await this.#session.saveImageAsset(targetSectionId, targetPageId, bytes);
+      const copied = await this.#session.saveImageAsset(targetSectionId, targetPageId, bytes);
+      if (copied !== asset) {
+        throw new HierarchyError("conflict", `Image asset ${asset} does not match its contents`);
+      }
+    }
+    await this.#session.savePage(targetSectionId, {
+      ...sourcePage,
+      manifest: {
+        ...sourcePage.manifest,
+        id: targetPageId,
+        title: copiedTitle(sourcePage.manifest.title),
+      },
+    });
+  }
+
+  /** Removes a new, still unreferenced directory when its duplication fails. */
+  async #withPartialCleanup(relativePath: string, operation: () => Promise<void>): Promise<void> {
+    try {
+      await operation();
+    } catch (error) {
+      // A failure before the first write leaves nothing to remove.
+      await removeCanonicalDirectory(this.#session.projectRoot, relativePath).catch(
+        () => undefined,
+      );
+      throw error;
     }
   }
 

@@ -187,7 +187,10 @@ describe("host synchronization", () => {
 
     const statuses: string[] = [];
     const unsubscribe = value.subscribe((status) => statuses.push(status));
-    const closed = new Promise<{ readonly code: number; readonly reason: string }>((resolve) => {
+    const closed = new Promise<{
+      readonly code: number;
+      readonly reason: string;
+    }>((resolve) => {
       value.provider.once("closed", resolve);
     });
     const release = await fixture.synchronization.beginRepositoryOperation();
@@ -272,7 +275,10 @@ describe("host synchronization", () => {
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
     cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
-    const closed = new Promise<{ readonly code: number; readonly reason: string }>((resolve) => {
+    const closed = new Promise<{
+      readonly code: number;
+      readonly reason: string;
+    }>((resolve) => {
       value.provider.on("closed", resolve);
     });
 
@@ -359,6 +365,130 @@ describe("host synchronization", () => {
     ).toBe("");
   });
 
+  it("duplicates live pages without saving them or changing their dirty state", async () => {
+    let saves = 0;
+    const fixturePromise = startHost(
+      async (sectionId, pageId, content) => {
+        saves += 1;
+        const current = await fixturePromise;
+        await current.hierarchy.savePageContent(
+          sectionId,
+          pageId,
+          content.canvas,
+          content.markdown,
+        );
+      },
+      { sharingEnabled: false, autosaveIntervalSeconds: 0 },
+    );
+    const fixture = await fixturePromise;
+    const { sectionId, pageId: livePageId } = fixture;
+    await fixture.hierarchy.createPage(sectionId, "Second live");
+    const tree = await fixture.hierarchy.createPage(sectionId, "Unloaded");
+    const [, secondPageId, unloadedPageId] = tree.sections[0]!.manifest.pageIds as [
+      string,
+      string,
+      string,
+    ];
+    await fixture.hierarchy.savePageContent(sectionId, unloadedPageId, [inkRecord(7)], {});
+    const requester = client(fixture.url, fixture.projectId, livePageId);
+    const peer = client(fixture.url, fixture.projectId, livePageId);
+    const second = client(fixture.url, fixture.projectId, secondPageId);
+    for (const value of [requester, peer, second]) {
+      cleanups.add(() => Promise.resolve(value.destroy()));
+      await synced(value);
+    }
+    replacePageContent(peer.document, {
+      canvas: [inkRecord(64)],
+      markdown: {},
+    });
+    await eventually(() => requester.document.getMap("objects").size === 1);
+    replacePageContent(second.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "second unsaved" },
+    });
+    await second.readPersistence();
+    // The receipt follows the edit on the same socket, so the host has applied it.
+    replacePageContent(requester.document, {
+      canvas: [inkRecord(64), markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "requester unsaved" },
+    });
+    const receipt = await requester.readPersistence();
+    // Delayed watcher rescans of the setup writes may relabel status, so compare durable state.
+    const sourceStatuses = () =>
+      [livePageId, secondPageId].map((pageId) => {
+        const status =
+          fixture.synchronization.status().canonical?.[`${fixture.projectId}:${pageId}`];
+        return {
+          dirty: status?.dirty,
+          revision: status?.revision,
+          persistedRevision: status?.persistedRevision,
+        };
+      });
+    const statusesBefore = sourceStatuses();
+    expect(statusesBefore.every((status) => status?.dirty === true)).toBe(true);
+    const sourceCanvas = await readFile(canvasPath(fixture), "utf8");
+    const command = (body: Record<string, unknown>) =>
+      fetch(new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const stale = await command({
+      action: "duplicate-page",
+      sourceSectionId: sectionId,
+      sourcePageId: livePageId,
+      targetSectionId: sectionId,
+      receipts: { [livePageId]: receipt.revision + 1 },
+    });
+    expect(stale.status).toBe(400);
+    expect((await fixture.hierarchy.load()).sections).toHaveLength(1);
+
+    const sectionResponse = await command({
+      action: "duplicate-section",
+      sourceSectionId: sectionId,
+      receipts: { [livePageId]: receipt.revision },
+    });
+    expect(sectionResponse.ok).toBe(true);
+    const copiedSection = (await fixture.hierarchy.load()).sections[1]!;
+    const [liveCopy, secondCopy, unloadedCopy] = await Promise.all(
+      copiedSection.manifest.pageIds.map((pageId) =>
+        fixture.hierarchy.loadPage(copiedSection.manifest.id, pageId),
+      ),
+    );
+    expect(liveCopy).toMatchObject({
+      canvas: [markdownRecord(), expect.objectContaining({ id: INK_ID, position: [64, 20] })],
+      markdown: { [MARKDOWN_ID]: "requester unsaved" },
+    });
+    expect(secondCopy?.markdown).toEqual({ [MARKDOWN_ID]: "second unsaved" });
+    expect(unloadedCopy?.canvas).toEqual([inkRecord(7)]);
+
+    // A hierarchy paste into another section uses the same live capture.
+    const pasteResponse = await command({
+      action: "duplicate-page",
+      sourceSectionId: sectionId,
+      sourcePageId: livePageId,
+      targetSectionId: copiedSection.manifest.id,
+      targetIndex: 0,
+      receipts: { [livePageId]: receipt.revision },
+    });
+    expect(pasteResponse.ok).toBe(true);
+    const pastedId = (await fixture.hierarchy.load()).sections[1]!.manifest.pageIds[0]!;
+    expect(
+      (await fixture.hierarchy.loadPage(copiedSection.manifest.id, pastedId)).markdown,
+    ).toEqual({ [MARKDOWN_ID]: "requester unsaved" });
+
+    expect(saves).toBe(0);
+    expect(await readFile(canvasPath(fixture), "utf8")).toBe(sourceCanvas);
+    expect((await fixture.hierarchy.loadPage(sectionId, secondPageId)).markdown).toEqual({});
+    expect(sourceStatuses()).toEqual(statusesBefore);
+    expect(await requester.readPersistence()).toMatchObject({
+      dirty: true,
+      revision: receipt.revision,
+      persistedRevision: receipt.persistedRevision,
+    });
+  });
+
   it("rejects manual saves when the page has no synchronization room", async () => {
     const fixture = await startHost();
     const missing = client(fixture.url, fixture.projectId, MARKDOWN_ID);
@@ -429,7 +559,9 @@ describe("host synchronization", () => {
 
     const autosaveCallIndex = timeoutSpy.mock.calls.findIndex(([, delay]) => delay === 10_000);
     const callback = timeoutSpy.mock.calls[autosaveCallIndex]?.[0];
-    const timer = timeoutSpy.mock.results[autosaveCallIndex]?.value;
+    const timer = timeoutSpy.mock.results[autosaveCallIndex]?.value as
+      | ReturnType<typeof setTimeout>
+      | undefined;
     if (typeof callback !== "function" || timer === undefined) {
       throw new Error("Missing autosave timer");
     }
@@ -494,7 +626,9 @@ describe("host synchronization", () => {
     cleanups.add(() => Promise.resolve(sender.destroy()));
     cleanups.add(() => Promise.resolve(receiver.destroy()));
     await Promise.all([synced(sender), synced(receiver)]);
-    let remotePresence: readonly { readonly state: Readonly<Record<string, unknown>> }[] = [];
+    let remotePresence: readonly {
+      readonly state: Readonly<Record<string, unknown>>;
+    }[] = [];
     const unsubscribe = receiver.subscribePresence((presence) => {
       remotePresence = presence;
     });

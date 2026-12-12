@@ -32,7 +32,6 @@ import {
   DEFAULT_CLIENT_LIMIT,
   isClientLimit,
   type PageRoomIdentity,
-  type PagePersistenceResponse,
   type PagePersistenceSnapshot,
   type SynchronizedPageContent,
 } from "@squillpad/synchronization";
@@ -442,6 +441,44 @@ export class HostSynchronizationService {
       }
     });
     return operation;
+  }
+
+  /**
+   * Duplicates pages from one capture of their loaded rooms without flushing or marking them saved.
+   * Each receipt is a room revision a client observed after sending its edits on that page's socket.
+   */
+  runPageDuplication(
+    scope: () => Promise<readonly string[]>,
+    receipts: ReadonlyMap<string, number>,
+    duplicate: (content: ReadonlyMap<string, StoredPageContent>) => Promise<NotebookHierarchy>,
+  ): Promise<NotebookHierarchy> {
+    return this.#serializeCanonicalOperation(async () => {
+      if (this.#closed || this.#repositoryOperationActive) {
+        throw new Error("The host is stopping or busy with a repository snapshot");
+      }
+      const pageIds = new Set(await scope());
+      const loaded = new Map<string, HostPageRoom>();
+      for (const room of await Promise.all(
+        [...this.#rooms.values()].map((room) => room.catch(() => undefined)),
+      )) {
+        if (room !== undefined && room.deletionState === undefined) {
+          loaded.set(room.identity.pageId, room);
+        }
+      }
+      for (const [pageId, revision] of receipts) {
+        const room = loaded.get(pageId);
+        if (room === undefined || room.dirtyRevision < revision) {
+          throw new Error("A page being duplicated is unavailable. Try again.");
+        }
+      }
+      // Capture synchronously so every loaded page reflects the same moment.
+      const content = new Map<string, StoredPageContent>();
+      for (const pageId of pageIds) {
+        const room = loaded.get(pageId);
+        if (room !== undefined) content.set(pageId, materializePageDocument(room.document));
+      }
+      return duplicate(content);
+    });
   }
 
   #retireDeletedRoom(room: HostPageRoom): void {

@@ -34,6 +34,7 @@ import {
   type ProjectHierarchyService,
   type ProjectStorageDiagnostics,
   type RuntimeCacheCleanupResult,
+  type StoredPageContent,
 } from "@squillpad/storage";
 import { isClientLimit, MAX_CLIENT_LIMIT, MIN_CLIENT_LIMIT } from "@squillpad/synchronization";
 
@@ -841,14 +842,17 @@ function clientSynchronizationStatus(
   HostSynchronizationStatus,
   "activeRooms" | "connectedClients" | "clientLimit" | "clientSlotsUsed"
 > {
-  const {
-    activeRooms: _activeRooms,
-    connectedClients: _connectedClients,
-    clientLimit: _clientLimit,
-    clientSlotsUsed: _clientSlotsUsed,
-    ...clientStatus
-  } = status;
-  return clientStatus;
+  const clientStatus: {
+    -readonly [Key in keyof HostSynchronizationStatus]?: HostSynchronizationStatus[Key];
+  } = { ...status };
+  delete clientStatus.activeRooms;
+  delete clientStatus.connectedClients;
+  delete clientStatus.clientLimit;
+  delete clientStatus.clientSlotsUsed;
+  return clientStatus as Omit<
+    HostSynchronizationStatus,
+    "activeRooms" | "connectedClients" | "clientLimit" | "clientSlotsUsed"
+  >;
 }
 
 function enforceLoginRateLimit(attempts: Map<string, readonly number[]>, key: string): void {
@@ -1093,6 +1097,12 @@ async function handleHierarchyRequest(
     } else if (action === "update-autosave-frequency") {
       requireProjectSettingsHostAuthorization(authentication, request);
     }
+    if (action === "duplicate-page" || action === "duplicate-section") {
+      const result = await duplicateLiveContent(hierarchy, synchronization, action, body);
+      await onHierarchyMutation?.(action, result);
+      sendJson(response, 200, result);
+      return;
+    }
     const execute = () => executeHierarchyCommand(hierarchy, action, body);
     const deletion =
       body.confirmed === true && (action === "delete-section" || action === "delete-page")
@@ -1118,6 +1128,50 @@ async function handleHierarchyRequest(
   }
 }
 
+/** Duplicates from loaded live rooms where available, without saving the source pages. */
+function duplicateLiveContent(
+  hierarchy: ProjectHierarchyService,
+  synchronization: HostSynchronizationService | undefined,
+  action: "duplicate-page" | "duplicate-section",
+  body: Record<string, unknown>,
+): Promise<NotebookHierarchy> {
+  const sourceSectionId = requiredString(body, "sourceSectionId");
+  const targetIndex = optionalInteger(body, "targetIndex");
+  const sourcePageId = action === "duplicate-page" ? requiredString(body, "sourcePageId") : "";
+  const targetSectionId =
+    action === "duplicate-page" ? requiredString(body, "targetSectionId") : "";
+  const receipts = optionalReceipts(body);
+  const duplicate = (content: ReadonlyMap<string, StoredPageContent>) =>
+    action === "duplicate-page"
+      ? hierarchy.duplicatePage(sourceSectionId, sourcePageId, targetSectionId, targetIndex, {
+          content,
+        })
+      : hierarchy.duplicateSection(sourceSectionId, targetIndex, { content });
+  if (synchronization === undefined) return duplicate(new Map());
+  return synchronization.runPageDuplication(
+    async () =>
+      action === "duplicate-page" ? [sourcePageId] : hierarchy.loadSectionPageIds(sourceSectionId),
+    receipts,
+    duplicate,
+  );
+}
+
+function optionalReceipts(body: Record<string, unknown>): ReadonlyMap<string, number> {
+  const value = body.receipts;
+  if (value === undefined) return new Map();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("receipts must map page IDs to revisions");
+  }
+  const receipts = new Map<string, number>();
+  for (const [pageId, revision] of Object.entries(value)) {
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+      throw new Error("receipts must map page IDs to revisions");
+    }
+    receipts.set(pageId, revision);
+  }
+  return receipts;
+}
+
 async function executeHierarchyCommand(
   hierarchy: ProjectHierarchyService,
   action: string,
@@ -1127,11 +1181,6 @@ async function executeHierarchyCommand(
     case "create-section":
       return hierarchy.createSection(
         optionalString(body, "title") ?? "Untitled Section",
-        optionalInteger(body, "targetIndex"),
-      );
-    case "duplicate-section":
-      return hierarchy.duplicateSection(
-        requiredString(body, "sourceSectionId"),
         optionalInteger(body, "targetIndex"),
       );
     case "rename-section":
@@ -1154,13 +1203,6 @@ async function executeHierarchyCommand(
       return hierarchy.createPage(
         requiredString(body, "sectionId"),
         optionalString(body, "title") ?? "Untitled Page",
-        optionalInteger(body, "targetIndex"),
-      );
-    case "duplicate-page":
-      return hierarchy.duplicatePage(
-        requiredString(body, "sourceSectionId"),
-        requiredString(body, "sourcePageId"),
-        requiredString(body, "targetSectionId"),
         optionalInteger(body, "targetIndex"),
       );
     case "rename-page":
