@@ -431,6 +431,8 @@ function syncStatusLabel(status: SynchronizationStatus): string {
       return "Host disconnected";
     case "project-reloaded":
       return "Project reloaded";
+    case "page-deleted":
+      return "Page deleted";
     case "host-stopped":
       return "Host stopped";
   }

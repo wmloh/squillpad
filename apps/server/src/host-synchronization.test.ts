@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import * as Y from "yjs";
 import { tmpdir } from "node:os";
@@ -24,6 +24,7 @@ import {
 } from "@squillpad/synchronization";
 import {
   createProject,
+  openProject,
   ProjectHierarchyService,
   type StoredPageContent,
   type ProjectSession,
@@ -713,6 +714,147 @@ describe("host synchronization", () => {
     );
     expect(await readFile(canvasPath(fixture), "utf8")).toBe(malformed);
     await expect(fixture.stop()).rejects.toThrow();
+  });
+
+  it.each(["page", "section"] as const)(
+    "saves a surviving page after deleting an open %s",
+    async (kind) => {
+      const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
+      const created = await fixture.hierarchy.createSection("Surviving section");
+      const sectionId = created.sections.at(-1)!.manifest.id;
+      const tree = await fixture.hierarchy.createPage(sectionId, "Survivor");
+      const section = tree.sections.at(-1)!;
+      const survivor = section.pages[0]!;
+      const deletedClient = client(fixture.url, fixture.projectId, fixture.pageId);
+      const deletedPeer = client(fixture.url, fixture.projectId, fixture.pageId);
+      const survivorClient = client(fixture.url, fixture.projectId, survivor.id);
+      const clients = [deletedClient, deletedPeer, survivorClient];
+      const sectionPageIds = [fixture.pageId];
+      if (kind === "section") {
+        const hierarchy = await fixture.hierarchy.createPage(fixture.sectionId, "Also deleted");
+        const sibling = hierarchy.sections[0]!.pages.at(-1)!;
+        sectionPageIds.push(sibling.id);
+        clients.push(client(fixture.url, fixture.projectId, sibling.id));
+      }
+      for (const value of clients) {
+        cleanups.add(() => Promise.resolve(value.destroy()));
+        await synced(value);
+      }
+      const survivorKey = `${fixture.projectId}:${survivor.id}`;
+      replacePageContent(survivorClient.document, {
+        canvas: [markdownRecord()],
+        markdown: { [MARKDOWN_ID]: "pending before deletion" },
+      });
+      await eventually(
+        () => fixture.synchronization.status().canonical?.[survivorKey]?.dirty === true,
+      );
+      if (kind === "section") {
+        // A confirmed section deletion also clears an existing error within the section.
+        await writeFile(canvasPath(fixture), "{ malformed canvas }\n");
+        await eventually(() => fixture.synchronization.status().canonicalError !== undefined);
+      }
+      const { hierarchyRevision = 0 } = fixture.synchronization.status();
+      const response = await fetch(
+        new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: `delete-${kind}`,
+            sectionId: fixture.sectionId,
+            pageId: fixture.pageId,
+            confirmed: true,
+          }),
+        },
+      );
+      expect(response.ok).toBe(true);
+      await eventually(
+        () => (fixture.synchronization.status().hierarchyRevision ?? 0) > hierarchyRevision,
+      );
+      await eventually(() =>
+        clients
+          .filter((value) => value !== survivorClient)
+          .every((value) => value.status === "page-deleted" && !value.provider.shouldConnect),
+      );
+      expect(fixture.synchronization.status()).toMatchObject({
+        activeRooms: 1,
+        connectedClients: 1,
+      });
+      expect(fixture.synchronization.status().canonicalError).toBeUndefined();
+      expect(survivorClient.status).toBe("synchronized");
+      const before = fixture.synchronization.status().canonical?.[survivorKey]?.revision ?? 0;
+      updateMarkdownSource(survivorClient.document, MARKDOWN_ID, "saved after deletion");
+      await eventually(
+        () => (fixture.synchronization.status().canonical?.[survivorKey]?.revision ?? 0) > before,
+      );
+      await fixture.synchronization.flush();
+      expect(
+        (await fixture.hierarchy.loadPage(section.manifest.id, survivor.id)).markdown[MARKDOWN_ID],
+      ).toBe("saved after deletion");
+
+      // Exercise the canonical flush and reload used by repository snapshot replacement.
+      const release = await fixture.synchronization.beginRepositoryOperation();
+      try {
+        await fixture.synchronization.reloadCanonicalProject(fixture.projectId);
+      } finally {
+        release();
+      }
+      for (const value of clients) value.destroy();
+      await fixture.stop();
+      await fixture.session.close();
+      sessions.delete(fixture.session);
+      const reopened = await openProject(fixture.root);
+      sessions.add(reopened);
+      const restarted = await restartHost({
+        ...fixture,
+        session: reopened,
+        hierarchy: new ProjectHierarchyService(reopened),
+      });
+      const remainingIds = (await restarted.hierarchy.load()).sections.flatMap(
+        ({ manifest }) => manifest.pageIds,
+      );
+      for (const deleted of sectionPageIds) expect(remainingIds).not.toContain(deleted);
+      expect(
+        (await restarted.hierarchy.loadPage(section.manifest.id, survivor.id)).markdown[
+          MARKDOWN_ID
+        ],
+      ).toBe("saved after deletion");
+    },
+  );
+
+  it("keeps unexpected external page file loss protected", async () => {
+    const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
+    const tree = await fixture.hierarchy.createPage(fixture.sectionId, "Survivor");
+    const survivor = tree.sections[0]!.pages.at(-1)!;
+    const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
+    const other = client(fixture.url, fixture.projectId, survivor.id);
+    for (const value of [clientValue, other]) {
+      cleanups.add(() => Promise.resolve(value.destroy()));
+      await synced(value);
+    }
+    const path = canvasPath(fixture);
+    const original = await readFile(path);
+    await unlink(path);
+    try {
+      await eventually(() => fixture.synchronization.status().canonicalError !== undefined);
+      expect(clientValue.status).toBe("synchronized");
+      replacePageContent(other.document, {
+        canvas: [markdownRecord()],
+        markdown: { [MARKDOWN_ID]: "held until the lost file is restored" },
+      });
+      const key = `${fixture.projectId}:${survivor.id}`;
+      await eventually(() => fixture.synchronization.status().canonical?.[key]?.dirty === true);
+      await expect(fixture.synchronization.flushPage(survivor.id)).rejects.toThrow();
+      expect((await fixture.hierarchy.loadPage(fixture.sectionId, survivor.id)).canvas).toEqual([]);
+      await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await writeFile(path, original);
+      await eventually(() => fixture.synchronization.status().canonicalError === undefined);
+    }
+    await fixture.synchronization.flushPage(survivor.id);
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, survivor.id)).markdown[MARKDOWN_ID],
+    ).toBe("held until the lost file is restored");
   });
 
   it("rescans externally changed hierarchy manifests while the host is open", async () => {

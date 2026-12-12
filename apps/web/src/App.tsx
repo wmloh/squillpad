@@ -115,7 +115,7 @@ const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
 const PROJECT_PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const SAVE_STATUS_POSSIBILITIES = "Saving, Saved, Save error";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
-  "Connecting, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Host stopped";
+  "Connecting, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Host stopped";
 let nextPictureInPictureId = 0;
 
 function sameSaveStatuses(
@@ -136,6 +136,13 @@ function sameSaveStatuses(
       before.error === after.error
     );
   });
+}
+
+function withoutKeys<Value>(
+  record: Readonly<Record<string, Value>>,
+  keys: ReadonlySet<string>,
+): Readonly<Record<string, Value>> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)));
 }
 
 type PendingDeletion =
@@ -317,6 +324,7 @@ export function App() {
   const profileSettingsSaveQueueRef = useRef(Promise.resolve());
   const profileCacheHasAuthenticatedUserRef = useRef(false);
   const hierarchyRef = useRef<NotebookHierarchy | undefined>(undefined);
+  const knownPageIdsRef = useRef<ReadonlySet<string>>(new Set());
   const hostSessionRef = useRef(false);
   const clientHostingStoppedRef = useRef(false);
   const clientReadOnlyRef = useRef(false);
@@ -654,6 +662,37 @@ export function App() {
   }, [selection.pageId]);
 
   const applyHierarchy = useCallback((next: NotebookHierarchy) => {
+    const pageIds = new Set(next.sections.flatMap((section) => section.manifest.pageIds));
+    const deleted = new Set([...knownPageIdsRef.current].filter((id) => !pageIds.has(id)));
+    knownPageIdsRef.current = pageIds;
+    hierarchyRef.current = next;
+    if (deleted.size > 0) {
+      markdownPublisherRef.current?.cancelWhere((key) => deleted.has(key.split("\u0000", 1)[0]!));
+      for (const pageId of deleted) {
+        geometryPublisherRef.current?.cancel(pageId);
+        pendingMarkdownRef.current.delete(pageId);
+        pendingSynchronizedMarkdownRef.current.delete(pageId);
+        pageFetchesRef.current.delete(pageId);
+        const livePage = livePagesRef.current.get(pageId);
+        livePagesRef.current.delete(pageId);
+        if (livePage !== undefined) {
+          livePage.disposeObserver();
+          livePage.client.destroy();
+          livePage.document.destroy();
+        }
+      }
+      if (laserPageRef.current !== undefined && deleted.has(laserPageRef.current)) {
+        laserPageRef.current = undefined;
+      }
+      pagesRef.current = withoutKeys(pagesRef.current, deleted);
+      setPages(pagesRef.current);
+      setReadyPageIds((current) => new Set([...current].filter((id) => !deleted.has(id))));
+      setSyncStatuses((current) => withoutKeys(current, deleted));
+      setLaserPointersByPage((current) => withoutKeys(current, deleted));
+      setGeometryPreviewsByPage((current) => withoutKeys(current, deleted));
+      const saveKeys = new Set([...deleted].map((id) => pageStatusKey(next.notebook.projectId, id)));
+      setSaveStatuses((current) => withoutKeys(current, saveKeys));
+    }
     setHierarchy(next);
     setMarkdownBoxAppearance(
       readMarkdownBoxAppearance(next.notebook.settings.metadata) ?? DEFAULT_MARKDOWN_BOX_APPEARANCE,
@@ -672,7 +711,6 @@ export function App() {
     setSelection((current) => resolveSelection(next, current));
     setError(undefined);
   }, []);
-  hierarchyRef.current = hierarchy;
   const loadCachedPage = useCallback((sectionId: string, pageId: string): Promise<PageData> => {
     const cached = pagesRef.current[pageId];
     if (cached !== undefined) return Promise.resolve(cached);
@@ -778,11 +816,12 @@ export function App() {
     let cancelled = false;
     const refresh = async () => {
       try {
-        const next = await fetchHierarchy();
         const current = hierarchyRef.current;
+        const next = await fetchHierarchy();
         if (
           cancelled ||
           current === undefined ||
+          hierarchyRef.current !== current ||
           JSON.stringify(current) === JSON.stringify(next)
         ) {
           return;
@@ -864,7 +903,11 @@ export function App() {
         if (pagesRef.current[page.id] !== undefined) continue;
         void loadCachedPage(section.manifest.id, page.id)
           .then((next) => {
-            if (cancelled || pagesRef.current[page.id] !== undefined) return;
+            if (
+              cancelled ||
+              !knownPageIdsRef.current.has(page.id) ||
+              pagesRef.current[page.id] !== undefined
+            ) return;
             pagesRef.current = { ...pagesRef.current, [page.id]: next };
             setPages(pagesRef.current);
             if (clientReadOnlyRef.current) {
@@ -911,7 +954,7 @@ export function App() {
     let cancelled = false;
     void loadCachedPage(sectionId, pageId)
       .then((page) => {
-        if (cancelled) return;
+        if (cancelled || !knownPageIdsRef.current.has(pageId)) return;
         if (pagesRef.current[pageId] === undefined) {
           pagesRef.current = { ...pagesRef.current, [pageId]: page };
           setPages(pagesRef.current);
@@ -965,11 +1008,7 @@ export function App() {
             [pageId]: geometryPreviews,
           }));
         });
-        const disposeObserver = () => {
-          disposePageObserver();
-          disposePresenceObserver();
-        };
-        client.subscribe((status) => {
+        const disposeStatusObserver = client.subscribe((status) => {
           setSyncStatuses((current) => ({ ...current, [pageId]: status }));
           if (status === "project-reloaded") window.location.reload();
           if (status === "host-stopped") handleRemoteHostStopped();
@@ -980,16 +1019,26 @@ export function App() {
             setReadyPageIds((current) => new Set(current).add(pageId));
           }
         });
+        const livePage = {
+          client,
+          document,
+          disposeObserver: () => {
+            disposePageObserver();
+            disposePresenceObserver();
+            disposeStatusObserver();
+          },
+        };
+        livePagesRef.current.set(pageId, livePage);
         void client.persistence?.whenSynced.then(() => {
+          if (livePagesRef.current.get(pageId) !== livePage) return;
           if (!isPageDocumentEmpty(document) || page.canvas.length === 0) {
             publishDocument();
             setReadyPageIds((current) => new Set(current).add(pageId));
           }
         });
-        livePagesRef.current.set(pageId, { client, document, disposeObserver });
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (!cancelled && knownPageIdsRef.current.has(pageId)) setError(errorMessage(reason));
       });
     return () => {
       cancelled = true;
@@ -1011,10 +1060,11 @@ export function App() {
     let cancelled = false;
     const refresh = async () => {
       try {
+        const currentHierarchy = hierarchyRef.current;
         const status = await requestJson<SynchronizationStatusResponse>("/api/sync/status", {
           method: "GET",
         });
-        if (!cancelled) {
+        if (!cancelled && hierarchyRef.current === currentHierarchy) {
           const next = status.canonical ?? {};
           setSaveStatuses((current) => (sameSaveStatuses(current, next) ? current : next));
         }
@@ -1126,7 +1176,7 @@ export function App() {
   );
 
   const updateLaserPointers = useCallback((pageId: string, pointers: readonly LaserPointer[]) => {
-    if (clientHostingStoppedRef.current) return;
+    if (clientHostingStoppedRef.current || !knownPageIdsRef.current.has(pageId)) return;
     const previousPageId = laserPageRef.current;
     if (previousPageId !== undefined && previousPageId !== pageId) {
       livePagesRef.current.get(previousPageId)?.client.setPresenceField("laser", undefined);
@@ -1143,7 +1193,7 @@ export function App() {
 
   const updateGeometryPreview = useCallback(
     (pageId: string, preview: GeometryPreview | undefined) => {
-      if (clientReadOnlyRef.current) return;
+      if (clientReadOnlyRef.current || !knownPageIdsRef.current.has(pageId)) return;
       if (preview === undefined) {
         geometryPublisherRef.current?.cancel(pageId);
         livePagesRef.current.get(pageId)?.client.setPresenceField("geometry", undefined);
@@ -1160,29 +1210,8 @@ export function App() {
       setBusy(true);
       try {
         const next = await sendCommand(value);
-        if (after === undefined) {
-          applyHierarchy(next);
-        } else {
-          setHierarchy(next);
-          setMarkdownBoxAppearance(
-            readMarkdownBoxAppearance(next.notebook.settings.metadata) ??
-              DEFAULT_MARKDOWN_BOX_APPEARANCE,
-          );
-          setMarkdownColorStyles(
-            readMarkdownColorStyles(next.notebook.settings.metadata) ??
-              EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-          );
-          setLaserPointerSettings(
-            readLaserPointerSettings(next.notebook.settings.metadata) ??
-              DEFAULT_LASER_POINTER_SETTINGS,
-          );
-          setAutosaveIntervalSeconds(
-            readAutosaveIntervalSeconds(next.notebook.settings.metadata) ??
-              DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-          );
-          setError(undefined);
-          after(next);
-        }
+        applyHierarchy(next);
+        after?.(next);
       } catch (reason) {
         setError(errorMessage(reason));
       } finally {
@@ -1255,6 +1284,7 @@ export function App() {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ pageId }),
         });
+        if (!knownPageIdsRef.current.has(pageId)) return;
         setSaveStatuses((current) => {
           const previous = current[statusKey];
           return {
@@ -1267,6 +1297,7 @@ export function App() {
           };
         });
       } catch (reason) {
+        if (!knownPageIdsRef.current.has(pageId)) return;
         setSaveStatuses((current) => {
           const previous = current[statusKey];
           return {
@@ -1608,8 +1639,7 @@ export function App() {
             pageId: pending.pageId,
             confirmed: true,
           };
-    void command(value, (next) => {
-      applyHierarchy(next);
+    void command(value, () => {
       setPendingDeletion(undefined);
     });
   };
@@ -2162,6 +2192,8 @@ function synchronizationStatusDescription(status: SynchronizationStatus): string
       return "The host disconnected, so this page is read-only until synchronization resumes.";
     case "project-reloaded":
       return "The project snapshot changed; reloading into the new synchronization generation.";
+    case "page-deleted":
+      return "This page was deleted from the notebook.";
     case "host-stopped":
       return "The host stopped, so this page is read-only.";
   }

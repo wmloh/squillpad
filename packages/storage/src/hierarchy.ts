@@ -81,6 +81,11 @@ export class ProjectHierarchyService {
     return { notebook, sections };
   }
 
+  async loadSectionPageIds(sectionId: string): Promise<readonly string[]> {
+    await this.#assertSectionReferenced(sectionId);
+    return (await this.#session.loadSection(sectionId)).pageIds;
+  }
+
   /** Updates project-wide ink colors while preserving all other notebook settings. */
   updateSynchronizedInkColors(colors: SynchronizedInkColors): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {

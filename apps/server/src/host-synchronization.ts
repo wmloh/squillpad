@@ -9,6 +9,7 @@ import {
   isAutosaveIntervalSeconds,
   serializeCanvasJsonLines,
   type AutosaveIntervalSeconds,
+  type NotebookHierarchy,
 } from "@squillpad/core-model";
 import {
   createPageDocument,
@@ -21,6 +22,8 @@ import {
   REPOSITORY_OPERATION_CLOSE_REASON,
   PROJECT_RELOADED_CLOSE_CODE,
   PROJECT_RELOADED_CLOSE_REASON,
+  PAGE_DELETED_CLOSE_CODE,
+  PAGE_UNAVAILABLE_CLOSE_CODE,
   CLIENT_LIMIT_CLOSE_CODE,
   CLIENT_LIMIT_CLOSE_REASON,
   DEFAULT_CLIENT_LIMIT,
@@ -109,6 +112,7 @@ interface ExpectedFileWrite {
 }
 
 interface HostPageRoom {
+  readonly roomId: string;
   readonly document: Y.Doc;
   readonly awareness: Awareness;
   readonly clients: Set<WebSocket>;
@@ -131,6 +135,7 @@ interface HostPageRoom {
   materializationError: string | undefined;
   readonly projectRoot: string;
   canonicalBlocked: boolean;
+  deletionState?: "pending" | "retired";
 }
 
 export interface HostSynchronizationOptions {
@@ -175,6 +180,8 @@ export class HostSynchronizationService {
   #pendingFileEvents = new Set<string>();
   #canonicalRescanInProgress = false;
   #canonicalRescanPending = false;
+  #canonicalOperations: Promise<void> = Promise.resolve();
+  #hierarchyDeletion: Promise<void> | undefined;
   #hierarchyRevision = 0;
   #closed = false;
   #notifyClientsOnClose = false;
@@ -240,7 +247,7 @@ export class HostSynchronizationService {
       }
       if (identity.projectId !== this.#projectId) {
         this.#webSockets.handleUpgrade(request, socket, head, (client) => {
-          client.close(4404, "Synchronization room unavailable");
+          client.close(PAGE_UNAVAILABLE_CLOSE_CODE, "Synchronization room unavailable");
         });
         return;
       }
@@ -261,7 +268,7 @@ export class HostSynchronizationService {
             pageId: parsePageRoomId(roomId)?.pageId,
             roomId,
           });
-          client.close(4404, "Synchronization room unavailable");
+          client.close(PAGE_UNAVAILABLE_CLOSE_CODE, "Synchronization room unavailable");
         });
       });
     });
@@ -297,6 +304,7 @@ export class HostSynchronizationService {
 
   async flush(): Promise<void> {
     await this.#watchReady.catch(() => undefined);
+    await this.#hierarchyDeletion;
     const rooms = await Promise.all(this.#rooms.values());
     await Promise.all(rooms.map((room) => this.#flushRoom(room)));
   }
@@ -349,9 +357,105 @@ export class HostSynchronizationService {
 
   /** Saves one loaded page immediately, including its runtime baseline. */
   async flushPage(pageId: string): Promise<void> {
+    await this.#hierarchyDeletion;
     const room = await this.#roomForPage(pageId);
     if (room === undefined) return;
     await this.#flushRoom(room);
+  }
+
+  /** Keeps the watcher from observing a confirmed deletion before its rooms are retired. */
+  runHierarchyMutation(
+    mutate: () => Promise<NotebookHierarchy>,
+    deletion?: { readonly sectionId: string; readonly pageId?: string },
+  ): Promise<NotebookHierarchy> {
+    const operation = this.#serializeCanonicalOperation(async () => {
+      if (this.#closed || this.#repositoryOperationActive) {
+        throw new Error("The host is stopping or busy with a repository snapshot");
+      }
+      if (deletion === undefined) return mutate();
+      await this.#watchReady;
+      this.#hierarchyDeletion = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      const rooms: HostPageRoom[] = [];
+      try {
+        const pageIds =
+          deletion.pageId === undefined
+            ? await this.#options.hierarchy
+                .loadSectionPageIds(deletion.sectionId)
+                .catch(() => undefined)
+            : [deletion.pageId];
+        const loaded = await Promise.all(
+          [...this.#rooms.values()].map((room) => room.catch(() => undefined)),
+        );
+        for (const room of loaded) {
+          if (room === undefined) continue;
+          if (
+            !pageIds?.includes(room.identity.pageId) &&
+            (deletion.pageId !== undefined || room.sectionId !== deletion.sectionId)
+          )
+            continue;
+          room.deletionState = "pending";
+          rooms.push(room);
+        }
+        await Promise.all(rooms.map((room) => room.pendingWrites));
+        const next = await mutate();
+        const remaining = new Set(next.sections.flatMap((section) => section.manifest.pageIds));
+        const retired = rooms.filter((room) => !remaining.has(room.identity.pageId));
+        for (const room of retired) this.#retireDeletedRoom(room);
+        for (const pageId of pageIds ?? []) {
+          if (!remaining.has(pageId)) this.#clearPageErrors(pageId);
+        }
+        for (const room of retired) this.#clearPageErrors(room.identity.pageId);
+        const directory = join(
+          this.#options.projectRoot,
+          "sections",
+          deletion.sectionId,
+          ...(deletion.pageId === undefined ? [] : ["pages", deletion.pageId]),
+        );
+        for (const path of this.#canonicalErrors.keys()) {
+          if (isWithin(directory, resolve(this.#options.projectRoot, path))) {
+            this.#canonicalErrors.delete(path);
+          }
+        }
+        await Promise.all(retired.map((room) => room.pendingWrites));
+        for (const room of retired) {
+          room.awareness.destroy();
+          room.document.destroy();
+        }
+        return next;
+      } finally {
+        for (const room of rooms) {
+          if (room.deletionState === "pending") delete room.deletionState;
+        }
+        // On either outcome, reconcile the resulting disk state and refresh directory watches.
+        await this.#rescanCanonicalFiles();
+        this.#hierarchyDeletion = undefined;
+      }
+    });
+    return operation;
+  }
+
+  #retireDeletedRoom(room: HostPageRoom): void {
+    room.deletionState = "retired";
+    if (room.materializationTimer !== undefined) clearTimeout(room.materializationTimer);
+    if (room.runtimeFlushTimer !== undefined) clearTimeout(room.runtimeFlushTimer);
+    this.#rooms.delete(room.roomId);
+    this.#pageStatuses.delete(`${room.identity.projectId}:${room.identity.pageId}`);
+    for (const client of room.clients) {
+      client.close(PAGE_DELETED_CLOSE_CODE, "Page deleted");
+      this.#disconnect(room, client);
+    }
+  }
+
+  #serializeCanonicalOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#canonicalOperations.then(operation);
+    this.#canonicalOperations = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   /** Quiesces live page rooms until one repository mutation completes. */
@@ -361,6 +465,7 @@ export class HostSynchronizationService {
     }
     this.#repositoryOperationActive = true;
     try {
+      await this.#canonicalOperations;
       await this.#runtimeCleanup;
       for (const room of await Promise.all(this.#rooms.values())) {
         for (const client of room.clients) {
@@ -470,6 +575,7 @@ export class HostSynchronizationService {
     if (this.#closed) return;
     this.#notifyClientsOnClose = options.notifyClients === true;
     this.#closed = true;
+    await this.#canonicalOperations;
     if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
     for (const watcher of this.#watchers.values()) watcher.close();
     this.#watchers.clear();
@@ -576,6 +682,14 @@ export class HostSynchronizationService {
     client.on("error", disconnect);
     const room = await this.#getRoom(roomId);
     state.room = room;
+    if (room.deletionState === "retired") {
+      client.close(PAGE_DELETED_CLOSE_CODE, "Page deleted");
+      return;
+    }
+    if (this.#repositoryOperationActive) {
+      client.close(REPOSITORY_OPERATION_CLOSE_CODE, REPOSITORY_OPERATION_CLOSE_REASON);
+      return;
+    }
     if (!checkAuthorization()) return;
     if (this.#closed) {
       this.#closeClient(client);
@@ -632,7 +746,8 @@ export class HostSynchronizationService {
     return this.#connectedClients >= (localClient ? this.#clientLimit : this.#clientLimit - 1);
   }
 
-  #getRoom(roomId: string): Promise<HostPageRoom> {
+  async #getRoom(roomId: string): Promise<HostPageRoom> {
+    while (this.#hierarchyDeletion !== undefined) await this.#hierarchyDeletion;
     let room = this.#rooms.get(roomId);
     if (room === undefined) {
       room = this.#loadRoom(roomId);
@@ -679,6 +794,7 @@ export class HostSynchronizationService {
       markdown: canonical.markdown,
     };
     const room: HostPageRoom = {
+      roomId,
       document,
       awareness: new Awareness(document),
       clients: new Set(),
@@ -828,7 +944,12 @@ export class HostSynchronizationService {
   }
 
   #scheduleMaterialization(room: HostPageRoom, delay?: number): void {
-    if (room.canonicalBlocked || this.#canonicalErrors.size > 0 || this.#closed) return;
+    if (
+      room.deletionState !== undefined ||
+      room.canonicalBlocked ||
+      this.#canonicalErrors.size > 0 ||
+      this.#closed
+    ) return;
     const effectiveDelay = delay ?? this.#defaultMaterializationDelay();
     if (effectiveDelay === undefined) return;
     if (room.materializationTimer !== undefined) {
@@ -887,7 +1008,11 @@ export class HostSynchronizationService {
   }
 
   async #materialize(room: HostPageRoom, compactRuntime = false): Promise<void> {
-    if (room.canonicalBlocked || this.#canonicalErrors.size > 0) return;
+    if (
+      room.deletionState !== undefined ||
+      room.canonicalBlocked ||
+      this.#canonicalErrors.size > 0
+    ) return;
     const revision = room.dirtyRevision;
     const content = materializePageDocument(room.document);
     const runtimeUpdate = takeBufferedRuntimeUpdate(room);
@@ -956,6 +1081,7 @@ export class HostSynchronizationService {
       room.runtimeFlushTimer = undefined;
     }
     const flush = room.pendingWrites.then(async () => {
+      if (room.deletionState !== undefined) return;
       await this.#materialize(room);
       try {
         await compactRoom(room);
@@ -1044,15 +1170,21 @@ export class HostSynchronizationService {
   }
 
   async #runCanonicalRescan(): Promise<void> {
-    if (this.#closed || this.#canonicalRescanInProgress) return;
+    await this.#serializeCanonicalOperation(() => this.#rescanCanonicalFiles());
+  }
+
+  async #rescanCanonicalFiles(): Promise<void> {
+    if (this.#closed) return;
+    if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
+    this.#watchTimer = undefined;
     this.#canonicalRescanInProgress = true;
     const eventPaths = [...this.#pendingFileEvents];
     this.#pendingFileEvents.clear();
     try {
       await Promise.all(
         [...this.#rooms.values()].map(async (roomPromise) => {
-          const room = await roomPromise;
-          await room.pendingWrites;
+          const room = await roomPromise.catch(() => undefined);
+          await room?.pendingWrites;
         }),
       );
       const current = await scanCanonicalFiles(this.#options.projectRoot);
@@ -1236,6 +1368,7 @@ export class HostSynchronizationService {
   }
 
   #publishRoomStatus(room: HostPageRoom): void {
+    if (room.deletionState === "retired") return;
     this.#pageStatuses.set(`${this.#projectId}:${room.identity.pageId}`, {
       status: room.materializationStatus,
       revision: room.dirtyRevision,

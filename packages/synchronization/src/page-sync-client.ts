@@ -11,6 +11,7 @@ export type SynchronizationStatus =
   | "error"
   | "host-disconnected"
   | "project-reloaded"
+  | "page-deleted"
   | "host-stopped";
 
 export const HOST_STOPPED_CLOSE_CODE = 4401;
@@ -19,6 +20,8 @@ export const REPOSITORY_OPERATION_CLOSE_CODE = 4423;
 export const REPOSITORY_OPERATION_CLOSE_REASON = "Repository snapshot operation in progress";
 export const PROJECT_RELOADED_CLOSE_CODE = 4409;
 export const PROJECT_RELOADED_CLOSE_REASON = "Project snapshot replaced";
+export const PAGE_DELETED_CLOSE_CODE = 4410;
+export const PAGE_UNAVAILABLE_CLOSE_CODE = 4404;
 const RECONNECT_INITIAL_DELAY_MS = 250;
 const RECONNECT_MAX_DELAY_MS = 5_000;
 
@@ -50,8 +53,7 @@ export class PageSyncClient {
   #reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
   #clientOffline = false;
   #hostDisconnected = false;
-  #hostStopped = false;
-  #projectReloaded = false;
+  #stopped = false;
   #status: SynchronizationStatus = "connecting";
 
   constructor(options: PageSyncClientOptions) {
@@ -71,7 +73,7 @@ export class PageSyncClient {
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
     });
     this.provider.on("status", ({ status }: { status: string }) => {
-      if (this.#hostStopped || this.#projectReloaded) return;
+      if (this.#stopped) return;
       if (status === "connected") {
         this.#reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
         this.#clearReconnectTimer();
@@ -86,38 +88,46 @@ export class PageSyncClient {
       this.#setStatus(next);
     });
     this.provider.on("sync", (synced: boolean) => {
-      if (synced && !this.#hostStopped && !this.#projectReloaded) {
+      if (synced && !this.#stopped) {
         this.#hostDisconnected = false;
         this.#setStatus("synchronized");
       }
     });
     this.provider.on("connection-error", () => {
-      if (!this.#hostStopped && !this.#projectReloaded) {
+      if (!this.#stopped) {
         this.#hostDisconnected = true;
         this.#setStatus("host-disconnected");
         this.#scheduleReconnect();
       }
     });
     this.provider.on("closed", (event: { readonly code: number; readonly reason: string }) => {
-      if (this.#hostStopped || this.#projectReloaded) return;
+      if (this.#stopped) return;
       if (this.#clientOffline) {
         this.#setStatus("offline");
         return;
       }
-      if (event.code === PROJECT_RELOADED_CLOSE_CODE) {
-        this.#projectReloaded = true;
+      const terminalStatus =
+        event.code === PROJECT_RELOADED_CLOSE_CODE
+          ? "project-reloaded"
+          : event.code === HOST_STOPPED_CLOSE_CODE
+            ? "host-stopped"
+            : event.code === PAGE_DELETED_CLOSE_CODE
+              ? "page-deleted"
+              : undefined;
+      if (terminalStatus !== undefined) {
+        this.#stopped = true;
+        this.#clearReconnectTimer();
         this.provider.disconnect();
-        this.#setStatus("project-reloaded");
-        return;
-      }
-      if (event.code === HOST_STOPPED_CLOSE_CODE) {
-        this.#hostStopped = true;
-        this.provider.disconnect();
-        this.#setStatus("host-stopped");
+        this.#setStatus(terminalStatus);
         return;
       }
       if (event.code === REPOSITORY_OPERATION_CLOSE_CODE) {
         this.#setStatus("connecting");
+        this.#scheduleReconnect();
+        return;
+      }
+      if (event.code === PAGE_UNAVAILABLE_CLOSE_CODE) {
+        this.#setStatus("error");
         this.#scheduleReconnect();
         return;
       }
@@ -130,7 +140,7 @@ export class PageSyncClient {
       this.#onlineHandler = undefined;
     } else {
       this.#offlineHandler = () => {
-        if (this.#hostStopped || this.#projectReloaded) return;
+        if (this.#stopped) return;
         this.#clientOffline = true;
         this.#hostDisconnected = false;
         this.#clearReconnectTimer();
@@ -138,7 +148,7 @@ export class PageSyncClient {
         this.#setStatus("offline");
       };
       this.#onlineHandler = () => {
-        if (this.#hostStopped || this.#projectReloaded) return;
+        if (this.#stopped) return;
         this.#clientOffline = false;
         this.#hostDisconnected = false;
         this.#setStatus("connecting");
@@ -186,6 +196,7 @@ export class PageSyncClient {
   }
 
   destroy(): void {
+    this.#stopped = true;
     this.#clearReconnectTimer();
     if (typeof window !== "undefined") {
       if (this.#offlineHandler !== undefined)
@@ -210,7 +221,7 @@ export class PageSyncClient {
     this.#reconnectDelayMs = Math.min(delay * 2, RECONNECT_MAX_DELAY_MS);
     this.#reconnectTimer = setTimeout(() => {
       this.#reconnectTimer = undefined;
-      if (this.#hostStopped || this.#projectReloaded) return;
+      if (this.#stopped) return;
       this.provider.connect();
     }, delay);
   }

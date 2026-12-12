@@ -262,6 +262,7 @@ export function createHostServer(options: HostServerOptions = {}): Server {
         options.hierarchy,
         options.authentication,
         options.onHierarchyMutation,
+        options.synchronization,
       );
       return;
     }
@@ -1100,6 +1101,7 @@ async function handleHierarchyRequest(
   onHierarchyMutation:
     | ((action: string, hierarchy: NotebookHierarchy) => Promise<void> | void)
     | undefined,
+  synchronization: HostSynchronizationService | undefined,
 ): Promise<void> {
   if (hierarchy === undefined) {
     sendJson(response, 503, {
@@ -1125,7 +1127,18 @@ async function handleHierarchyRequest(
     } else if (action === "update-autosave-frequency") {
       requireProjectSettingsHostAuthorization(authentication, request);
     }
-    const result = await executeHierarchyCommand(hierarchy, action, body);
+    const execute = () => executeHierarchyCommand(hierarchy, action, body);
+    const deletion =
+      body.confirmed === true && (action === "delete-section" || action === "delete-page")
+        ? {
+            sectionId: requiredString(body, "sectionId"),
+            ...(action === "delete-page" ? { pageId: requiredString(body, "pageId") } : {}),
+          }
+        : undefined;
+    const result =
+      synchronization === undefined
+        ? await execute()
+        : await synchronization.runHierarchyMutation(execute, deletion);
     await onHierarchyMutation?.(action, result);
     sendJson(response, 200, result);
   } catch (error) {

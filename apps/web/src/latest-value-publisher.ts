@@ -61,6 +61,12 @@ export class LatestValuePublisher<Key, Value> {
     this.#entries.delete(key);
   }
 
+  cancelWhere(matches: (key: Key) => boolean): void {
+    for (const key of this.#entries.keys()) {
+      if (matches(key)) this.cancel(key);
+    }
+  }
+
   destroy(): void {
     for (const current of this.#entries.values()) {
       if (current.timer !== undefined) clearTimeout(current.timer);

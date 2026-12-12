@@ -146,3 +146,49 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await close.click();
   await expect(pip).toHaveCount(0);
 });
+
+test("a peer releases a deleted page and its reference while the surviving page stays editable", async ({
+  page,
+  browser,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  const survivorUrl = page.url();
+  await createPage(page);
+  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    await peer.goto(page.url());
+    await expect(peer.getByText("Synchronized", { exact: true })).toBeVisible();
+    const canvas = peer.getByLabel("Infinite page canvas");
+    const bounds = (await canvas.boundingBox())!;
+    await peer.getByLabel("Miscellaneous tools").click();
+    await peer.getByRole("button", { name: "Picture in picture", exact: true }).click();
+    await drag(
+      peer,
+      { x: bounds.x + 80, y: bounds.y + 80 },
+      { x: bounds.x + 220, y: bounds.y + 180 },
+    );
+    const reference = peer.locator(".picture-in-picture-window");
+    await expect(reference).toHaveCount(1);
+
+    await page.locator(".page-list > li > .page-select").last().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete page", exact: true }).click();
+    await page.getByRole("button", { name: "Delete page", exact: true }).click();
+    await expect(peer).toHaveURL(survivorUrl);
+    await expect(reference).toHaveCount(0);
+    await expect(peer.getByText("Synchronized", { exact: true })).toBeVisible();
+
+    const survivorBounds = (await canvas.boundingBox())!;
+    await peer.getByRole("button", { name: "Text", exact: true }).click();
+    await peer.mouse.click(survivorBounds.x + 180, survivorBounds.y + 140);
+    await peer.keyboard.insertText("Still editing after deletion");
+    await peer.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
+    await expect(
+      page.locator(".kind-markdown").filter({ hasText: "Still editing after deletion" }),
+    ).toBeVisible();
+  } finally {
+    await peerContext.close();
+  }
+});
