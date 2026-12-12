@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WebSocket } from "ws";
+import { createPageDocument, PageSyncClient } from "@squillpad/synchronization";
 
 import {
   createProject,
@@ -226,35 +228,62 @@ describe("host server", () => {
     });
   });
 
-  it("flushes a loaded page through the host-only save endpoint", async () => {
+  it("authorizes a manual save only for the local host connection", async () => {
     const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
     const session = await createProject(root);
     sessions.add(session);
     const hierarchy = new ProjectHierarchyService(session);
     const tree = await hierarchy.load();
     const section = tree.sections[0];
-    if (section === undefined) throw new Error("Missing fixture section");
+    const page = section?.pages[0];
+    if (page === undefined) throw new Error("Missing fixture page");
+    const token = "t".repeat(43);
+    const authentication = await AuthenticationService.open(root, token);
+    const sessionToken = await authentication.register("reader", "a secure passphrase");
     const synchronization = new HostSynchronizationService({
       hierarchy,
       projectId: tree.notebook.projectId,
       projectRoot: root,
-      sharingEnabled: false,
     });
     synchronizations.add(synchronization);
     await synchronization.ready();
-    const server = createHostServer({ hierarchy, synchronization });
+    const server = createHostServer({
+      hierarchy,
+      synchronization,
+      authentication,
+      token,
+    });
     servers.add(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     if (address === null || typeof address === "string") throw new Error("Missing server address");
 
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/sync/save`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pageId: section.pages[0]?.id }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ saved: true });
+    const connect = (accessToken: string) =>
+      new PageSyncClient({
+        accessToken,
+        disableIndexedDb: true,
+        document: createPageDocument(),
+        projectId: tree.notebook.projectId,
+        pageId: page.id,
+        serverUrl: `ws://127.0.0.1:${address.port}/sync`,
+        synchronizationGeneration: synchronization.status().synchronizationGeneration,
+        WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+      });
+    const host = connect(token);
+    const peer = connect(sessionToken);
+    try {
+      await expect.poll(() => [host.status, peer.status]).toEqual(["synchronized", "synchronized"]);
+      await expect(peer.save()).rejects.toThrow("local host access token");
+      await expect(host.save()).resolves.toMatchObject({
+        dirty: false,
+        status: "saved",
+      });
+    } finally {
+      for (const client of [host, peer]) {
+        client.destroy();
+        client.document.destroy();
+      }
+    }
   });
 
   it("registers with the host token and later authenticates with username and password", async () => {
@@ -394,15 +423,6 @@ describe("host server", () => {
           method: "POST",
           headers: { cookie: cookie!, "content-type": "application/json" },
           body: JSON.stringify({ action: "update-autosave-frequency", intervalSeconds: 0 }),
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(`${base}/api/sync/save`, {
-          method: "POST",
-          headers: { cookie: cookie!, "content-type": "application/json" },
-          body: JSON.stringify({ pageId: "00000000-0000-4000-8000-000000000000" }),
         })
       ).status,
     ).toBe(403);

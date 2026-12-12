@@ -41,7 +41,8 @@ packages/:
   synchronization/:
     src/:
       index.ts: Shared Yjs page documents and synchronization types
-      page-sync-client.ts: Client page synchronization
+      page-sync-client.ts: Client page synchronization and persistence requests
+      page-persistence.ts: Ordered persistence request and response messages
   ui/:
     src/:
       SpatialCanvas.tsx: Canvas state, interaction, and history integration

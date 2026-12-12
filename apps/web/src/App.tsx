@@ -118,26 +118,6 @@ const SYNCHRONIZATION_STATUS_POSSIBILITIES =
   "Connecting, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Host stopped";
 let nextPictureInPictureId = 0;
 
-function sameSaveStatuses(
-  current: Readonly<Record<string, SaveSnapshot>>,
-  next: Readonly<Record<string, SaveSnapshot>>,
-): boolean {
-  const currentKeys = Object.keys(current);
-  if (currentKeys.length !== Object.keys(next).length) return false;
-  return currentKeys.every((key) => {
-    const before = current[key];
-    const after = next[key];
-    return (
-      before !== undefined &&
-      after !== undefined &&
-      before.status === after.status &&
-      before.revision === after.revision &&
-      before.dirty === after.dirty &&
-      before.error === after.error
-    );
-  });
-}
-
 function withoutKeys<Value>(
   record: Readonly<Record<string, Value>>,
   keys: ReadonlySet<string>,
@@ -334,6 +314,9 @@ export function App() {
   const pagesRef = useRef<Readonly<Record<string, PageData>>>({});
   const pageFetchesRef = useRef(new Map<string, Promise<PageData>>());
   const livePagesRef = useRef(new Map<string, LivePage>());
+  const pageEditVersionsRef = useRef(new Map<string, number>());
+  const saveStatusEpochRef = useRef(0);
+  const savingPageRef = useRef<string | undefined>(undefined);
   const laserPageRef = useRef<string | undefined>(undefined);
   const pendingMarkdownRef = useRef(new Map<string, Record<string, string>>());
   const pendingSynchronizedMarkdownRef = useRef(new Map<string, Record<string, string>>());
@@ -672,6 +655,7 @@ export function App() {
         geometryPublisherRef.current?.cancel(pageId);
         pendingMarkdownRef.current.delete(pageId);
         pendingSynchronizedMarkdownRef.current.delete(pageId);
+        pageEditVersionsRef.current.delete(pageId);
         pageFetchesRef.current.delete(pageId);
         const livePage = livePagesRef.current.get(pageId);
         livePagesRef.current.delete(pageId);
@@ -944,6 +928,22 @@ export function App() {
     });
   }, [hierarchy]);
 
+  const markPageDirty = useCallback((pageId: string) => {
+    const projectId = hierarchyRef.current?.notebook.projectId;
+    if (projectId === undefined) return;
+    const versions = pageEditVersionsRef.current;
+    versions.set(pageId, (versions.get(pageId) ?? 0) + 1);
+    const key = pageStatusKey(projectId, pageId);
+    setSaveStatuses((current) => {
+      const previous = current[key];
+      if (previous?.dirty) return current;
+      return {
+        ...current,
+        [key]: { status: "saved", ...previous, dirty: true },
+      };
+    });
+  }, []);
+
   useEffect(() => {
     if (hierarchy === undefined || synchronizationGeneration === undefined) return;
     const projectId = hierarchy.notebook.projectId;
@@ -961,6 +961,8 @@ export function App() {
         }
         if (clientReadOnlyRef.current) return;
         const document = createPageDocument();
+        const recordPageEdit = () => markPageDirty(pageId);
+        document.on("update", recordPageEdit);
         const publishDocument = () => {
           try {
             const content = materializePageDocument(document);
@@ -1023,6 +1025,7 @@ export function App() {
           client,
           document,
           disposeObserver: () => {
+            document.off("update", recordPageEdit);
             disposePageObserver();
             disposePresenceObserver();
             disposeStatusObserver();
@@ -1049,6 +1052,7 @@ export function App() {
     handleRemoteHostStopped,
     hierarchy,
     loadCachedPage,
+    markPageDirty,
     selection.pageId,
     selection.sectionId,
     synchronizationGeneration,
@@ -1058,22 +1062,47 @@ export function App() {
     const pageId = selection.pageId;
     if (pageId === undefined) return;
     let cancelled = false;
+    let timer: number | undefined;
     const refresh = async () => {
       try {
-        const currentHierarchy = hierarchyRef.current;
-        const status = await requestJson<SynchronizationStatusResponse>("/api/sync/status", {
-          method: "GET",
+        const livePage = livePagesRef.current.get(pageId);
+        const projectId = hierarchyRef.current?.notebook.projectId;
+        if (
+          livePage?.client.status !== "synchronized" ||
+          projectId === undefined ||
+          savingPageRef.current === pageId ||
+          pendingSynchronizedMarkdownRef.current.has(pageId)
+        )
+          return;
+        const editVersion = pageEditVersionsRef.current.get(pageId);
+        const saveEpoch = saveStatusEpochRef.current;
+        const snapshot = await livePage.client.readPersistence();
+        if (
+          cancelled ||
+          livePagesRef.current.get(pageId) !== livePage ||
+          pageEditVersionsRef.current.get(pageId) !== editVersion ||
+          saveStatusEpochRef.current !== saveEpoch
+        )
+          return;
+        const key = pageStatusKey(projectId, pageId);
+        setSaveStatuses((current) => {
+          const previous = current[key];
+          if (
+            previous?.manualFailure ||
+            (previous?.status === snapshot.status &&
+              previous.dirty === snapshot.dirty &&
+              previous.error === snapshot.error)
+          )
+            return current;
+          return { ...current, [key]: snapshot };
         });
-        if (!cancelled && hierarchyRef.current === currentHierarchy) {
-          const next = status.canonical ?? {};
-          setSaveStatuses((current) => (sameSaveStatuses(current, next) ? current : next));
-        }
       } catch {
         // Network synchronization status remains available when this auxiliary request fails.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void refresh(), 500);
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -1151,6 +1180,7 @@ export function App() {
       const current = pagesRef.current[pageId];
       if (current === undefined) return;
       if (livePage !== undefined) {
+        if (current.markdown[elementId] !== source) markPageDirty(pageId);
         if (!current.canvas.some((element) => element.id === elementId)) {
           pendingMarkdownRef.current.set(pageId, {
             ...pendingMarkdownRef.current.get(pageId),
@@ -1172,7 +1202,7 @@ export function App() {
       };
       setPages(pagesRef.current);
     },
-    [],
+    [markPageDirty],
   );
 
   const updateLaserPointers = useCallback((pageId: string, pointers: readonly LaserPointer[]) => {
@@ -1269,54 +1299,58 @@ export function App() {
     [command],
   );
 
-  const saveCurrentPage = useCallback(
-    async (pageId: string) => {
-      if (!hostSessionRef.current || clientReadOnlyRef.current || savingPageId !== undefined) {
+  const saveCurrentPage = useCallback(async (pageId: string) => {
+    if (
+      !hostSessionRef.current ||
+      clientReadOnlyRef.current ||
+      savingPageRef.current !== undefined
+    ) {
+      return;
+    }
+    const projectId = hierarchyRef.current?.notebook.projectId;
+    if (projectId === undefined) return;
+    const statusKey = pageStatusKey(projectId, pageId);
+    const livePage = livePagesRef.current.get(pageId);
+    savingPageRef.current = pageId;
+    saveStatusEpochRef.current += 1;
+    setSavingPageId(pageId);
+    try {
+      if (livePage === undefined) throw new Error("The page is unavailable. Try again.");
+      for (const [elementId, source] of Object.entries(
+        pendingSynchronizedMarkdownRef.current.get(pageId) ?? {},
+      )) {
+        markdownPublisherRef.current?.flush(`${pageId}\u0000${elementId}`, {
+          pageId,
+          elementId,
+          source,
+        });
+      }
+      const submittedVersion = pageEditVersionsRef.current.get(pageId);
+      const persisted = await livePage.client.save();
+      if (livePagesRef.current.get(pageId) !== livePage) return;
+      const dirty = persisted.dirty || pageEditVersionsRef.current.get(pageId) !== submittedVersion;
+      setSaveStatuses((current) => ({
+        ...current,
+        [statusKey]: { ...persisted, dirty },
+      }));
+    } catch (reason) {
+      if (!knownPageIdsRef.current.has(pageId) || livePagesRef.current.get(pageId) !== livePage)
         return;
-      }
-      const key = hierarchyRef.current?.notebook.projectId;
-      if (key === undefined) return;
-      const statusKey = pageStatusKey(key, pageId);
-      setSavingPageId(pageId);
-      try {
-        await requestJson<{ readonly saved: boolean }>("/api/sync/save", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ pageId }),
-        });
-        if (!knownPageIdsRef.current.has(pageId)) return;
-        setSaveStatuses((current) => {
-          const previous = current[statusKey];
-          return {
-            ...current,
-            [statusKey]: {
-              status: "saved",
-              revision: previous?.revision ?? 0,
-              dirty: false,
-            },
-          };
-        });
-      } catch (reason) {
-        if (!knownPageIdsRef.current.has(pageId)) return;
-        setSaveStatuses((current) => {
-          const previous = current[statusKey];
-          return {
-            ...current,
-            [statusKey]: {
-              status: "error",
-              revision: previous?.revision ?? 0,
-              dirty: true,
-              error: errorMessage(reason),
-            },
-          };
-        });
-        setError(errorMessage(reason));
-      } finally {
-        setSavingPageId(undefined);
-      }
-    },
-    [savingPageId],
-  );
+      setSaveStatuses((current) => ({
+        ...current,
+        [statusKey]: {
+          status: "error",
+          dirty: true,
+          error: errorMessage(reason),
+          manualFailure: true,
+        },
+      }));
+    } finally {
+      saveStatusEpochRef.current += 1;
+      savingPageRef.current = undefined;
+      setSavingPageId(undefined);
+    }
+  }, []);
 
   const saveCanvasToolbarHeight = useCallback((height: number) => {
     if (clientReadOnlyRef.current) return;
@@ -1770,18 +1804,24 @@ export function App() {
   const manualSaveActive =
     lanSharingEnabled === false && selectedSaveDirty && !selectedPageIsSaving;
   const selectedSaveLabel = manualSaveActive
-    ? "Save now"
+    ? selectedSaveStatus === "error"
+      ? "Retry save"
+      : "Save now"
     : saveStatusLabel(selectedSaveStatus, selectedSaveDirty);
   const selectedSyncStatus = synchronizationStatusForSharing(
     syncStatuses[selectedPage?.id ?? ""] ?? "connecting",
     lanSharingEnabled,
   );
-  const selectedSaveTooltip = saveStatusTooltip(
+  const saveTooltip = saveStatusTooltip(
     selectedSaveStatus,
     selectedSaveDirty,
     lanSharingEnabled,
     manualSaveActive,
   );
+  const selectedSaveTooltip =
+    manualSaveActive && selectedSaveSnapshot?.error
+      ? `${selectedSaveSnapshot.error}\n${saveTooltip}`
+      : saveTooltip;
   const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus);
 
   return (
@@ -1805,7 +1845,7 @@ export function App() {
         selectedSaveLabel={selectedSaveLabel}
         selectedSaveStatus={selectedSaveStatus}
         selectedSaveDirty={selectedSaveDirty}
-        selectedPageIsSaving={selectedPageIsSaving}
+        saveInProgress={savingPageId !== undefined}
         selectedSyncStatus={selectedSyncStatus}
         selectedSaveTooltip={selectedSaveTooltip}
         selectedSyncTooltip={selectedSyncTooltip}

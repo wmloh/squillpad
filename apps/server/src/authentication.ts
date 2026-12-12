@@ -144,10 +144,10 @@ export class AuthenticationService {
     return this.#isHostCredential(credential) || this.#sessionUsername(credential) !== undefined;
   }
 
-  isHostRequest(request: IncomingMessage): boolean {
+  isHostRequest(request: IncomingMessage, websocket = false): boolean {
     return (
       isLoopbackAddress(request.socket.remoteAddress) &&
-      this.#isHostCredential(requestCredential(request))
+      this.#isHostCredential(requestCredential(request, websocket))
     );
   }
 

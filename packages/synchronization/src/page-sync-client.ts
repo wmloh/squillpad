@@ -3,6 +3,14 @@ import { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
 
 import { pageRoomId } from "./index.js";
+import {
+  decodePagePersistencePayload,
+  encodePagePersistenceMessage,
+  PAGE_PERSISTENCE_MESSAGE,
+  type PagePersistenceRequest,
+  type PagePersistenceResponse,
+  type PagePersistenceSnapshot,
+} from "./page-persistence.js";
 
 export type SynchronizationStatus =
   | "connecting"
@@ -24,6 +32,7 @@ export const PAGE_DELETED_CLOSE_CODE = 4410;
 export const PAGE_UNAVAILABLE_CLOSE_CODE = 4404;
 const RECONNECT_INITIAL_DELAY_MS = 250;
 const RECONNECT_MAX_DELAY_MS = 5_000;
+const PAGE_PERSISTENCE_TIMEOUT_MS = 15_000;
 
 export interface PagePresence {
   readonly clientId: number;
@@ -49,6 +58,8 @@ export class PageSyncClient {
   readonly #listeners = new Set<(status: SynchronizationStatus) => void>();
   readonly #offlineHandler: (() => void) | undefined;
   readonly #onlineHandler: (() => void) | undefined;
+  readonly #persistenceRequests = new Map<number, (response: PagePersistenceResponse) => void>();
+  #nextPersistenceRequest = 0;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   #reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
   #clientOffline = false;
@@ -72,6 +83,12 @@ export class PageSyncClient {
         ? {}
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
     });
+    this.provider.messageHandlers[PAGE_PERSISTENCE_MESSAGE] = (_encoder, decoder) => {
+      const response = decodePagePersistencePayload(
+        decoder.arr.subarray(decoder.pos),
+      ) as PagePersistenceResponse;
+      this.#persistenceRequests.get(response.id)?.(response);
+    };
     this.provider.on("status", ({ status }: { status: string }) => {
       if (this.#stopped) return;
       if (status === "connected") {
@@ -167,6 +184,16 @@ export class PageSyncClient {
     return this.#status;
   }
 
+  /** Observes host persistence after the preceding updates on this connection. */
+  readPersistence(): Promise<PagePersistenceSnapshot> {
+    return this.#requestPersistence("status");
+  }
+
+  /** Saves the host revision reached after the preceding updates on this connection. */
+  save(): Promise<PagePersistenceSnapshot> {
+    return this.#requestPersistence("save");
+  }
+
   subscribe(listener: (status: SynchronizationStatus) => void): () => void {
     this.#listeners.add(listener);
     listener(this.#status);
@@ -197,6 +224,7 @@ export class PageSyncClient {
 
   destroy(): void {
     this.#stopped = true;
+    this.#interruptPersistenceRequests();
     this.#clearReconnectTimer();
     if (typeof window !== "undefined") {
       if (this.#offlineHandler !== undefined)
@@ -212,7 +240,59 @@ export class PageSyncClient {
   #setStatus(status: SynchronizationStatus): void {
     if (this.#status === status) return;
     this.#status = status;
+    if (status !== "synchronized") this.#interruptPersistenceRequests();
     for (const listener of this.#listeners) listener(status);
+  }
+
+  async #requestPersistence(
+    action: PagePersistenceRequest["action"],
+  ): Promise<PagePersistenceSnapshot> {
+    const socket = this.provider.ws;
+    if (
+      this.#stopped ||
+      this.#status !== "synchronized" ||
+      socket === null ||
+      socket.readyState !== socket.OPEN
+    ) {
+      throw new Error("The page is unavailable. Retry after it reconnects.");
+    }
+    const id = ++this.#nextPersistenceRequest;
+    return new Promise((resolve, reject) => {
+      const finish = (response: PagePersistenceResponse) => {
+        clearTimeout(timeout);
+        this.#persistenceRequests.delete(id);
+        if ("error" in response) reject(new Error(response.error));
+        else if (socket !== this.provider.ws || socket.readyState !== socket.OPEN) {
+          reject(new Error("The page connection changed. Retry after it reconnects."));
+        } else resolve(response.snapshot);
+      };
+      const timeout = setTimeout(
+        () =>
+          finish({
+            id,
+            error: "The host did not confirm the request. Try again.",
+          }),
+        PAGE_PERSISTENCE_TIMEOUT_MS,
+      );
+      this.#persistenceRequests.set(id, finish);
+      try {
+        socket.send(encodePagePersistenceMessage({ id, action }));
+      } catch {
+        finish({
+          id,
+          error: "The page connection was interrupted. Try again.",
+        });
+      }
+    });
+  }
+
+  #interruptPersistenceRequests(): void {
+    for (const [id, finish] of this.#persistenceRequests) {
+      finish({
+        id,
+        error: "The page connection was interrupted. Retry after it reconnects.",
+      });
+    }
   }
 
   #scheduleReconnect(): void {

@@ -325,3 +325,4 @@ function formatValidationIssues(
 }
 
 export * from "./page-sync-client.js";
+export * from "./page-persistence.js";

@@ -215,18 +215,6 @@ export function createHostServer(options: HostServerOptions = {}): Server {
       );
       return;
     }
-    if (request.url === "/api/sync/save") {
-      if (options.authentication !== undefined) {
-        const authorizationError = localHostAuthorizationError(options.authentication, request);
-        if (authorizationError !== undefined) {
-          sendJson(response, authorizationError.status, { error: authorizationError.message });
-          return;
-        }
-      }
-      void handleManualSaveRequest(request, response, options.synchronization);
-      return;
-    }
-
     if (request.url === "/api/storage/diagnostics") {
       if (options.authentication !== undefined && !options.authentication.isHostRequest(request)) {
         sendJson(response, 403, {
@@ -377,28 +365,6 @@ async function handleSharingRequest(
         ...(parsedClientLimit === undefined ? {} : { clientLimit: parsedClientLimit }),
       },
     );
-  } catch (error) {
-    sendJson(response, 400, { error: errorMessage(error) });
-  }
-}
-
-async function handleManualSaveRequest(
-  request: IncomingMessage,
-  response: ServerResponse,
-  synchronization: HostSynchronizationService | undefined,
-): Promise<void> {
-  if (request.method !== "POST") {
-    sendJson(response, 405, { error: "Method not allowed" });
-    return;
-  }
-  if (synchronization === undefined) {
-    sendJson(response, 503, { error: "No project is open" });
-    return;
-  }
-  try {
-    const body = await readJsonObject(request, 16 * 1024);
-    await synchronization.flushPage(requiredString(body, "pageId"));
-    sendJson(response, 200, { saved: true });
   } catch (error) {
     sendJson(response, 400, { error: errorMessage(error) });
   }

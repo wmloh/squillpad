@@ -27,7 +27,7 @@ export interface AppChromeProps {
   readonly selectedSaveLabel: string;
   readonly selectedSaveStatus: SaveStatus;
   readonly selectedSaveDirty: boolean;
-  readonly selectedPageIsSaving: boolean;
+  readonly saveInProgress: boolean;
   readonly selectedSyncStatus: SynchronizationStatus;
   readonly selectedSaveTooltip: string;
   readonly selectedSyncTooltip: string;
@@ -67,7 +67,7 @@ export function AppChrome({
   selectedSaveLabel,
   selectedSaveStatus,
   selectedSaveDirty,
-  selectedPageIsSaving,
+  saveInProgress,
   selectedSyncStatus,
   selectedSaveTooltip,
   selectedSyncTooltip,
@@ -131,7 +131,7 @@ export function AppChrome({
                       lanSharingEnabled === true ||
                       !hostSession ||
                       !selectedSaveDirty ||
-                      selectedPageIsSaving ||
+                      saveInProgress ||
                       clientReadOnly
                     }
                     onClick={() => void saveCurrentPage(selectedPageId)}

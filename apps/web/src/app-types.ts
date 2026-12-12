@@ -33,13 +33,12 @@ export type SaveStatus = "saving" | "saved" | "error";
 
 export interface SaveSnapshot {
   readonly status: SaveStatus;
-  readonly revision: number;
-  readonly dirty?: boolean;
+  readonly dirty: boolean;
   readonly error?: string;
+  readonly manualFailure?: boolean;
 }
 
 export interface SynchronizationStatusResponse {
-  readonly canonical?: Readonly<Record<string, SaveSnapshot>>;
   readonly synchronizationGeneration: string;
 }
 

@@ -14,6 +14,7 @@ import {
 import {
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
+  PAGE_UNAVAILABLE_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_REASON,
   PageSyncClient,
@@ -295,9 +296,11 @@ describe("host synchronization", () => {
     await eventually(() => value.status === "host-disconnected");
   });
 
-  it("keeps disabled-sharing edits in memory until a manual page save", async () => {
+  it("confirms manual saves including delete-only edits and retries failed canonical writes", async () => {
     let saves = 0;
+    let failSave = false;
     const save = async (sectionId: string, pageId: string, content: StoredPageContent) => {
+      if (failSave) throw new Error("Test write failed");
       saves += 1;
       const current = await fixturePromise;
       await current.hierarchy.savePageContent(sectionId, pageId, content.canvas, content.markdown);
@@ -325,14 +328,46 @@ describe("host synchronization", () => {
       {},
     );
 
-    await fixture.synchronization.flushPage(fixture.pageId);
+    const saved = await value.save();
+    expect(saved.dirty).toBe(false);
+    expect(saved.persistedRevision).toBe(saved.revision);
     expect(saves).toBe(1);
     expect(
       (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
     ).toBe("memory only");
+    const beforeDelete = Y.encodeStateVector(value.document);
+    updateMarkdownSource(value.document, MARKDOWN_ID, "");
+    expect(Y.encodeStateVector(value.document)).toEqual(beforeDelete);
+
+    failSave = true;
+    await expect(value.save()).rejects.toThrow("Canonical save failed: Test write failed");
+    expect(await value.readPersistence()).toMatchObject({
+      dirty: true,
+      persistedRevision: saved.persistedRevision,
+      status: "error",
+    });
     expect(
-      fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`]?.dirty,
-    ).toBe(false);
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("memory only");
+
+    failSave = false;
+    const retried = await value.save();
+    expect(retried.persistedRevision).toBeGreaterThan(saved.persistedRevision);
+    expect(retried.dirty).toBe(false);
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("");
+  });
+
+  it("rejects manual saves when the page has no synchronization room", async () => {
+    const fixture = await startHost();
+    const missing = client(fixture.url, fixture.projectId, MARKDOWN_ID);
+    cleanups.add(() => Promise.resolve(missing.destroy()));
+    const closed = new Promise<{ readonly code: number }>((resolve) => {
+      missing.provider.on("closed", resolve);
+    });
+    await expect(closed).resolves.toMatchObject({ code: PAGE_UNAVAILABLE_CLOSE_CODE });
+    await expect(missing.save()).rejects.toThrow("The page is unavailable");
   });
 
   it("autosaves within the selected interval during continuous editing", async () => {

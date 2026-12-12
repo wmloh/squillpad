@@ -90,7 +90,7 @@ function appChromeProps(hostSession: boolean): AppChromeProps {
     selectedSaveLabel: "Saved",
     selectedSaveStatus: "saved",
     selectedSaveDirty: false,
-    selectedPageIsSaving: false,
+    saveInProgress: false,
     selectedSyncStatus: "synchronized",
     selectedSaveTooltip: "All changes are saved.",
     selectedSyncTooltip: "This page is synchronized with the host.",
