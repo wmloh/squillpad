@@ -1,0 +1,374 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import type { NotebookHierarchy } from "@squillpad/core-model";
+import type { HierarchyCommand, HierarchyCommandResult, Selection } from "./app-types";
+import {
+  containsRoute,
+  navigateToPage,
+  pageRoute,
+  parsePageRoute,
+  resolveSelection,
+  selectionKey,
+} from "./page-routing";
+import { HierarchyRequestOrder } from "./hierarchy-request-order";
+import {
+  errorMessage,
+  requestJson,
+  withRepositoryOperationRetry,
+  type RepositoryRetryNotice,
+} from "./host-api";
+
+const API_PATH = "/api/hierarchy";
+
+type ReceiveLiveEdits = (pageIds: readonly string[]) => Promise<Record<string, number>>;
+
+export function useNotebookHierarchy({
+  markdownEditingRef,
+  clientReadOnlyRef,
+  busy,
+  setError,
+  setBusy,
+}: {
+  readonly markdownEditingRef: RefObject<boolean>;
+  readonly clientReadOnlyRef: RefObject<boolean>;
+  readonly setError: (error: string | undefined) => void;
+  readonly busy: boolean;
+  readonly setBusy: (busy: boolean) => void;
+}) {
+  const [hierarchy, setHierarchy] = useState<NotebookHierarchy>();
+  const [selection, setSelection] = useState<Selection>({});
+  const hierarchyRef = useRef<NotebookHierarchy | undefined>(undefined);
+  const hierarchyRequestOrderRef = useRef(new HierarchyRequestOrder());
+  /** Title to focus once the item a hierarchy command created is selected and rendered. */
+  const pendingTitleFocusRef = useRef<{ readonly kind: "section" | "page"; readonly id: string }>(
+    undefined,
+  );
+  const selectionRef = useRef(selection);
+
+  selectionRef.current = selection;
+  const hasHierarchy = hierarchy !== undefined;
+  const applyHierarchy = useCallback(
+    (result: NotebookHierarchy) => {
+      const next = { notebook: result.notebook, sections: result.sections };
+      hierarchyRef.current = next;
+      setHierarchy(next);
+      setSelection((current) => resolveSelection(next, current));
+      setError(undefined);
+    },
+    [setError],
+  );
+
+  useEffect(
+    () => () => {
+      hierarchyRequestOrderRef.current = new HierarchyRequestOrder();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const pending = pendingTitleFocusRef.current;
+    if (pending === undefined) return;
+    pendingTitleFocusRef.current = undefined;
+    const selected = pending.kind === "page" ? selection.pageId : selection.sectionId;
+    if (selected !== pending.id || (pending.kind === "section" && selection.pageId !== undefined)) {
+      return;
+    }
+    const label = pending.kind === "page" ? "Page title" : "Section title";
+    const timer = window.setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      input?.focus();
+      input?.select();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [selection]);
+
+  useEffect(() => {
+    if (!hasHierarchy) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const ticket = hierarchyRequestOrderRef.current.beginRefresh();
+        const next = await fetchHierarchy();
+        if (cancelled || !hierarchyRequestOrderRef.current.acceptRefresh(ticket)) return;
+        const current = hierarchyRef.current;
+        if (current === undefined || JSON.stringify(current) === JSON.stringify(next)) return;
+        applyHierarchy(next);
+      } catch {
+        // A hierarchy refresh failure must not interrupt local notebook editing.
+      }
+    };
+    const timer = window.setInterval(() => void refresh(), 1_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [applyHierarchy, hasHierarchy]);
+
+  useEffect(() => {
+    const navigate = () => {
+      const current = hierarchyRef.current;
+      if (current === undefined) return;
+      if (markdownEditingRef.current) {
+        const route = pageRoute(current.notebook.projectId, selectionRef.current);
+        if (route !== location.hash) history.replaceState(null, "", route);
+        return;
+      }
+      const route = parsePageRoute(location.hash);
+      if (route.projectId === current.notebook.projectId && !containsRoute(current, route)) return;
+      setSelection(resolveSelection(current, route));
+    };
+    window.addEventListener("hashchange", navigate);
+    return () => window.removeEventListener("hashchange", navigate);
+  }, [markdownEditingRef]);
+
+  useEffect(() => {
+    if (hierarchy === undefined) return;
+    const resolved = resolveSelection(hierarchy, selection);
+    try {
+      sessionStorage.setItem(selectionKey(hierarchy.notebook.projectId), JSON.stringify(resolved));
+    } catch {
+      // Restricted tab storage must not interrupt notebook navigation.
+    }
+    const route = pageRoute(hierarchy.notebook.projectId, resolved);
+    if (route !== location.hash) history.replaceState(null, "", route);
+  }, [hierarchy, selection]);
+
+  const mutateHierarchy = useCallback(
+    async <Result extends NotebookHierarchy>(
+      request: (isCurrent: () => boolean) => Promise<Result | undefined>,
+      after?: (next: Result) => void,
+    ) => {
+      const order = hierarchyRequestOrderRef.current;
+      const isCurrent = () => order === hierarchyRequestOrderRef.current;
+      const ticket = order.beginMutation();
+      try {
+        const next = await request(isCurrent);
+        if (next === undefined || !isCurrent() || !order.acceptMutation(ticket)) return;
+        applyHierarchy(next);
+        after?.(next);
+      } finally {
+        order.endMutation();
+      }
+    },
+    [applyHierarchy],
+  );
+
+  const command = useCallback(
+    async (
+      value: HierarchyCommand | (() => Promise<HierarchyCommand>),
+      after?: (next: HierarchyCommandResult) => void,
+    ) => {
+      if (clientReadOnlyRef.current) return;
+      const order = hierarchyRequestOrderRef.current;
+      setBusy(true);
+      try {
+        await mutateHierarchy(async (isCurrent) => {
+          const prepared = typeof value === "function" ? await value() : value;
+          if (!isCurrent() || clientReadOnlyRef.current) return;
+          return withRepositoryOperationRetry(() => {
+            if (!isCurrent() || clientReadOnlyRef.current) return Promise.resolve(undefined);
+            return requestJson<HierarchyCommandResult>(`${API_PATH}/commands`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(prepared),
+            });
+          });
+        }, after);
+      } catch (reason) {
+        if (order === hierarchyRequestOrderRef.current) setError(errorMessage(reason));
+      } finally {
+        if (order === hierarchyRequestOrderRef.current) setBusy(false);
+      }
+    },
+    [clientReadOnlyRef, mutateHierarchy, setBusy, setError],
+  );
+
+  const selectRoute = (projectId: string, next: Selection) => {
+    setSelection(next);
+    history.replaceState(null, "", pageRoute(projectId, next));
+  };
+
+  /** Selects the section or page a hierarchy command created and focuses its title. */
+  const selectCreatedItem = (next: HierarchyCommandResult, kind: "section" | "page") => {
+    const createdId = next.createdId;
+    if (createdId === undefined) return;
+    const section =
+      kind === "section"
+        ? next.sections.find((candidate) => candidate.manifest.id === createdId)
+        : next.sections.find((candidate) => candidate.manifest.pageIds.includes(createdId));
+    if (section === undefined) return;
+    const pageId = kind === "page" ? createdId : section.pages[0]?.id;
+    const nextSelection = {
+      sectionId: section.manifest.id,
+      ...(pageId === undefined ? {} : { pageId }),
+    };
+    pendingTitleFocusRef.current =
+      pageId === undefined
+        ? { kind: "section", id: section.manifest.id }
+        : kind === "page"
+          ? { kind: "page", id: pageId }
+          : undefined;
+    selectRoute(next.notebook.projectId, nextSelection);
+  };
+
+  const selectedSection = hierarchy?.sections.find(
+    (section) => section.manifest.id === selection.sectionId,
+  );
+  const selectedPage = selectedSection?.pages.find((page) => page.id === selection.pageId);
+
+  const navigationBlocked = () => busy || clientReadOnlyRef.current || markdownEditingRef.current;
+
+  const createSection = (targetIndex?: number) => {
+    if (navigationBlocked()) return;
+    flushSync(() => setBusy(true));
+    void command(
+      {
+        action: "create-section",
+        ...(targetIndex === undefined ? {} : { targetIndex }),
+      },
+      (next) => selectCreatedItem(next, "section"),
+    );
+  };
+
+  const createPage = (targetIndex?: number) => {
+    if (selectedSection === undefined || navigationBlocked()) return;
+    flushSync(() => setBusy(true));
+    void command(
+      {
+        action: "create-page",
+        sectionId: selectedSection.manifest.id,
+        ...(targetIndex === undefined ? {} : { targetIndex }),
+      },
+      (next) => selectCreatedItem(next, "page"),
+    );
+  };
+
+  const duplicateSection = (
+    sectionId: string,
+    targetIndex: number,
+    receiveLiveEdits: ReceiveLiveEdits,
+  ) => {
+    if (navigationBlocked()) return;
+    flushSync(() => setBusy(true));
+    const pageIds =
+      hierarchy?.sections
+        .find((section) => section.manifest.id === sectionId)
+        ?.pages.map((page) => page.id) ?? [];
+    void command(
+      async () => ({
+        action: "duplicate-section",
+        sourceSectionId: sectionId,
+        targetIndex,
+        receipts: await receiveLiveEdits(pageIds),
+      }),
+      (next) => selectCreatedItem(next, "section"),
+    );
+  };
+
+  const duplicatePage = (
+    sourceSectionId: string,
+    sourcePageId: string,
+    targetSectionId: string,
+    targetIndex: number,
+    receiveLiveEdits: ReceiveLiveEdits,
+  ) => {
+    if (navigationBlocked()) return;
+    if (!hierarchy?.sections.some((section) => section.manifest.id === targetSectionId)) return;
+    flushSync(() => setBusy(true));
+    void command(
+      async () => ({
+        action: "duplicate-page",
+        sourceSectionId,
+        sourcePageId,
+        targetSectionId,
+        targetIndex,
+        receipts: await receiveLiveEdits([sourcePageId]),
+      }),
+      (next) => selectCreatedItem(next, "page"),
+    );
+  };
+
+  const updateSectionColor = (sectionId: string, color: string | undefined) => {
+    if (navigationBlocked()) return;
+    void command({
+      action: "update-section-color",
+      sectionId,
+      ...(color === undefined ? {} : { color }),
+    });
+  };
+
+  const reorderSection = (fromIndex: number, toIndex: number) => {
+    if (hierarchy === undefined || navigationBlocked() || fromIndex === toIndex) return;
+    void command({
+      action: "reorder-sections",
+      sectionIds: moveItem(hierarchy.notebook.sectionIds, fromIndex, toIndex),
+    });
+  };
+
+  const navigateToSelectedSectionPage = (pageId: string) => {
+    if (hierarchy !== undefined && selectedSection !== undefined) {
+      navigateToPage(hierarchy.notebook.projectId, selectedSection.manifest.id, pageId);
+    }
+  };
+
+  const reorderPage = (fromIndex: number, toIndex: number) => {
+    if (selectedSection === undefined || navigationBlocked() || fromIndex === toIndex) return;
+    void command({
+      action: "reorder-pages",
+      sectionId: selectedSection.manifest.id,
+      pageIds: moveItem(selectedSection.manifest.pageIds, fromIndex, toIndex),
+    });
+  };
+
+  const movePage = (sourceSectionId: string, pageId: string, targetSectionId: string) => {
+    if (navigationBlocked() || sourceSectionId === targetSectionId) return;
+    const sourceSection = hierarchy?.sections.find(
+      (section) => section.manifest.id === sourceSectionId,
+    );
+    if (sourceSection?.pages.some((page) => page.id === pageId) !== true) return;
+    void command({ action: "move-page", sourceSectionId, targetSectionId, pageId }, (next) => {
+      const targetSection = next.sections.find(
+        (section) => section.manifest.id === targetSectionId,
+      );
+      if (targetSection?.pages.some((page) => page.id === pageId) === true) {
+        selectRoute(next.notebook.projectId, { sectionId: targetSectionId, pageId });
+      }
+    });
+  };
+
+  return {
+    hierarchy,
+    selection,
+    setSelection,
+    selectedSection,
+    selectedPage,
+    applyHierarchy,
+    command,
+    mutateHierarchy,
+    createSection,
+    createPage,
+    duplicateSection,
+    duplicatePage,
+    updateSectionColor,
+    reorderSection,
+    navigateToSelectedSectionPage,
+    reorderPage,
+    movePage,
+  };
+}
+
+export async function fetchHierarchy(onRetry?: RepositoryRetryNotice): Promise<NotebookHierarchy> {
+  return withRepositoryOperationRetry(
+    () => requestJson<NotebookHierarchy>(API_PATH, { method: "GET" }),
+    onRetry,
+  );
+}
+
+export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length)
+    return [...items];
+  const result = [...items];
+  const [item] = result.splice(from, 1);
+  if (item !== undefined) result.splice(to, 0, item);
+  return result;
+}

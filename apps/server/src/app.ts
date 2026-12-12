@@ -707,7 +707,11 @@ async function handleProfileSettingsRequest(
     if (request.method === "PUT" && request.url === "/api/profile/settings") {
       const body = await readJsonObject(request, 256 * 1024);
       sendJson(response, 200, {
-        settings: await authentication.saveProfileSettings(request, requiredProfileSettings(body)),
+        settings: await authentication.saveProfileSettings(
+          request,
+          requiredProfileSettings(body),
+          optionalString(body, "expectedUsername"),
+        ),
       });
       return;
     }
@@ -715,7 +719,11 @@ async function handleProfileSettingsRequest(
       const body = await readJsonObject(request, 256 * 1024);
       const exported = requiredProfileSettingsExport(body);
       sendJson(response, 200, {
-        settings: await authentication.mergeProfileSettings(request, exported.settings),
+        settings: await authentication.mergeProfileSettings(
+          request,
+          exported.settings,
+          optionalString(body, "expectedUsername"),
+        ),
       });
       return;
     }

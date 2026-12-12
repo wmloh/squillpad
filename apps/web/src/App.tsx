@@ -6,107 +6,56 @@ import {
   type ChangeEvent,
   type PointerEvent,
 } from "react";
-import { flushSync } from "react-dom";
-
 import {
-  DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
-  DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
-  DEFAULT_LASER_POINTER_SETTINGS,
-  DEFAULT_MARKDOWN_BOX_APPEARANCE,
-  EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-  DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  readAutosaveIntervalSeconds,
-  readApplicationTextScalePercent,
-  readKeyboardPanSpeedMultiplier,
-  readLaserPointerSettings,
-  readMarkdownBoxAppearance,
-  readMarkdownColorStyles,
-  isProfileSettingsExport,
   isProjectSettingsExport,
   serializeCanonicalJson,
-  serializeProfileSettingsExport,
-  type AutosaveIntervalSeconds,
-  type LaserPointerSettings,
-  type MarkdownBoxAppearance,
-  type MarkdownColorStyleLibrary,
   type NotebookHierarchy,
-  type ProfileDrawingPalettes,
-  type ProfileSettings,
   type ProjectSettingsExport,
 } from "@squillpad/core-model";
-import {
-  PageSyncClient,
-  createPageDocument,
-  isPageDocumentEmpty,
-  materializePageDocument,
-  observePageDocument,
-  replacePageContent,
-  updateMarkdownSource,
-  type SynchronizationStatus,
-} from "@squillpad/synchronization";
+import type { SynchronizationStatus } from "@squillpad/synchronization";
 import {
   CanvasSession,
-  clampCanvasToolbarHeight,
-  DEFAULT_CANVAS_TOOLBAR_HEIGHT,
   dismissAnimatedMenuFromInteraction,
   downloadExport,
-  loadDrawingPreferences,
-  loadProfileDrawingPreferences,
-  normalizeProfileDrawingPalettes,
-  saveDrawingPreferences,
   searchMarkdown,
-  parseGeometryPreview,
-  type LaserPointer,
-  type GeometryPreview,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
-  type DrawingPreferences,
   type PictureInPictureCapture,
-  type RestorableImageAsset,
   type SpatialCanvasHandle,
 } from "@squillpad/ui";
 
-import { accessToken, accessHeaders } from "./host-access";
+import { accessHeaders } from "./host-access";
 import { ConnectionScreen } from "./ConnectionScreen";
+import { PageWorkspace } from "./PageWorkspace";
+import {
+  errorMessage,
+  isRepositoryOperationRetryExhausted,
+  requestJson,
+  withRepositoryOperationRetry,
+} from "./host-api";
+import { fetchImageAsset, uploadImageAsset, restoreImageAssets } from "./page-assets";
+import { pageStatusKey, useLivePages } from "./useLivePages";
+import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
+import { useProfilePreferences } from "./useProfilePreferences";
+import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import type { RepositorySynchronizationHandle } from "./RepositorySynchronization";
-import {
-  loadApplicationPreferences,
-  loadProfileApplicationPreferences,
-  saveApplicationPreferences,
-} from "./application-preferences";
-import { LatestValuePublisher } from "./latest-value-publisher";
-import { LivePageRetention } from "./live-page-retention";
-import { HierarchyRequestOrder } from "./hierarchy-request-order";
 import { AppChrome, PowerIcon, type OperationFailureNotice } from "./AppChrome";
-import { AppNavigation, moveItem, navigateToPage } from "./AppNavigation";
-import { PageWorkspace } from "./PageWorkspace";
+import { AppNavigation } from "./AppNavigation";
 import type { PictureInPictureView } from "./PictureInPictureOverlay";
 import type {
   AuthenticationStatusResponse,
   CanvasFullscreenPhase,
   HierarchyCommand,
-  HierarchyCommandResult,
-  LivePage,
-  PageData,
-  PageRoute,
   ProjectPresenceMember,
   ProjectPresenceResponse,
   RuntimeCacheCleanupResponse,
-  SaveSnapshot,
   SaveStatus,
-  Selection,
   StorageDiagnosticsResponse,
   SynchronizationStatusResponse,
 } from "./app-types";
 
-const LIVE_PREVIEW_INTERVAL_MS = 1_000 / 30;
 const PROJECT_PRESENCE_INTERVAL_MS = 5_000;
-/** Delay after navigation before inactive live pages are considered for release. */
-const LIVE_PAGE_RELEASE_DELAY_MS = 250;
-/** Retry interval for inactive pages that were pinned by pending work at the last check. */
-const LIVE_PAGE_RELEASE_INTERVAL_MS = 10_000;
-const PROFILE_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const PRESENCE_CLIENT_ID_HEADER = "x-squillpad-presence-id";
 const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
@@ -115,13 +64,6 @@ const SAVE_STATUS_POSSIBILITIES = "Saving, Saved, Save error";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
   "Connecting, Waiting for a connection slot, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Host stopped";
 let nextPictureInPictureId = 0;
-
-function withoutKeys<Value>(
-  record: Readonly<Record<string, Value>>,
-  keys: ReadonlySet<string>,
-): Readonly<Record<string, Value>> {
-  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)));
-}
 
 type PendingDeletion =
   | {
@@ -175,40 +117,13 @@ function isLoopbackHostname(hostname: string | undefined): boolean {
   );
 }
 
-const API_PATH = "/api/hierarchy";
-const MAX_LASER_TRACE_POINTS = 4096;
 const CANVAS_FULLSCREEN_TRANSITION_MS = 420;
-const REPOSITORY_OPERATION_IN_PROGRESS_MESSAGE =
-  "Repository snapshot operation in progress; retry shortly";
-const REPOSITORY_OPERATION_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
-
-type RepositoryRetryNotice = (attempt: number, maximumAttempts: number) => void;
-
-class RepositoryOperationInProgressError extends Error {
-  constructor() {
-    super(REPOSITORY_OPERATION_IN_PROGRESS_MESSAGE);
-    this.name = "RepositoryOperationInProgressError";
-  }
-}
-
-class RepositoryOperationRetryExhaustedError extends Error {
-  constructor() {
-    super(
-      "The notebook is still being updated from its repository. Retry opening the notebook shortly.",
-    );
-    this.name = "RepositoryOperationRetryExhaustedError";
-  }
-}
-
-function isRepositoryOperationRetryExhausted(
-  error: unknown,
-): error is RepositoryOperationRetryExhaustedError {
-  return error instanceof RepositoryOperationRetryExhaustedError;
-}
 
 export { HostStoppedNotification, ProjectPresenceAvatars } from "./AppChrome";
 export { HelpGuides } from "./AppSettings";
-export { moveItem } from "./AppNavigation";
+export { moveItem } from "./useNotebookHierarchy";
+export { parseLaserPointers } from "./useLivePages";
+export { parsePageRoute, resolveSelection } from "./page-routing";
 
 export function App() {
   const canvasSessionRef = useRef(new CanvasSession());
@@ -222,31 +137,10 @@ export function App() {
   const storageDiagnosticsRef = useRef<HTMLDetailsElement>(null);
   const hostStopRef = useRef<HTMLDetailsElement>(null);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
-  const [hierarchy, setHierarchy] = useState<NotebookHierarchy>();
-  const [selection, setSelection] = useState<Selection>({});
-  const [applicationPreferences, setApplicationPreferences] = useState(() =>
-    loadApplicationPreferences(typeof window === "undefined" ? undefined : window.localStorage),
-  );
   const [navigationOpen, setNavigationOpen] = useState(true);
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [canvasFullscreenPhase, setCanvasFullscreenPhase] =
     useState<CanvasFullscreenPhase>("closed");
-  const [drawingPreferences, setDrawingPreferences] = useState<DrawingPreferences>(() =>
-    loadDrawingPreferences(typeof window === "undefined" ? undefined : window.localStorage),
-  );
-  const [palmRejection, setPalmRejection] = useState(false);
-  const [profileDrawingPalettes, setProfileDrawingPalettes] = useState<ProfileDrawingPalettes>(() =>
-    normalizeProfileDrawingPalettes(undefined),
-  );
-  const [markdownBoxAppearance, setMarkdownBoxAppearance] = useState<MarkdownBoxAppearance>(
-    DEFAULT_MARKDOWN_BOX_APPEARANCE,
-  );
-  const [markdownColorStyles, setMarkdownColorStyles] = useState<MarkdownColorStyleLibrary>(
-    EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-  );
-  const [autosaveIntervalSeconds, setAutosaveIntervalSeconds] = useState<AutosaveIntervalSeconds>(
-    DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  );
   const [markdownSearchQuery, setMarkdownSearchQuery] = useState("");
   const [markdownSearchActiveIndex, setMarkdownSearchActiveIndex] = useState(0);
   const [markdownEditing, setMarkdownEditing] = useState(false);
@@ -256,14 +150,8 @@ export function App() {
   const [repositoryOperationError, setRepositoryOperationError] = useState(false);
   const [projectLoadAttempt, setProjectLoadAttempt] = useState(0);
   const [authenticationRequired, setAuthenticationRequired] = useState(false);
-  const [profileSettingsReady, setProfileSettingsReady] = useState(false);
   const [hostSession, setHostSession] = useState(false);
-  const [authenticatedUsername, setAuthenticatedUsername] = useState<string>();
   const [projectPresence, setProjectPresence] = useState<readonly ProjectPresenceMember[]>([]);
-  const [canvasToolbarHeight, setCanvasToolbarHeight] = useState(DEFAULT_CANVAS_TOOLBAR_HEIGHT);
-  const [canvasToolbarHeightDraft, setCanvasToolbarHeightDraft] = useState(
-    String(DEFAULT_CANVAS_TOOLBAR_HEIGHT),
-  );
   const [exportRegionMode, setExportRegionMode] = useState<CanvasExportRegionMode>("content");
   const [canvasSelectionCount, setCanvasSelectionCount] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -308,112 +196,47 @@ export function App() {
     // A repeated failure reports a fresh notice after this one is cleared.
     retry?.();
   }, []);
+  const clientReadOnlyRef = useRef(false);
+  const markdownEditingRef = useRef(false);
+  const {
+    hierarchy,
+    selection,
+    setSelection,
+    selectedSection,
+    selectedPage,
+    applyHierarchy,
+    command,
+    mutateHierarchy,
+    createSection,
+    createPage,
+    duplicateSection,
+    duplicatePage,
+    updateSectionColor,
+    reorderSection,
+    navigateToSelectedSectionPage,
+    reorderPage,
+    movePage,
+  } = useNotebookHierarchy({ clientReadOnlyRef, markdownEditingRef, busy, setBusy, setError });
+
   useEffect(() => {
     // A canvas failure and its retry belong to the page where it happened.
     setOperationFailure(undefined);
   }, [selection.pageId]);
-  const [pages, setPages] = useState<Readonly<Record<string, PageData>>>({});
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
-  /** Counts live page releases so a page released just as it was selected reconnects. */
-  const [livePageReleases, setLivePageReleases] = useState(0);
-  const [syncStatuses, setSyncStatuses] = useState<Readonly<Record<string, SynchronizationStatus>>>(
-    {},
-  );
   const [lanSharingEnabled, setLanSharingEnabled] = useState<boolean>();
-  const [saveStatuses, setSaveStatuses] = useState<Readonly<Record<string, SaveSnapshot>>>({});
-  const [savingPageId, setSavingPageId] = useState<string>();
   const [storageDiagnostics, setStorageDiagnostics] = useState<StorageDiagnosticsResponse>();
   const [cleaningRuntimeCache, setCleaningRuntimeCache] = useState(false);
-  const [readyPageIds, setReadyPageIds] = useState<ReadonlySet<string>>(new Set());
   const [synchronizationGeneration, setSynchronizationGeneration] = useState<string>();
-  const [laserPointersByPage, setLaserPointersByPage] = useState<
-    Readonly<Record<string, readonly LaserPointer[]>>
-  >({});
-  const [geometryPreviewsByPage, setGeometryPreviewsByPage] = useState<
-    Readonly<Record<string, readonly GeometryPreview[]>>
-  >({});
-  const [laserPointerSettings, setLaserPointerSettings] = useState<LaserPointerSettings>(
-    DEFAULT_LASER_POINTER_SETTINGS,
-  );
-  const [keyboardPanSpeedMultiplier, setKeyboardPanSpeedMultiplier] = useState(
-    DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
-  );
-  const profileSettingsImportRef = useRef<HTMLInputElement>(null);
   const projectSettingsImportRef = useRef<HTMLInputElement>(null);
-  const profileSettingsSaveQueueRef = useRef(Promise.resolve());
-  const profileCacheHasAuthenticatedUserRef = useRef(false);
-  const hierarchyRef = useRef<NotebookHierarchy | undefined>(undefined);
-  const hierarchyRequestOrderRef = useRef(new HierarchyRequestOrder());
-  /** Title to focus once the item a hierarchy command created is selected and rendered. */
-  const pendingTitleFocusRef = useRef<{ readonly kind: "section" | "page"; readonly id: string }>(
-    undefined,
-  );
-  const knownPageIdsRef = useRef<ReadonlySet<string>>(new Set());
   const hostSessionRef = useRef(false);
   const clientHostingStoppedRef = useRef(false);
-  const clientReadOnlyRef = useRef(false);
   const projectPresenceClientIdRef = useRef<string | undefined>(undefined);
-  const selectionRef = useRef(selection);
-  const markdownEditingRef = useRef(false);
-  const pagesRef = useRef<Readonly<Record<string, PageData>>>({});
-  const pageFetchesRef = useRef(new Map<string, Promise<PageData>>());
-  const livePagesRef = useRef(new Map<string, LivePage>());
-  const livePageRetentionRef = useRef(new LivePageRetention());
-  /** Pages with an in-flight operation that needs their live connection, by count. */
-  const livePageOperationsRef = useRef(new Map<string, number>());
-  const livePageReleaseRef = useRef<Promise<void> | undefined>(undefined);
-  const livePageReleaseTimerRef = useRef<number | undefined>(undefined);
-  const pictureInPicturesRef = useRef<readonly PictureInPictureView[]>([]);
-  const pageEditVersionsRef = useRef(new Map<string, number>());
-  const saveStatusEpochRef = useRef(0);
-  const savingPageRef = useRef<string | undefined>(undefined);
-  const laserPageRef = useRef<string | undefined>(undefined);
-  const pendingMarkdownRef = useRef(new Map<string, Record<string, string>>());
-  const pendingSynchronizedMarkdownRef = useRef(new Map<string, Record<string, string>>());
-  const markdownPublisherRef = useRef<
-    LatestValuePublisher<string, { pageId: string; elementId: string; source: string }> | undefined
-  >(undefined);
-  const geometryPublisherRef = useRef<LatestValuePublisher<string, GeometryPreview> | undefined>(
-    undefined,
-  );
   const canvasFullscreenRef = useRef(false);
   const canvasFullscreenPhaseRef = useRef<CanvasFullscreenPhase>("closed");
   const canvasFullscreenTimerRef = useRef<number | undefined>(undefined);
   if (projectPresenceClientIdRef.current === undefined) {
     projectPresenceClientIdRef.current = createProjectPresenceClientId();
   }
-  if (markdownPublisherRef.current === undefined) {
-    markdownPublisherRef.current = new LatestValuePublisher(
-      LIVE_PREVIEW_INTERVAL_MS,
-      (_key, value) => {
-        if (clientReadOnlyRef.current) return;
-        const livePage = livePagesRef.current.get(value.pageId);
-        if (livePage !== undefined) {
-          const pending = pendingSynchronizedMarkdownRef.current.get(value.pageId);
-          if (pending?.[value.elementId] === value.source) {
-            const remaining = { ...pending };
-            delete remaining[value.elementId];
-            if (Object.keys(remaining).length === 0) {
-              pendingSynchronizedMarkdownRef.current.delete(value.pageId);
-            } else {
-              pendingSynchronizedMarkdownRef.current.set(value.pageId, remaining);
-            }
-          }
-          updateMarkdownSource(livePage.document, value.elementId, value.source);
-        }
-      },
-    );
-  }
-  if (geometryPublisherRef.current === undefined) {
-    geometryPublisherRef.current = new LatestValuePublisher(
-      LIVE_PREVIEW_INTERVAL_MS,
-      (pageId, preview) => {
-        if (clientReadOnlyRef.current) return;
-        livePagesRef.current.get(pageId)?.client.setPresenceField("geometry", preview);
-      },
-    );
-  }
-  const hasHierarchy = hierarchy !== undefined;
   hostSessionRef.current = hostSession;
   clientHostingStoppedRef.current = clientHostingStopped;
   canvasFullscreenRef.current = canvasFullscreen;
@@ -423,8 +246,6 @@ export function App() {
     hostStopped: clientHostingStopped,
   });
   clientReadOnlyRef.current = clientReadOnly;
-  selectionRef.current = selection;
-  pictureInPicturesRef.current = pictureInPictures;
   const handleMarkdownEditingChange = useCallback((editing: boolean) => {
     markdownEditingRef.current = editing;
     setMarkdownEditing(editing);
@@ -436,7 +257,6 @@ export function App() {
     markdownEditingRef.current = false;
     setMarkdownEditing(false);
     setClientHostingStopped(true);
-    setReadyPageIds((current) => new Set([...current, ...Object.keys(pagesRef.current)]));
     setHostStoppedNotificationOpen(true);
   }, []);
   const handleRemoteHostDisconnected = useCallback(() => {
@@ -445,13 +265,74 @@ export function App() {
     markdownEditingRef.current = false;
     setMarkdownEditing(false);
     setClientHostDisconnected(true);
-    setReadyPageIds((current) => new Set([...current, ...Object.keys(pagesRef.current)]));
   }, []);
   const handleRemoteHostReconnected = useCallback(() => {
     if (hostSessionRef.current) return;
     setClientHostDisconnected(false);
     clientReadOnlyRef.current = clientHostingStoppedRef.current;
   }, []);
+  const {
+    pages,
+    readyPageIds,
+    syncStatuses,
+    saveStatuses,
+    savingPageId,
+    saveCurrentPage,
+    updatePage,
+    updateMarkdown,
+    updateLaserPointers,
+    updateGeometryPreview,
+    receiveLiveEdits,
+    laserPointersByPage,
+    geometryPreviewsByPage,
+  } = useLivePages({
+    hierarchy,
+    selection,
+    synchronizationGeneration,
+    pictureInPictures,
+    clientReadOnly,
+    clientReadOnlyRef,
+    clientHostingStoppedRef,
+    hostSessionRef,
+    handleRemoteHostStopped,
+    handleRemoteHostDisconnected,
+    handleRemoteHostReconnected,
+    setError,
+  });
+  const {
+    applicationPreferences,
+    setApplicationPreferences,
+    authenticatedUsername,
+    drawingPreferences,
+    setDrawingPreferences,
+    keyboardPanSpeedMultiplier,
+    updateKeyboardPanSpeedMultiplier,
+    palmRejection,
+    savePalmRejection,
+    profileDrawingPalettes,
+    saveProfileDrawingPalettes,
+    canvasToolbarHeight,
+    canvasToolbarHeightDraft,
+    setCanvasToolbarHeightDraft,
+    commitCanvasToolbarHeight,
+    updateApplicationTextScalePercent,
+    profileSettingsImportRef,
+    exportProfileSettings,
+    importProfileSettings,
+    invalidateProfileSession,
+    openProfileSession,
+  } = useProfilePreferences({ clientReadOnly, clientReadOnlyRef, setBusy, setError });
+  const {
+    markdownBoxAppearance,
+    markdownColorStyles,
+    laserPointerSettings,
+    autosaveIntervalSeconds,
+    updateMarkdownBoxAppearance,
+    updateMarkdownColorStyles,
+    updateLaserPointerSettings,
+    updateAutosaveFrequency,
+  } = useProjectPreferences(hierarchy, command, clientReadOnlyRef, hostSessionRef);
+
   const closeNavigation = useCallback(() => {
     setNavigationOpen(false);
     window.requestAnimationFrame(() => navigationFloatingToggleRef.current?.focus());
@@ -585,194 +466,15 @@ export function App() {
     [dismissSelectionMenus],
   );
 
-  const applyProfileSettings = useCallback((settings: ProfileSettings) => {
-    setApplicationPreferences({
-      ...settings.application,
-      textScalePercent: readApplicationTextScalePercent(settings.application.textScalePercent),
-    });
-    setDrawingPreferences(settings.drawing);
-    setKeyboardPanSpeedMultiplier(
-      readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
-    );
-    setPalmRejection(settings.palmRejection);
-    setProfileDrawingPalettes(normalizeProfileDrawingPalettes(settings.drawingPalettes));
-    setCanvasToolbarHeight(clampCanvasToolbarHeight(settings.toolbarHeight));
-  }, []);
-
-  const currentProfileSettings = useCallback(
-    (): ProfileSettings => ({
-      application: applicationPreferences,
-      drawing: drawingPreferences,
-      keyboardPanSpeedMultiplier,
-      toolbarHeight: canvasToolbarHeight,
-      palmRejection,
-      drawingPalettes: profileDrawingPalettes,
-    }),
-    [
-      applicationPreferences,
-      canvasToolbarHeight,
-      drawingPreferences,
-      keyboardPanSpeedMultiplier,
-      palmRejection,
-      profileDrawingPalettes,
-    ],
-  );
-
-  useEffect(() => {
-    if (authenticatedUsername === undefined && profileCacheHasAuthenticatedUserRef.current) return;
-    saveApplicationPreferences(
-      applicationPreferences,
-      typeof window === "undefined" ? undefined : window.localStorage,
-      authenticatedUsername,
-    );
-    document.documentElement.dataset.theme = applicationPreferences.theme;
-    document.documentElement.style.setProperty(
-      "--app-text-scale",
-      String(
-        readApplicationTextScalePercent(
-          applicationPreferences.textScalePercent ?? DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
-        ) / 100,
-      ),
-    );
-    const favicon = document.querySelector<HTMLLinkElement>("#squillpad-favicon");
-    if (favicon !== null) {
-      favicon.href = "./squillpad-tab-icon.png";
-    }
-  }, [applicationPreferences, authenticatedUsername]);
-
-  useEffect(() => {
-    setCanvasToolbarHeightDraft(String(canvasToolbarHeight));
-  }, [canvasToolbarHeight]);
-
   useEffect(() => {
     setCanvasSelectionCount(0);
     dismissSelectionMenus();
   }, [dismissSelectionMenus, selection.pageId, selection.sectionId]);
 
   useEffect(() => {
-    const storage = typeof window === "undefined" ? undefined : window.localStorage;
-    if (authenticatedUsername === undefined && profileCacheHasAuthenticatedUserRef.current) return;
-    saveDrawingPreferences(drawingPreferences, storage, authenticatedUsername);
-  }, [authenticatedUsername, drawingPreferences]);
-
-  useEffect(() => {
-    if (!profileSettingsReady || authenticatedUsername === undefined || clientReadOnlyRef.current) {
-      return;
-    }
-    let cancelled = false;
-    const settings = currentProfileSettings();
-    profileSettingsSaveQueueRef.current = profileSettingsSaveQueueRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        await withRepositoryOperationRetry(() =>
-          requestJson<{ readonly settings: ProfileSettings }>("/api/profile/settings", {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ settings }),
-          }),
-        );
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    authenticatedUsername,
-    currentProfileSettings,
-    drawingPreferences,
-    palmRejection,
-    profileDrawingPalettes,
-    profileSettingsReady,
-    applicationPreferences,
-    canvasToolbarHeight,
-    keyboardPanSpeedMultiplier,
-  ]);
-
-  useEffect(() => {
     setMarkdownSearchQuery("");
     setMarkdownSearchActiveIndex(0);
   }, [selection.pageId]);
-
-  useEffect(() => {
-    const pending = pendingTitleFocusRef.current;
-    if (pending === undefined) return;
-    pendingTitleFocusRef.current = undefined;
-    const selected = pending.kind === "page" ? selection.pageId : selection.sectionId;
-    if (selected !== pending.id || (pending.kind === "section" && selection.pageId !== undefined)) {
-      return;
-    }
-    focusEditableTitle(pending.kind === "page" ? "Page title" : "Section title");
-  }, [selection]);
-
-  const applyHierarchy = useCallback((result: NotebookHierarchy | HierarchyCommandResult) => {
-    const next: NotebookHierarchy = { notebook: result.notebook, sections: result.sections };
-    const pageIds = new Set(next.sections.flatMap((section) => section.manifest.pageIds));
-    const deleted = new Set([...knownPageIdsRef.current].filter((id) => !pageIds.has(id)));
-    knownPageIdsRef.current = pageIds;
-    hierarchyRef.current = next;
-    if (deleted.size > 0) {
-      markdownPublisherRef.current?.cancelWhere((key) => deleted.has(key.split("\u0000", 1)[0]!));
-      for (const pageId of deleted) {
-        geometryPublisherRef.current?.cancel(pageId);
-        pendingMarkdownRef.current.delete(pageId);
-        pendingSynchronizedMarkdownRef.current.delete(pageId);
-        pageEditVersionsRef.current.delete(pageId);
-        pageFetchesRef.current.delete(pageId);
-        const livePage = livePagesRef.current.get(pageId);
-        livePagesRef.current.delete(pageId);
-        livePageRetentionRef.current.forget(pageId);
-        forgetPageImageAssets(pageId);
-        if (livePage !== undefined) {
-          livePage.disposeObserver();
-          livePage.client.destroy();
-          livePage.document.destroy();
-        }
-      }
-      if (laserPageRef.current !== undefined && deleted.has(laserPageRef.current)) {
-        laserPageRef.current = undefined;
-      }
-      pagesRef.current = withoutKeys(pagesRef.current, deleted);
-      setPages(pagesRef.current);
-      setReadyPageIds((current) => new Set([...current].filter((id) => !deleted.has(id))));
-      setSyncStatuses((current) => withoutKeys(current, deleted));
-      setLaserPointersByPage((current) => withoutKeys(current, deleted));
-      setGeometryPreviewsByPage((current) => withoutKeys(current, deleted));
-      const saveKeys = new Set([...deleted].map((id) => pageStatusKey(next.notebook.projectId, id)));
-      setSaveStatuses((current) => withoutKeys(current, saveKeys));
-    }
-    setHierarchy(next);
-    setMarkdownBoxAppearance(
-      readMarkdownBoxAppearance(next.notebook.settings.metadata) ?? DEFAULT_MARKDOWN_BOX_APPEARANCE,
-    );
-    setMarkdownColorStyles(
-      readMarkdownColorStyles(next.notebook.settings.metadata) ??
-        EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-    );
-    setLaserPointerSettings(
-      readLaserPointerSettings(next.notebook.settings.metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
-    );
-    setAutosaveIntervalSeconds(
-      readAutosaveIntervalSeconds(next.notebook.settings.metadata) ??
-        DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-    );
-    setSelection((current) => resolveSelection(next, current));
-    setError(undefined);
-  }, []);
-  const loadCachedPage = useCallback((sectionId: string, pageId: string): Promise<PageData> => {
-    const cached = pagesRef.current[pageId];
-    if (cached !== undefined) return Promise.resolve(cached);
-    const pending = pageFetchesRef.current.get(pageId);
-    if (pending !== undefined) return pending;
-    const request = fetchPage(sectionId, pageId);
-    pageFetchesRef.current.set(pageId, request);
-    const clear = () => {
-      if (pageFetchesRef.current.get(pageId) === request) pageFetchesRef.current.delete(pageId);
-    };
-    void request.then(clear, clear);
-    return request;
-  }, []);
 
   const retryProjectLoad = useCallback(() => {
     setRepositoryOperationRetrying(false);
@@ -784,7 +486,7 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
-    setProfileSettingsReady(false);
+    invalidateProfileSession();
     void fetch("/api/auth/status", { headers: accessHeaders(), cache: "no-store" })
       .then(async (response) => {
         if (response.status === 503) return undefined;
@@ -796,38 +498,14 @@ export function App() {
         if (cancelled || needsCollaboratorLogin) {
           if (!cancelled) {
             setAuthenticationRequired(true);
-            setProfileSettingsReady(false);
+            openProfileSession(undefined);
             setLoading(false);
           }
           return undefined;
         }
         setAuthenticationRequired(false);
         setHostSession(isHostSession(status));
-        setAuthenticatedUsername(status?.username);
-        if (status?.username !== undefined) profileCacheHasAuthenticatedUserRef.current = true;
-        const storage = typeof window === "undefined" ? undefined : window.localStorage;
-        const cachedApplicationPreferences =
-          status?.username === undefined
-            ? undefined
-            : loadProfileApplicationPreferences(storage, status.username);
-        const cachedDrawingPreferences =
-          status?.username === undefined
-            ? undefined
-            : loadProfileDrawingPreferences(storage, status.username);
-        if (status?.profileSettings !== undefined) {
-          applyProfileSettings(status.profileSettings);
-        } else {
-          if (status?.username !== undefined) {
-            setApplicationPreferences(cachedApplicationPreferences!);
-            setDrawingPreferences(cachedDrawingPreferences!);
-          }
-          setPalmRejection(status?.palmRejection ?? false);
-          setProfileDrawingPalettes(normalizeProfileDrawingPalettes(status?.drawingPalettes));
-          setCanvasToolbarHeight(
-            clampCanvasToolbarHeight(status?.toolbarHeight ?? DEFAULT_CANVAS_TOOLBAR_HEIGHT),
-          );
-        }
-        setProfileSettingsReady(status?.profileSettingsAvailable === true);
+        openProfileSession(status);
         return Promise.all([
           fetchHierarchy((attempt, maximumAttempts) => {
             if (cancelled) return;
@@ -858,29 +536,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [applyHierarchy, applyProfileSettings, projectLoadAttempt]);
-
-  useEffect(() => {
-    if (!hasHierarchy) return;
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const ticket = hierarchyRequestOrderRef.current.beginRefresh();
-        const next = await fetchHierarchy();
-        if (cancelled || !hierarchyRequestOrderRef.current.acceptRefresh(ticket)) return;
-        const current = hierarchyRef.current;
-        if (current === undefined || JSON.stringify(current) === JSON.stringify(next)) return;
-        applyHierarchy(next);
-      } catch {
-        // A hierarchy refresh failure must not interrupt local notebook editing.
-      }
-    };
-    const timer = window.setInterval(() => void refresh(), 1_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [applyHierarchy, hasHierarchy]);
+  }, [applyHierarchy, invalidateProfileSession, openProfileSession, projectLoadAttempt]);
 
   useEffect(() => {
     const projectId = hierarchy?.notebook.projectId;
@@ -911,62 +567,6 @@ export function App() {
   }, [authenticatedUsername, hierarchy?.notebook.projectId]);
 
   useEffect(() => {
-    const navigate = () => {
-      const current = hierarchyRef.current;
-      if (current === undefined) return;
-      if (markdownEditingRef.current) {
-        const route = pageRoute(current.notebook.projectId, selectionRef.current);
-        if (route !== location.hash) history.replaceState(null, "", route);
-        return;
-      }
-      const route = parsePageRoute(location.hash);
-      if (route.projectId === current.notebook.projectId && !containsRoute(current, route)) return;
-      setSelection(resolveSelection(current, route));
-    };
-    window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
-  }, []);
-
-  useEffect(() => {
-    if (hierarchy === undefined) return;
-    const resolved = resolveSelection(hierarchy, selection);
-    try {
-      sessionStorage.setItem(selectionKey(hierarchy.notebook.projectId), JSON.stringify(resolved));
-    } catch {
-      // Restricted tab storage must not interrupt notebook navigation.
-    }
-    const route = pageRoute(hierarchy.notebook.projectId, resolved);
-    if (route !== location.hash) history.replaceState(null, "", route);
-  }, [hierarchy, selection]);
-
-  useEffect(() => {
-    if (hierarchy === undefined) return;
-    let cancelled = false;
-    for (const section of hierarchy.sections) {
-      for (const page of section.pages) {
-        if (pagesRef.current[page.id] !== undefined) continue;
-        void loadCachedPage(section.manifest.id, page.id)
-          .then((next) => {
-            if (
-              cancelled ||
-              !knownPageIdsRef.current.has(page.id) ||
-              pagesRef.current[page.id] !== undefined
-            ) return;
-            pagesRef.current = { ...pagesRef.current, [page.id]: next };
-            setPages(pagesRef.current);
-            if (clientReadOnlyRef.current) {
-              setReadyPageIds((current) => new Set(current).add(page.id));
-            }
-          })
-          .catch(() => undefined);
-      }
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [hierarchy, loadCachedPage]);
-
-  useEffect(() => {
     if (hierarchy === undefined) return;
     setPictureInPictures((current) => {
       let changed = false;
@@ -987,190 +587,6 @@ export function App() {
       return changed ? next : current;
     });
   }, [hierarchy]);
-
-  const markPageDirty = useCallback((pageId: string) => {
-    const projectId = hierarchyRef.current?.notebook.projectId;
-    if (projectId === undefined) return;
-    const versions = pageEditVersionsRef.current;
-    versions.set(pageId, (versions.get(pageId) ?? 0) + 1);
-    const key = pageStatusKey(projectId, pageId);
-    setSaveStatuses((current) => {
-      const previous = current[key];
-      if (previous?.dirty) return current;
-      return {
-        ...current,
-        [key]: { status: "saved", ...previous, dirty: true },
-      };
-    });
-  }, []);
-
-  useEffect(() => {
-    if (hierarchy === undefined || synchronizationGeneration === undefined) return;
-    const projectId = hierarchy.notebook.projectId;
-    const sectionId = selection.sectionId;
-    const pageId = selection.pageId;
-    if (sectionId === undefined || pageId === undefined || livePagesRef.current.has(pageId)) return;
-    if (clientReadOnlyRef.current) return;
-    let cancelled = false;
-    void loadCachedPage(sectionId, pageId)
-      .then((page) => {
-        if (cancelled || !knownPageIdsRef.current.has(pageId)) return;
-        if (pagesRef.current[pageId] === undefined) {
-          pagesRef.current = { ...pagesRef.current, [pageId]: page };
-          setPages(pagesRef.current);
-        }
-        if (clientReadOnlyRef.current) return;
-        const document = createPageDocument();
-        const recordPageEdit = () => markPageDirty(pageId);
-        document.on("update", recordPageEdit);
-        const publishDocument = () => {
-          try {
-            const content = materializePageDocument(document);
-            const current = pagesRef.current[pageId];
-            if (current === undefined) return;
-            pagesRef.current = {
-              ...pagesRef.current,
-              [pageId]: {
-                ...current,
-                ...content,
-                markdown: {
-                  ...content.markdown,
-                  ...pendingMarkdownRef.current.get(pageId),
-                  ...pendingSynchronizedMarkdownRef.current.get(pageId),
-                },
-              },
-            };
-            setPages(pagesRef.current);
-          } catch {
-            // A remote update is projected only after it forms a complete valid page.
-          }
-        };
-        const disposePageObserver = observePageDocument(document, publishDocument);
-        const client = new PageSyncClient({
-          document,
-          pageId,
-          projectId,
-          serverUrl: synchronizationUrl(),
-          synchronizationGeneration,
-          ...(accessToken === undefined ? {} : { accessToken }),
-        });
-        const disposePresenceObserver = client.subscribePresence((presence) => {
-          const pointers = presence.flatMap((entry) =>
-            parseLaserPointers(entry.state.laser).map((pointer) => ({
-              ...pointer,
-              id: `${entry.clientId}:${pointer.id}`,
-            })),
-          );
-          const geometryPreviews = presence
-            .map((entry) => parseGeometryPreview(entry.state.geometry))
-            .filter((preview): preview is GeometryPreview => preview !== undefined);
-          setLaserPointersByPage((current) => ({ ...current, [pageId]: pointers }));
-          setGeometryPreviewsByPage((current) => ({
-            ...current,
-            [pageId]: geometryPreviews,
-          }));
-        });
-        const disposeStatusObserver = client.subscribe((status) => {
-          setSyncStatuses((current) => ({ ...current, [pageId]: status }));
-          if (status === "project-reloaded") window.location.reload();
-          if (status === "host-stopped") handleRemoteHostStopped();
-          if (status === "host-disconnected") handleRemoteHostDisconnected();
-          if (status === "synchronized") {
-            handleRemoteHostReconnected();
-            publishDocument();
-            setReadyPageIds((current) => new Set(current).add(pageId));
-          }
-        });
-        const livePage = {
-          client,
-          document,
-          disposeObserver: () => {
-            document.off("update", recordPageEdit);
-            disposePageObserver();
-            disposePresenceObserver();
-            disposeStatusObserver();
-          },
-        };
-        livePagesRef.current.set(pageId, livePage);
-        void client.persistence?.whenSynced.then(() => {
-          if (livePagesRef.current.get(pageId) !== livePage) return;
-          if (!isPageDocumentEmpty(document) || page.canvas.length === 0) {
-            publishDocument();
-            setReadyPageIds((current) => new Set(current).add(pageId));
-          }
-        });
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled && knownPageIdsRef.current.has(pageId)) setError(errorMessage(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    // Reconnecting after a host interruption opens a page selected while it was read-only.
-    clientReadOnly,
-    handleRemoteHostDisconnected,
-    handleRemoteHostReconnected,
-    handleRemoteHostStopped,
-    hierarchy,
-    livePageReleases,
-    loadCachedPage,
-    markPageDirty,
-    selection.pageId,
-    selection.sectionId,
-    synchronizationGeneration,
-  ]);
-
-  useEffect(() => {
-    const pageId = selection.pageId;
-    if (pageId === undefined) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    const refresh = async () => {
-      try {
-        const livePage = livePagesRef.current.get(pageId);
-        const projectId = hierarchyRef.current?.notebook.projectId;
-        if (
-          livePage?.client.status !== "synchronized" ||
-          projectId === undefined ||
-          savingPageRef.current === pageId ||
-          pendingSynchronizedMarkdownRef.current.has(pageId)
-        )
-          return;
-        const editVersion = pageEditVersionsRef.current.get(pageId);
-        const saveEpoch = saveStatusEpochRef.current;
-        const snapshot = await livePage.client.readPersistence();
-        if (
-          cancelled ||
-          livePagesRef.current.get(pageId) !== livePage ||
-          pageEditVersionsRef.current.get(pageId) !== editVersion ||
-          saveStatusEpochRef.current !== saveEpoch
-        )
-          return;
-        const key = pageStatusKey(projectId, pageId);
-        setSaveStatuses((current) => {
-          const previous = current[key];
-          if (
-            previous?.manualFailure ||
-            (previous?.status === snapshot.status &&
-              previous.dirty === snapshot.dirty &&
-              previous.error === snapshot.error)
-          )
-            return current;
-          return { ...current, [key]: snapshot };
-        });
-      } catch {
-        // Network synchronization status remains available when this auxiliary request fails.
-      } finally {
-        if (!cancelled) timer = window.setTimeout(() => void refresh(), 500);
-      }
-    };
-    void refresh();
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [selection.pageId]);
 
   useEffect(() => {
     if (hierarchy === undefined || !hostSession) {
@@ -1196,360 +612,6 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [hierarchy, hostSession]);
-
-  /** Pages whose live connection must stay open: visible, saving, or holding unconfirmed edits. */
-  const pinnedLivePageIds = useCallback((): Set<string> => {
-    const pinned = new Set<string>(livePageOperationsRef.current.keys());
-    const selected = selectionRef.current.pageId;
-    if (selected !== undefined) pinned.add(selected);
-    for (const view of pictureInPicturesRef.current) pinned.add(view.pageId);
-    if (savingPageRef.current !== undefined) pinned.add(savingPageRef.current);
-    if (laserPageRef.current !== undefined) pinned.add(laserPageRef.current);
-    for (const pageId of pendingMarkdownRef.current.keys()) pinned.add(pageId);
-    for (const pageId of pendingSynchronizedMarkdownRef.current.keys()) pinned.add(pageId);
-    // Offline or reconnecting pages keep their unsent edits in the live document until delivered.
-    for (const [pageId, livePage] of livePagesRef.current) {
-      if (livePage.client.status !== "synchronized") pinned.add(pageId);
-    }
-    return pinned;
-  }, []);
-
-  const releasableLivePageIds = useCallback(() => {
-    const pages = livePagesRef.current;
-    const retention = livePageRetentionRef.current;
-    const pinned = pinnedLivePageIds();
-    const inactive = retention.releasable(pages.keys(), pinned);
-    if (
-      inactive.length === 0 &&
-      [...pages.values()].some(({ client }) => client.waitingForSlotAfterRetry)
-    ) {
-      return retention.releasable(pages.keys(), pinned, 0);
-    }
-    return inactive;
-  }, [pinnedLivePageIds]);
-
-  /**
-   * Closes one inactive page's connection after the host confirms receipt of every edit sent on
-   * it. The page is reopened from its offline cache and the host when it is selected again.
-   */
-  const releaseLivePage = useCallback(
-    async (pageId: string) => {
-      const livePage = livePagesRef.current.get(pageId);
-      if (livePage === undefined) return;
-      const editVersion = pageEditVersionsRef.current.get(pageId);
-      try {
-        await livePage.client.readPersistence();
-      } catch {
-        return;
-      }
-      if (
-        livePagesRef.current.get(pageId) !== livePage ||
-        pageEditVersionsRef.current.get(pageId) !== editVersion ||
-        !releasableLivePageIds().includes(pageId)
-      )
-        return;
-      livePagesRef.current.delete(pageId);
-      livePageRetentionRef.current.forget(pageId);
-      geometryPublisherRef.current?.cancel(pageId);
-      livePage.disposeObserver();
-      livePage.client.destroy();
-      livePage.document.destroy();
-      forgetPageImageAssets(pageId);
-      const released = new Set([pageId]);
-      setReadyPageIds((current) =>
-        current.has(pageId) ? new Set([...current].filter((id) => id !== pageId)) : current,
-      );
-      setSyncStatuses((current) => withoutKeys(current, released));
-      setLaserPointersByPage((current) => withoutKeys(current, released));
-      setGeometryPreviewsByPage((current) => withoutKeys(current, released));
-      setLivePageReleases((count) => count + 1);
-    },
-    [releasableLivePageIds],
-  );
-
-  const releaseInactiveLivePages = useCallback(() => {
-    if (livePageReleaseRef.current !== undefined) return;
-    const release = (async () => {
-      for (const pageId of releasableLivePageIds()) await releaseLivePage(pageId);
-    })();
-    livePageReleaseRef.current = release;
-    void release.finally(() => {
-      livePageReleaseRef.current = undefined;
-    });
-  }, [releasableLivePageIds, releaseLivePage]);
-
-  useEffect(() => {
-    const retention = livePageRetentionRef.current;
-    for (const view of pictureInPictures) retention.touch(view.pageId);
-    if (selection.pageId !== undefined) retention.touch(selection.pageId);
-  }, [pictureInPictures, selection.pageId]);
-
-  useEffect(() => {
-    if (Object.values(syncStatuses).includes("waiting-for-slot")) releaseInactiveLivePages();
-    // Not reset by later navigation, so rapid page changes cannot postpone release indefinitely.
-    livePageReleaseTimerRef.current ??= window.setTimeout(() => {
-      livePageReleaseTimerRef.current = undefined;
-      releaseInactiveLivePages();
-    }, LIVE_PAGE_RELEASE_DELAY_MS);
-  }, [pictureInPictures, releaseInactiveLivePages, selection.pageId, syncStatuses]);
-
-  useEffect(() => {
-    const timer = window.setInterval(releaseInactiveLivePages, LIVE_PAGE_RELEASE_INTERVAL_MS);
-    return () => {
-      window.clearInterval(timer);
-      window.clearTimeout(livePageReleaseTimerRef.current);
-      livePageReleaseTimerRef.current = undefined;
-    };
-  }, [releaseInactiveLivePages]);
-
-  useEffect(
-    () => () => {
-      for (const livePage of livePagesRef.current.values()) {
-        livePage.disposeObserver();
-        livePage.client.destroy();
-        livePage.document.destroy();
-      }
-      markdownPublisherRef.current?.destroy();
-      geometryPublisherRef.current?.destroy();
-      livePagesRef.current.clear();
-    },
-    [],
-  );
-
-  const updatePage = useCallback((pageId: string, update: (page: PageData) => PageData) => {
-    if (clientReadOnlyRef.current) return;
-    const current = pagesRef.current[pageId];
-    if (current === undefined) return;
-    const next = update(current);
-    const livePage = livePagesRef.current.get(pageId);
-    if (livePage === undefined) {
-      pagesRef.current = { ...pagesRef.current, [pageId]: next };
-      setPages(pagesRef.current);
-    } else {
-      const markdownIds = new Set(
-        next.canvas.filter((element) => element.kind === "markdown").map((element) => element.id),
-      );
-      const pending = pendingMarkdownRef.current.get(pageId);
-      if (pending !== undefined) {
-        const remaining = Object.fromEntries(
-          Object.entries(pending).filter(([id]) => !markdownIds.has(id)),
-        );
-        if (Object.keys(remaining).length === 0) pendingMarkdownRef.current.delete(pageId);
-        else pendingMarkdownRef.current.set(pageId, remaining);
-      }
-      replacePageContent(livePage.document, next);
-    }
-  }, []);
-
-  const updateMarkdown = useCallback(
-    (pageId: string, elementId: string, source: string, commit = false) => {
-      if (clientReadOnlyRef.current) return;
-      const livePage = livePagesRef.current.get(pageId);
-      const current = pagesRef.current[pageId];
-      if (current === undefined) return;
-      if (livePage !== undefined) {
-        if (current.markdown[elementId] !== source) markPageDirty(pageId);
-        if (!current.canvas.some((element) => element.id === elementId)) {
-          pendingMarkdownRef.current.set(pageId, {
-            ...pendingMarkdownRef.current.get(pageId),
-            [elementId]: source,
-          });
-        }
-        pendingSynchronizedMarkdownRef.current.set(pageId, {
-          ...pendingSynchronizedMarkdownRef.current.get(pageId),
-          [elementId]: source,
-        });
-        const key = `${pageId}\u0000${elementId}`;
-        const value = { pageId, elementId, source };
-        if (commit) markdownPublisherRef.current?.flush(key, value);
-        else markdownPublisherRef.current?.publish(key, value);
-      }
-      pagesRef.current = {
-        ...pagesRef.current,
-        [pageId]: { ...current, markdown: { ...current.markdown, [elementId]: source } },
-      };
-      setPages(pagesRef.current);
-    },
-    [markPageDirty],
-  );
-
-  const updateLaserPointers = useCallback((pageId: string, pointers: readonly LaserPointer[]) => {
-    if (clientHostingStoppedRef.current || !knownPageIdsRef.current.has(pageId)) return;
-    const previousPageId = laserPageRef.current;
-    if (previousPageId !== undefined && previousPageId !== pageId) {
-      livePagesRef.current.get(previousPageId)?.client.setPresenceField("laser", undefined);
-    }
-    const client = livePagesRef.current.get(pageId)?.client;
-    if (pointers.length === 0) {
-      client?.setPresenceField("laser", undefined);
-      laserPageRef.current = undefined;
-      return;
-    }
-    client?.setPresenceField("laser", pointers);
-    laserPageRef.current = pageId;
-  }, []);
-
-  const updateGeometryPreview = useCallback(
-    (pageId: string, preview: GeometryPreview | undefined) => {
-      if (clientReadOnlyRef.current || !knownPageIdsRef.current.has(pageId)) return;
-      if (preview === undefined) {
-        geometryPublisherRef.current?.cancel(pageId);
-        livePagesRef.current.get(pageId)?.client.setPresenceField("geometry", undefined);
-        return;
-      }
-      geometryPublisherRef.current?.publish(pageId, preview);
-    },
-    [],
-  );
-
-  const command = useCallback(
-    async (
-      value: HierarchyCommand | (() => Promise<HierarchyCommand>),
-      after?: (next: HierarchyCommandResult) => void,
-    ) => {
-      if (clientReadOnlyRef.current) return;
-      setBusy(true);
-      const order = hierarchyRequestOrderRef.current;
-      const ticket = order.beginMutation();
-      try {
-        const next = await sendCommand(typeof value === "function" ? await value() : value);
-        // A newer response already reflects this command, so only its follow-up is skipped.
-        if (!order.acceptMutation(ticket)) return;
-        applyHierarchy(next);
-        after?.(next);
-      } catch (reason) {
-        setError(errorMessage(reason));
-      } finally {
-        order.endMutation();
-        setBusy(false);
-      }
-    },
-    [applyHierarchy],
-  );
-
-  const updateMarkdownBoxAppearance = useCallback(
-    (appearance: MarkdownBoxAppearance) => {
-      if (clientReadOnlyRef.current) return;
-      setMarkdownBoxAppearance(appearance);
-      void command({
-        action: "update-markdown-box-appearance",
-        opacity: appearance.opacity,
-        fontSize: appearance.fontSize,
-      });
-    },
-    [command],
-  );
-
-  const updateMarkdownColorStyles = useCallback(
-    (library: MarkdownColorStyleLibrary) => {
-      if (clientReadOnlyRef.current) return;
-      setMarkdownColorStyles(library);
-      void command({ action: "update-markdown-color-styles", library });
-    },
-    [command],
-  );
-
-  const updateLaserPointerSettings = useCallback(
-    (settings: LaserPointerSettings) => {
-      if (clientReadOnlyRef.current) return;
-      setLaserPointerSettings(settings);
-      void command({
-        action: "update-laser-pointer-settings",
-        decaySeconds: settings.decaySeconds,
-      });
-    },
-    [command],
-  );
-
-  const updateKeyboardPanSpeedMultiplier = useCallback((multiplier: number) => {
-    if (clientReadOnlyRef.current) return;
-    setKeyboardPanSpeedMultiplier(readKeyboardPanSpeedMultiplier(multiplier));
-  }, []);
-
-  const updateAutosaveFrequency = useCallback(
-    (seconds: AutosaveIntervalSeconds) => {
-      if (!hostSessionRef.current || clientReadOnlyRef.current) return;
-      setAutosaveIntervalSeconds(seconds);
-      void command({ action: "update-autosave-frequency", intervalSeconds: seconds });
-    },
-    [command],
-  );
-
-  const saveCurrentPage = useCallback(async (pageId: string) => {
-    if (
-      !hostSessionRef.current ||
-      clientReadOnlyRef.current ||
-      savingPageRef.current !== undefined
-    ) {
-      return;
-    }
-    const projectId = hierarchyRef.current?.notebook.projectId;
-    if (projectId === undefined) return;
-    const statusKey = pageStatusKey(projectId, pageId);
-    const livePage = livePagesRef.current.get(pageId);
-    savingPageRef.current = pageId;
-    saveStatusEpochRef.current += 1;
-    setSavingPageId(pageId);
-    try {
-      if (livePage === undefined) throw new Error("The page is unavailable. Try again.");
-      for (const [elementId, source] of Object.entries(
-        pendingSynchronizedMarkdownRef.current.get(pageId) ?? {},
-      )) {
-        markdownPublisherRef.current?.flush(`${pageId}\u0000${elementId}`, {
-          pageId,
-          elementId,
-          source,
-        });
-      }
-      const submittedVersion = pageEditVersionsRef.current.get(pageId);
-      const persisted = await livePage.client.save();
-      if (livePagesRef.current.get(pageId) !== livePage) return;
-      const dirty = persisted.dirty || pageEditVersionsRef.current.get(pageId) !== submittedVersion;
-      setSaveStatuses((current) => ({
-        ...current,
-        [statusKey]: { ...persisted, dirty },
-      }));
-    } catch (reason) {
-      if (!knownPageIdsRef.current.has(pageId) || livePagesRef.current.get(pageId) !== livePage)
-        return;
-      setSaveStatuses((current) => ({
-        ...current,
-        [statusKey]: {
-          status: "error",
-          dirty: true,
-          error: errorMessage(reason),
-          manualFailure: true,
-        },
-      }));
-    } finally {
-      saveStatusEpochRef.current += 1;
-      savingPageRef.current = undefined;
-      setSavingPageId(undefined);
-    }
-  }, []);
-
-  const saveCanvasToolbarHeight = useCallback((height: number) => {
-    if (clientReadOnlyRef.current) return;
-    setCanvasToolbarHeight(height);
-  }, []);
-
-  const updateApplicationTextScalePercent = useCallback((percent: number) => {
-    if (clientReadOnlyRef.current) return;
-    setApplicationPreferences((current) => ({
-      ...current,
-      textScalePercent: readApplicationTextScalePercent(percent),
-    }));
-  }, []);
-
-  const savePalmRejection = useCallback((enabled: boolean) => {
-    if (clientReadOnlyRef.current) return;
-    setPalmRejection(enabled);
-  }, []);
-
-  const saveProfileDrawingPalettes = useCallback((drawingPalettes: ProfileDrawingPalettes) => {
-    if (clientReadOnlyRef.current) return;
-    setProfileDrawingPalettes(drawingPalettes);
-  }, []);
 
   const clearRuntimeCache = async () => {
     if (!hostSessionRef.current || clientReadOnlyRef.current) return;
@@ -1591,18 +653,6 @@ export function App() {
     synchronization.syncNow();
   };
 
-  const commitCanvasToolbarHeight = () => {
-    if (clientReadOnlyRef.current) return;
-    const rawValue = canvasToolbarHeightDraft.trim();
-    const parsedValue = rawValue.length === 0 ? canvasToolbarHeight : Number(rawValue);
-    const next = Number.isFinite(parsedValue)
-      ? clampCanvasToolbarHeight(parsedValue)
-      : canvasToolbarHeight;
-    setCanvasToolbarHeightDraft(String(next));
-    if (next === canvasToolbarHeight) return;
-    saveCanvasToolbarHeight(next);
-  };
-
   if (loading) {
     return (
       <main className="loading-screen">
@@ -1642,10 +692,6 @@ export function App() {
       />
     );
 
-  const selectedSection = hierarchy.sections.find(
-    (section) => section.manifest.id === selection.sectionId,
-  );
-  const selectedPage = selectedSection?.pages.find((page) => page.id === selection.pageId);
   const selectedPageData = selectedPage === undefined ? undefined : pages[selectedPage.id];
   const markdownSearch = searchMarkdown(
     selectedPageData?.canvas ?? [],
@@ -1703,152 +749,6 @@ export function App() {
     );
   };
 
-  /** Selects the section or page a hierarchy command created and focuses its title. */
-  const selectCreatedItem = (next: HierarchyCommandResult, kind: "section" | "page") => {
-    const createdId = next.createdId;
-    if (createdId === undefined) return;
-    const section =
-      kind === "section"
-        ? next.sections.find((candidate) => candidate.manifest.id === createdId)
-        : next.sections.find((candidate) => candidate.manifest.pageIds.includes(createdId));
-    if (section === undefined) return;
-    const pageId = kind === "page" ? createdId : section.pages[0]?.id;
-    const nextSelection = {
-      sectionId: section.manifest.id,
-      ...(pageId === undefined ? {} : { pageId }),
-    };
-    pendingTitleFocusRef.current =
-      pageId === undefined
-        ? { kind: "section", id: section.manifest.id }
-        : kind === "page"
-          ? { kind: "page", id: pageId }
-          : undefined;
-    setSelection(nextSelection);
-    history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-  };
-
-  const createSection = (targetIndex?: number) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    flushSync(() => setBusy(true));
-    void command(
-      {
-        action: "create-section",
-        ...(targetIndex === undefined ? {} : { targetIndex }),
-      },
-      (next) => selectCreatedItem(next, "section"),
-    );
-  };
-
-  const createPage = (targetIndex?: number) => {
-    if (
-      selectedSection === undefined ||
-      clientReadOnlyRef.current ||
-      busy ||
-      markdownEditingRef.current
-    )
-      return;
-    flushSync(() => setBusy(true));
-    void command(
-      {
-        action: "create-page",
-        sectionId: selectedSection.manifest.id,
-        ...(targetIndex === undefined ? {} : { targetIndex }),
-      },
-      (next) => selectCreatedItem(next, "page"),
-    );
-  };
-
-  /**
-   * Sends pending Markdown on each live page and returns the host revision observed after it, so a
-   * duplicate includes this client's edits without saving the source pages.
-   */
-  const receiveLiveEdits = async (pageIds: readonly string[]) => {
-    const receipts: Record<string, number> = {};
-    const operations = livePageOperationsRef.current;
-    for (const pageId of pageIds) operations.set(pageId, (operations.get(pageId) ?? 0) + 1);
-    try {
-      await receiveLiveEditReceipts(pageIds, receipts);
-    } finally {
-      for (const pageId of pageIds) {
-        const count = (operations.get(pageId) ?? 1) - 1;
-        if (count > 0) operations.set(pageId, count);
-        else operations.delete(pageId);
-      }
-    }
-    return receipts;
-  };
-
-  const receiveLiveEditReceipts = async (
-    pageIds: readonly string[],
-    receipts: Record<string, number>,
-  ) => {
-    await Promise.all(
-      pageIds.map(async (pageId) => {
-        const livePage = livePagesRef.current.get(pageId);
-        if (livePage === undefined) return;
-        for (const [elementId, source] of Object.entries(
-          pendingSynchronizedMarkdownRef.current.get(pageId) ?? {},
-        )) {
-          markdownPublisherRef.current?.flush(`${pageId}\u0000${elementId}`, {
-            pageId,
-            elementId,
-            source,
-          });
-        }
-        receipts[pageId] = (await livePage.client.readPersistence()).revision;
-      }),
-    );
-  };
-
-  const duplicateSection = (sectionId: string, targetIndex: number) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    flushSync(() => setBusy(true));
-    const pageIds =
-      hierarchy.sections
-        .find((section) => section.manifest.id === sectionId)
-        ?.pages.map((page) => page.id) ?? [];
-    void command(
-      async () => ({
-        action: "duplicate-section",
-        sourceSectionId: sectionId,
-        targetIndex,
-        receipts: await receiveLiveEdits(pageIds),
-      }),
-      (next) => selectCreatedItem(next, "section"),
-    );
-  };
-
-  const duplicatePage = (
-    sourceSectionId: string,
-    sourcePageId: string,
-    targetSectionId: string,
-    targetIndex: number,
-  ) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    if (!hierarchy.sections.some((section) => section.manifest.id === targetSectionId)) return;
-    flushSync(() => setBusy(true));
-    void command(
-      async () => ({
-        action: "duplicate-page",
-        sourceSectionId,
-        sourcePageId,
-        targetSectionId,
-        targetIndex,
-        receipts: await receiveLiveEdits([sourcePageId]),
-      }),
-      (next) => selectCreatedItem(next, "page"),
-    );
-  };
-
-  const updateSectionColor = (sectionId: string, color: string | undefined) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    void command({
-      action: "update-section-color",
-      sectionId,
-      ...(color === undefined ? {} : { color }),
-    });
-  };
-
   const requestDeleteSection = (sectionId: string) => {
     if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
     const section = hierarchy.sections.find((candidate) => candidate.manifest.id === sectionId);
@@ -1892,47 +792,6 @@ export function App() {
       theme: current.theme === "light" ? "dark" : "light",
     }));
   };
-  const exportProfileSettings = () => {
-    if (authenticatedUsername === undefined) return;
-    try {
-      downloadExport(
-        `${authenticatedUsername}-squillpad-profile.json`,
-        serializeProfileSettingsExport(currentProfileSettings()),
-        "application/json;charset=utf-8",
-      );
-    } catch (reason) {
-      setError(errorMessage(reason));
-    }
-  };
-  const importProfileSettings = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (file === undefined || authenticatedUsername === undefined) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (file.size > PROFILE_SETTINGS_IMPORT_MAX_BYTES) {
-        throw new Error("Profile-settings imports must be 256 KiB or smaller");
-      }
-      const parsed: unknown = JSON.parse(await file.text());
-      if (!isProfileSettingsExport(parsed)) {
-        throw new Error("Choose a valid SquillPad profile-settings export file");
-      }
-      const result = await withRepositoryOperationRetry(() =>
-        requestJson<{ readonly settings: ProfileSettings }>("/api/profile/settings/import", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ export: parsed }),
-        }),
-      );
-      applyProfileSettings(result.settings);
-      setProfileSettingsReady(true);
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
   const exportProjectSettings = async () => {
     if (!hostSessionRef.current || clientReadOnlyRef.current) return;
     setBusy(true);
@@ -1969,20 +828,16 @@ export function App() {
       if (!isProjectSettingsExport(parsed)) {
         throw new Error("Choose a valid SquillPad project-settings export file");
       }
-      const order = hierarchyRequestOrderRef.current;
-      const ticket = order.beginMutation();
-      try {
-        const next = await withRepositoryOperationRetry(() =>
-          requestJson<NotebookHierarchy>("/api/project/settings/import", {
+      await mutateHierarchy((isCurrent) =>
+        withRepositoryOperationRetry(() => {
+          if (!isCurrent() || clientReadOnlyRef.current) return Promise.resolve(undefined);
+          return requestJson<NotebookHierarchy>("/api/project/settings/import", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ export: parsed }),
-          }),
-        );
-        if (order.acceptMutation(ticket)) applyHierarchy(next);
-      } finally {
-        order.endMutation();
-      }
+          });
+        }),
+      );
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -1991,6 +846,7 @@ export function App() {
   };
   const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
   const logout = async () => {
+    invalidateProfileSession();
     const clientId = projectPresenceClientIdRef.current;
     if (clientId !== undefined) {
       await requestJson<ProjectPresenceResponse>("/api/presence", {
@@ -2147,59 +1003,27 @@ export function App() {
         }
         onSectionColorChange={updateSectionColor}
         onDeleteSection={requestDeleteSection}
-        onReorderSection={(fromIndex, toIndex) => {
-          if (mutationDisabled || fromIndex === toIndex) return;
-          void command({
-            action: "reorder-sections",
-            sectionIds: moveItem(hierarchy.notebook.sectionIds, fromIndex, toIndex),
-          });
-        }}
-        onNavigateToPage={(pageId) => {
-          if (selectedSection !== undefined) {
-            navigateToPage(hierarchy.notebook.projectId, selectedSection.manifest.id, pageId);
-          }
-        }}
-        onReorderPage={(fromIndex, toIndex) => {
-          if (selectedSection === undefined || mutationDisabled || fromIndex === toIndex) return;
-          void command({
-            action: "reorder-pages",
-            sectionId: selectedSection.manifest.id,
-            pageIds: moveItem(selectedSection.manifest.pageIds, fromIndex, toIndex),
-          });
-        }}
-        onMovePage={(sourceSectionId, pageId, targetSectionId) => {
-          if (mutationDisabled || sourceSectionId === targetSectionId) return;
-          const sourceSection = hierarchy.sections.find(
-            (section) => section.manifest.id === sourceSectionId,
-          );
-          if (sourceSection?.pages.some((page) => page.id === pageId) !== true) return;
-          void command(
-            {
-              action: "move-page",
-              sourceSectionId,
-              targetSectionId,
-              pageId,
-            },
-            (next) => {
-              const targetSection = next.sections.find(
-                (section) => section.manifest.id === targetSectionId,
-              );
-              if (targetSection?.pages.some((page) => page.id === pageId) !== true) return;
-              const nextSelection = { sectionId: targetSectionId, pageId };
-              setSelection(nextSelection);
-              history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-            },
-          );
-        }}
+        onReorderSection={reorderSection}
+        onNavigateToPage={navigateToSelectedSectionPage}
+        onReorderPage={reorderPage}
+        onMovePage={movePage}
         onPasteSection={(sourceSectionId, targetIndex) =>
-          duplicateSection(sourceSectionId, targetIndex)
+          duplicateSection(sourceSectionId, targetIndex, receiveLiveEdits)
         }
-        onDuplicateSection={(sectionId, targetIndex) => duplicateSection(sectionId, targetIndex)}
+        onDuplicateSection={(sectionId, targetIndex) =>
+          duplicateSection(sectionId, targetIndex, receiveLiveEdits)
+        }
         onPastePage={(sourceSectionId, sourcePageId, targetSectionId, targetIndex) =>
-          duplicatePage(sourceSectionId, sourcePageId, targetSectionId, targetIndex)
+          duplicatePage(
+            sourceSectionId,
+            sourcePageId,
+            targetSectionId,
+            targetIndex,
+            receiveLiveEdits,
+          )
         }
         onDuplicatePage={(sectionId, pageId, targetIndex) =>
-          duplicatePage(sectionId, pageId, sectionId, targetIndex)
+          duplicatePage(sectionId, pageId, sectionId, targetIndex, receiveLiveEdits)
         }
         onDeletePage={requestDeletePage}
         onSelectionChange={setSelection}
@@ -2344,21 +1168,6 @@ export function App() {
   );
 }
 
-function focusEditableTitle(ariaLabel: string): void {
-  window.setTimeout(() => {
-    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${ariaLabel}"]`);
-    input?.focus();
-    input?.select();
-  }, 0);
-}
-
-async function fetchHierarchy(onRetry?: RepositoryRetryNotice): Promise<NotebookHierarchy> {
-  return withRepositoryOperationRetry(
-    () => requestJson<NotebookHierarchy>(API_PATH, { method: "GET" }),
-    onRetry,
-  );
-}
-
 async function fetchSynchronizationStatus(): Promise<SynchronizationStatusResponse> {
   return requestJson<SynchronizationStatusResponse>("/api/sync/status", { method: "GET" });
 }
@@ -2381,103 +1190,6 @@ export function createProjectPresenceClientId(): string {
     // Restricted tab storage only forfeits refresh continuity.
   }
   return clientId;
-}
-
-async function fetchPage(sectionId: string, pageId: string): Promise<PageData> {
-  return withRepositoryOperationRetry(() =>
-    requestJson<PageData>(`/api/pages/${sectionId}/${pageId}`, { method: "GET" }),
-  );
-}
-
-const imageAssetCache = new Map<string, Promise<Blob>>();
-
-/** Drops cached image bytes for a page whose live view was released or deleted. */
-function forgetPageImageAssets(pageId: string): void {
-  for (const path of imageAssetCache.keys()) {
-    // Paths have the form /api/pages/<section>/<page>/assets/<file>.
-    if (path.split("/")[4] === pageId) imageAssetCache.delete(path);
-  }
-}
-
-function fetchImageAsset(sectionId: string, pageId: string, asset: string): Promise<Blob> {
-  const filename = asset.replace(/^assets\//, "");
-  const path = `/api/pages/${sectionId}/${pageId}/assets/${filename}`;
-  const cached = imageAssetCache.get(path);
-  if (cached !== undefined) return cached;
-  const pending = fetch(path, { headers: accessHeaders() }).then(async (response) => {
-    if (!response.ok) throw new Error(`Could not load image asset (${response.status})`);
-    return response.blob();
-  });
-  imageAssetCache.set(path, pending);
-  void pending.catch(() => imageAssetCache.delete(path));
-  return pending;
-}
-
-async function uploadImageAsset(sectionId: string, pageId: string, blob: Blob): Promise<string> {
-  const response = await fetch(`/api/pages/${sectionId}/${pageId}/assets`, {
-    method: "PUT",
-    headers: { ...accessHeaders(), "content-type": blob.type },
-    body: blob,
-  });
-  const result = (await response.json()) as {
-    readonly asset?: unknown;
-    readonly error?: unknown;
-  };
-  if (!response.ok || typeof result.asset !== "string") {
-    throw new Error(
-      typeof result.error === "string" ? result.error : "Could not store image asset",
-    );
-  }
-  imageAssetCache.set(`/api/pages/${sectionId}/${pageId}/${result.asset}`, Promise.resolve(blob));
-  return result.asset;
-}
-
-/**
- * Re-uploads retained bytes for any asset storage cleanup removed from the host. Content-addressed
- * uploads recreate the same asset name, so restored references resolve again.
- */
-async function restoreImageAssets(
-  sectionId: string,
-  pageId: string,
-  assets: readonly RestorableImageAsset[],
-): Promise<void> {
-  await Promise.all(
-    assets.map(async ({ asset, blob }) => {
-      const path = `/api/pages/${sectionId}/${pageId}/assets/${asset.replace(/^assets\//, "")}`;
-      // Bypass the browser cache: a cached response does not show whether the file still exists.
-      const present = await fetch(path, {
-        method: "HEAD",
-        cache: "no-store",
-        headers: accessHeaders(),
-      }).then(
-        (response) => response.ok,
-        () => false,
-      );
-      if (present) return;
-      const bytes = blob ?? (await imageAssetCache.get(path)?.catch(() => undefined));
-      if (bytes === undefined) {
-        throw new Error("An image needed to undo this change is unavailable");
-      }
-      if ((await uploadImageAsset(sectionId, pageId, bytes)) !== asset) {
-        throw new Error("A restored image does not match its original contents");
-      }
-    }),
-  );
-}
-
-async function sendCommand(command: HierarchyCommand): Promise<HierarchyCommandResult> {
-  return withRepositoryOperationRetry(() =>
-    requestJson<HierarchyCommandResult>(`${API_PATH}/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(command),
-    }),
-  );
-}
-
-function synchronizationUrl(): string {
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${location.host}/sync`;
 }
 
 export function synchronizationStatusForSharing(
@@ -2555,157 +1267,4 @@ export function saveStatusTooltip(
   return manualSaveActive
     ? description
     : `${description}\nPossible statuses: ${SAVE_STATUS_POSSIBILITIES}`;
-}
-
-function pageStatusKey(projectId: string, pageId: string): string {
-  return `${projectId}:${pageId}`;
-}
-
-async function requestJson<T>(url: string, init: RequestInit): Promise<T> {
-  const headers = new Headers(init.headers);
-  for (const [key, value] of Object.entries(accessHeaders())) headers.set(key, value);
-  const response = await fetch(url, { ...init, headers, cache: "no-store" });
-  const value: unknown = await response.json().catch(() => undefined);
-  if (response.status === 401)
-    throw new Error("Access denied. Open the authorized connection link shown by the host.");
-  if (!response.ok) {
-    const message =
-      typeof value === "object" && value !== null && "error" in value
-        ? String(value.error)
-        : `Request failed (${response.status})`;
-    if (response.status === 409 && message.includes("Repository snapshot operation in progress")) {
-      throw new RepositoryOperationInProgressError();
-    }
-    throw new Error(message);
-  }
-  return value as T;
-}
-
-async function withRepositoryOperationRetry<T>(
-  request: () => Promise<T>,
-  onRetry?: RepositoryRetryNotice,
-): Promise<T> {
-  const maximumAttempts = REPOSITORY_OPERATION_RETRY_DELAYS_MS.length + 1;
-  for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
-    try {
-      return await request();
-    } catch (error) {
-      if (!(error instanceof RepositoryOperationInProgressError)) throw error;
-      if (attempt === maximumAttempts) throw new RepositoryOperationRetryExhaustedError();
-      onRetry?.(attempt, maximumAttempts);
-      const delay = REPOSITORY_OPERATION_RETRY_DELAYS_MS[attempt - 1];
-      await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
-    }
-  }
-  throw new RepositoryOperationRetryExhaustedError();
-}
-
-function containsRoute(hierarchy: NotebookHierarchy, route: PageRoute): boolean {
-  const section = hierarchy.sections.find((item) => item.manifest.id === route.sectionId);
-  return section !== undefined && section.pages.some((page) => page.id === route.pageId);
-}
-
-export function resolveSelection(hierarchy: NotebookHierarchy, candidate: Selection): Selection {
-  const parsedRoute = parsePageRoute(location.hash);
-  const route = parsedRoute.projectId === hierarchy.notebook.projectId ? parsedRoute : {};
-  const stored = readStoredSelection(hierarchy.notebook.projectId);
-  for (const selection of [route, candidate, stored]) {
-    const section = hierarchy.sections.find((item) => item.manifest.id === selection.sectionId);
-    if (section === undefined) continue;
-    if (section.pages.some((page) => page.id === selection.pageId)) {
-      return { sectionId: section.manifest.id, pageId: selection.pageId as string };
-    }
-    const firstPageId = section.pages[0]?.id;
-    return {
-      sectionId: section.manifest.id,
-      ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
-    };
-  }
-  const section = hierarchy.sections[0];
-  if (section === undefined) return {};
-  const pageId = section.pages[0]?.id;
-  return { sectionId: section.manifest.id, ...(pageId === undefined ? {} : { pageId }) };
-}
-
-export function parsePageRoute(hash: string): PageRoute {
-  const match = /^#\/projects\/([0-9a-f-]+)\/sections\/([0-9a-f-]+)\/pages\/([0-9a-f-]+)$/.exec(
-    hash,
-  );
-  const projectId = match?.[1];
-  const sectionId = match?.[2];
-  const pageId = match?.[3];
-  return projectId === undefined || sectionId === undefined || pageId === undefined
-    ? {}
-    : { projectId, sectionId, pageId };
-}
-
-function pageRoute(projectId: string, selection: Selection): string {
-  return selection.sectionId !== undefined && selection.pageId !== undefined
-    ? `#/projects/${projectId}/sections/${selection.sectionId}/pages/${selection.pageId}`
-    : "#/";
-}
-
-function readStoredSelection(projectId: string): Selection {
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(selectionKey(projectId)) ?? "null");
-    if (typeof value !== "object" || value === null) return {};
-    const record = value as Record<string, unknown>;
-    return {
-      ...(typeof record.sectionId === "string" ? { sectionId: record.sectionId } : {}),
-      ...(typeof record.pageId === "string" ? { pageId: record.pageId } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function selectionKey(projectId: string): string {
-  return `squillpad:selection:${projectId}`;
-}
-
-const MAX_LASER_POINTERS = 32;
-
-export function parseLaserPointers(value: unknown): readonly LaserPointer[] {
-  const values = Array.isArray(value) ? value : [value];
-  if (values.length > MAX_LASER_POINTERS) return [];
-  return values
-    .map((candidate) => parseLaserPointer(candidate))
-    .filter((pointer): pointer is LaserPointer => pointer !== undefined);
-}
-
-function parseLaserPointer(value: unknown): LaserPointer | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.active !== "boolean" ||
-    typeof record.color !== "string" ||
-    !/^#[0-9a-f]{6}$/iu.test(record.color) ||
-    typeof record.id !== "string" ||
-    record.id.length === 0 ||
-    record.id.length > 100 ||
-    !Array.isArray(record.points) ||
-    record.points.length > MAX_LASER_TRACE_POINTS
-  ) {
-    return undefined;
-  }
-  const points = record.points.filter((point): point is { x: number; y: number } => {
-    if (typeof point !== "object" || point === null) return false;
-    const candidate = point as Record<string, unknown>;
-    const x = candidate.x;
-    const y = candidate.y;
-    return (
-      typeof x === "number" &&
-      Number.isFinite(x) &&
-      Math.abs(x) <= 10_000_000 &&
-      typeof y === "number" &&
-      Number.isFinite(y) &&
-      Math.abs(y) <= 10_000_000
-    );
-  });
-  if (points.length === 0 || points.length !== record.points.length) return undefined;
-  return { active: record.active, color: record.color, id: record.id, points };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

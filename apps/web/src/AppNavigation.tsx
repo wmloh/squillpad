@@ -22,6 +22,10 @@ import {
 import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import type { Selection } from "./app-types";
+import { navigateToPage } from "./page-routing";
+
+export { navigateToPage } from "./page-routing";
+export { moveItem } from "./useNotebookHierarchy";
 
 const CONTEXT_MENU_ANIMATION_MS = 180;
 const PAGE_MOVE_MENU_CLOSE_DELAY_MS = 120;
@@ -1563,23 +1567,4 @@ export function selectSection(
   if (pageId !== undefined)
     navigateToPage(hierarchy.notebook.projectId, section.manifest.id, pageId);
   else history.replaceState(null, "", "#/");
-}
-
-export function navigateToPage(projectId: string, sectionId: string, pageId: string): void {
-  location.hash = pageRoute(projectId, { sectionId, pageId });
-}
-
-function pageRoute(projectId: string, selection: Selection): string {
-  return selection.sectionId !== undefined && selection.pageId !== undefined
-    ? `#/projects/${projectId}/sections/${selection.sectionId}/pages/${selection.pageId}`
-    : "#/";
-}
-
-export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
-  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length)
-    return [...items];
-  const result = [...items];
-  const [item] = result.splice(from, 1);
-  if (item !== undefined) result.splice(to, 0, item);
-  return result;
 }

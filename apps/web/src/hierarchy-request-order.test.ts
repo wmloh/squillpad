@@ -13,14 +13,15 @@ describe("HierarchyRequestOrder", () => {
     expect(order.acceptRefresh(order.beginRefresh())).toBe(true);
   });
 
-  it("drops refreshes that arrive while a command is in flight", () => {
+  it("drops refreshes issued during a command even if delivered after it", () => {
     const order = new HierarchyRequestOrder();
     const command = order.beginMutation();
     const refresh = order.beginRefresh();
     expect(order.acceptRefresh(refresh)).toBe(false);
+    expect(order.acceptMutation(command)).toBe(true);
     order.endMutation();
-    expect(order.acceptRefresh(refresh)).toBe(true);
-    expect(order.acceptMutation(command)).toBe(false);
+    expect(order.acceptRefresh(refresh)).toBe(false);
+    expect(order.acceptRefresh(order.beginRefresh())).toBe(true);
   });
 
   it("keeps the newest of overlapping refreshes regardless of delivery order", () => {

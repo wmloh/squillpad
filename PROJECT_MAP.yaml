@@ -2,8 +2,11 @@ apps/:
   web/:
     src/:
       main.tsx: Browser entry point
-      App.tsx: Application lifecycle, state, and composition
-      live-page-retention.ts: Browser live page retention policy
+      App.tsx: Browser startup, session state, and composition
+      useLivePages.ts: Live page connections, edits, awareness, and save acknowledgements
+      "{live-page-retention,page-assets}.ts": Live page retention and image asset access
+      "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, ordered refreshes, and routing
+      "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       PageWorkspace.tsx: Selected page and shared canvas integration
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection and sharing controls
@@ -11,7 +14,7 @@ apps/:
       "{ConfirmationDialog.tsx,useModalDialog.ts}": Confirmations and shared native modal dialog lifecycle
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
-      "{host-access,application-preferences,latest-value-publisher,hierarchy-request-order}.ts": Browser access, preferences, delivery, and hierarchy response ordering helpers
+      "{host-access,host-api,latest-value-publisher}.ts": Browser access, host requests, and update delivery
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles

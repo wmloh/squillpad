@@ -1,0 +1,216 @@
+import { act, StrictMode, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import {
+  CANONICAL_SCHEMA_VERSION,
+  type CanvasElement,
+  type NotebookHierarchy,
+} from "@squillpad/core-model";
+import { materializePageDocument, type SynchronizationStatus } from "@squillpad/synchronization";
+import type * as Synchronization from "@squillpad/synchronization";
+import type { LivePage, PageData } from "./app-types";
+import { pageStatusKey, useLivePages } from "./useLivePages";
+
+const { clients, TestClient } = vi.hoisted(() => {
+  const clients = new Map<string, TestClient[]>();
+  class TestClient {
+    readonly statuses = new Set<(status: SynchronizationStatus) => void>();
+    readonly presence = new Set<(entries: []) => void>();
+    readonly snapshot = {
+      status: "saved",
+      dirty: false,
+      revision: 1,
+      persistedRevision: 1,
+    } as const;
+    readonly readPersistence = vi.fn(() => Promise.resolve(this.snapshot));
+    readonly save = vi.fn(() => Promise.resolve(this.snapshot));
+    readonly destroy = vi.fn();
+    status: SynchronizationStatus = "connecting";
+
+    constructor(readonly options: { pageId: string; document: LivePage["document"] }) {
+      const instances = clients.get(options.pageId) ?? [];
+      instances.push(this);
+      clients.set(options.pageId, instances);
+    }
+
+    subscribe(listener: (status: SynchronizationStatus) => void) {
+      this.statuses.add(listener);
+      listener(this.status);
+      return () => this.statuses.delete(listener);
+    }
+
+    subscribePresence(listener: (entries: []) => void) {
+      this.presence.add(listener);
+      listener([]);
+      return () => this.presence.delete(listener);
+    }
+
+    transition(status: SynchronizationStatus) {
+      this.status = status;
+      for (const listener of this.statuses) listener(status);
+    }
+  }
+
+  return { clients, TestClient };
+});
+
+vi.mock("@squillpad/synchronization", async (importOriginal) => ({
+  ...(await importOriginal<typeof Synchronization>()),
+  PageSyncClient: TestClient,
+}));
+
+const sectionId = "123e4567-e89b-42d3-a456-426614174000";
+const firstId = "223e4567-e89b-42d3-a456-426614174001";
+const secondId = "323e4567-e89b-42d3-a456-426614174002";
+const objectId = "423e4567-e89b-42d3-a456-426614174003";
+const projectId = "523e4567-e89b-42d3-a456-426614174004";
+const manifests = [firstId, secondId].map((id) => ({
+  id,
+  schemaVersion: CANONICAL_SCHEMA_VERSION,
+  title: id,
+  metadata: {},
+}));
+const hierarchy: NotebookHierarchy = {
+  notebook: {
+    schemaVersion: CANONICAL_SCHEMA_VERSION,
+    projectId,
+    title: "Fixture",
+    sectionIds: [sectionId],
+    settings: { defaultZoom: 1, metadata: {} },
+  },
+  sections: [
+    {
+      manifest: {
+        schemaVersion: CANONICAL_SCHEMA_VERSION,
+        id: sectionId,
+        title: "Section",
+        pageIds: [firstId, secondId],
+        metadata: {},
+      },
+      pages: manifests,
+    },
+  ],
+};
+const block: CanvasElement = {
+  id: objectId,
+  kind: "markdown",
+  position: [0, 0],
+  z: 0,
+  width: 200,
+  height: 100,
+  source: `markdown/${objectId}.md`,
+};
+const noop = () => undefined;
+const update = (callback: () => void) => act(() => Promise.resolve().then(callback));
+
+it("keeps the selected page subscription unique and a newer edit dirty across delayed saves and navigation", async () => {
+  vi.useFakeTimers();
+  clients.clear();
+  let releasePage!: () => void;
+  const pendingPage = new Promise<void>((resolve) => {
+    releasePage = resolve;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (typeof input !== "string") throw new Error("Expected a page URL");
+    const manifest = manifests.find(({ id }) => input.endsWith(id));
+    if (manifest === undefined) throw new Error(`Unexpected request: ${input}`);
+    if (manifest.id === firstId) await pendingPage;
+    return Response.json({ manifest, canvas: [], markdown: {} } satisfies PageData);
+  });
+
+  let live!: ReturnType<typeof useLivePages>;
+  function Harness({ pageId }: { pageId: string }) {
+    live = useLivePages({
+      hierarchy,
+      selection: { sectionId, pageId },
+      synchronizationGeneration: "fixture",
+      pictureInPictures: [],
+      clientReadOnly: false,
+      clientReadOnlyRef: useRef(false),
+      clientHostingStoppedRef: useRef(false),
+      hostSessionRef: useRef(true),
+      handleRemoteHostStopped: noop,
+      handleRemoteHostDisconnected: noop,
+      handleRemoteHostReconnected: noop,
+      setError: noop,
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  const navigate = (pageId: string) =>
+    update(() => {
+      root.render(
+        <StrictMode>
+          <Harness pageId={pageId} />
+        </StrictMode>,
+      );
+    });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await navigate(firstId);
+    await navigate(secondId);
+    await update(() => {
+      releasePage();
+    });
+    expect(clients.get(firstId)).toBeUndefined();
+    expect(clients.get(secondId)).toHaveLength(1);
+
+    await navigate(firstId);
+    const first = clients.get(firstId)![0]!;
+    await update(() => {
+      first.transition("synchronized");
+      live.updatePage(firstId, (page) => ({
+        ...page,
+        canvas: [block],
+        markdown: { [objectId]: "original" },
+      }));
+      live.updateMarkdown(firstId, objectId, "typing");
+      live.updateMarkdown(firstId, objectId, "submitted");
+    });
+    let acknowledge!: (snapshot: typeof first.snapshot) => void;
+    first.save.mockImplementationOnce(() => {
+      expect(materializePageDocument(first.options.document).markdown[objectId]).toBe("submitted");
+      return new Promise((resolve) => {
+        acknowledge = resolve;
+      });
+    });
+    let save!: Promise<void>;
+    await update(() => {
+      save = live.saveCurrentPage(firstId);
+    });
+    await update(() => {
+      first.transition("offline");
+      live.updateMarkdown(firstId, objectId, "newer offline edit");
+    });
+    await navigate(secondId);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(first.destroy).not.toHaveBeenCalled();
+    await act(async () => {
+      acknowledge(first.snapshot);
+      await save;
+    });
+    expect(live.saveStatuses[pageStatusKey(projectId, firstId)]?.dirty).toBe(true);
+
+    await navigate(firstId);
+    await update(() => {
+      first.transition("synchronized");
+    });
+    expect(live.pages[firstId]?.markdown[objectId]).toBe("newer offline edit");
+    expect(clients.get(firstId)).toHaveLength(1);
+    expect(first.statuses.size).toBe(1);
+    expect(first.presence.size).toBe(1);
+  } finally {
+    await update(() => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+  for (const [client] of clients.values()) {
+    expect(client?.destroy).toHaveBeenCalledTimes(1);
+    expect(client?.statuses.size).toBe(0);
+    expect(client?.presence.size).toBe(0);
+  }
+});

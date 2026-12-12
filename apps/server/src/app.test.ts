@@ -495,6 +495,19 @@ describe("host server", () => {
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({ settings });
 
+    const mismatchedSave = await fetch(`${base}/api/profile/settings`, {
+      method: "PUT",
+      headers: { cookie: cookie!, "content-type": "application/json" },
+      body: JSON.stringify({
+        settings: DEFAULT_PROFILE_SETTINGS,
+        expectedUsername: "previous-profile",
+      }),
+    });
+    expect(mismatchedSave.status).toBe(409);
+    expect(await mismatchedSave.json()).toEqual({
+      error: "The signed-in profile changed. Reopen the notebook.",
+    });
+
     const exportedResponse = await fetch(`${base}/api/profile/settings/export`, {
       headers: { cookie: cookie! },
     });
@@ -510,10 +523,18 @@ describe("host server", () => {
         application: { theme: "light" as const, pageBackground: "blank" as const },
       },
     };
+    const mismatchedImport = await fetch(`${base}/api/profile/settings/import`, {
+      method: "POST",
+      headers: { cookie: cookie!, "content-type": "application/json" },
+      body: JSON.stringify({ export: imported, expectedUsername: "previous-profile" }),
+    });
+    expect(mismatchedImport.status).toBe(409);
+    expect(profileStore.get("profile-reader")).toEqual(settings);
+
     const importedResponse = await fetch(`${base}/api/profile/settings/import`, {
       method: "POST",
       headers: { cookie: cookie!, "content-type": "application/json" },
-      body: JSON.stringify({ export: imported }),
+      body: JSON.stringify({ export: imported, expectedUsername: "profile-reader" }),
     });
     expect(importedResponse.status).toBe(200);
     expect(await importedResponse.json()).toEqual({ settings: imported.settings });

@@ -353,9 +353,10 @@ export class AuthenticationService {
   async saveProfileSettings(
     request: IncomingMessage,
     settings: ProfileSettings,
+    expectedUsername?: string,
   ): Promise<ProfileSettings> {
     return this.#exclusive(async () => {
-      const username = this.#requireProfileUsername(request);
+      const username = this.#requireProfileUsername(request, expectedUsername);
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
       if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
       if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
@@ -372,9 +373,10 @@ export class AuthenticationService {
   async mergeProfileSettings(
     request: IncomingMessage,
     settings: ProfileSettings,
+    expectedUsername?: string,
   ): Promise<ProfileSettings> {
     return this.#exclusive(async () => {
-      const username = this.#requireProfileUsername(request);
+      const username = this.#requireProfileUsername(request, expectedUsername);
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
       if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
       if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
@@ -447,10 +449,13 @@ export class AuthenticationService {
     return this.#document.sessions.find((session) => session.tokenHash === tokenHash)?.username;
   }
 
-  #requireProfileUsername(request: IncomingMessage): string {
+  #requireProfileUsername(request: IncomingMessage, expectedUsername?: string): string {
     const username = this.#sessionUsername(requestSessionCredential(request));
     if (username === undefined) {
       throw new AuthenticationError(403, "A signed-in profile is required for this preference");
+    }
+    if (expectedUsername !== undefined && expectedUsername !== username) {
+      throw new AuthenticationError(409, "The signed-in profile changed. Reopen the notebook.");
     }
     return username;
   }
