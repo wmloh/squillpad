@@ -20,6 +20,7 @@
 .topbar-settings > summary:hover,
 .topbar-settings > summary:focus-visible,
 .topbar-settings[open] > summary {
+  border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
 }
 .topbar-icon {
@@ -92,8 +93,6 @@
 .settings-scope + .settings-scope,
 .settings-help {
   padding-top: var(--ui-space-7);
-  border-top: var(--ui-control-border-width) solid var(--app-border);
-  border-top-color: color-mix(in srgb, var(--app-control-border) 48%, transparent);
 }
 .settings-scope__heading {
   margin: 0;
@@ -279,17 +278,19 @@
   flex: none;
   place-items: center;
   padding: 0;
-  border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
+  border: var(--ui-control-border-width) solid transparent;
   border-radius: var(--ui-control-radius);
   color: var(--app-topbar-text);
+  background: transparent;
+}
+.navigation-toggle[aria-expanded="true"] {
+  color: var(--app-topbar-focus);
   background: var(--app-topbar-control-surface);
 }
 .navigation-toggle:hover,
 .navigation-toggle:focus-visible {
+  border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
-}
-.navigation-toggle[aria-expanded="true"] {
-  color: var(--app-accent);
 }
 .status-control {
   position: relative;
@@ -348,10 +349,7 @@
   gap: var(--ui-space-1);
   height: var(--ui-control-height);
   padding-block: 0;
-  border: var(--ui-control-border-width) solid var(--app-topbar-group-border);
-  border-radius: 0.6rem;
   color: var(--app-topbar-text);
-  background: var(--app-topbar-group-surface);
 }
 .topbar-status-group .topbar-status-control {
   min-height: 0;
@@ -381,8 +379,7 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  height: calc(100% + 2px);
-  margin-block: -1px;
+  height: 100%;
 }
 button.topbar-status-control:not(:disabled):hover,
 button.topbar-status-control:not(:disabled):focus-visible,
@@ -406,7 +403,6 @@ button.topbar-status-control:not(:disabled):focus-visible,
 .topbar-actions > .host-stop-control {
   margin-left: var(--ui-space-2);
   padding-left: var(--ui-space-7);
-  border-left: var(--ui-control-border-width) solid var(--app-topbar-group-border);
 }
 .project-presence-avatar {
   display: grid;
@@ -432,11 +428,7 @@ button.topbar-status-control:not(:disabled):focus-visible,
   transform: scale(1.04);
 }
 .project-presence-avatar.is-current-user {
-  box-shadow: var(--app-accent-glow-shadow);
-}
-.project-presence-avatar.is-current-user:hover,
-.project-presence-avatar.is-current-user:focus-visible {
-  box-shadow: var(--app-accent-glow-shadow-hover);
+  border-color: var(--app-topbar-focus);
 }
 
 .save-status.is-dirty:not(:disabled) {
@@ -445,11 +437,10 @@ button.topbar-status-control:not(:disabled):focus-visible,
   cursor: pointer;
   opacity: 1;
   background: var(--app-accent);
-  box-shadow: var(--app-accent-glow-shadow);
 }
 .save-status.is-dirty:not(:disabled):hover,
 .save-status.is-dirty:not(:disabled):focus-visible {
-  box-shadow: var(--app-accent-glow-shadow-hover);
+  background: var(--app-accent-strong);
 }
 
 .save-status.save-status--shared {

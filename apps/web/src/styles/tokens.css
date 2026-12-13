@@ -17,7 +17,6 @@
   --app-accent-foreground: #3f286b;
   --app-accent-contrast: #ffffff;
   --app-accent-glow: #3f2f80;
-  --app-toolbar-group: color-mix(in srgb, var(--app-surface) 95%, var(--app-text) 5%);
   --app-toolbar-surface: color-mix(in srgb, var(--app-surface) 92%, transparent);
   --app-control-track: #bdb6c9;
   --app-danger: #8a1830;
@@ -28,8 +27,6 @@
   --app-topbar-control-surface: rgb(255 255 255 / 10%);
   --app-topbar-control-hover: rgb(255 255 255 / 20%);
   --app-topbar-control-hover-border: rgb(255 255 255 / 42%);
-  --app-topbar-group-border: rgb(255 255 255 / 18%);
-  --app-topbar-group-surface: rgb(255 255 255 / 7%);
   --app-topbar-focus: #d6c7ff;
   --app-overlay: rgb(12 9 20 / 62%);
   --app-overlay-soft: rgb(12 9 20 / 24%);
@@ -89,8 +86,7 @@
     rgb(52 42 86 / var(--app-glass-alpha-floating)),
     rgb(38 31 64 / var(--app-glass-alpha-floating))
   );
-  --app-topbar-edge:
-    inset 0 1px 0 rgb(255 255 255 / 12%), inset 0 -1px 0 rgb(255 255 255 / 8%), var(--ui-depth-2);
+  --app-topbar-edge: inset 0 1px 0 rgb(255 255 255 / 12%), inset 0 -1px 0 rgb(255 255 255 / 8%);
   --app-shadow: var(--ui-depth-2);
   --app-shadow-card: var(--ui-depth-3);
   --app-shadow-floating: var(--ui-depth-3);
@@ -100,7 +96,6 @@
   --app-shadow-dialog: var(--ui-depth-4);
   --app-shadow-confirmation: var(--app-glass-edge), var(--ui-depth-4);
   --app-shadow-control: var(--ui-depth-1);
-  --app-shadow-active: 0 2px 5px rgb(65 44 106 / 15%);
   --app-shadow-thumb: 0 1px 2px rgb(0 0 0 / 22%);
   --app-accent-glow-shadow:
     0 0 0.4rem color-mix(in srgb, var(--app-accent) 78%, var(--app-accent-glow)),

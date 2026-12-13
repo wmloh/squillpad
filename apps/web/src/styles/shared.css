@@ -43,7 +43,6 @@
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-card);
   background: var(--app-surface);
-  box-shadow: var(--app-shadow-card);
 }
 .connection-card .brand-mark {
   margin: 0 0 1rem;

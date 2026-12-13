@@ -478,13 +478,13 @@ export function EditableTitle({
 export function PowerIcon() {
   return (
     <svg className="topbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M12 3v8" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+      <path d="M12 3v8" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6" />
       <path
         d="M7.05 5.9a8 8 0 1 0 9.9 0"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.8"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -501,7 +501,6 @@ export function SettingsIcon() {
         strokeLinejoin="round"
         strokeWidth="1.6"
       />
-      {/* <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.7" /> */}
     </svg>
   );
 }
@@ -509,13 +508,13 @@ export function SettingsIcon() {
 export function SunIcon() {
   return (
     <svg className="topbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="1.6" />
       <path
         d="M12 2.5v2M12 19.5v2M4.58 4.58l1.42 1.42M18 18l1.42 1.42M2.5 12h2M19.5 12h2M4.58 19.42 6 18M18 6l1.42-1.42"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -529,7 +528,7 @@ export function MoonIcon() {
         fill="none"
         stroke="currentColor"
         strokeLinejoin="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -546,14 +545,14 @@ export function PanelsIcon() {
         rx="1.5"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
       <path
         d="M8 4v16M12 8h5M12 12h5M12 16h3"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -593,7 +592,7 @@ function SignOutIcon() {
         stroke="currentColor"
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );

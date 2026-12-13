@@ -1,5 +1,7 @@
 import type { KeyboardEvent, RefObject } from "react";
 
+import { ToolIcon } from "./ToolIcon";
+
 export interface MarkdownSearchControlProps {
   readonly activeMatchIndex: number;
   readonly className?: string;
@@ -59,7 +61,9 @@ export function MarkdownSearchControl({
         disabled={matchCount === 0}
         onClick={() => onMove(-1)}
       >
-        ↑
+        <ToolIcon>
+          <path d="M12 20V4M6 10l6-6 6 6" />
+        </ToolIcon>
       </button>
       <button
         type="button"
@@ -68,7 +72,9 @@ export function MarkdownSearchControl({
         disabled={matchCount === 0}
         onClick={() => onMove(1)}
       >
-        ↓
+        <ToolIcon>
+          <path d="M12 4v16m-6-6 6 6 6-6" />
+        </ToolIcon>
       </button>
       <output aria-live="polite">{status}</output>
     </div>

@@ -27,6 +27,7 @@ import {
   type ShapeStyle,
 } from "@squillpad/core-model";
 
+import { ToolIcon } from "./ToolIcon";
 import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   ANIMATED_MENU_CLOSE,
@@ -261,12 +262,9 @@ export function CanvasToolbar({
     };
     reposition();
     const observer =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(reposition);
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(reposition);
     observer?.observe(details);
-    if (details.parentElement !== null)
-      observer?.observe(details.parentElement);
+    if (details.parentElement !== null) observer?.observe(details.parentElement);
     // Toolbar density settles a frame after a resize and can move the trigger back.
     let settleFrame: number | undefined;
     const repositionAfterResize = () => {
@@ -574,19 +572,19 @@ export function CanvasToolbar({
             </button>
             <hr className="canvas-tool-menu__separator" />
             <button disabled={selectionDisabled} title="Send to back" onClick={onSendToBack}>
-              <ArrangeIcon glyph="⇤" />
+              <ArrangeIcon direction="left" toEdge />
               <span>Send to back</span>
             </button>
             <button disabled={selectionDisabled} title="Send backward" onClick={onSendBackward}>
-              <ArrangeIcon glyph="←" />
+              <ArrangeIcon direction="left" />
               <span>Send backward</span>
             </button>
             <button disabled={selectionDisabled} title="Bring forward" onClick={onBringForward}>
-              <ArrangeIcon glyph="→" />
+              <ArrangeIcon direction="right" />
               <span>Bring forward</span>
             </button>
             <button disabled={selectionDisabled} title="Bring to front" onClick={onBringToFront}>
-              <ArrangeIcon glyph="⇥" />
+              <ArrangeIcon direction="right" toEdge />
               <span>Bring to front</span>
             </button>
             <button
@@ -928,11 +926,7 @@ export function CanvasToolbar({
                   prepareAnimatedMenu(details);
                 }}
                 onAnimationEnd={(event) =>
-                  finishAnimatedMenu(
-                    event.currentTarget,
-                    event.animationName,
-                    event.target,
-                  )
+                  finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
                 }
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
@@ -952,8 +946,7 @@ export function CanvasToolbar({
                       return;
                     }
                     const details = event.currentTarget.parentElement;
-                    if (details instanceof HTMLDetailsElement)
-                      onPositionShapeMenu(details);
+                    if (details instanceof HTMLDetailsElement) onPositionShapeMenu(details);
                     prepareAnimatedMenuFromSummary(event.currentTarget, event);
                   }}
                 >
@@ -968,11 +961,7 @@ export function CanvasToolbar({
                   {[0.1, 0.25, 0.5, 0.75, 1].map((opacity) => (
                     <button
                       key={opacity}
-                      className={
-                        shapeStyleForControls.opacity === opacity
-                          ? "is-active"
-                          : ""
-                      }
+                      className={shapeStyleForControls.opacity === opacity ? "is-active" : ""}
                       aria-pressed={shapeStyleForControls.opacity === opacity}
                       disabled={readOnly}
                       onClick={() => {
@@ -1535,12 +1524,15 @@ function MarkdownColorStyleEditor({
 
   const updateSelected = (patch: Partial<MarkdownColorStyle>, group?: string) => {
     if (selected === undefined) return;
-    onChange({
-      ...library,
-      styles: library.styles.map((style) =>
-        style.id === selected.id ? { ...style, ...patch } : style,
-      ),
-    }, group);
+    onChange(
+      {
+        ...library,
+        styles: library.styles.map((style) =>
+          style.id === selected.id ? { ...style, ...patch } : style,
+        ),
+      },
+      group,
+    );
   };
   const createStyle = () => {
     const id = crypto.randomUUID();
@@ -1701,371 +1693,222 @@ function ShapeToolIcon({ shapeTool }: { readonly shapeTool: ShapeToolName }) {
 
 function LineToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m5 19 14-14"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeWidth="1.8"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m5 19 14-14" />
+    </ToolIcon>
   );
 }
 
 function ArrowToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m5 19 14-14m-8.5 0H19v8.5"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="1.8"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m5 19 14-14m-8.5 0H19v8.5" />
+    </ToolIcon>
   );
 }
 
 function RectangleToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <rect
-        x="4.5"
-        y="5.5"
-        width="15"
-        height="13"
-        rx="1.25"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-      />
-    </svg>
+    <ToolIcon>
+      <rect x="4.5" y="5.5" width="15" height="13" rx="1.25" />
+    </ToolIcon>
   );
 }
 
 function EllipseToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <ellipse
-        cx="12"
-        cy="12"
-        rx="7.5"
-        ry="5.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-      />
-    </svg>
+    <ToolIcon>
+      <ellipse cx="12" cy="12" rx="7.5" ry="5.5" />
+    </ToolIcon>
   );
 }
 
 function InsertSpaceIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="M7.25 2.25 1.85 7.65q-.5.5-.2 1.2.27.6.95.6h2.75V20.1q0 1.1 1.1 1.1h1.6q1.1 0 1.1-1.1V9.45h2.75q.68 0 .95-.6.3-.7-.2-1.2Z"
-        fill="currentColor"
-      />
-      <path
-        d="M15.25 3.4q0-1.05 1.05-1.05h.9q1.05 0 1.05 1.05v10.95h2.95q.68 0 .95.6.3.7-.2 1.2l-5.2 5.6-5.2-5.6q-.5-.5-.2-1.2.27-.6.95-.6h2.95v-10.95Z"
-        fill="currentColor"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M7 20V4M3 8l4-4 4 4M17 4v16m-4-4 4 4 4-4" />
+    </ToolIcon>
   );
 }
 
 function PictureInPictureIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <rect
-        x="3.5"
-        y="4.5"
-        width="13"
-        height="13"
-        rx="1.25"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-      <rect
-        x="10.5"
-        y="10.5"
-        width="10"
-        height="9"
-        rx="1.25"
-        fill="var(--app-surface)"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-    </svg>
+    <ToolIcon>
+      <rect x="3.5" y="4.5" width="13" height="13" rx="1.25" />
+      <rect x="10.5" y="10.5" width="10" height="9" rx="1.25" fill="var(--app-surface)" />
+    </ToolIcon>
   );
 }
 
 function SelectToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="m5.2 3.8 13.5 12.8-5.8.6 3.5 4.3-2.5 1.6-3.3-4.6-3 4.9Z" fill="currentColor" />
-    </svg>
+    <ToolIcon>
+      <path d="M5 3.5 20 14h-7l3.5 6-3 1.5-3.5-6L5 20Z" />
+    </ToolIcon>
   );
 }
 
 function HandToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="M7.2 11V6.3a1.3 1.3 0 1 1 2.6 0V11m0 0V4.8a1.3 1.3 0 1 1 2.6 0V11m0 0V6.1a1.3 1.3 0 1 1 2.6 0V12m0 0V8.2a1.3 1.3 0 1 1 2.6 0v6.4c0 3.5-2.8 6.3-6.3 6.3H10c-1.6 0-2.8-.7-3.7-1.9L4.4 16a1.5 1.5 0 0 1 2.3-1.9l.5.6V11Z"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth="1.5"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M7.2 11V6.3a1.3 1.3 0 1 1 2.6 0V11m0 0V4.8a1.3 1.3 0 1 1 2.6 0V11m0 0V6.1a1.3 1.3 0 1 1 2.6 0V12m0 0V8.2a1.3 1.3 0 1 1 2.6 0v6.4c0 3.5-2.8 6.3-6.3 6.3H10c-1.6 0-2.8-.7-3.7-1.9L4.4 16a1.5 1.5 0 0 1 2.3-1.9l.5.6V11Z" />
+    </ToolIcon>
   );
 }
 
 function TextToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="M5 6.5V5h14v1.5M12 5v14m-3 0h6"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeWidth="1.7"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M5 6.5V5h14v1.5M12 5v14m-3 0h6" />
+    </ToolIcon>
   );
 }
 
 function PenToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m14.5 5.5 4 4L9 19H5v-4Zm-2 2 4 4"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth="1.6"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m14.5 5.5 4 4L9 19H5v-4Zm-2 2 4 4" />
+    </ToolIcon>
   );
 }
 
 function HighlighterToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m15 4 5 5-7.5 7.5h-3l-2-2v-3ZM9.5 16.5 7 19H3.5l3-3"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth="1.6"
-      />
-      <path d="M13 20.5h7.5" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6" />
-    </svg>
+    <ToolIcon>
+      <path d="m15 4 5 5-7.5 7.5h-3l-2-2v-3ZM9.5 16.5 7 19H3.5l3-3" />
+      <path d="M13 20.5h7.5" />
+    </ToolIcon>
   );
 }
 
 function EraserToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m13.5 4.5 6 6-8.5 8.5H7l-3-3Zm-5 5 6 6M11 19h9"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        strokeWidth="1.6"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m13.5 4.5 6 6-8.5 8.5H7l-3-3Zm-5 5 6 6M11 19h9" />
+    </ToolIcon>
   );
 }
 
 function LaserToolIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="15.5" cy="8.5" r="2.5" fill="currentColor" />
-      <path
-        d="M4 20 12 12M15.5 3v1.5M21 8.5h-1.5M19.4 4.6l-1 1M19.4 12.4l-1-1"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeWidth="1.6"
-      />
-    </svg>
+    <ToolIcon>
+      <circle cx="15.5" cy="8.5" r="2" />
+      <path d="M4 20 12 12M15.5 3v1.5M21 8.5h-1.5M19.4 4.6l-1 1M19.4 12.4l-1-1" />
+    </ToolIcon>
   );
 }
 
 function MoreToolsIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6">
-        <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
-        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
-        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
-        <path d="M16.75 13.5v6.5M13.5 16.75H20" />
-      </g>
-    </svg>
+    <ToolIcon>
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+      <path d="M16.75 13.5v6.5M13.5 16.75H20" />
+    </ToolIcon>
   );
 }
 
 function EditMenuIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6">
-        <rect x="4" y="7" width="10" height="13" rx="1.6" />
-        <path d="M8 4h10.4A1.6 1.6 0 0 1 20 5.6V16" />
-      </g>
-    </svg>
+    <ToolIcon>
+      <rect x="4" y="7" width="10" height="13" rx="1.6" />
+      <path d="M8 4h10.4A1.6 1.6 0 0 1 20 5.6V16" />
+    </ToolIcon>
   );
 }
 
-function ArrangeIcon({ glyph }: { readonly glyph: string }) {
+function ArrangeIcon({
+  direction,
+  toEdge,
+}: {
+  readonly direction: "left" | "right";
+  readonly toEdge?: boolean;
+}) {
   return (
-    <span className="tool-icon canvas-arrange-glyph" aria-hidden="true">
-      {glyph}
-    </span>
+    <ToolIcon>
+      <g transform={direction === "right" ? "translate(24 0) scale(-1 1)" : undefined}>
+        <path d="M20 12H6m6-6-6 6 6 6" />
+        {toEdge && <path d="M3 5v14" />}
+      </g>
+    </ToolIcon>
   );
 }
 
 function UndoIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M9 7 4 12l5 5" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M4.5 12H14a5.5 5.5 0 0 1 5.5 5.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M9 7 4 12l5 5" />
+      <path d="M4.5 12H14a5.5 5.5 0 0 1 5.5 5.5" />
+    </ToolIcon>
   );
 }
 
 function RedoIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="m15 7 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M19.5 12H10a5.5 5.5 0 0 0-5.5 5.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m15 7 5 5-5 5" />
+      <path d="M19.5 12H10a5.5 5.5 0 0 0-5.5 5.5" />
+    </ToolIcon>
   );
 }
 
 function ChainIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m9.5 14.5 5-5M7.2 17.5l-1.1 1.1a3.3 3.3 0 0 1-4.7-4.7l3.2-3.2a3.3 3.3 0 0 1 4.7 0"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <path
-        d="m16.8 6.5 1.1-1.1a3.3 3.3 0 0 1 4.7 4.7l-3.2 3.2a3.3 3.3 0 0 1-4.7 0"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m9.5 14.5 5-5M7.2 17.5l-1.1 1.1a3.3 3.3 0 0 1-4.7-4.7l3.2-3.2a3.3 3.3 0 0 1 4.7 0" />
+      <path d="m16.8 6.5 1.1-1.1a3.3 3.3 0 0 1 4.7 4.7l-3.2 3.2a3.3 3.3 0 0 1-4.7 0" />
+    </ToolIcon>
   );
 }
 
 function BrokenChainIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="m8.5 15.5-2.4 2.4a3.3 3.3 0 0 1-4.7-4.7l3.2-3.2a3.3 3.3 0 0 1 4.7 0M15.5 8.5l2.4-2.4a3.3 3.3 0 0 1 4.7 4.7l-3.2 3.2a3.3 3.3 0 0 1-4.7 0M9.5 14.5l5-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <path
-        d="m9 9 6 6"
-        fill="none"
-        stroke="currentColor"
-        strokeDasharray="1.5 2"
-        strokeWidth="1.3"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="m8.5 15.5-2.4 2.4a3.3 3.3 0 0 1-4.7-4.7l3.2-3.2a3.3 3.3 0 0 1 4.7 0M15.5 8.5l2.4-2.4a3.3 3.3 0 0 1 4.7 4.7l-3.2 3.2a3.3 3.3 0 0 1-4.7 0M9.5 14.5l5-5" />
+      <path d="m9 9 6 6" strokeDasharray="1.5 2" />
+    </ToolIcon>
   );
 }
 
 function CopyIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <rect
-        x="8"
-        y="8"
-        width="11"
-        height="11"
-        rx="1.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-    </svg>
+    <ToolIcon>
+      <rect x="8" y="8" width="11" height="11" rx="1.5" />
+      <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
+    </ToolIcon>
   );
 }
 
 function PasteIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M8 7h8v12H8z" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M10 7V5h4v2M10 12h4M10 15h4" fill="none" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
+    <ToolIcon>
+      <path d="M8 7h8v12H8z" />
+      <path d="M10 7V5h4v2M10 12h4M10 15h4" />
+    </ToolIcon>
   );
 }
 
 function DeleteIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7" />
+    </ToolIcon>
   );
 }
 
 function FullscreenEnterIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+    </ToolIcon>
   );
 }
 
 function FullscreenExitIcon() {
   return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-    </svg>
+    <ToolIcon>
+      <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />
+    </ToolIcon>
   );
 }

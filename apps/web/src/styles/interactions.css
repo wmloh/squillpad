@@ -17,9 +17,6 @@ a,
   outline-color: var(--app-topbar-focus);
 }
 /* Pressed feedback without movement, so trigger-origin measurements stay exact. */
-:where(button, summary, [role="button"]):not(:disabled, [aria-disabled="true"]):active {
-  box-shadow: inset 0 1px 3px rgb(var(--ui-depth-shade) / 22%);
-}
 .canvas-toolbar button:not(:disabled):active,
 .canvas-tool-menu > summary:active {
   background: color-mix(in srgb, var(--app-accent) 18%, var(--app-accent-soft));
@@ -61,7 +58,6 @@ a,
 .section-list li:hover,
 .page-list li:hover {
   background: var(--app-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 24%, transparent);
 }
 .section-list li.is-active .section-select,
 .page-list li.is-active .page-select {
@@ -82,18 +78,17 @@ a,
 .page-heading label {
   min-width: 0;
 }
+/* Keep the selected tool distinct even when the pointer rests on it. */
 .canvas-toolbar button.is-active,
-[data-theme="dark"] .canvas-toolbar button.is-active {
-  border-color: var(--app-accent);
+.canvas-toolbar button.is-active:not(:disabled):hover,
+.canvas-toolbar .canvas-tool-menu > summary.is-active {
+  border-color: var(--app-accent-strong);
   color: var(--app-accent-contrast);
   background: var(--app-accent);
-  box-shadow: var(--app-shadow-active);
 }
-.canvas-toolbar .canvas-toolbar-group {
-  padding: var(--ui-space-1) var(--ui-space-1);
-  border: 0;
-  border-radius: var(--ui-radius-group);
-  background: var(--app-toolbar-group);
+.canvas-toolbar :is(button, summary):focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
 }
 .touch-policy-toggle input {
   accent-color: var(--app-accent);
@@ -154,8 +149,4 @@ a,
   color: var(--app-accent);
   border-color: var(--app-control-border);
   background: var(--app-surface);
-}
-[data-theme="dark"] .canvas-toolbar button.is-active {
-  color: var(--app-accent-contrast);
-  box-shadow: var(--app-shadow-active);
 }

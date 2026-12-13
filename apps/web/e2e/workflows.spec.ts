@@ -817,10 +817,18 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
   await expect(page.locator(".canvas-laser-trail")).toHaveCount(0, { timeout: 1_500 });
 });
 
-test("keeps footer control edges highlighted on hover", async ({ page }) => {
+test("distinguishes resting, hovered, focused and active notebook controls", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
   await page.goto("/");
-  for (const selector of [".navigation-footer .theme-toggle", ".topbar .navigation-toggle"]) {
-    const control = page.locator(selector);
+  await openNewPage(page);
+  const hand = page.getByRole("button", { name: "Hand", exact: true });
+  const select = page.getByRole("button", { name: "Select", exact: true });
+  for (const control of [
+    page.locator(".navigation-footer .theme-toggle"),
+    page.locator(".topbar .navigation-toggle"),
+    hand,
+  ]) {
+    await expect(control).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
     expect(await control.evaluate((element) => getComputedStyle(element).borderLeftWidth)).toBe(
       "1px",
     );
@@ -831,7 +839,18 @@ test("keeps footer control edges highlighted on hover", async ({ page }) => {
     await expect
       .poll(() => control.evaluate((element) => getComputedStyle(element).backgroundColor))
       .not.toBe(normalBackground);
+    await expect(control).not.toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
   }
+  await select.focus();
+  await page.keyboard.press("Tab");
+  await expect(hand).toBeFocused();
+  await expect(hand).toHaveCSS("outline-style", "solid");
+  await expect(select).toHaveCSS("box-shadow", "none");
+  const accent = await select.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(accent).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(hand).not.toHaveCSS("background-color", accent);
+  await hand.click();
+  await expect(hand).toHaveCSS("background-color", accent);
 });
 
 test("keeps controls and toolbar labels out of text selection", async ({ page }) => {
@@ -1724,6 +1743,18 @@ test("names save, sync and sharing separately and bounds scoped Settings at FHD"
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight - 8);
   expect(geometry.maxHeight).toBeLessThanOrEqual(geometry.viewportHeight - 16);
   expect(geometry.overflowY).toBe("auto");
+  // The corner over the toolbar must stay above the docked controls.
+  const toolbar = await page.locator(".canvas-toolbar").boundingBox();
+  const panel = await menu.boundingBox();
+  if (!toolbar || !panel) throw new Error("Missing toolbar or Settings bounds");
+  const x = panel.x + panel.width - 16;
+  const y = toolbar.y + toolbar.height - 4;
+  expect(
+    await menu.evaluate(
+      (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),
+      { x, y },
+    ),
+  ).toBe(true);
   // Dense glass: the gradient's tint alpha stays near opaque so the header does not show through.
   expect(geometry.background).toMatch(/rgba\(\d+, \d+, \d+, 0\.9[4-9]\)|rgb\(\d+, \d+, \d+\)/u);
 });

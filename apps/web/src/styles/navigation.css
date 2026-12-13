@@ -12,6 +12,10 @@
   border-right: 1px solid var(--app-glass-border-color);
   transition: border-color var(--ui-motion-layout) ease;
 }
+/* Settings extends over the docked toolbar and page heading. */
+.notebook-layout:not(.is-navigation-overlay) .navigation-sidebar:has(.section-settings[open]) {
+  z-index: 7;
+}
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-sidebar {
   border-right-color: transparent;
 }
@@ -161,8 +165,6 @@
   padding: 0 var(--ui-space-5);
   font-size: calc(var(--app-font-size-supporting) * var(--app-text-scale));
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
   color: var(--app-muted);
 }
 .sidebar-heading {
@@ -192,9 +194,8 @@
   flex: none;
   align-items: center;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0;
+  gap: var(--ui-space-3);
   padding: var(--ui-space-5) var(--ui-space-sidebar-inline) var(--ui-space-6);
-  border-top: 1px solid var(--app-border);
   background: var(--app-surface-muted);
 }
 /* Collapsed docked navigation keeps settings and theme in a small floating group. */
@@ -233,15 +234,10 @@
   place-items: center;
   padding: var(--ui-control-padding-block);
   justify-content: center;
-  border-color: var(--app-control-border);
+  border-color: transparent;
+  border-radius: var(--ui-radius-action);
   color: var(--app-text);
-  background: var(--app-surface);
-}
-.navigation-footer .section-settings > summary {
-  border-radius: var(--ui-radius-panel) 0 0 var(--ui-radius-panel);
-}
-.navigation-footer .theme-toggle {
-  border-radius: 0 var(--ui-radius-panel) var(--ui-radius-panel) 0;
+  background: transparent;
 }
 .navigation-footer .section-settings > summary:hover,
 .navigation-footer .section-settings > summary:focus-visible,
@@ -336,7 +332,6 @@
 .page-list li.is-active {
   color: var(--app-accent);
   background: var(--app-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 24%, transparent);
 }
 .section-select,
 .page-select {
@@ -551,14 +546,11 @@
   display: grid;
   gap: var(--ui-space-1);
   padding: var(--ui-space-4) var(--ui-space-7) var(--ui-space-5);
-  border-bottom: 1px solid var(--app-border);
 }
 .hierarchy-context-menu__heading span {
   color: var(--app-muted);
   font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
   font-weight: 750;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 .hierarchy-context-menu__heading strong {
   overflow: hidden;
@@ -570,7 +562,6 @@
   gap: var(--ui-space-4);
   margin: var(--ui-space-1) var(--ui-space-4) var(--ui-space-3);
   padding: var(--ui-space-5) var(--ui-space-2) var(--ui-space-7);
-  border-bottom: 1px solid var(--app-border);
 }
 .hierarchy-context-menu__color-heading {
   display: flex;
@@ -616,23 +607,16 @@
   text-align: left;
   background: transparent;
 }
-.hierarchy-context-menu button > span {
-  width: 1rem;
-  flex: 0 0 1rem;
-  color: var(--app-muted);
-  font-size: calc(var(--app-font-size-body) * var(--app-text-scale));
-  line-height: 1;
-  text-align: center;
+.navigation-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
 }
 .hierarchy-context-menu button:not(:disabled):hover,
 .hierarchy-context-menu button:not(:disabled):focus-visible {
   border-color: color-mix(in srgb, var(--app-accent) 54%, transparent);
   color: var(--app-accent);
   background: var(--app-accent-soft);
-}
-.hierarchy-context-menu button:not(:disabled):hover > span,
-.hierarchy-context-menu button:not(:disabled):focus-visible > span {
-  color: inherit;
 }
 .hierarchy-context-menu button:disabled {
   cursor: default;

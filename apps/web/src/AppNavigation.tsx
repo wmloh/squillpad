@@ -980,7 +980,7 @@ export function AppNavigation({
                             );
                           }}
                         >
-                          <span aria-hidden="true">⋮</span>
+                          <NavigationIcon name="more" />
                         </button>
                       </li>
                     </Fragment>
@@ -1147,7 +1147,7 @@ export function AppNavigation({
                                 );
                               }}
                             >
-                              <span aria-hidden="true">⋮</span>
+                              <NavigationIcon name="more" />
                             </button>
                           </li>
                         </Fragment>
@@ -1520,7 +1520,7 @@ const NavigationContextMenu = (props: {
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="hierarchy-context-menu__heading" aria-hidden="true">
-        <span>{itemLabel}</span>
+        <span>{target.kind === "section" ? "Section" : "Page"}</span>
         <strong>{target.title}</strong>
       </div>
       {target.kind === "section" && (
@@ -1544,7 +1544,7 @@ const NavigationContextMenu = (props: {
             disabled={mutationDisabled || sectionColor === undefined}
             onClick={() => onSectionColorChange(undefined)}
           >
-            <span aria-hidden="true">↺</span> Use theme color
+            <NavigationIcon name="reset" /> Use theme color
           </button>
         </div>
       )}
@@ -1585,7 +1585,7 @@ const NavigationContextMenu = (props: {
               openMoveMenu(true);
             }}
           >
-            <span aria-hidden="true">⇥</span>
+            <NavigationIcon name="move" />
             Move page to section
             <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
               ›
@@ -1620,7 +1620,7 @@ const NavigationContextMenu = (props: {
                     }
                   }}
                 >
-                  <span aria-hidden="true">→</span>
+                  <NavigationIcon name="right" />
                   {section.manifest.title}
                 </button>
               ))}
@@ -1634,7 +1634,7 @@ const NavigationContextMenu = (props: {
         disabled={mutationDisabled || target.index <= 0}
         onClick={() => onMove(-1)}
       >
-        <span aria-hidden="true">↑</span> Move {itemLabel} up
+        <NavigationIcon name="up" /> Move {itemLabel} up
       </button>
       <button
         type="button"
@@ -1642,13 +1642,13 @@ const NavigationContextMenu = (props: {
         disabled={mutationDisabled || target.index >= itemCount - 1}
         onClick={() => onMove(1)}
       >
-        <span aria-hidden="true">↓</span> Move {itemLabel} down
+        <NavigationIcon name="down" /> Move {itemLabel} down
       </button>
       <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onAdd}>
-        <span aria-hidden="true">＋</span> Add {itemLabel} below
+        <NavigationIcon name="add" /> Add {itemLabel} below
       </button>
       <button type="button" role="menuitem" onClick={onCopy}>
-        <span aria-hidden="true">⧉</span> Copy {itemLabel}
+        <NavigationIcon name="copy" /> Copy {itemLabel}
       </button>
       <button
         type="button"
@@ -1656,10 +1656,10 @@ const NavigationContextMenu = (props: {
         disabled={mutationDisabled || !canPaste}
         onClick={onPaste}
       >
-        <span aria-hidden="true">↳</span> Paste {itemLabel} below
+        <NavigationIcon name="paste" /> Paste {itemLabel} below
       </button>
       <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onDuplicate}>
-        <span aria-hidden="true">⧉</span> Duplicate {itemLabel}
+        <NavigationIcon name="copy" /> Duplicate {itemLabel}
       </button>
       <div className="hierarchy-context-menu__separator" role="separator" />
       <button
@@ -1669,11 +1669,42 @@ const NavigationContextMenu = (props: {
         disabled={mutationDisabled}
         onClick={onDelete}
       >
-        <span aria-hidden="true">×</span> Delete {itemLabel}
+        <NavigationIcon name="delete" /> Delete {itemLabel}
       </button>
     </div>
   );
 };
+
+const navigationPaths = {
+  reset: "M4 5v6h6M4 11a8 8 0 1 1 2 7",
+  move: "M3 12h14m-6-6 6 6-6 6M21 5v14",
+  right: "M4 12h16m-6-6 6 6-6 6",
+  up: "M12 20V4M6 10l6-6 6 6",
+  down: "M12 4v16m-6-6 6 6 6-6",
+  add: "M4 12h16M12 4v16",
+  copy: "M8 8h12v12H8zM5 16H4V4h12v1",
+  paste: "M6 6h3m6 0h3v15H6V6M9 3h6v5H9zM9 12h6M9 16h6",
+  delete: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7",
+  more: "M12 5v.5M12 12v.5M12 19v.5",
+};
+
+function NavigationIcon({ name }: { readonly name: keyof typeof navigationPaths }) {
+  return (
+    <svg
+      className="navigation-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={navigationPaths[name]} />
+    </svg>
+  );
+}
 
 function BookmarkIcon({ className, style }: { className?: string; style?: CSSProperties }) {
   return (
@@ -1690,7 +1721,7 @@ function BookmarkIcon({ className, style }: { className?: string; style?: CSSPro
         stroke="currentColor"
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeWidth="1.8"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -1733,7 +1764,7 @@ function PlusIcon() {
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.8"
+        strokeWidth="1.6"
       />
     </svg>
   );

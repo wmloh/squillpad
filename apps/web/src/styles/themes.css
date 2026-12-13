@@ -5,7 +5,6 @@
   --ui-depth-2: 0 4px 14px rgb(0 0 0 / 26%);
   --ui-depth-3: 0 14px 36px rgb(0 0 0 / 40%);
   --ui-depth-4: 0 24px 64px rgb(0 0 0 / 52%);
-  --app-shadow-active: 0 2px 6px rgb(0 0 0 / 34%);
   --app-background: #151616;
   --app-surface: #222322;
   --app-surface-muted: #1b1c1b;
@@ -16,7 +15,6 @@
   --app-control-border: #555a54;
   --app-accent: #b9a5f6;
   --app-accent-soft: #2f2944;
-  --app-toolbar-group: color-mix(in srgb, var(--app-surface) 96%, var(--app-text) 4%);
   --app-accent-strong: #a18aef;
   --app-accent-border: #a18aef;
   --app-accent-foreground: #ece6ff;
@@ -33,8 +31,7 @@
     rgb(26 25 32 / var(--app-glass-alpha-floating)),
     rgb(14 14 18 / var(--app-glass-alpha-floating))
   );
-  --app-topbar-edge:
-    inset 0 1px 0 rgb(255 255 255 / 7%), inset 0 -1px 0 rgb(255 255 255 / 7%), var(--ui-depth-2);
+  --app-topbar-edge: inset 0 1px 0 rgb(255 255 255 / 7%), inset 0 -1px 0 rgb(255 255 255 / 7%);
   --app-toolbar-surface: rgb(31 31 36 / 94%);
   --app-control-track: #5c5868;
   --app-code-background: #29282e;
@@ -89,14 +86,8 @@
   color: var(--app-muted);
 }
 [data-theme="dark"] .page-heading select,
-[data-theme="dark"] .page-heading .canvas-export-menu > summary,
-[data-theme="dark"] .section-settings > summary,
-[data-theme="dark"] .navigation-footer .theme-toggle,
 [data-theme="dark"] .settings-number-control input,
 [data-theme="dark"] .settings-select-control select,
-[data-theme="dark"] .canvas-export-menu__content,
-[data-theme="dark"] .canvas-tool-menu__content,
-[data-theme="dark"] .page-markdown-search button,
 [data-theme="dark"] .tool-style select,
 [data-theme="dark"] .tool-group select,
 [data-theme="dark"] .markdown-editor-heading button,
@@ -106,12 +97,10 @@
   background: var(--app-surface);
 }
 [data-theme="dark"] .canvas-toolbar button:not(:disabled):hover,
-[data-theme="dark"] .canvas-toolbar button.is-active,
 [data-theme="dark"] .canvas-export-menu > summary:hover,
 [data-theme="dark"] .canvas-export-menu[open] > summary,
 [data-theme="dark"] .canvas-tool-menu > summary:hover,
 [data-theme="dark"] .canvas-tool-menu[open] > summary,
-[data-theme="dark"] .canvas-tool-menu > summary.is-active,
 [data-theme="dark"] .markdown-style-menu > summary:hover,
 [data-theme="dark"] .markdown-style-menu[open] > summary,
 [data-theme="dark"] .page-markdown-search button:not(:disabled):hover,
@@ -147,10 +136,6 @@
   border-color: transparent;
   color: var(--app-muted);
   background: transparent;
-}
-[data-theme="dark"] .spatial-canvas-frame {
-  border-color: var(--app-border);
-  background: var(--canvas-background);
 }
 [data-theme="dark"] .spatial-canvas {
   background-color: var(--canvas-background);
@@ -233,10 +218,6 @@
   color: var(--app-accent-foreground);
   background: var(--app-code-background);
 }
-[data-theme="dark"] .connection-card {
-  border-color: var(--app-border);
-  box-shadow: var(--app-shadow-card);
-}
 [data-theme="dark"] .connection-card form button {
   border-color: var(--app-accent);
   color: var(--app-accent-contrast);
@@ -290,11 +271,6 @@
 }
 [data-theme="dark"] .canvas-element.is-selected {
   outline-color: var(--app-accent);
-}
-[data-theme="dark"] .markdown-block.is-editing {
-  box-shadow:
-    0 0 0 3px rgb(var(--markdown-editor-border) / calc(var(--markdown-box-opacity) * 0.24)),
-    0 10px 24px rgb(0 0 0 / calc(var(--markdown-box-opacity) * 0.3));
 }
 [data-theme="dark"] .markdown-content .katex-error {
   color: var(--app-danger);

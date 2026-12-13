@@ -1,13 +1,14 @@
 .repository-sync-button {
   min-height: var(--ui-control-height);
   padding: var(--ui-space-2) var(--ui-space-8);
-  border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
+  border: var(--ui-control-border-width) solid transparent;
   border-radius: var(--ui-control-radius);
   color: var(--app-topbar-text);
-  background: var(--app-topbar-control-surface);
+  background: transparent;
 }
 .repository-sync-button:hover,
 .repository-sync-button:focus-visible {
+  border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
 }
 .topbar-actions {
@@ -25,14 +26,15 @@
   flex: 0 0 var(--ui-control-height);
   place-items: center;
   padding: 0;
-  border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
+  border: var(--ui-control-border-width) solid transparent;
   border-radius: var(--ui-control-radius);
   color: var(--app-topbar-text);
-  background: var(--app-topbar-control-surface);
+  background: transparent;
 }
 .topbar-icon-button:hover,
 .topbar-icon-button:focus-visible,
 .host-stop-control[open] > .topbar-icon-button {
+  border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
 }
 .repository-sync-button {
@@ -281,8 +283,6 @@
   color: var(--app-muted);
   font-size: calc(var(--app-font-size-micro) * var(--app-text-scale));
   font-weight: 750;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
 }
 .confirmation-dialog h2 {
   margin: 0;
@@ -388,7 +388,6 @@
   border-radius: var(--ui-radius-card);
   text-align: center;
   background: var(--app-surface);
-  box-shadow: var(--app-shadow);
 }
 .hosting-stopped-card .topbar-icon {
   width: 2rem;

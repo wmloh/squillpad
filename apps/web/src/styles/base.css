@@ -69,12 +69,13 @@ button:disabled {
 .theme-toggle {
   min-height: 1.9rem;
   padding: var(--ui-control-padding-block) var(--ui-control-padding-inline);
-  border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
+  border: var(--ui-control-border-width) solid transparent;
   border-radius: var(--ui-control-radius);
   color: var(--app-topbar-text);
-  background: var(--app-topbar-control-surface);
+  background: transparent;
 }
 .theme-toggle:hover,
 .theme-toggle:focus-visible {
+  border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
 }

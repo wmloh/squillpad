@@ -5,10 +5,7 @@
   min-height: 36rem;
   margin-top: var(--ui-space-6);
   overflow: hidden;
-  border: 1px solid var(--canvas-border);
-  border-radius: var(--ui-radius-card);
   background: var(--canvas-background);
-  box-shadow: var(--app-shadow);
 }
 .canvas-viewport {
   position: relative;
@@ -209,6 +206,7 @@
 .canvas-toolbar .canvas-toolbar-group {
   flex-wrap: nowrap;
   align-items: center;
+  padding-inline: var(--ui-space-3);
 }
 .canvas-toolbar .canvas-toolbar-button,
 .canvas-toolbar-group > .canvas-tool-menu > summary {
@@ -222,8 +220,12 @@
 .canvas-toolbar-group > .canvas-tool-menu {
   padding-right: 0;
 }
-.canvas-toolbar-group .tool-icon {
-  flex: none;
+.canvas-toolbar[data-density="minimal"] .canvas-toolbar-group {
+  padding-inline: 0;
+}
+.canvas-toolbar[data-density="minimal"] .canvas-tool-menu > summary {
+  gap: var(--ui-space-2);
+  padding-inline: var(--ui-space-2);
 }
 .canvas-toolbar[data-density="compact"] .canvas-toolbar-label,
 .canvas-toolbar[data-density="minimal"] .canvas-toolbar-label {
@@ -246,16 +248,9 @@
 }
 .canvas-tool-menu__separator {
   width: 100%;
-  height: 1px;
+  height: var(--ui-space-3);
   margin: var(--ui-space-2) 0;
   border: 0;
-  background: color-mix(in srgb, var(--app-control-border) 60%, transparent);
-}
-.canvas-arrange-glyph {
-  display: inline-grid;
-  place-items: center;
-  font-size: 1rem;
-  line-height: 1;
 }
 .canvas-more-tools-menu .canvas-tool-menu__content,
 .canvas-edit-menu .canvas-tool-menu__content,
@@ -307,6 +302,8 @@
   transform: translate(-50%, -50%);
 }
 .tool-icon {
+  display: block;
+  flex: none;
   width: 1.25rem;
   height: 1.25rem;
 }
@@ -355,13 +352,17 @@
 .canvas-export-menu > summary::after,
 .canvas-tool-menu > summary::after {
   display: inline-block;
-  content: "▾";
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  content: "";
+  width: 0.32rem;
+  height: 0.32rem;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  transform: translateY(-25%) rotate(45deg);
   transition: transform var(--ui-motion-menu-in) var(--ui-motion-snappy);
 }
 .canvas-export-menu[open] > summary::after,
 .canvas-tool-menu[open] > summary::after {
-  transform: rotate(180deg);
+  transform: translateY(25%) rotate(225deg);
 }
 .canvas-export-menu > summary:hover,
 .canvas-export-menu[open] > summary,
@@ -509,11 +510,14 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .page-markdown-search button {
   height: var(--canvas-control-height);
   min-height: var(--canvas-control-height);
-  padding: var(--ui-control-padding-block) var(--ui-space-5);
-  border: 1px solid var(--app-control-border);
+  display: grid;
+  place-items: center;
+  width: var(--ui-control-height);
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-small);
   color: var(--app-muted);
-  background: var(--app-surface);
+  background: transparent;
 }
 .page-markdown-search button:not(:disabled):hover {
   border-color: var(--app-accent-border);
