@@ -730,7 +730,7 @@ describe("App canvas", () => {
         "Hand",
         "Pen (P)",
         "Pen",
-        "Highlight",
+        "Highlighter",
         "Erase",
         "Insert space",
         "Laser",
@@ -740,7 +740,8 @@ describe("App canvas", () => {
         "Arrow tool",
         "Rectangle tool",
         "Ellipse tool",
-        "Miscellaneous tools",
+        "More tools",
+        "Edit",
         "Picture in picture: draw a region to keep a live, read-only reference view",
         "Enter fullscreen",
         "Copy selected objects",
@@ -759,6 +760,31 @@ describe("App canvas", () => {
     }
     expect(toolbar.querySelector(".tool-group.canvas-tool-menu.canvas-shape-menu")).not.toBeNull();
     expect(toolbar.querySelector(".spatial-canvas-frame")).not.toBeNull();
+    // Primary tools are docked in order; the rest sit one step away in labeled menus.
+    const docked = [
+      ...toolbar.querySelectorAll(
+        [
+          ".canvas-toolbar > [data-toolbar-primary] .canvas-toolbar-button",
+          ".canvas-toolbar > [data-toolbar-primary] > details > summary",
+        ].join(", "),
+      ),
+    ].map((control) => control.textContent?.trim());
+    expect(docked).toEqual([
+      "Select",
+      "Hand",
+      "Text",
+      "Pen",
+      "Highlighter",
+      "Shapes",
+      "More tools",
+      "Edit",
+      "Undo",
+      "Redo",
+    ]);
+    const moreTools = toolbar.querySelector(".canvas-more-tools-menu");
+    for (const name of ["Erase", "Laser", "Insert space", "Picture in picture"]) {
+      expect(moreTools?.textContent, name).toContain(name);
+    }
   });
 
   it("keeps retired, fullscreen-only and transient controls out of the windowed toolbar", () => {
@@ -773,23 +799,25 @@ describe("App canvas", () => {
     expect(toolbar.textContent).not.toContain("Exported PNG");
   });
 
-  it("shows arrangement and grouping actions directly in fullscreen", () => {
+  it("groups clipboard, arrangement and grouping commands in the Edit menu in fullscreen", () => {
     const fullscreen = staticDom(<SpatialCanvas pageId={PAGE_ID} fullscreen />);
-    const names = controlNames(fullscreen);
+    const edit = fullscreen.querySelector(".canvas-toolbar.is-fullscreen .canvas-edit-menu");
+    expect(edit).not.toBeNull();
+    const names = controlNames(edit!);
 
     expect(names).toEqual(
       expect.arrayContaining([
         "Copy selected objects",
         "Paste objects",
-        "Send selected objects to back",
-        "Send selected objects backward",
-        "Bring selected objects forward",
-        "Bring selected objects to front",
+        "Delete selected objects",
+        "Send to back",
+        "Send backward",
+        "Bring forward",
+        "Bring to front",
         "Group selection",
       ]),
     );
-    expect(names).not.toContain("Actions");
-    expect(names).not.toContain("Duplicate selection");
+    expect(controlNames(fullscreen)).not.toContain("Duplicate selection");
   });
 
   it("renders a ruled page background", () => {

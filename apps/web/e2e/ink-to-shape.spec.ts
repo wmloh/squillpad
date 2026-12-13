@@ -7,6 +7,7 @@ import {
   openNewPage,
   pageApiPath,
   reopenHost,
+  shapesMenuTrigger,
   test,
   type Page,
 } from "./support";
@@ -568,7 +569,7 @@ for (const scenario of ["release early", "arrow", "highlighter"] as const) {
     await freshPage(page);
     if (scenario === "highlighter")
       await page
-        .getByRole("button", { name: "Highlight", exact: true })
+        .getByRole("button", { name: "Highlighter", exact: true })
         .click();
     await drawHeld(
       page,
@@ -635,7 +636,7 @@ test("tool and page changes clear the preview and cannot commit the old stroke",
 
 test("tool changes discard an unfinished shape and leave no history entry", async ({ page }) => {
   const canvas = await freshPage(page);
-  await page.getByText("Shapes", { exact: true }).click();
+  await shapesMenuTrigger(page).click();
   await page.getByTitle("Rectangle tool", { exact: true }).click();
   const bounds = (await canvas.boundingBox())!;
   await page.mouse.move(bounds.x + 140, bounds.y + 100);

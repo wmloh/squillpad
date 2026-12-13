@@ -41,7 +41,7 @@ button:disabled {
   gap: var(--ui-space-6);
   min-height: var(--app-topbar-height);
   flex-wrap: nowrap;
-  padding: var(--ui-space-5) var(--ui-space-11);
+  padding: var(--ui-space-2) var(--ui-space-9);
   color: var(--app-topbar-text);
   background: var(--app-topbar);
   background: var(--app-topbar-surface);

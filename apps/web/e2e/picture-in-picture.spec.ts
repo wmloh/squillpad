@@ -25,7 +25,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   const sourceBounds = await sourceMarkdown.boundingBox();
   if (sourceBounds === null) throw new Error("Source element bounds are unavailable");
 
-  await page.getByLabel("Miscellaneous tools").click();
+  await page.getByLabel("More tools", { exact: true }).click();
   const pictureInPictureTool = page.getByTitle(
     "Picture in picture: draw a region to keep a live, read-only reference view",
   );
@@ -82,8 +82,8 @@ test("keeps a live, movable, proportional reference view across page navigation"
   const targetCanvas = page.getByLabel("Infinite page canvas");
   const targetBounds = await targetCanvas.boundingBox();
   if (targetBounds === null) throw new Error("Target canvas bounds are unavailable");
-  await page.getByLabel("Miscellaneous tools").click();
-  const miscellaneousPanel = page.locator(".canvas-miscellaneous-menu > [data-animated-menu]");
+  await page.getByLabel("More tools", { exact: true }).click();
+  const miscellaneousPanel = page.locator(".canvas-more-tools-menu > [data-animated-menu]");
   await expect(miscellaneousPanel).toBeVisible();
   expect(
     await miscellaneousPanel.evaluate((element) => getComputedStyle(element).backdropFilter),
@@ -154,7 +154,7 @@ test("a peer releases a deleted page and its reference while the surviving page 
     await expect(peer.getByText("Synchronized", { exact: true })).toBeVisible();
     const canvas = peer.getByLabel("Infinite page canvas");
     const bounds = (await canvas.boundingBox())!;
-    await peer.getByLabel("Miscellaneous tools").click();
+    await peer.getByLabel("More tools", { exact: true }).click();
     await peer.getByRole("button", { name: "Picture in picture", exact: true }).click();
     await drag(
       peer,

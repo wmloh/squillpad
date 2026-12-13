@@ -1,9 +1,14 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type AnimationEvent,
   type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
   type MutableRefObject,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -59,6 +64,29 @@ const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
 
 import { canvasToolAction, type CanvasTool } from "./canvas-tool-actions";
 
+type CanvasToolAction = ReturnType<typeof canvasToolAction>;
+
+/** Tools kept one step away in the More tools menu; the summary names whichever is active. */
+const MORE_TOOLS = [
+  { tool: "eraser", label: "Erase", title: "Erase (E)", icon: <EraserToolIcon /> },
+  { tool: "laser", label: "Laser", title: "Laser pointer (L)", icon: <LaserToolIcon /> },
+  {
+    tool: "insert-space",
+    label: "Insert space",
+    title: "Insert or remove vertical space",
+    icon: <InsertSpaceIcon />,
+  },
+  {
+    tool: "picture-in-picture",
+    label: "Picture in picture",
+    title: "Picture in picture: draw a region to keep a live, read-only reference view",
+    icon: <PictureInPictureIcon />,
+  },
+] as const;
+
+/** Roomiest first: labels drop to icons, then Undo and Redo move into the Edit menu. */
+const TOOLBAR_DENSITIES = ["full", "compact", "minimal"] as const;
+
 export interface CanvasToolbarProps {
   readonly fullscreen: boolean;
   readonly readOnly: boolean;
@@ -99,6 +127,7 @@ export interface CanvasToolbarProps {
   readonly shapeMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly shapeOpacityMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly miscellaneousMenuRef: RefObject<HTMLDetailsElement | null>;
+  readonly editMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly markdownStyleMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly paletteEditorMenuRefs: MutableRefObject<
     Partial<Record<DrawingPaletteKind, HTMLDetailsElement | null>>
@@ -187,6 +216,7 @@ export function CanvasToolbar({
   shapeMenuRef,
   shapeOpacityMenuRef,
   miscellaneousMenuRef,
+  editMenuRef,
   markdownStyleMenuRef,
   paletteEditorMenuRefs,
   onToolChange,
@@ -255,17 +285,11 @@ export function CanvasToolbar({
       ? fillableShapes.length > 0
       : tool === "rectangle" || tool === "ellipse";
   const fillStyle = fillableShapes[0]?.style ?? activeShapeStyle;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useToolbarDensity(toolbarRef, `${fullscreen}|${readOnly}|${allowLaserPointer}|${toolbarHeight}`);
   const getToolAction = (candidate: CanvasTool) =>
     canvasToolAction(candidate, tool, readOnly, allowLaserPointer, onToolChange);
-  const select = getToolAction("select");
-  const pan = getToolAction("pan");
-  const text = getToolAction("text");
-  const pen = getToolAction("pen");
-  const highlighter = getToolAction("highlighter");
-  const eraser = getToolAction("eraser");
-  const laser = getToolAction("laser");
-  const insertSpace = getToolAction("insert-space");
-  const pictureInPicture = getToolAction("picture-in-picture");
+  const activeShapeTool = isShapeTool(tool) ? tool : undefined;
   const shapeToolButtons = (["line", "arrow", "rectangle", "ellipse"] as const).map((shapeTool) => {
     const action = getToolAction(shapeTool);
     return (
@@ -282,308 +306,314 @@ export function CanvasToolbar({
       </button>
     );
   });
-  const arrangementButtons = (
-    <>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || selectedCount === 0}
-        aria-label="Send selected objects to back"
-        onClick={onSendToBack}
-        title="Send to back"
-      >
-        ⇤
-      </button>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || selectedCount === 0}
-        aria-label="Send selected objects backward"
-        onClick={onSendBackward}
-        title="Send backward"
-      >
-        ←
-      </button>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || selectedCount === 0}
-        aria-label="Bring selected objects forward"
-        onClick={onBringForward}
-        title="Bring forward"
-      >
-        →
-      </button>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || selectedCount === 0}
-        aria-label="Bring selected objects to front"
-        onClick={onBringToFront}
-        title="Bring to front"
-      >
-        ⇥
-      </button>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || (selectedCount < 2 && !hasGroupedSelection)}
-        aria-label={hasGroupedSelection ? "Ungroup selection" : "Group selection"}
-        title={hasGroupedSelection ? "Ungroup selection" : "Group selection"}
-        onClick={hasGroupedSelection ? onUngroupSelection : onGroupSelection}
-      >
-        {hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
-      </button>
-    </>
-  );
-  const clipboardButtons = (
-    <>
-      <button
-        className="canvas-icon-button"
-        disabled={selectedCount === 0}
-        aria-label="Copy selected objects"
-        title="Copy selected objects"
-        onClick={() => void onCopySelection()}
-      >
-        <CopyIcon />
-      </button>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || !hasClipboard}
-        aria-label="Paste objects"
-        title="Paste objects"
-        onClick={() => void onPasteSelection()}
-      >
-        <PasteIcon />
-      </button>
-      <button
-        className="canvas-icon-button"
-        disabled={readOnly || selectedCount === 0}
-        aria-label="Delete selected objects"
-        title="Delete selected objects (Delete/Backspace)"
-        onClick={onDeleteSelection}
-      >
-        <DeleteIcon />
-      </button>
-    </>
-  );
-  const actionButtons = (
-    <>
-      {clipboardButtons}
-      {arrangementButtons}
-      <button
-        className="canvas-icon-button"
-        aria-keyshortcuts="Control+Z Meta+Z"
-        aria-label="Undo"
-        disabled={readOnly || !history.canUndo}
-        title="Undo (Ctrl/Cmd+Z)"
-        onClick={() => onTravelHistory(false)}
-      >
-        <UndoIcon />
-      </button>
-      <button
-        className="canvas-icon-button"
-        aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
-        aria-label="Redo"
-        disabled={readOnly || !history.canRedo}
-        title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
-        onClick={() => onTravelHistory(true)}
-      >
-        <RedoIcon />
-      </button>
-    </>
-  );
+  const moreTools = MORE_TOOLS.map((entry) => ({ ...entry, action: getToolAction(entry.tool) }));
+  const activeMoreTool = moreTools.find((entry) => entry.action.active);
+  const undo = {
+    disabled: readOnly || !history.canUndo,
+    onClick: () => onTravelHistory(false),
+  };
+  const redo = {
+    disabled: readOnly || !history.canRedo,
+    onClick: () => onTravelHistory(true),
+  };
+  const selectionDisabled = readOnly || selectedCount === 0;
 
   return (
     <div
+      ref={toolbarRef}
       className={`canvas-toolbar ${fullscreen ? "is-fullscreen" : ""} ${readOnly ? "is-read-only" : ""} ${readOnly && allowLaserPointer ? "is-read-only-laser" : ""}`}
       aria-label="Canvas controls"
       style={{ "--canvas-toolbar-height": `${toolbarHeight}px` } as CSSProperties}
     >
-      <div className="tool-group" role="group" aria-label="Canvas tool">
-        <button
-          className={`tool-icon-button ${select.active ? "is-active" : ""}`}
-          disabled={select.disabled}
-          aria-pressed={select.active}
-          aria-keyshortcuts={select.shortcut}
-          aria-label="Select"
+      <div
+        className="tool-group canvas-toolbar-group"
+        role="group"
+        aria-label="Navigation tools"
+        data-toolbar-primary
+      >
+        <ToolButton
+          action={getToolAction("select")}
+          label="Select"
           title="Select or lasso (S)"
-          onClick={select.select}
-        >
-          <SelectToolIcon />
-        </button>
-        <button
-          className={`tool-icon-button ${pan.active ? "is-active" : ""}`}
-          disabled={pan.disabled}
-          aria-pressed={pan.active}
-          aria-keyshortcuts={pan.shortcut}
-          aria-label="Hand"
+          icon={<SelectToolIcon />}
+        />
+        <ToolButton
+          action={getToolAction("pan")}
+          label="Hand"
           title="Hand (M; hold Space to drag or scroll; add Shift to scroll sideways)"
-          onClick={pan.select}
-        >
-          <HandToolIcon />
-        </button>
-        <button
-          className={text.active ? "is-active" : ""}
-          disabled={text.disabled}
-          aria-pressed={text.active}
-          aria-keyshortcuts={text.shortcut}
+          icon={<HandToolIcon />}
+        />
+      </div>
+      <div
+        className="tool-group canvas-toolbar-group"
+        role="group"
+        aria-label="Writing and drawing tools"
+        data-toolbar-primary
+      >
+        <ToolButton
+          action={getToolAction("text")}
+          label="Text"
           title="Text (T)"
-          onClick={text.select}
-        >
-          Text
-        </button>
-        <button
-          className={pen.active ? "is-active" : ""}
-          disabled={pen.disabled}
-          aria-pressed={pen.active}
-          aria-keyshortcuts={pen.shortcut}
+          icon={<TextToolIcon />}
+        />
+        <ToolButton
+          action={getToolAction("pen")}
+          label="Pen"
           title="Pen (P)"
-          onClick={pen.select}
-        >
-          Pen
-        </button>
-        <button
-          className={highlighter.active ? "is-active" : ""}
-          disabled={highlighter.disabled}
-          aria-pressed={highlighter.active}
-          aria-keyshortcuts={highlighter.shortcut}
+          icon={<PenToolIcon />}
+        />
+        <ToolButton
+          action={getToolAction("highlighter")}
+          label="Highlighter"
           title="Highlighter (H)"
-          onClick={highlighter.select}
+          icon={<HighlighterToolIcon />}
+        />
+        <details
+          className="tool-group canvas-tool-menu canvas-shape-menu"
+          ref={shapeMenuRef}
+          onToggle={(event) => {
+            const details = event.currentTarget;
+            if (details.open) {
+              onPositionShapeMenu(details);
+              refreshAnimatedMenuOrigin(details);
+            }
+            prepareAnimatedMenu(details);
+          }}
+          onAnimationEnd={clearToolbarMenuPosition}
+          onClick={closeToolbarMenuAfterCommand}
+          onKeyDown={closeToolbarMenuOnEscape}
         >
-          Highlight
+          <summary
+            className={activeShapeTool !== undefined ? "is-active" : ""}
+            aria-disabled={readOnly}
+            title={
+              activeShapeTool === undefined
+                ? "Choose a shape tool"
+                : `Shapes: ${SHAPE_TOOL_LABELS[activeShapeTool]} tool selected`
+            }
+            onClick={(event) => {
+              if (readOnly) {
+                event.preventDefault();
+                return;
+              }
+              const details = event.currentTarget.parentElement;
+              if (details instanceof HTMLDetailsElement) onPositionShapeMenu(details);
+              prepareAnimatedMenuFromSummary(event.currentTarget, event);
+            }}
+          >
+            <ShapeToolIcon shapeTool={activeShapeTool ?? "rectangle"} />
+            <span className="canvas-toolbar-label">Shapes</span>
+          </summary>
+          <div
+            className="canvas-tool-menu__content"
+            data-animated-menu
+            role="group"
+            aria-label="Shape tool options"
+          >
+            {shapeToolButtons}
+          </div>
+        </details>
+      </div>
+      <div
+        className="tool-group canvas-toolbar-group canvas-toolbar-menus"
+        role="group"
+        aria-label="Tool and edit menus"
+        data-toolbar-primary
+      >
+        <details
+          className="canvas-tool-menu canvas-more-tools-menu"
+          ref={miscellaneousMenuRef}
+          onToggle={(event) => {
+            const details = event.currentTarget;
+            if (details.open) {
+              onPositionMiscellaneousMenu(details);
+              refreshAnimatedMenuOrigin(details);
+            }
+            prepareAnimatedMenu(details);
+          }}
+          onAnimationEnd={clearToolbarMenuPosition}
+          onClick={closeToolbarMenuAfterCommand}
+          onKeyDown={closeToolbarMenuOnEscape}
+        >
+          <summary
+            className={activeMoreTool !== undefined ? "is-active" : ""}
+            aria-label={
+              activeMoreTool === undefined ? "More tools" : `More tools: ${activeMoreTool.label}`
+            }
+            title={
+              activeMoreTool === undefined
+                ? "More tools: eraser, laser, space and picture in picture"
+                : `More tools: ${activeMoreTool.label} selected`
+            }
+            onClick={(event) => {
+              const details = event.currentTarget.parentElement;
+              if (details instanceof HTMLDetailsElement) onPositionMiscellaneousMenu(details);
+              prepareAnimatedMenuFromSummary(event.currentTarget, event);
+            }}
+          >
+            {activeMoreTool?.icon ?? <MoreToolsIcon />}
+            <span className="canvas-toolbar-label">{activeMoreTool?.label ?? "More tools"}</span>
+          </summary>
+          <div
+            className="canvas-tool-menu__content"
+            data-animated-menu
+            role="group"
+            aria-label="More canvas tools"
+          >
+            {moreTools.map(({ tool: moreTool, label, title, icon, action }) => (
+              <button
+                key={moreTool}
+                className={action.active ? "is-active" : ""}
+                disabled={action.disabled}
+                aria-pressed={action.active}
+                aria-keyshortcuts={action.shortcut}
+                title={title}
+                onClick={action.select}
+              >
+                {icon}
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+        <details
+          className="canvas-tool-menu canvas-edit-menu"
+          ref={editMenuRef}
+          onToggle={(event) => {
+            const details = event.currentTarget;
+            if (details.open) {
+              onPositionMiscellaneousMenu(details);
+              refreshAnimatedMenuOrigin(details);
+            }
+            prepareAnimatedMenu(details);
+          }}
+          onAnimationEnd={clearToolbarMenuPosition}
+          onClick={closeToolbarMenuAfterCommand}
+          onKeyDown={closeToolbarMenuOnEscape}
+        >
+          <summary
+            aria-label="Edit"
+            title="Edit: clipboard, layer order and grouping"
+            onClick={(event) => {
+              const details = event.currentTarget.parentElement;
+              if (details instanceof HTMLDetailsElement) onPositionMiscellaneousMenu(details);
+              prepareAnimatedMenuFromSummary(event.currentTarget, event);
+            }}
+          >
+            <EditMenuIcon />
+            <span className="canvas-toolbar-label">Edit</span>
+          </summary>
+          <div
+            className="canvas-tool-menu__content"
+            data-animated-menu
+            role="group"
+            aria-label="Edit commands"
+          >
+            <button
+              className="canvas-edit-history"
+              aria-keyshortcuts="Control+Z Meta+Z"
+              disabled={undo.disabled}
+              title="Undo (Ctrl/Cmd+Z)"
+              onClick={undo.onClick}
+            >
+              <UndoIcon />
+              <span>Undo</span>
+            </button>
+            <button
+              className="canvas-edit-history"
+              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+              disabled={redo.disabled}
+              title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
+              onClick={redo.onClick}
+            >
+              <RedoIcon />
+              <span>Redo</span>
+            </button>
+            <button
+              disabled={selectedCount === 0}
+              aria-label="Copy selected objects"
+              aria-keyshortcuts="Control+C Meta+C"
+              title="Copy selected objects (Ctrl/Cmd+C)"
+              onClick={() => void onCopySelection()}
+            >
+              <CopyIcon />
+              <span>Copy</span>
+            </button>
+            <button
+              disabled={readOnly || !hasClipboard}
+              aria-label="Paste objects"
+              aria-keyshortcuts="Control+V Meta+V"
+              title="Paste objects (Ctrl/Cmd+V)"
+              onClick={() => void onPasteSelection()}
+            >
+              <PasteIcon />
+              <span>Paste</span>
+            </button>
+            <button
+              disabled={selectionDisabled}
+              aria-label="Delete selected objects"
+              aria-keyshortcuts="Delete Backspace"
+              title="Delete selected objects (Delete/Backspace)"
+              onClick={onDeleteSelection}
+            >
+              <DeleteIcon />
+              <span>Delete</span>
+            </button>
+            <hr className="canvas-tool-menu__separator" />
+            <button disabled={selectionDisabled} title="Send to back" onClick={onSendToBack}>
+              <ArrangeIcon glyph="⇤" />
+              <span>Send to back</span>
+            </button>
+            <button disabled={selectionDisabled} title="Send backward" onClick={onSendBackward}>
+              <ArrangeIcon glyph="←" />
+              <span>Send backward</span>
+            </button>
+            <button disabled={selectionDisabled} title="Bring forward" onClick={onBringForward}>
+              <ArrangeIcon glyph="→" />
+              <span>Bring forward</span>
+            </button>
+            <button disabled={selectionDisabled} title="Bring to front" onClick={onBringToFront}>
+              <ArrangeIcon glyph="⇥" />
+              <span>Bring to front</span>
+            </button>
+            <button
+              disabled={readOnly || (selectedCount < 2 && !hasGroupedSelection)}
+              title={hasGroupedSelection ? "Ungroup selection" : "Group selection"}
+              onClick={hasGroupedSelection ? onUngroupSelection : onGroupSelection}
+            >
+              {hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
+              <span>{hasGroupedSelection ? "Ungroup selection" : "Group selection"}</span>
+            </button>
+          </div>
+        </details>
+      </div>
+      <div
+        className="tool-group canvas-toolbar-group canvas-history-group"
+        role="group"
+        aria-label="History"
+        data-toolbar-primary
+      >
+        <button
+          className="canvas-toolbar-button"
+          aria-keyshortcuts="Control+Z Meta+Z"
+          disabled={undo.disabled}
+          title="Undo (Ctrl/Cmd+Z)"
+          onClick={undo.onClick}
+        >
+          <UndoIcon />
+          <span className="canvas-toolbar-label">Undo</span>
         </button>
         <button
-          className={eraser.active ? "is-active" : ""}
-          disabled={eraser.disabled}
-          aria-pressed={eraser.active}
-          aria-keyshortcuts={eraser.shortcut}
-          title="Erase (E)"
-          onClick={eraser.select}
+          className="canvas-toolbar-button"
+          aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+          disabled={redo.disabled}
+          title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
+          onClick={redo.onClick}
         >
-          Erase
-        </button>
-        <button
-          className={laser.active ? "is-active" : ""}
-          disabled={laser.disabled}
-          aria-pressed={laser.active}
-          aria-keyshortcuts={laser.shortcut}
-          title="Laser pointer (L)"
-          onClick={laser.select}
-        >
-          Laser
+          <RedoIcon />
+          <span className="canvas-toolbar-label">Redo</span>
         </button>
       </div>
-      <details
-        className="tool-group canvas-tool-menu canvas-shape-menu"
-        ref={shapeMenuRef}
-        onToggle={(event) => {
-          const details = event.currentTarget;
-          if (details.open) {
-            onPositionShapeMenu(details);
-            refreshAnimatedMenuOrigin(details);
-          }
-          prepareAnimatedMenu(details);
-        }}
-        onAnimationEnd={(event) => {
-          finishAnimatedMenu(event.currentTarget, event.animationName, event.target);
-          if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
-            event.currentTarget.style.removeProperty("--canvas-tool-menu-left");
-            event.currentTarget.style.removeProperty("--canvas-tool-menu-top");
-          }
-        }}
-        onClick={(event) => {
-          if (event.target instanceof Element && event.target.closest("button") !== null) {
-            closeAnimatedMenu(event.currentTarget);
-          }
-        }}
-      >
-        <summary
-          className={isShapeTool(tool) ? "is-active" : ""}
-          aria-disabled={readOnly}
-          title="Choose a shape tool"
-          onClick={(event) => {
-            if (readOnly) {
-              event.preventDefault();
-              return;
-            }
-            const details = event.currentTarget.parentElement;
-            if (details instanceof HTMLDetailsElement) onPositionShapeMenu(details);
-            prepareAnimatedMenuFromSummary(event.currentTarget, event);
-          }}
-        >
-          Shapes
-        </summary>
-        <div
-          className="canvas-tool-menu__content"
-          data-animated-menu
-          role="group"
-          aria-label="Shape tool options"
-        >
-          {shapeToolButtons}
-        </div>
-      </details>
-      <details
-        className="tool-group canvas-tool-menu canvas-miscellaneous-menu"
-        ref={miscellaneousMenuRef}
-        onToggle={(event) => {
-          const details = event.currentTarget;
-          if (details.open) {
-            onPositionMiscellaneousMenu(details);
-            refreshAnimatedMenuOrigin(details);
-          }
-          prepareAnimatedMenu(details);
-        }}
-        onAnimationEnd={(event) => {
-          finishAnimatedMenu(event.currentTarget, event.animationName, event.target);
-          if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
-            event.currentTarget.style.removeProperty("--canvas-tool-menu-left");
-            event.currentTarget.style.removeProperty("--canvas-tool-menu-top");
-          }
-        }}
-        onClick={(event) => {
-          if (event.target instanceof Element && event.target.closest("button") !== null) {
-            closeAnimatedMenu(event.currentTarget);
-          }
-        }}
-      >
-        <summary
-          className={tool === "picture-in-picture" || tool === "insert-space" ? "is-active" : ""}
-          aria-label="Miscellaneous tools"
-          title="Miscellaneous tools"
-          onClick={(event) => {
-            const details = event.currentTarget.parentElement;
-            if (details instanceof HTMLDetailsElement) onPositionMiscellaneousMenu(details);
-            prepareAnimatedMenuFromSummary(event.currentTarget, event);
-          }}
-        >
-          <span className="canvas-miscellaneous-menu__symbol" aria-hidden="true">
-            <AsteriskIcon />
-          </span>
-        </summary>
-        <div
-          className="canvas-tool-menu__content"
-          data-animated-menu
-          role="group"
-          aria-label="Miscellaneous canvas tools"
-        >
-          <button
-            className={insertSpace.active ? "is-active" : ""}
-            disabled={insertSpace.disabled}
-            aria-pressed={insertSpace.active}
-            title="Insert or remove vertical space"
-            onClick={insertSpace.select}
-          >
-            <InsertSpaceIcon />
-            <span>Insert space</span>
-          </button>
-          <button
-            className={pictureInPicture.active ? "is-active" : ""}
-            disabled={pictureInPicture.disabled}
-            aria-pressed={pictureInPicture.active}
-            title="Picture in picture: draw a region to keep a live, read-only reference view"
-            onClick={pictureInPicture.select}
-          >
-            <PictureInPictureIcon />
-            <span>Picture in picture</span>
-          </button>
-        </div>
-      </details>
       {fullscreen && !readOnly && (
         <label className="radial-toolbar-toggle">
           <span>Radial toolbar</span>
@@ -960,11 +990,9 @@ export function CanvasToolbar({
           )}
         </div>
       )}
-      <div className="tool-group canvas-action-group" role="group" aria-label="Canvas actions">
-        {actionButtons}
-      </div>
       <button
         className="canvas-icon-button canvas-fullscreen-button"
+        data-toolbar-primary
         aria-pressed={fullscreen}
         aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
         title={fullscreen ? "Exit fullscreen (Escape)" : "Enter fullscreen"}
@@ -973,6 +1001,95 @@ export function CanvasToolbar({
         {fullscreen ? <FullscreenExitIcon /> : <FullscreenEnterIcon />}
       </button>
     </div>
+  );
+}
+
+/**
+ * Picks the roomiest density at which the docked command groups and fullscreen button share one
+ * row. Tool options may still wrap below them. Density is set on the element directly so a
+ * measurement never triggers a React render.
+ */
+function useToolbarDensity(toolbarRef: RefObject<HTMLDivElement | null>, layoutKey: string) {
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (toolbar === null || typeof ResizeObserver === "undefined") return;
+    let measured = "";
+    const fit = (force: boolean) => {
+      const style = getComputedStyle(toolbar);
+      const available =
+        toolbar.clientWidth -
+        Number.parseFloat(style.paddingLeft) -
+        Number.parseFloat(style.paddingRight);
+      // Text scale changes label widths without resizing the toolbar, so key on font size too.
+      const key = `${available}|${style.fontSize}`;
+      if (!force && key === measured) return;
+      measured = key;
+      const gap = Number.parseFloat(style.columnGap) || 0;
+      for (const density of TOOLBAR_DENSITIES) {
+        toolbar.dataset.density = density;
+        const items = [
+          ...toolbar.querySelectorAll<HTMLElement>(":scope > [data-toolbar-primary]"),
+        ].filter((item) => item.getClientRects().length > 0);
+        const width =
+          items.reduce((total, item) => total + item.getBoundingClientRect().width, 0) +
+          gap * Math.max(0, items.length - 1);
+        if (width <= available + 0.5) return;
+      }
+    };
+    fit(true);
+    const observer = new ResizeObserver(() => fit(false));
+    observer.observe(toolbar);
+    const firstGroup = toolbar.querySelector<HTMLElement>(":scope > [data-toolbar-primary]");
+    if (firstGroup !== null) observer.observe(firstGroup);
+    return () => observer.disconnect();
+  }, [toolbarRef, layoutKey]);
+}
+
+function clearToolbarMenuPosition(event: AnimationEvent<HTMLDetailsElement>) {
+  finishAnimatedMenu(event.currentTarget, event.animationName, event.target);
+  if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
+    event.currentTarget.style.removeProperty("--canvas-tool-menu-left");
+    event.currentTarget.style.removeProperty("--canvas-tool-menu-top");
+  }
+}
+
+function closeToolbarMenuAfterCommand(event: MouseEvent<HTMLDetailsElement>) {
+  if (event.target instanceof Element && event.target.closest("button") !== null) {
+    closeAnimatedMenu(event.currentTarget);
+  }
+}
+
+function closeToolbarMenuOnEscape(event: KeyboardEvent<HTMLDetailsElement>) {
+  if (event.key !== "Escape" || !event.currentTarget.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeAnimatedMenu(event.currentTarget);
+  event.currentTarget.querySelector("summary")?.focus();
+}
+
+function ToolButton({
+  action,
+  label,
+  title,
+  icon,
+}: {
+  readonly action: CanvasToolAction;
+  readonly label: string;
+  readonly title: string;
+  readonly icon: ReactNode;
+}) {
+  return (
+    <button
+      className={`canvas-toolbar-button ${action.active ? "is-active" : ""}`}
+      disabled={action.disabled}
+      aria-pressed={action.active}
+      aria-keyshortcuts={action.shortcut}
+      title={title}
+      onClick={action.select}
+    >
+      {icon}
+      <span className="canvas-toolbar-label">{label}</span>
+    </button>
   );
 }
 
@@ -1630,21 +1747,6 @@ function EllipseToolIcon() {
   );
 }
 
-function AsteriskIcon() {
-  return (
-    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <g fill="currentColor">
-        <ellipse cx="12" cy="8.3" rx="1.8" ry="3.8" />
-        <ellipse cx="12" cy="8.3" rx="1.8" ry="3.8" transform="rotate(60 12 12)" />
-        <ellipse cx="12" cy="8.3" rx="1.8" ry="3.8" transform="rotate(120 12 12)" />
-        <ellipse cx="12" cy="8.3" rx="1.8" ry="3.8" transform="rotate(180 12 12)" />
-        <ellipse cx="12" cy="8.3" rx="1.8" ry="3.8" transform="rotate(240 12 12)" />
-        <ellipse cx="12" cy="8.3" rx="1.8" ry="3.8" transform="rotate(300 12 12)" />
-      </g>
-    </svg>
-  );
-}
-
 function InsertSpaceIcon() {
   return (
     <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1706,6 +1808,111 @@ function HandToolIcon() {
         strokeWidth="1.5"
       />
     </svg>
+  );
+}
+
+function TextToolIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="M5 6.5V5h14v1.5M12 5v14m-3 0h6"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.7"
+      />
+    </svg>
+  );
+}
+
+function PenToolIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="m14.5 5.5 4 4L9 19H5v-4Zm-2 2 4 4"
+        fill="none"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function HighlighterToolIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="m15 4 5 5-7.5 7.5h-3l-2-2v-3ZM9.5 16.5 7 19H3.5l3-3"
+        fill="none"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeWidth="1.6"
+      />
+      <path d="M13 20.5h7.5" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+function EraserToolIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="m13.5 4.5 6 6-8.5 8.5H7l-3-3Zm-5 5 6 6M11 19h9"
+        fill="none"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function LaserToolIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="15.5" cy="8.5" r="2.5" fill="currentColor" />
+      <path
+        d="M4 20 12 12M15.5 3v1.5M21 8.5h-1.5M19.4 4.6l-1 1M19.4 12.4l-1-1"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function MoreToolsIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6">
+        <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+        <path d="M16.75 13.5v6.5M13.5 16.75H20" />
+      </g>
+    </svg>
+  );
+}
+
+function EditMenuIcon() {
+  return (
+    <svg className="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6">
+        <rect x="4" y="7" width="10" height="13" rx="1.6" />
+        <path d="M8 4h10.4A1.6 1.6 0 0 1 20 5.6V16" />
+      </g>
+    </svg>
+  );
+}
+
+function ArrangeIcon({ glyph }: { readonly glyph: string }) {
+  return (
+    <span className="tool-icon canvas-arrange-glyph" aria-hidden="true">
+      {glyph}
+    </span>
   );
 }
 

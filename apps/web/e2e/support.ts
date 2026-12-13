@@ -45,6 +45,11 @@ export function canvasOf(page: Page): Locator {
 export async function openNavigation(page: Page): Promise<void> {
   const toggle = page.locator(".topbar .navigation-toggle");
   await expect(toggle).toBeVisible();
+  // After a viewport change, wait for the layout mode to follow before reading the toggle state.
+  const overlay = await page.evaluate(() => matchMedia("(max-width: 900px)").matches);
+  const layout = page.locator(".notebook-layout");
+  if (overlay) await expect(layout).toHaveClass(/\bis-navigation-overlay\b/u);
+  else await expect(layout).not.toHaveClass(/\bis-navigation-overlay\b/u);
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".navigation-lists")).toBeVisible();
@@ -60,8 +65,12 @@ export async function openNewPage(page: Page): Promise<Locator> {
   const count = await pages.count();
   await create.click();
   await expect(pages).toHaveCount(count + 1);
-  // Creating a page selects it, and an overlay closes so its title can take focus.
+  // Creating a page selects it and focuses its title. Docked navigation stays open, so choose the
+  // page there to move focus off the title and let canvas shortcuts reach the canvas; an overlay
+  // closes on creation instead.
   await expect(page.locator(".page-list > li").last()).toHaveClass(/is-active/u);
+  const toggle = page.locator(".topbar .navigation-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) === "true") await pages.last().click();
   await expect(canvasOf(page)).toBeVisible();
   await expect(pageElements(page)).toHaveCount(0);
   return canvasOf(page);
@@ -81,8 +90,30 @@ export async function stroke(page: Page, points: readonly (readonly [number, num
   await page.mouse.up();
 }
 
+/** Opens a toolbar menu ("More tools" or "Edit") unless it is already open, and returns it. */
+export async function openToolbarMenu(page: Page, name: "More tools" | "Edit"): Promise<Locator> {
+  const menu = page.locator(
+    `.canvas-toolbar ${name === "Edit" ? ".canvas-edit-menu" : ".canvas-more-tools-menu"}`,
+  );
+  // A menu closed by its last command stays open until its exit animation ends.
+  await expect(menu).not.toHaveAttribute("data-menu-phase", "closing");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await expect(menu).toHaveAttribute("data-menu-phase", "open");
+  return menu;
+}
+
+/** Chooses Erase, Laser, Insert space or Picture in picture from the More tools menu. */
+export async function chooseMoreTool(page: Page, name: string): Promise<void> {
+  const menu = await openToolbarMenu(page, "More tools");
+  await menu.getByRole("button", { name, exact: true }).click();
+}
+
+export function shapesMenuTrigger(page: Page): Locator {
+  return page.locator(".canvas-toolbar .canvas-shape-menu > summary");
+}
+
 export async function chooseRectangle(page: Page) {
-  await page.getByText("Shapes", { exact: true }).click();
+  await shapesMenuTrigger(page).click();
   await page.getByTitle("Rectangle tool", { exact: true }).click();
 }
 

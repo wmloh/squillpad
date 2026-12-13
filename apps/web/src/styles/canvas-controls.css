@@ -3,7 +3,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 36rem;
-  margin-top: var(--ui-space-11);
+  margin-top: var(--ui-space-6);
   overflow: hidden;
   border: 1px solid var(--canvas-border);
   border-radius: var(--ui-radius-card);
@@ -45,23 +45,16 @@
 .canvas-toolbar {
   flex-wrap: wrap;
 }
-.canvas-toolbar.is-fullscreen {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: thin;
-  white-space: nowrap;
-  -webkit-overflow-scrolling: touch;
-}
 .canvas-toolbar.is-read-only:not(.is-read-only-laser) {
   display: none;
 }
-.canvas-toolbar.is-fullscreen > * {
+.canvas-toolbar > * {
   flex: 0 0 auto;
 }
-.canvas-toolbar.is-fullscreen .tool-group {
-  flex-wrap: nowrap;
+/* Tool options may shrink so their own controls wrap instead of overflowing a narrow toolbar. */
+.canvas-toolbar > .tool-group:not(.canvas-toolbar-group) {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .canvas-toolbar button {
   height: var(--canvas-control-height);
@@ -212,43 +205,67 @@
 .markdown-style-editor__color-pair input[type="color"]:last-child {
   border-radius: 0 var(--ui-radius-small) var(--ui-radius-small) 0;
 }
-.canvas-toolbar .tool-icon-button {
+/* Docked commands: icon plus label, grouped so each group adapts as one unit. */
+.canvas-toolbar .canvas-toolbar-group {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.canvas-toolbar .canvas-toolbar-button,
+.canvas-toolbar-group > .canvas-tool-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-4);
+  min-width: var(--canvas-control-height);
+  padding-inline: var(--ui-space-5);
+}
+.canvas-toolbar-group > .canvas-tool-menu {
+  padding-right: 0;
+}
+.canvas-toolbar-group .tool-icon {
+  flex: none;
+}
+.canvas-toolbar[data-density="compact"] .canvas-toolbar-label,
+.canvas-toolbar[data-density="minimal"] .canvas-toolbar-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.canvas-toolbar[data-density="compact"] .canvas-toolbar-button,
+.canvas-toolbar[data-density="minimal"] .canvas-toolbar-button {
+  padding-inline: var(--ui-space-3);
+}
+.canvas-toolbar[data-density="minimal"] .canvas-history-group {
+  display: none;
+}
+.canvas-toolbar:not([data-density="minimal"]) .canvas-edit-history {
+  display: none;
+}
+.canvas-tool-menu__separator {
+  width: 100%;
+  height: 1px;
+  margin: var(--ui-space-2) 0;
+  border: 0;
+  background: color-mix(in srgb, var(--app-control-border) 60%, transparent);
+}
+.canvas-arrange-glyph {
   display: inline-grid;
-  width: var(--canvas-control-height);
-  height: var(--canvas-control-height);
-  min-height: var(--canvas-control-height);
   place-items: center;
-  padding-block: var(--ui-space-3);
-  padding-inline: var(--ui-space-4) !important;
+  font-size: 1rem;
+  line-height: 1;
 }
-.canvas-miscellaneous-menu__symbol {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-.canvas-miscellaneous-menu__symbol .tool-icon {
-  display: block;
-}
-.canvas-toolbar > .canvas-miscellaneous-menu {
-  margin-left: calc(-1 * var(--ui-space-2));
-}
-.canvas-miscellaneous-menu > summary {
-  position: relative;
-  display: grid;
-  width: 2.5rem;
-  min-width: 2.5rem;
-  place-items: center;
-  padding: var(--ui-control-padding-block) var(--ui-space-3);
-}
-.canvas-miscellaneous-menu > summary::after {
-  position: absolute;
-  right: var(--ui-space-2);
-}
-.canvas-miscellaneous-menu .canvas-tool-menu__content,
+.canvas-more-tools-menu .canvas-tool-menu__content,
+.canvas-edit-menu .canvas-tool-menu__content,
 .canvas-opacity-menu .canvas-tool-menu__content,
 .canvas-shape-menu .canvas-tool-menu__content {
+  position: fixed;
+  top: var(--canvas-tool-menu-top, calc(100% + 0.35rem));
+  right: auto;
+  left: var(--canvas-tool-menu-left, 0.5rem);
+  width: 13rem;
   min-width: 13rem;
   border-color: color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
   background: var(--app-frosted-surface);
@@ -256,7 +273,8 @@
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
 }
-.canvas-miscellaneous-menu .canvas-tool-menu__content button,
+.canvas-more-tools-menu .canvas-tool-menu__content button,
+.canvas-edit-menu .canvas-tool-menu__content button,
 .canvas-opacity-menu .canvas-tool-menu__content button,
 .canvas-shape-menu .canvas-tool-menu__content button {
   display: flex;
@@ -387,7 +405,8 @@
   width: 6.5rem;
   min-width: 6.5rem;
 }
-.canvas-toolbar.is-fullscreen .canvas-miscellaneous-menu .canvas-tool-menu__content,
+.canvas-toolbar.is-fullscreen .canvas-more-tools-menu .canvas-tool-menu__content,
+.canvas-toolbar.is-fullscreen .canvas-edit-menu .canvas-tool-menu__content,
 .canvas-toolbar.is-fullscreen .canvas-opacity-menu .canvas-tool-menu__content,
 .canvas-toolbar.is-fullscreen .canvas-shape-menu .canvas-tool-menu__content {
   width: 13rem;
@@ -474,6 +493,9 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   background: var(--app-surface);
 }
 .page-markdown-search {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
   flex: 0 1 auto;
   min-width: 0;
   padding-right: 0;

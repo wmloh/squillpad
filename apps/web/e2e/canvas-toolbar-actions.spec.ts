@@ -1,4 +1,4 @@
-import { expect, openNewPage, test } from "./support";
+import { expect, openNewPage, openToolbarMenu, shapesMenuTrigger, test } from "./support";
 
 test.use({ hasTouch: true });
 
@@ -29,7 +29,7 @@ for (const theme of ["light", "dark"] as const) {
       input.getAttribute("max"),
       input.getAttribute("step"),
     ]);
-    await page.getByText("Shapes", { exact: true }).click();
+    await shapesMenuTrigger(page).click();
     await page.getByTitle("Rectangle tool", { exact: true }).click();
     const thickness = page.getByRole("slider", {
       name: "Shape thickness",
@@ -212,12 +212,14 @@ for (const theme of ["light", "dark"] as const) {
       name: "Delete selected objects",
       exact: true,
     });
+    await openToolbarMenu(page, "Edit");
     await expect(deleteButton).toBeDisabled();
     await expect(
       page
         .getByRole("button", { name: "Paste objects", exact: true })
         .locator("+ button"),
     ).toHaveAttribute("aria-label", "Delete selected objects");
+    await page.keyboard.press("Escape");
 
     const fill = page.getByRole("checkbox", { name: "Fill", exact: true });
     for (const [index, tool] of [
@@ -226,7 +228,7 @@ for (const theme of ["light", "dark"] as const) {
       "Rectangle",
       "Ellipse",
     ].entries()) {
-      await page.getByText("Shapes", { exact: true }).click();
+      await shapesMenuTrigger(page).click();
       await page.getByTitle(`${tool} tool`, { exact: true }).click();
       await expect(page.locator(".canvas-shape-menu")).not.toHaveAttribute(
         "open",
@@ -268,7 +270,9 @@ for (const theme of ["light", "dark"] as const) {
     }
     await canvas.focus();
     await page.keyboard.press("Control+a");
+    await openToolbarMenu(page, "Edit");
     await expect(deleteButton).toBeEnabled();
+    await page.keyboard.press("Escape");
     await fill.uncheck();
     await fill.check();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -283,9 +287,12 @@ for (const theme of ["light", "dark"] as const) {
       );
     }
 
+    await openToolbarMenu(page, "Edit");
     await deleteButton.tap();
     await expect(objects).toHaveCount(0);
+    await openToolbarMenu(page, "Edit");
     await expect(deleteButton).toBeDisabled();
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Undo", exact: true }).tap();
     await expect(objects).toHaveCount(4);
     await page.getByRole("button", { name: "Redo", exact: true }).tap();
@@ -299,6 +306,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator(".canvas-toolbar.is-fullscreen")).toBeVisible();
     await canvas.focus();
     await page.keyboard.press("Control+a");
+    await openToolbarMenu(page, "Edit");
     await expect(deleteButton).toBeEnabled();
     await deleteButton.scrollIntoViewIfNeeded();
     await deleteButton.hover();
@@ -309,6 +317,8 @@ for (const theme of ["light", "dark"] as const) {
     });
     await deleteButton.tap();
     await expect(objects).toHaveCount(0);
+    await openToolbarMenu(page, "Edit");
     await expect(deleteButton).toBeDisabled();
+    await page.keyboard.press("Escape");
   });
 }

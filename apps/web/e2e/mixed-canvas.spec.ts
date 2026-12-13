@@ -7,9 +7,11 @@ import {
   expectSaved,
   openFreshClient,
   openNewPage,
+  openToolbarMenu,
   pasteImage,
   reopenHost,
   settleFrames,
+  shapesMenuTrigger,
   test,
   type Page,
 } from "./support";
@@ -58,12 +60,16 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   await expect(ink).toHaveCount(1);
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await ink.click();
-  await page.getByTitle("Send to back", { exact: true }).click();
+  await (await openToolbarMenu(page, "Edit"))
+    .getByTitle("Send to back", { exact: true })
+    .click();
   expect(Number(await ink.evaluate((el) => (el as HTMLElement).style.zIndex))).toBeLessThan(
     Number(await markdown.evaluate((el) => (el as HTMLElement).style.zIndex)),
   );
   await expect(page.locator(".canvas-selection-overlay")).toHaveCount(1);
-  await page.getByTitle("Bring to front", { exact: true }).click();
+  await (await openToolbarMenu(page, "Edit"))
+    .getByTitle("Bring to front", { exact: true })
+    .click();
   const inkGeometry = await ink.getAttribute("style");
   await page.getByLabel("Move Markdown block").click();
   const handle = (await page.getByLabel("Resize markdown element", { exact: true }).boundingBox())!;
@@ -317,8 +323,11 @@ test("pastes, copies, moves, and groups embedded clipboard images", async ({ pag
   await page.keyboard.press("Control+v");
   await expect(images).toHaveCount(2);
   await page.keyboard.press("Control+a");
-  await page.getByLabel("Group selection", { exact: true }).click();
-  await expect(page.getByLabel("Ungroup selection", { exact: true })).toBeVisible();
+  const edit = await openToolbarMenu(page, "Edit");
+  await edit.getByRole("button", { name: "Group selection", exact: true }).click();
+  await openToolbarMenu(page, "Edit");
+  await expect(edit.getByRole("button", { name: "Ungroup selection", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   const beforeMove = await images.evaluateAll((items) =>
     items.map((item) => ({ left: (item as HTMLElement).style.left, top: (item as HTMLElement).style.top })),
@@ -337,91 +346,67 @@ test("pastes, copies, moves, and groups embedded clipboard images", async ({ pag
   expect(afterMove).not.toEqual(beforeMove);
 });
 
-test("keeps shape controls grouped and shows all action controls in fullscreen", async ({
+test("docks primary tools in one row and keeps other commands in labeled menus", async ({
   page,
 }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Text", exact: true }).click();
-  const normalShapeSummary = page.locator(
-    ".canvas-toolbar:not(.is-fullscreen) > .canvas-tool-menu:not(.canvas-miscellaneous-menu) > summary",
+  const toolbar = page.locator(".canvas-toolbar:not(.is-fullscreen)");
+  await expect(toolbar).toHaveAttribute("data-density", "full");
+  // Docked groups and the fullscreen button share one row, so their centers line up.
+  const primaryCenters = await toolbar.evaluate((element) =>
+    [...element.querySelectorAll<HTMLElement>(":scope > [data-toolbar-primary]")].map((item) => {
+      const bounds = item.getBoundingClientRect();
+      return bounds.top + bounds.height / 2;
+    }),
   );
-  const normalStyleSummary = page.locator(
-    ".canvas-toolbar:not(.is-fullscreen) > .markdown-style-menu > summary",
-  );
-  await expect(normalStyleSummary).toBeVisible();
-  const normalShapeBounds = await normalShapeSummary.boundingBox();
-  const normalStyleBounds = await normalStyleSummary.boundingBox();
-  if (normalShapeBounds === null || normalStyleBounds === null) {
+  expect(Math.max(...primaryCenters) - Math.min(...primaryCenters)).toBeLessThan(2);
+  const styleSummary = toolbar.locator("> .markdown-style-menu > summary");
+  await expect(styleSummary).toBeVisible();
+  const historyBounds = await toolbar.locator("> .canvas-history-group").boundingBox();
+  const styleBounds = await styleSummary.boundingBox();
+  if (historyBounds === null || styleBounds === null) {
     throw new Error("Normal toolbar control geometry is unavailable");
   }
-  const normalLaserBounds = await page
-    .getByRole("button", { name: "Laser", exact: true })
-    .boundingBox();
-  const normalMiscellaneousSummary = page.locator(
-    ".canvas-toolbar:not(.is-fullscreen) .canvas-miscellaneous-menu > summary",
-  );
-  const normalMiscellaneousBounds = await normalMiscellaneousSummary.boundingBox();
-  if (normalLaserBounds === null || normalMiscellaneousBounds === null) {
-    throw new Error("Normal toolbar menu geometry is unavailable");
-  }
-  const laserToShapesGap = normalShapeBounds.x - (normalLaserBounds.x + normalLaserBounds.width);
-  const shapesToMiscellaneousGap =
-    normalMiscellaneousBounds.x - (normalShapeBounds.x + normalShapeBounds.width);
-  expect(Math.abs(laserToShapesGap - shapesToMiscellaneousGap)).toBeLessThan(1);
-  expect(normalStyleBounds.x).toBeGreaterThanOrEqual(
-    normalShapeBounds.x + normalShapeBounds.width,
-  );
-  await expect(page.locator(".canvas-toolbar:not(.is-fullscreen) .canvas-tool-menu")).toHaveCount(
-    2,
-  );
-  const normalMiscellaneousIcon = normalMiscellaneousSummary.locator("svg");
-  await expect(normalMiscellaneousIcon).toHaveCount(1);
-  const summaryAndIconBounds = await normalMiscellaneousSummary.evaluate((summary) => {
-    const icon = summary.querySelector("svg");
-    if (icon === null) throw new Error("Miscellaneous icon is missing");
-    const summaryBounds = summary.getBoundingClientRect();
-    const iconBounds = icon.getBoundingClientRect();
-    return {
-      summaryCenter: summaryBounds.left + summaryBounds.width / 2,
-      iconCenter: iconBounds.left + iconBounds.width / 2,
-    };
-  });
-  expect(
-    Math.abs(summaryAndIconBounds.summaryCenter - summaryAndIconBounds.iconCenter),
-  ).toBeLessThan(1);
-  await page.getByLabel("Miscellaneous tools").click();
-  const normalMiscellaneousMenu = page.locator(
-    ".canvas-toolbar:not(.is-fullscreen) .canvas-miscellaneous-menu .canvas-tool-menu__content",
-  );
-  await expect(normalMiscellaneousMenu).toBeVisible();
-  const insertSpaceIcon = normalMiscellaneousMenu
+  expect(styleBounds.x).toBeGreaterThanOrEqual(historyBounds.x + historyBounds.width);
+  await expect(toolbar.locator("> .canvas-toolbar-group .canvas-tool-menu")).toHaveCount(3);
+
+  const moreTools = toolbar.locator(".canvas-more-tools-menu");
+  const moreToolsSummary = moreTools.locator("> summary");
+  await page.getByLabel("More tools", { exact: true }).click();
+  const moreToolsPanel = moreTools.locator(".canvas-tool-menu__content");
+  await expect(moreToolsPanel).toBeVisible();
+  const insertSpaceIcon = moreToolsPanel
     .getByRole("button", { name: "Insert space", exact: true })
     .locator("svg");
   await expect(insertSpaceIcon).toHaveCount(1);
   await expect(insertSpaceIcon).toHaveAttribute("viewBox", "0 0 24 24");
-  expect(
-    await normalMiscellaneousMenu.evaluate((element) => element.offsetWidth),
-  ).toBeGreaterThanOrEqual(13 * 16 - 1);
-  await page.getByLabel("Miscellaneous tools").click();
-  await page.getByText("Shapes", { exact: true }).click();
-  await expect(
-    page.locator(".canvas-tool-menu:not(.canvas-miscellaneous-menu) .canvas-tool-menu__content"),
-  ).toBeVisible();
+  expect(await moreToolsPanel.evaluate((element) => element.offsetWidth)).toBeGreaterThanOrEqual(
+    13 * 16 - 1,
+  );
+  await moreToolsPanel.getByRole("button", { name: "Laser", exact: true }).click();
+  await expect(moreTools).not.toHaveAttribute("open", "");
+  // The summary names the chosen tool so it stays evident while its menu is closed.
+  await expect(moreToolsSummary).toHaveAttribute("aria-label", "More tools: Laser");
+  await expect(moreToolsSummary).toHaveClass(/is-active/);
+  await expect(moreToolsSummary).toContainText("Laser");
+
+  await shapesMenuTrigger(page).click();
+  await expect(page.locator(".canvas-shape-menu .canvas-tool-menu__content")).toBeVisible();
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await expect(page.locator(".canvas-tool-menu[open]")).toHaveCount(0);
-  await page.getByText("Shapes", { exact: true }).click();
-  await expect(
-    page.locator(".canvas-tool-menu:not(.canvas-miscellaneous-menu) .canvas-tool-menu__content"),
-  ).toBeVisible();
+  await expect(moreToolsSummary).toHaveAttribute("aria-label", "More tools");
+  await shapesMenuTrigger(page).click();
+  await expect(page.locator(".canvas-shape-menu .canvas-tool-menu__content")).toBeVisible();
   await page.getByTitle("Rectangle tool", { exact: true }).click();
   await expect(
-    page.locator(
-      ".canvas-toolbar:not(.is-fullscreen) .canvas-tool-menu:not(.canvas-miscellaneous-menu) > summary",
-    ),
+    page.locator(".canvas-toolbar:not(.is-fullscreen) .canvas-shape-menu > summary"),
   ).toHaveClass(/is-active/);
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
-  await expect(page.locator(".canvas-toolbar.is-fullscreen .canvas-tool-menu")).toHaveCount(2);
+  await expect(
+    page.locator(".canvas-toolbar.is-fullscreen > .canvas-toolbar-group .canvas-tool-menu"),
+  ).toHaveCount(3);
   await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
   const fullscreenToolbar = page.locator(".canvas-toolbar.is-fullscreen");
   const fullscreenContentAlignment = await fullscreenToolbar.evaluate((toolbar) => {
@@ -457,46 +442,45 @@ test("keeps shape controls grouped and shows all action controls in fullscreen",
   expect(fullscreenStyleBounds.x).toBeGreaterThanOrEqual(
     fullscreenRadialBounds.x + fullscreenRadialBounds.width,
   );
-  await page.getByLabel("Miscellaneous tools").click();
-  const fullscreenMiscellaneousMenu = page.locator(
-    ".canvas-toolbar.is-fullscreen .canvas-miscellaneous-menu .canvas-tool-menu__content",
+  await page.getByLabel("More tools", { exact: true }).click();
+  const fullscreenMoreToolsMenu = page.locator(
+    ".canvas-toolbar.is-fullscreen .canvas-more-tools-menu .canvas-tool-menu__content",
   );
-  await expect(fullscreenMiscellaneousMenu).toBeVisible();
+  await expect(fullscreenMoreToolsMenu).toBeVisible();
   expect(
-    await fullscreenMiscellaneousMenu.evaluate((element) => element.offsetWidth),
+    await fullscreenMoreToolsMenu.evaluate((element) => element.offsetWidth),
   ).toBeGreaterThanOrEqual(13 * 16 - 1);
-  await page.getByLabel("Miscellaneous tools").click();
-  await page.getByText("Shapes", { exact: true }).click();
-  await expect(
-    page.locator(".canvas-tool-menu:not(.canvas-miscellaneous-menu) .canvas-tool-menu__content"),
-  ).toBeVisible();
+  await page.getByLabel("More tools", { exact: true }).click();
+  await shapesMenuTrigger(page).click();
+  await expect(page.locator(".canvas-shape-menu .canvas-tool-menu__content")).toBeVisible();
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await expect(page.locator(".canvas-tool-menu[open]")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Copy selected objects", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Paste objects", exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Send selected objects to back", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Send selected objects backward", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Bring selected objects forward", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Bring selected objects to front", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Group selection", exact: true })).toBeVisible();
+  const edit = await openToolbarMenu(page, "Edit");
+  expect(
+    await edit.locator(".canvas-tool-menu__content").evaluate((element) => element.offsetWidth),
+  ).toBeGreaterThanOrEqual(13 * 16 - 1);
+  for (const name of [
+    "Copy selected objects",
+    "Paste objects",
+    "Delete selected objects",
+    "Send to back",
+    "Send backward",
+    "Bring forward",
+    "Bring to front",
+    "Group selection",
+  ]) {
+    await expect(edit.getByRole("button", { name, exact: true }), name).toBeVisible();
+  }
+  await expect(edit.getByRole("button", { name: "Undo", exact: true })).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Duplicate selection", exact: true }),
   ).toHaveCount(0);
-  await expect(page.getByText("Actions", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(edit).not.toHaveAttribute("open", "");
 
   await page.evaluate(() => {
     const menu = document.querySelector(
-      ".canvas-tool-menu:not(.canvas-miscellaneous-menu) .canvas-tool-menu__content",
+      ".canvas-shape-menu .canvas-tool-menu__content",
     );
     if (!(menu instanceof HTMLElement)) throw new Error("Shape menu is missing");
     const openingOrigins: string[] = [];
@@ -508,9 +492,9 @@ test("keeps shape controls grouped and shows all action controls in fullscreen",
     (window as Window & { __shapeMenuOpeningOrigins?: string[] }).__shapeMenuOpeningOrigins =
       openingOrigins;
   });
-  await page.getByText("Shapes", { exact: true }).click();
+  await shapesMenuTrigger(page).click();
   const shapeMenu = page.locator(
-    ".canvas-tool-menu:not(.canvas-miscellaneous-menu) .canvas-tool-menu__content",
+    ".canvas-shape-menu .canvas-tool-menu__content",
   );
   await expect(shapeMenu).toBeVisible();
   await expect

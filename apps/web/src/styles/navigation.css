@@ -698,7 +698,7 @@
   display: grid;
   place-items: center;
   min-height: 28rem;
-  margin-top: var(--ui-space-13);
+  margin-top: var(--ui-space-6);
   border: 1px dashed var(--canvas-border);
   border-radius: var(--ui-radius-panel);
   color: var(--app-muted);

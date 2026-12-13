@@ -74,8 +74,10 @@ a,
 .page-heading {
   flex-wrap: wrap;
 }
+/* The title, search and Page menu span the canvas frame below them, edge to edge. */
 .page-heading > .editable-title {
   flex: 1 1 12rem;
+  padding-block: var(--ui-space-2);
 }
 .page-heading label {
   min-width: 0;
@@ -87,8 +89,7 @@ a,
   background: var(--app-accent);
   box-shadow: var(--app-shadow-active);
 }
-.canvas-toolbar .tool-group:first-child,
-.canvas-toolbar .canvas-action-group {
+.canvas-toolbar .canvas-toolbar-group {
   padding: var(--ui-space-1) var(--ui-space-1);
   border: 0;
   border-radius: var(--ui-radius-group);

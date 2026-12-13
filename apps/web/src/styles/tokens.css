@@ -135,7 +135,7 @@
   --app-font-size-supporting: 0.8125rem;
   --app-font-weight-strong: 650;
   --app-letter-spacing-heading: -0.03em;
-  --app-topbar-height: 3.25rem;
+  --app-topbar-height: 2.75rem;
 
   /* Shared spacing, radius, and control roles. Steps follow a 4/8/12/16/24/32px rhythm;
      the numbered --ui-space-* values remain for existing fine adjustments. */
@@ -164,8 +164,8 @@
   --ui-space-13: 1.5rem;
   --ui-space-14: 2rem;
   --ui-space-sidebar-inline: 0.85rem;
-  --ui-space-workspace-block: 1.6rem;
-  --ui-space-workspace-inline: 1.75rem;
+  --ui-space-workspace-block: 0.75rem;
+  --ui-space-workspace-inline: 1.25rem;
   --ui-radius-small: var(--ui-radius-sm);
   --ui-radius-control: var(--ui-radius-sm);
   --ui-radius-action: var(--ui-radius-sm);

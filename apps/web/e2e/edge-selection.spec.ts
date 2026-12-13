@@ -1,4 +1,4 @@
-import { expect, openNewPage, stroke, test } from "./support";
+import { expect, openNewPage, openToolbarMenu, shapesMenuTrigger, stroke, test } from "./support";
 
 for (const theme of ["light", "dark"] as const) {
   test(`selects nested ink through filled and selected shape interiors in ${theme} mode`, async ({
@@ -22,7 +22,7 @@ for (const theme of ["light", "dark"] as const) {
     const b = (await canvas.boundingBox())!;
     let x = b.x + 180;
     let y = b.y + 180;
-    await page.getByText("Shapes", { exact: true }).click();
+    await shapesMenuTrigger(page).click();
     await page.getByTitle("Rectangle tool", { exact: true }).click();
     await stroke(page, [
       [x, y],
@@ -48,7 +48,8 @@ for (const theme of ["light", "dark"] as const) {
     await page.mouse.click(x + 150, y + 1);
     await expect(shape).toHaveClass(/is-selected/);
     await page.getByRole("checkbox", { name: "Fill", exact: true }).check();
-    await page.getByTitle("Bring to front", { exact: true }).click();
+    const edit = await openToolbarMenu(page, "Edit");
+    await edit.getByTitle("Bring to front", { exact: true }).click();
     const shapeStyle = await shape.getAttribute("style");
     const clickInside = async (dx: number, dy: number) => {
       const box = (await shape.boundingBox())!;

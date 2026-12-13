@@ -258,8 +258,8 @@
 /* Leading header toggle; it keeps one position whether navigation is open or collapsed. */
 .navigation-toggle {
   display: inline-grid;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: var(--ui-control-height);
+  height: var(--ui-control-height);
   flex: none;
   place-items: center;
   padding: 0;
@@ -318,10 +318,10 @@
 }
 .brand-mark {
   display: block;
-  width: 6rem;
-  height: 2rem;
+  width: 5.25rem;
+  height: 1.75rem;
   flex-shrink: 0;
-  margin-right: 0.25rem;
+  margin-right: var(--ui-space-1);
   object-fit: contain;
   object-position: center;
 }
@@ -386,10 +386,16 @@ button.topbar-status-control:not(:disabled):focus-visible,
   gap: var(--ui-space-2);
   align-items: center;
 }
+/* Hosting can end the session for everyone, so it sits apart from the other trailing actions. */
+.topbar-actions > .host-stop-control {
+  margin-left: var(--ui-space-2);
+  padding-left: var(--ui-space-7);
+  border-left: var(--ui-control-border-width) solid var(--app-topbar-group-border);
+}
 .project-presence-avatar {
   display: grid;
-  width: 1.9rem;
-  height: 1.9rem;
+  width: 1.65rem;
+  height: 1.65rem;
   place-items: center;
   border: var(--ui-control-border-width) solid rgb(255 255 255 / 64%);
   border-radius: 50%;

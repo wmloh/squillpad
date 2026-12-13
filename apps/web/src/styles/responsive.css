@@ -48,25 +48,9 @@
   }
   .spatial-canvas-frame {
     min-height: min(16rem, 70dvh);
-    margin-top: var(--ui-space-8);
+    margin-top: var(--ui-space-6);
   }
-  .canvas-toolbar {
-    flex-wrap: nowrap;
-    max-height: 4.5rem;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
-    white-space: nowrap;
-  }
-  .canvas-toolbar > * {
-    flex: 0 0 auto;
-  }
-  .canvas-toolbar .tool-group {
-    flex-wrap: nowrap;
-  }
-  /* The scrolling toolbar clips absolute menus, so anchor them to measured trigger bounds. */
+  /* Whole groups wrap rather than scroll; menus stay anchored to measured trigger bounds. */
   .canvas-toolbar .canvas-tool-menu__content {
     position: fixed;
     top: var(--canvas-tool-menu-top, 0);

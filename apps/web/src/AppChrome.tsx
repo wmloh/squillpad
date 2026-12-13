@@ -149,7 +149,6 @@ export function AppChrome({
             onCommit={onProjectTitleCommit}
           />
         </h1>
-        <ProjectPresenceAvatars members={projectPresence} currentMemberId={currentPresenceId} />
         <div className="topbar-actions">
           <div
             className="topbar-status-group"
@@ -239,6 +238,7 @@ export function AppChrome({
           {!clientReadOnly && (
             <RepositorySynchronization ref={repositorySynchronizationRef} theme={theme} />
           )}
+          <ProjectPresenceAvatars members={projectPresence} currentMemberId={currentPresenceId} />
           {authenticatedUsername !== undefined && (
             <button
               className="theme-toggle topbar-icon-button topbar-sign-out"

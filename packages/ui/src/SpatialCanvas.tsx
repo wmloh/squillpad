@@ -368,6 +368,7 @@ function SpatialCanvasImpl(
   const shapeMenuRef = useRef<HTMLDetailsElement>(null);
   const shapeOpacityMenuRef = useRef<HTMLDetailsElement>(null);
   const miscellaneousMenuRef = useRef<HTMLDetailsElement>(null);
+  const editMenuRef = useRef<HTMLDetailsElement>(null);
   const markdownStyleMenuRef = useRef<HTMLDetailsElement>(null);
   const internalMarkdownSearchInputRef = useRef<HTMLInputElement>(null);
   const markdownSearchInputRef = providedMarkdownSearchInputRef ?? internalMarkdownSearchInputRef;
@@ -2574,6 +2575,8 @@ function SpatialCanvasImpl(
     if (shapeOpacityMenu !== null) closeAnimatedMenu(shapeOpacityMenu);
     const miscellaneousMenu = miscellaneousMenuRef.current;
     if (miscellaneousMenu !== null) closeAnimatedMenu(miscellaneousMenu);
+    const editMenu = editMenuRef.current;
+    if (editMenu !== null) closeAnimatedMenu(editMenu);
     const markdownStyleMenu = markdownStyleMenuRef.current;
     if (markdownStyleMenu !== null) closeAnimatedMenu(markdownStyleMenu);
     for (const paletteMenu of Object.values(paletteEditorMenuRefs.current)) {
@@ -2586,6 +2589,7 @@ function SpatialCanvasImpl(
       dismissAnimatedMenuFromInteraction(shapeMenuRef.current, event.target);
       dismissAnimatedMenuFromInteraction(shapeOpacityMenuRef.current, event.target);
       dismissAnimatedMenuFromInteraction(miscellaneousMenuRef.current, event.target);
+      dismissAnimatedMenuFromInteraction(editMenuRef.current, event.target);
       dismissAnimatedMenuFromInteraction(markdownStyleMenuRef.current, event.target);
       for (const paletteMenu of Object.values(paletteEditorMenuRefs.current)) {
         dismissAnimatedMenuFromInteraction(paletteMenu ?? null, event.target);
@@ -3236,6 +3240,7 @@ function SpatialCanvasImpl(
         [shapeMenuRef.current, positionShapeMenu],
         [shapeOpacityMenuRef.current, positionShapeMenu],
         [miscellaneousMenuRef.current, positionMiscellaneousMenu],
+        [editMenuRef.current, positionMiscellaneousMenu],
       ] as const) {
         if (details === null || !details.open) continue;
         position(details);
@@ -3374,6 +3379,7 @@ function SpatialCanvasImpl(
           shapeMenuRef={shapeMenuRef}
           shapeOpacityMenuRef={shapeOpacityMenuRef}
           miscellaneousMenuRef={miscellaneousMenuRef}
+          editMenuRef={editMenuRef}
           markdownStyleMenuRef={markdownStyleMenuRef}
           paletteEditorMenuRefs={paletteEditorMenuRefs}
           onToolChange={setTool}
