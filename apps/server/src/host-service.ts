@@ -223,7 +223,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       await transition;
     };
     const setClientLimit = async (limit: number): Promise<void> => {
-      const transition = sharingTransition.then(async () => {
+      const transition = sharingTransition.then(() => {
         if (!projectOpen || synchronization === undefined) {
           throw new Error("Client limits require an open project");
         }

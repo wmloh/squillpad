@@ -262,7 +262,7 @@ function mergeSectionMetadata(local: unknown, remote: unknown): Record<string, u
 }
 
 function appendIds(remote: unknown, local: unknown): readonly unknown[] {
-  const result = Array.isArray(remote) ? [...remote] : [];
+  const result: unknown[] = Array.isArray(remote) ? [...(remote as readonly unknown[])] : [];
   if (!Array.isArray(local)) return result;
   const seen = new Set(result);
   for (const value of local) {

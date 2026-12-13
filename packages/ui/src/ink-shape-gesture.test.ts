@@ -6,6 +6,7 @@ import {
   InkShapeGesture,
   INK_SHAPE_HOLD_MS,
   inkShapeRecord,
+  type InkShapePreview,
   type InkShapeStroke,
 } from "./ink-shape-gesture";
 
@@ -255,6 +256,8 @@ describe("hold-to-shape gesture", () => {
       1,
     );
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
-    expect(preview.mock.lastCall?.[0].style.strokeWidth).toBe(30);
+    expect((preview.mock.lastCall?.[0] as InkShapePreview | undefined)?.style.strokeWidth).toBe(
+      30,
+    );
   });
 });

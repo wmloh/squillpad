@@ -39,7 +39,7 @@ const setValueAt = (value: MutableContainer, key: string, item: unknown): void =
   else value[key] = item;
 };
 const deleteValueAt = (value: MutableContainer, key: string): void => {
-  if (Array.isArray(value)) delete value[Number(key)];
+  if (Array.isArray(value)) value[Number(key)] = undefined;
   else delete value[key];
 };
 

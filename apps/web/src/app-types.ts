@@ -5,7 +5,7 @@ import type {
   ProfileDrawingPalettes,
   ProfileSettings,
 } from "@squillpad/core-model";
-import type { PageSyncClient } from "@squillpad/synchronization";
+import type { createPageDocument, PageSyncClient } from "@squillpad/synchronization";
 
 export type HierarchyCommand = Readonly<Record<string, unknown>> & { readonly action: string };
 
@@ -29,7 +29,7 @@ export interface PageData {
 
 export interface LivePage {
   readonly client: PageSyncClient;
-  readonly document: ReturnType<typeof import("@squillpad/synchronization").createPageDocument>;
+  readonly document: ReturnType<typeof createPageDocument>;
   readonly disposeObserver: () => void;
 }
 

@@ -82,14 +82,13 @@ import { createCanvasClipboardCommands } from "./canvas-clipboard-commands";
 import { applyClipboardBatch } from "./canvas-clipboard";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
-import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   closeAnimatedMenu,
   dismissAnimatedMenuFromInteraction,
   prepareAnimatedMenu,
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
-import { clampInkWidth, clampShapeWidth, DRAWING_WIDTH_MIN } from "./drawing-limits";
+import { clampInkWidth, clampShapeWidth } from "./drawing-limits";
 import {
   acceptsDrawingPointer,
   createShapeRecord,
@@ -332,7 +331,6 @@ function SpatialCanvasImpl(
     onElementsChange: emitElements,
     onCameraChange,
     onFullscreenChange,
-    onExportRegionModeChange,
     markdownBoxAppearance,
     markdownColorStyles: controlledMarkdownColorStyles,
     onMarkdownCommit: emitMarkdownCommit,
@@ -520,16 +518,8 @@ function SpatialCanvasImpl(
   const localGeometryPreviewRef = useRef<GeometryPreview | undefined>(undefined);
   const textGroupDropTargetRef = useRef<string | undefined>(undefined);
   const [, setClipboardRevision] = useState(0);
-  const [localExportRegionMode, setLocalExportRegionMode] =
-    useState<CanvasExportRegionMode>("content");
-  const exportRegionMode = controlledExportRegionMode ?? localExportRegionMode;
-  const setExportRegionMode = useCallback(
-    (next: CanvasExportRegionMode) => {
-      if (controlledExportRegionMode === undefined) setLocalExportRegionMode(next);
-      onExportRegionModeChange?.(next);
-    },
-    [controlledExportRegionMode, onExportRegionModeChange],
-  );
+  // The export region control lives in `CanvasFileMenu`; the canvas only reads the mode.
+  const exportRegionMode: CanvasExportRegionMode = controlledExportRegionMode ?? "content";
   const [localMarkdownSearchQuery, setLocalMarkdownSearchQuery] = useState("");
   const [localMarkdownSearchActiveIndex, setLocalMarkdownSearchActiveIndex] = useState(0);
   const effectiveEditingMarkdownId = readOnly ? undefined : editingMarkdownId;
@@ -3779,17 +3769,6 @@ function combinedBounds(elements: readonly CanvasElement[]): Bounds | undefined 
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-function pointNearBounds(point: Point, bounds: CanvasBounds, padding: number): boolean {
-  return boundsContainPoint(
-    {
-      x: bounds.x - padding,
-      y: bounds.y - padding,
-      width: bounds.width + padding * 2,
-      height: bounds.height + padding * 2,
-    },
-    point,
-  );
-}
 
 function isAttachableTextBox(element: CanvasElement | undefined): boolean {
   return (

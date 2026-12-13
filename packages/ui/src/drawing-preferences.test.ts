@@ -125,11 +125,15 @@ describe("drawing preferences", () => {
   });
 
   it("normalizes profile palette widths while preserving custom mode", () => {
-    const stored = JSON.parse(JSON.stringify(DEFAULT_PROFILE_DRAWING_PALETTES));
+    type MutablePalette = { custom: boolean; selectedIndex: number; slots: { width: number }[] };
+    const stored = JSON.parse(JSON.stringify(DEFAULT_PROFILE_DRAWING_PALETTES)) as {
+      pen: MutablePalette;
+      highlighter: MutablePalette;
+    };
     stored.pen.custom = true;
     stored.pen.selectedIndex = 4;
-    stored.pen.slots[4].width = 90;
-    stored.highlighter.slots[2].width = 9;
+    stored.pen.slots[4]!.width = 90;
+    stored.highlighter.slots[2]!.width = 9;
     const normalized = normalizeProfileDrawingPalettes(stored);
     expect(normalized.pen.custom).toBe(true);
     expect(normalized.pen.selectedIndex).toBe(4);

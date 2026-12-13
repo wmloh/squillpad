@@ -15,7 +15,10 @@ export default tseslint.config(
       "**/test-results/**",
       "**/.vite/**",
       "**/node_modules/**",
-      "apps/desktop/**",
+      "launchers/**",
+      "private/**",
+      "showcase/**",
+      "workflows/**",
     ],
   },
   eslint.configs.recommended,
@@ -31,6 +34,17 @@ export default tseslint.config(
     rules: {
       "@typescript-eslint/consistent-type-imports": "error",
       "@typescript-eslint/no-import-type-side-effects": "error",
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", ignoreRestSiblings: true },
+      ],
+    },
+  },
+  {
+    // Async test callbacks and stubs often satisfy async APIs (for example `act`) without awaiting.
+    files: ["**/*.test.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/require-await": "off",
     },
   },
   {

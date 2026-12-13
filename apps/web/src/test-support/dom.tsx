@@ -11,7 +11,7 @@ import type { CanvasElement } from "@squillpad/core-model";
 export interface Mounted {
   readonly container: HTMLDivElement;
   /** Re-renders the mounted root inside `act`. */
-  render(node: ReactNode): Promise<void>;
+  readonly render: (node: ReactNode) => Promise<void>;
 }
 
 const mounted: { readonly root: Root; readonly container: HTMLDivElement }[] = [];
@@ -77,6 +77,19 @@ export function typeInto(input: HTMLInputElement | null | undefined, value: stri
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await Promise.resolve();
   });
+}
+
+/** Returns the URL a mocked `fetch` call requested. */
+export function requestUrl(input: RequestInfo | URL | undefined): string {
+  if (input === undefined || typeof input === "string") return input ?? "";
+  return input instanceof URL ? input.href : input.url;
+}
+
+/** Returns a mocked `fetch` call's string body; these tests only send JSON text. */
+export function requestText(init: RequestInit | undefined): string {
+  const body = init?.body;
+  if (typeof body !== "string") throw new Error("Expected a string request body");
+  return body;
 }
 
 export function jsonResponse(body: unknown, status = 200): Response {

@@ -148,7 +148,6 @@ describe("canvas history", () => {
 
   it("groups nearby typing and splits pauses", () => {
     const history = new CanvasHistory();
-    const a = { ...initial, sources: { text: "a" } };
     const ab = { ...initial, sources: { text: "ab" } };
     const abc = { ...initial, sources: { text: "abc" } };
     history.recordMarkdownSource("page-a", "text", initial.sources.text, "a", 0);

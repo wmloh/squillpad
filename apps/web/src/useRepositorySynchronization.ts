@@ -6,7 +6,7 @@ import {
   type CanvasElement,
   type NotebookHierarchy,
 } from "@squillpad/core-model";
-import { type Bounds, type Camera } from "@squillpad/ui";
+import type { Bounds, Camera } from "@squillpad/ui";
 
 import { accessHeaders } from "./host-access";
 import type {

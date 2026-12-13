@@ -8,6 +8,8 @@ import {
   click,
   jsonResponse,
   mount,
+  requestText,
+  requestUrl,
   settle,
   typeInto,
   unmountAll,
@@ -108,9 +110,9 @@ describe("RepositorySynchronization", () => {
     await click(save);
     await settle();
     const configureCall = fetchMock.mock.calls.find(
-      ([request]) => String(request) === "/api/repository-sync/configure",
+      ([request]) => requestUrl(request) === "/api/repository-sync/configure",
     );
-    expect(JSON.parse(String(configureCall?.[1]?.body))).toEqual({
+    expect(JSON.parse(requestText(configureCall?.[1]))).toEqual({
       url: "git@github.com:other/notebook.git",
       note: "",
     });
@@ -273,13 +275,13 @@ describe("RepositorySynchronization", () => {
       }),
     };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const path = String(input);
+      const path = requestUrl(input);
       if (path === "/api/repository-sync/history/snapshot") {
-        const body = JSON.parse(String(init?.body)) as { commit: string };
+        const body = JSON.parse(requestText(init)) as { commit: string };
         return jsonResponse({ hierarchy: hierarchies[body.commit] });
       }
       if (path === "/api/repository-sync/history/page") {
-        const body = JSON.parse(String(init?.body)) as { commit: string };
+        const body = JSON.parse(requestText(init)) as { commit: string };
         expect(body.commit).toBe(remote.commit);
         return jsonResponse(snapshotPage([], "remote-page"));
       }
@@ -371,7 +373,7 @@ describe("RepositorySynchronization", () => {
       resolveMutation = resolve;
     });
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      switch (String(input)) {
+      switch (requestUrl(input)) {
         case "/api/repository-sync/status":
           return jsonResponse(repositoryStatus());
         case "/api/repository-sync/check":
@@ -391,7 +393,7 @@ describe("RepositorySynchronization", () => {
         case "/api/repository-sync/comparison":
           return jsonResponse(changeComparison());
         default:
-          throw new Error(`Unexpected request: ${String(input)}`);
+          throw new Error(`Unexpected request: ${requestUrl(input)}`);
       }
     });
     const resolveRequests = () =>
@@ -434,7 +436,7 @@ describe("RepositorySynchronization", () => {
       resolveMutation = resolve;
     });
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      switch (String(input)) {
+      switch (requestUrl(input)) {
         case "/api/repository-sync/status":
           return jsonResponse({ available: true, configured: true });
         case "/api/repository-sync/check":
@@ -449,7 +451,7 @@ describe("RepositorySynchronization", () => {
         case "/api/repository-sync/apply-remote":
           return mutation;
         default:
-          throw new Error(`Unexpected request: ${String(input)}`);
+          throw new Error(`Unexpected request: ${requestUrl(input)}`);
       }
     });
     let reloads = 0;
@@ -691,8 +693,8 @@ describe("RepositorySynchronization", () => {
     ).toContain("+8 insertions");
     expect(
       fetchMock.mock.calls
-        .filter(([input]) => String(input) === "/api/repository-sync/history/snapshot")
-        .map(([, init]) => JSON.parse(String(init?.body))),
+        .filter(([input]) => requestUrl(input) === "/api/repository-sync/history/snapshot")
+        .map(([, init]) => JSON.parse(requestText(init)) as unknown),
     ).toContainEqual({ commit: newerCommit.commit, compareTo: olderCommit.commit });
   });
 
@@ -745,9 +747,9 @@ describe("RepositorySynchronization", () => {
     await settle();
 
     const restoreCall = fetchMock.mock.calls.find(
-      ([input]) => String(input) === "/api/repository-sync/history/restore",
+      ([input]) => requestUrl(input) === "/api/repository-sync/history/restore",
     );
-    expect(JSON.parse(String(restoreCall?.[1]?.body))).toEqual({
+    expect(JSON.parse(requestText(restoreCall?.[1]))).toEqual({
       commit: commit.commit,
       head: commit.commit,
     });

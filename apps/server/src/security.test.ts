@@ -363,7 +363,7 @@ it("scopes invitations to registration and keeps administration local", async ()
     "/api/storage/runtime-cache/cleanup",
     "/api/profile/settings/all",
   ]) {
-    for (const credential of [auth.invitationToken, f.token!]) {
+    for (const credential of [auth.invitationToken, f.token]) {
       const result = await requestFromRemote(`${f.base}${path}`, {
         method:
           path.includes("reset-password") ||

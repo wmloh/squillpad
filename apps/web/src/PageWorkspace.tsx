@@ -10,7 +10,7 @@ import type {
 } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
-  CanvasSession,
+  type CanvasSession,
   MarkdownSearchControl,
   SpatialCanvas,
   type CanvasExportRegionMode,

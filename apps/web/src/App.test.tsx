@@ -52,6 +52,7 @@ import {
   jsonResponse,
   markdownElement,
   mount,
+  requestUrl,
   staticDom,
   stubResizeObserver,
   typeInto,
@@ -123,8 +124,8 @@ function mockHostApi(routes: Record<string, () => Response | Promise<Response>>)
     "/api/repository-sync/status": () => jsonResponse({ error: "host only" }, 403),
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const route = routes[String(input)] ?? defaults[String(input)];
-    if (route === undefined) throw new Error(`Unexpected request: ${String(input)}`);
+    const route = routes[requestUrl(input)] ?? defaults[requestUrl(input)];
+    if (route === undefined) throw new Error(`Unexpected request: ${requestUrl(input)}`);
     return route();
   });
 }
@@ -1361,7 +1362,10 @@ describe("Markdown editing", () => {
 
   it("keeps Markdown history buttons in sync with the CodeMirror history", async () => {
     stubResizeObserver();
+    // Saved prototype methods are restored onto the same prototypes below.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
     const rangeClientRects = Range.prototype.getClientRects;
+    // eslint-disable-next-line @typescript-eslint/unbound-method
     const elementClientRects = Element.prototype.getClientRects;
     Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
     Element.prototype.getClientRects = () => [] as unknown as DOMRectList;

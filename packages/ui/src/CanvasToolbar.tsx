@@ -10,7 +10,6 @@ import {
 import {
   DEFAULT_MARKDOWN_CODE_BACKGROUND_COLORS,
   MARKDOWN_COLOR_KEYS,
-  type CanvasElement,
   type DrawingPalettePreferences,
   type DrawingPaletteSlot,
   type InkCanvasRecord,
@@ -32,7 +31,7 @@ import {
   prepareAnimatedMenuFromSummary,
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
-import { clampInkWidth, clampShapeWidth, DRAWING_WIDTH_MIN } from "./drawing-limits";
+import { clampInkWidth, DRAWING_WIDTH_MIN } from "./drawing-limits";
 import {
   HIGHLIGHTER_WIDTH_MAX,
   HIGHLIGHTER_WIDTH_MIN,
@@ -339,7 +338,7 @@ export function CanvasToolbar({
         disabled={selectedCount === 0}
         aria-label="Copy selected objects"
         title="Copy selected objects"
-        onClick={onCopySelection}
+        onClick={() => void onCopySelection()}
       >
         <CopyIcon />
       </button>
@@ -348,7 +347,7 @@ export function CanvasToolbar({
         disabled={readOnly || !hasClipboard}
         aria-label="Paste objects"
         title="Paste objects"
-        onClick={onPasteSelection}
+        onClick={() => void onPasteSelection()}
       >
         <PasteIcon />
       </button>

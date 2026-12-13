@@ -13,7 +13,6 @@ import {
 import {
   clampInkWidth,
   clampShapeWidth,
-  DRAWING_WIDTH_MIN,
   HIGHLIGHTER_WIDTH_MIN,
   PEN_WIDTH_MIN,
   PEN_WIDTH_MAX,

@@ -25,7 +25,15 @@ jobs:
           node-version: 24.20.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      # Build shared packages once; the check:* scripts reuse these outputs.
+      - name: Build shared packages
+        run: pnpm run build:shared
+      - name: Lint
+        run: pnpm run check:lint
+      - name: Typecheck
+        run: pnpm run check:types
+      - name: Unit, script and boundary tests
+        run: pnpm run check:test
 
   browser-e2e:
     name: Browser E2E

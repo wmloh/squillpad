@@ -85,7 +85,9 @@ function pointer(type: string, x: number, y: number) {
     pointerType: { value: "pen" },
     isPrimary: { value: true },
   });
-  act(() => canvas.dispatchEvent(event));
+  act(() => {
+    canvas.dispatchEvent(event);
+  });
 }
 
 function drawRectangle() {
@@ -104,7 +106,9 @@ describe("canvas ink-to-shape boundaries", () => {
     const changes = vi.fn();
     render({ readOnly: true, onElementsChange: changes });
     drawRectangle();
-    act(() => vi.advanceTimersByTime(900));
+    act(() => {
+      vi.advanceTimersByTime(900);
+    });
     pointer("pointerup", 100, 100);
     expect(container.querySelector(".canvas-shape-preview")).toBeNull();
     expect(changes).not.toHaveBeenCalled();
@@ -117,13 +121,17 @@ describe("canvas ink-to-shape boundaries", () => {
       render({ onElementsChange: changes });
       drawRectangle();
       if (recognized) {
-        act(() => vi.advanceTimersByTime(650));
+        act(() => {
+          vi.advanceTimersByTime(650);
+        });
         expect(
           container.querySelector(".canvas-shape-preview rect"),
         ).not.toBeNull();
       }
       render({ readOnly: true, onElementsChange: changes });
-      act(() => vi.advanceTimersByTime(900));
+      act(() => {
+        vi.advanceTimersByTime(900);
+      });
       pointer("pointerup", 100, 100);
       expect(container.querySelector(".canvas-shape-preview")).toBeNull();
       expect(changes).not.toHaveBeenCalled();
@@ -134,7 +142,9 @@ describe("canvas ink-to-shape boundaries", () => {
     const changes = vi.fn();
     render({ onElementsChange: changes });
     drawRectangle();
-    act(() => vi.advanceTimersByTime(650));
+    act(() => {
+      vi.advanceTimersByTime(650);
+    });
     expect(
       container.querySelector(".canvas-shape-preview rect"),
     ).not.toBeNull();
@@ -149,7 +159,9 @@ describe("canvas ink-to-shape boundaries", () => {
     render({ onElementsChange: changes });
     drawRectangle();
     render({ camera: { ...camera, zoom: 2 }, onElementsChange: changes });
-    act(() => vi.advanceTimersByTime(900));
+    act(() => {
+      vi.advanceTimersByTime(900);
+    });
     pointer("pointerup", 100, 100);
     expect(container.querySelector(".canvas-shape-preview")).toBeNull();
     expect(changes).not.toHaveBeenCalled();
@@ -160,7 +172,9 @@ describe("canvas ink-to-shape boundaries", () => {
     render({ onElementsChange: changes });
     drawRectangle();
     act(() => root.render(null));
-    act(() => vi.advanceTimersByTime(900));
+    act(() => {
+      vi.advanceTimersByTime(900);
+    });
     expect(changes).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -174,15 +188,17 @@ describe("canvas ink-to-shape boundaries", () => {
       onFullscreenChange: fullscreenChange,
     });
     drawRectangle();
-    act(() => vi.advanceTimersByTime(650));
+    act(() => {
+      vi.advanceTimersByTime(650);
+    });
     expect(
       container.querySelector(".canvas-shape-preview rect"),
     ).not.toBeNull();
-    act(() =>
+    act(() => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
-      ),
-    );
+      );
+    });
     pointer("pointerup", 100, 100);
     expect(container.querySelector(".canvas-shape-preview")).toBeNull();
     expect(changes).not.toHaveBeenCalled();
