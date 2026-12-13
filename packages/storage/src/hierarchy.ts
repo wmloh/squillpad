@@ -34,7 +34,7 @@ import {
   withSynchronizedInkColors,
 } from "@squillpad/core-model";
 
-import type { StoredPage, StoredPageContent } from "./index.js";
+import type { StoredPage, StoredPageContent } from "./page-content.js";
 import type { ProjectSession } from "./project-lifecycle.js";
 
 /** Error raised when a hierarchy command is invalid or unsafe. */

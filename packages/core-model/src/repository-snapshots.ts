@@ -1,0 +1,104 @@
+import type { NotebookHierarchy } from "./hierarchy.js";
+
+// Repository snapshot response shapes shared by the host API and the browser. Type-only, so the
+// browser build can use them without importing host code.
+
+export interface RepositorySynchronizationStatus {
+  readonly available: true;
+  readonly configured: boolean;
+  readonly remoteUrl?: string;
+  readonly branch?: string;
+}
+
+export interface RepositoryAffectedPage {
+  readonly sectionId: string;
+  readonly pageId: string;
+  readonly title: string;
+}
+
+export interface RepositoryCommitSummary {
+  readonly commit: string;
+  readonly timestamp: string;
+  readonly author: string;
+  readonly message: string;
+  readonly changedPaths: readonly string[];
+  readonly affectedPages: readonly RepositoryAffectedPage[];
+}
+
+export interface RepositoryLineChanges {
+  readonly insertions: number;
+  readonly deletions: number;
+}
+
+export interface RepositorySnapshotReview {
+  readonly kind: "remote-update" | "conflict";
+  readonly local: RepositoryCommitSummary;
+  readonly remote: RepositoryCommitSummary;
+  readonly publishLocal: RepositoryLineChanges;
+  readonly applyRemote: RepositoryLineChanges;
+}
+
+export interface RepositorySynchronizationCheck {
+  readonly outcome: "up-to-date" | "sync-needed";
+  readonly message: string;
+  readonly remoteUpdateAvailable: boolean;
+  readonly review?: RepositorySnapshotReview;
+}
+
+export interface RepositorySynchronizationComparison {
+  readonly outcome: "up-to-date" | "publish-local" | "apply-remote" | "conflict";
+  readonly publishLocal: RepositoryLineChanges;
+  readonly applyRemote: RepositoryLineChanges;
+  readonly review?: RepositorySnapshotReview;
+}
+
+export interface RepositoryConflict {
+  readonly local: RepositoryCommitSummary;
+  readonly remote: RepositoryCommitSummary;
+  readonly publishLocal: RepositoryLineChanges;
+  readonly applyRemote: RepositoryLineChanges;
+}
+
+export interface RepositoryConfirmation {
+  readonly phrase: string;
+  readonly deletedPaths: readonly string[];
+}
+
+export interface RepositorySynchronizationResult {
+  readonly outcome:
+    | "synced"
+    | "up-to-date"
+    | "conflict"
+    | "confirmation-required"
+    | "review-required";
+  readonly message: string;
+  readonly projectReloaded?: boolean;
+  readonly conflict?: RepositoryConflict;
+  readonly confirmation?: RepositoryConfirmation;
+  readonly review?: RepositorySnapshotReview;
+}
+
+export type RepositoryMergeConflictKind = "canonical-file" | "canonical-field" | "canvas-record";
+
+export interface RepositoryMergeConflict {
+  readonly kind: RepositoryMergeConflictKind;
+  readonly path: string;
+  readonly message: string;
+  readonly editable: boolean;
+}
+
+export interface RepositoryMergePreview {
+  readonly candidateId: string;
+  readonly baseCommit: string;
+  readonly local: RepositoryCommitSummary;
+  readonly remote: RepositoryCommitSummary;
+  readonly conflicts: readonly RepositoryMergeConflict[];
+  readonly mergeable: boolean;
+  readonly hierarchy?: NotebookHierarchy;
+}
+
+export interface HistoricalSnapshot {
+  readonly commit: string;
+  readonly hierarchy: NotebookHierarchy;
+  readonly changes: RepositoryLineChanges;
+}

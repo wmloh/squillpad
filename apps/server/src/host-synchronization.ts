@@ -1,13 +1,10 @@
-import { constants as fsConstants, watch, type FSWatcher } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
 import type { Server, IncomingMessage } from "node:http";
 
 import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   isAutosaveIntervalSeconds,
-  serializeCanvasJsonLines,
   type AutosaveIntervalSeconds,
   type NotebookHierarchy,
 } from "@squillpad/core-model";
@@ -32,7 +29,6 @@ import {
   CLIENT_LIMIT_CLOSE_REASON,
   DEFAULT_CLIENT_LIMIT,
   isClientLimit,
-  type PageRoomIdentity,
   type PagePersistenceSnapshot,
   type SynchronizedPageContent,
 } from "@squillpad/synchronization";
@@ -42,39 +38,65 @@ import {
   type ProjectHierarchyService,
   type StoredPageContent,
 } from "@squillpad/storage";
-import { consoleLogger, type StructuredLogger } from "./logging.js";
-import { isLoopbackAddress } from "./security.js";
-import type { AuthenticationService } from "./authentication.js";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
-import {
-  Awareness,
-  applyAwarenessUpdate,
-  encodeAwarenessUpdate,
-  removeAwarenessStates,
-} from "y-protocols/awareness";
+import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import * as Y from "yjs";
 
-const MESSAGE_SYNC = 0;
-const MESSAGE_AWARENESS = 1;
-const MESSAGE_QUERY_AWARENESS = 3;
-const COMPACT_AFTER_UPDATES = 100;
-const RUNTIME_FLUSH_DELAY_MS = 1_000;
-const RUNTIME_FLUSH_SIZE_BYTES = 1024 * 1024;
-const MATERIALIZE_DELAY_MS = 250;
+import type { AuthenticationService } from "./authentication.js";
+import {
+  CanonicalFileWatcher,
+  canonicalRelativePath,
+  isManifestPath,
+  isWithin,
+  pageIdentityFromCanonicalPath,
+} from "./live/canonical-file-watcher.js";
+import { EXTERNAL_CANONICAL_ORIGIN, PagePersistenceScheduler } from "./live/page-persistence.js";
+import {
+  clearIdleTimer,
+  disposeRoom,
+  pagePersistenceSnapshot,
+  roomIsDirty,
+  samePageContent,
+  type HostPageRoom,
+} from "./live/page-room.js";
+import {
+  MESSAGE_AWARENESS,
+  MESSAGE_QUERY_AWARENESS,
+  MESSAGE_SYNC,
+  awarenessClientIds,
+  awarenessMessage,
+  closeWithReason,
+  rawBytes,
+  rejectClientLimitUpgrade,
+  roomFromUrl,
+  send,
+  sendAwareness,
+  sendSyncStepOne,
+  syncUpdateMessage,
+} from "./live/page-sync-messages.js";
+import { ProjectPresenceRoster, type ProjectPresenceMember } from "./live/project-presence.js";
+import {
+  loadRuntimeDocument,
+  prepareRuntimeFiles,
+  quarantineRuntimeFiles,
+  readSynchronizationGeneration,
+  runtimeFileNames,
+  writeSynchronizationGeneration,
+} from "./live/runtime-page-store.js";
+import { consoleLogger, type StructuredLogger } from "./logging.js";
+import { isLoopbackAddress } from "./security.js";
+
+export type { CanonicalMaterializationStatus } from "./live/page-room.js";
+export type { ProjectPresenceMember } from "./live/project-presence.js";
+
 const CANONICAL_RESCAN_DELAY_MS = 80;
 const IDLE_ROOM_RELEASE_MS = 30_000;
-const PROJECT_PRESENCE_STALE_AFTER_MS = 15_000;
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-const UUID_GENERATION_PATTERN = new RegExp(`^${UUID}$`);
-const CANONICAL_PATH = new RegExp(
-  `^(?:notebook\\.json|sections/${UUID}/section\\.json|sections/${UUID}/pages/${UUID}/(?:page\\.json|canvas\\.jsonl)|sections/${UUID}/pages/${UUID}/markdown/${UUID}\\.md)$`,
-);
+const MAX_PENDING_INBOUND_BYTES = 8 * 1024 * 1024;
+const MAX_MESSAGES_PER_SECOND = 200;
 
-export type CanonicalMaterializationStatus = PagePersistenceSnapshot["status"];
 export type CanonicalPageStatus = PagePersistenceSnapshot;
 
 export interface HostSynchronizationStatus {
@@ -86,64 +108,6 @@ export interface HostSynchronizationStatus {
   readonly canonical?: Readonly<Record<string, CanonicalPageStatus>>;
   readonly canonicalError?: string;
   readonly hierarchyRevision?: number;
-}
-
-export interface ProjectPresenceMember {
-  readonly id: string;
-  readonly username: string;
-  readonly ipAddress: string;
-}
-
-interface ProjectPresenceEntry extends ProjectPresenceMember {
-  readonly lastSeenAt: number;
-}
-
-interface CanonicalFileState {
-  readonly exists: boolean;
-  readonly contents?: string;
-  readonly readError?: string;
-}
-
-type CanonicalFileMap = Map<string, CanonicalFileState>;
-
-interface ExpectedFileWrite {
-  readonly expected: CanonicalFileState;
-  readonly previous: CanonicalFileState;
-}
-
-interface HostPageRoom {
-  readonly roomId: string;
-  readonly document: Y.Doc;
-  readonly awareness: Awareness;
-  readonly clients: Set<WebSocket>;
-  readonly localClients: Set<WebSocket>;
-  readonly controlledAwarenessIds: Map<WebSocket, Set<number>>;
-  readonly identity: PageRoomIdentity;
-  sectionId: string;
-  readonly snapshotPath: string;
-  readonly updatesPath: string;
-  materializationTimer: ReturnType<typeof setTimeout> | undefined;
-  runtimeFlushTimer: ReturnType<typeof setTimeout> | undefined;
-  bufferedRuntimeUpdates: Uint8Array[];
-  bufferedRuntimeBytes: number;
-  pendingWrites: Promise<void>;
-  updatesSinceCompaction: number;
-  dirtyRevision: number;
-  materializedRevision: number;
-  materializedContent: SynchronizedPageContent;
-  materializationStatus: CanonicalMaterializationStatus;
-  materializationError: string | undefined;
-  readonly projectRoot: string;
-  canonicalBlocked: boolean;
-  deletionState?: "pending" | "retired";
-  idleTimer?: ReturnType<typeof setTimeout> | undefined;
-  /** Set once an idle room has left the room map; a joining client must load a fresh room. */
-  released?: boolean;
-}
-
-interface PageRevision {
-  readonly revision: number;
-  readonly content: SynchronizedPageContent;
 }
 
 export interface HostSynchronizationOptions {
@@ -167,7 +131,15 @@ export interface HostSynchronizationOptions {
   readonly logger?: StructuredLogger;
 }
 
-/** Owns page rooms, runtime Yjs persistence, canonical materialization, and file reconciliation. */
+/**
+ * Owns live page rooms: client admission and the Yjs wire protocol, room loading, idle release,
+ * deletion and reload, and the serialized canonical operations that coordinate them. Saving is
+ * delegated to `PagePersistenceScheduler`, external file changes to `CanonicalFileWatcher`.
+ *
+ * `close` owns shutdown and runs in this order: stop admitting work, wait for running canonical
+ * operations, stop watching files, disconnect clients, drain each room's writes with a final
+ * save, release room documents, then close the WebSocket server.
+ */
 export class HostSynchronizationService {
   readonly #options: HostSynchronizationOptions;
   readonly #logger: StructuredLogger;
@@ -182,17 +154,13 @@ export class HostSynchronizationService {
     handleProtocols: (protocols) =>
       protocols.has(PAGE_SYNC_SUBPROTOCOL) ? PAGE_SYNC_SUBPROTOCOL : false,
   });
-  readonly #watchers = new Map<string, FSWatcher>();
-  readonly #expectedWrites = new Map<string, ExpectedFileWrite>();
-  readonly #canonicalFiles: CanonicalFileMap = new Map();
+  readonly #watcher: CanonicalFileWatcher;
+  readonly #persistence: PagePersistenceScheduler;
+  /** Project-wide or per-path reasons canonical saves are blocked, keyed by path or "project". */
   readonly #canonicalErrors = new Map<string, string>();
-  readonly #projectPresence = new Map<string, ProjectPresenceEntry>();
+  readonly #presence = new ProjectPresenceRoster();
   readonly #watchReady: Promise<void>;
   #projectId: string;
-  #watchTimer: ReturnType<typeof setTimeout> | undefined;
-  #pendingFileEvents = new Set<string>();
-  #canonicalRescanInProgress = false;
-  #canonicalRescanPending = false;
   #canonicalOperations: Promise<void> = Promise.resolve();
   #hierarchyDeletion: Promise<void> | undefined;
   #hierarchyRevision = 0;
@@ -203,7 +171,6 @@ export class HostSynchronizationService {
   #localClientCount = 0;
   #clientLimit: number;
   #sharingEnabled: boolean;
-  #autosaveIntervalSeconds: AutosaveIntervalSeconds;
   #sharingTransition: Promise<void> = Promise.resolve();
   #repositoryOperationActive = false;
   #runtimeCleanup: Promise<RuntimeCacheCleanupResult> | undefined;
@@ -218,11 +185,50 @@ export class HostSynchronizationService {
     if (!isClientLimit(this.#clientLimit)) {
       throw new Error("Client limit must be a whole number between 1 and 20");
     }
-    this.#autosaveIntervalSeconds =
+    const autosaveIntervalSeconds =
       options.autosaveIntervalSeconds ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS;
-    if (!isAutosaveIntervalSeconds(this.#autosaveIntervalSeconds)) {
+    if (!isAutosaveIntervalSeconds(autosaveIntervalSeconds)) {
       throw new Error("Autosave interval must be one of the supported project intervals");
     }
+    this.#watcher = new CanonicalFileWatcher({
+      projectRoot: options.projectRoot,
+      rescanDelayMs: options.canonicalRescanDelayMs ?? CANONICAL_RESCAN_DELAY_MS,
+      isActive: () => !this.#closed,
+      // Local saves wait for the rescan so they cannot overwrite an external change.
+      onEvent: () => {
+        for (const roomPromise of this.#rooms.values()) {
+          void roomPromise.then((room) => this.#persistence.cancelScheduled(room));
+        }
+      },
+      onRescanDue: () => {
+        void this.#serializeCanonicalOperation(() => this.#rescanCanonicalFiles());
+      },
+      onWatchError: (directory, message) => this.#canonicalErrors.set(directory, message),
+    });
+    this.#persistence = new PagePersistenceScheduler(
+      {
+        logger: this.#logger,
+        projectId: () => this.#projectId,
+        sharingEnabled: () => this.#sharingEnabled,
+        closed: () => this.#closed,
+        canonicalBlocker: () => firstError(this.#canonicalErrors),
+        externalChangesPending: () => this.#watcher.busy,
+        writeCanonical: (room, content) => this.#writeCanonical(room, content),
+        publish: (room) => this.#publishRoomStatus(room),
+      },
+      {
+        autosaveIntervalSeconds,
+        ...(options.materializeDelayMs === undefined
+          ? {}
+          : { materializeDelayMs: options.materializeDelayMs }),
+        ...(options.runtimeFlushDelayMs === undefined
+          ? {}
+          : { runtimeFlushDelayMs: options.runtimeFlushDelayMs }),
+        ...(options.runtimeFlushSizeBytes === undefined
+          ? {}
+          : { runtimeFlushSizeBytes: options.runtimeFlushSizeBytes }),
+      },
+    );
     this.#watchReady = this.#initialize();
   }
 
@@ -241,10 +247,12 @@ export class HostSynchronizationService {
         );
         return;
       }
-      if (this.#repositoryOperationActive) {
+      const closeAfterUpgrade = (code: number, reason: string) =>
         this.#webSockets.handleUpgrade(request, socket, head, (client) => {
-          client.close(REPOSITORY_OPERATION_CLOSE_CODE, REPOSITORY_OPERATION_CLOSE_REASON);
+          client.close(code, reason);
         });
+      if (this.#repositoryOperationActive) {
+        closeAfterUpgrade(REPOSITORY_OPERATION_CLOSE_CODE, REPOSITORY_OPERATION_CLOSE_REASON);
         return;
       }
       const roomId = roomFromUrl(request.url);
@@ -254,15 +262,11 @@ export class HostSynchronizationService {
       }
       const identity = parsePageRoomId(roomId);
       if (identity === undefined || identity.generation !== this.#synchronizationGeneration) {
-        this.#webSockets.handleUpgrade(request, socket, head, (client) => {
-          client.close(PROJECT_RELOADED_CLOSE_CODE, PROJECT_RELOADED_CLOSE_REASON);
-        });
+        closeAfterUpgrade(PROJECT_RELOADED_CLOSE_CODE, PROJECT_RELOADED_CLOSE_REASON);
         return;
       }
       if (identity.projectId !== this.#projectId) {
-        this.#webSockets.handleUpgrade(request, socket, head, (client) => {
-          client.close(PAGE_UNAVAILABLE_CLOSE_CODE, "Synchronization room unavailable");
-        });
+        closeAfterUpgrade(PAGE_UNAVAILABLE_CLOSE_CODE, "Synchronization room unavailable");
         return;
       }
       const localClient = isLoopbackAddress(request.socket.remoteAddress);
@@ -271,7 +275,7 @@ export class HostSynchronizationService {
         const protocols = request.headers["sec-websocket-protocol"]?.split(/\s*,\s*/);
         if (protocols?.includes(PAGE_SYNC_SUBPROTOCOL)) {
           this.#webSockets.handleUpgrade(request, socket, head, (client) =>
-            this.#closeAtClientLimit(client),
+            closeAtClientLimit(client),
           );
         } else rejectClientLimitUpgrade(socket);
         return;
@@ -324,11 +328,12 @@ export class HostSynchronizationService {
     await this.#watchReady;
   }
 
+  /** Saves every loaded room after its queued writes, failing if any room cannot be saved. */
   async flush(): Promise<void> {
     await this.#watchReady.catch(() => undefined);
     await this.#hierarchyDeletion;
     const rooms = await Promise.all(this.#rooms.values());
-    await Promise.all(rooms.map((room) => this.#flushRoom(room)));
+    await Promise.all(rooms.map((room) => this.#persistence.flush(room)));
   }
 
   /** Enables or disables remote LAN clients while keeping the local host room alive. */
@@ -341,7 +346,7 @@ export class HostSynchronizationService {
         for (const roomPromise of this.#rooms.values()) {
           const room = await roomPromise;
           for (const client of room.clients) {
-            if (!room.localClients.has(client)) this.#closeSharingClient(client);
+            if (!room.localClients.has(client)) closeSharingClient(client);
           }
         }
         await this.flush();
@@ -359,22 +364,7 @@ export class HostSynchronizationService {
     if (!isAutosaveIntervalSeconds(seconds)) {
       throw new Error("Autosave interval must be one of the supported project intervals");
     }
-    this.#autosaveIntervalSeconds = seconds;
-    if (this.#sharingEnabled) return;
-    for (const roomPromise of this.#rooms.values()) {
-      void roomPromise.then((room) => {
-        if (room.materializationTimer !== undefined) {
-          clearTimeout(room.materializationTimer);
-          room.materializationTimer = undefined;
-        }
-        if (seconds === 0) {
-          if (room.materializationStatus === "saving") room.materializationStatus = "saved";
-          this.#publishRoomStatus(room);
-        } else if (!this.#sharingEnabled && this.#roomIsDirty(room)) {
-          this.#scheduleMaterialization(room);
-        }
-      });
-    }
+    this.#persistence.setAutosaveIntervalSeconds(seconds, this.#rooms.values());
   }
 
   /** Saves one loaded page immediately, including its runtime baseline. */
@@ -382,7 +372,7 @@ export class HostSynchronizationService {
     await this.#hierarchyDeletion;
     const room = await this.#roomForPage(pageId);
     if (room === undefined) throw new Error("The page room is unavailable. Try again.");
-    await this.#flushRoom(room);
+    await this.#persistence.flush(room);
   }
 
   /** Keeps the watcher from observing a confirmed deletion before its rooms are retired. */
@@ -408,11 +398,7 @@ export class HostSynchronizationService {
                 .loadSectionPageIds(deletion.sectionId)
                 .catch(() => undefined)
             : [deletion.pageId];
-        const loaded = await Promise.all(
-          [...this.#rooms.values()].map((room) => room.catch(() => undefined)),
-        );
-        for (const room of loaded) {
-          if (room === undefined) continue;
+        for (const room of await this.#loadedRooms()) {
           if (
             !pageIds?.includes(room.identity.pageId) &&
             (deletion.pageId !== undefined || room.sectionId !== deletion.sectionId)
@@ -442,10 +428,7 @@ export class HostSynchronizationService {
           }
         }
         await Promise.all(retired.map((room) => room.pendingWrites));
-        for (const room of retired) {
-          room.awareness.destroy();
-          room.document.destroy();
-        }
+        for (const room of retired) disposeRoom(room);
         return next;
       } finally {
         for (const room of rooms) {
@@ -474,12 +457,8 @@ export class HostSynchronizationService {
       }
       const pageIds = new Set(await scope());
       const loaded = new Map<string, HostPageRoom>();
-      for (const room of await Promise.all(
-        [...this.#rooms.values()].map((room) => room.catch(() => undefined)),
-      )) {
-        if (room !== undefined && room.deletionState === undefined) {
-          loaded.set(room.identity.pageId, room);
-        }
+      for (const room of await this.#loadedRooms()) {
+        if (room.deletionState === undefined) loaded.set(room.identity.pageId, room);
       }
       for (const [pageId, revision] of receipts) {
         const room = loaded.get(pageId);
@@ -495,28 +474,6 @@ export class HostSynchronizationService {
       }
       return duplicate(content);
     });
-  }
-
-  #retireDeletedRoom(room: HostPageRoom): void {
-    room.deletionState = "retired";
-    if (room.materializationTimer !== undefined) clearTimeout(room.materializationTimer);
-    if (room.runtimeFlushTimer !== undefined) clearTimeout(room.runtimeFlushTimer);
-    this.#clearIdleTimer(room);
-    this.#rooms.delete(room.roomId);
-    this.#pageStatuses.delete(`${room.identity.projectId}:${room.identity.pageId}`);
-    for (const client of room.clients) {
-      client.close(PAGE_DELETED_CLOSE_CODE, "Page deleted");
-      this.#disconnect(room, client);
-    }
-  }
-
-  #serializeCanonicalOperation<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.#canonicalOperations.then(operation);
-    this.#canonicalOperations = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
   }
 
   /** Quiesces live page rooms until one repository mutation completes. */
@@ -550,66 +507,27 @@ export class HostSynchronizationService {
   async reloadCanonicalProject(projectId: string): Promise<void> {
     if (this.#closed) throw new Error("Synchronization service is closed");
     await this.#rotateSynchronizationGeneration();
-    if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
-    this.#watchTimer = undefined;
-    this.#pendingFileEvents.clear();
-    this.#canonicalRescanPending = false;
-    this.#canonicalRescanInProgress = false;
-    for (const watcher of this.#watchers.values()) watcher.close();
-    this.#watchers.clear();
+    this.#watcher.reset();
 
-    const rooms = await Promise.all(this.#rooms.values());
-    for (const room of rooms) {
-      if (room.materializationTimer !== undefined) clearTimeout(room.materializationTimer);
-      if (room.runtimeFlushTimer !== undefined) clearTimeout(room.runtimeFlushTimer);
-      this.#clearIdleTimer(room);
+    for (const room of await Promise.all(this.#rooms.values())) {
+      this.#persistence.stopTimers(room);
       for (const client of room.clients) client.terminate();
       room.clients.clear();
       room.localClients.clear();
       room.controlledAwarenessIds.clear();
-      room.awareness.destroy();
-      room.document.destroy();
+      disposeRoom(room);
     }
     this.#rooms.clear();
     this.#releasedRooms.clear();
     this.#connectedClients = 0;
     this.#localClientCount = 0;
-    this.#projectPresence.clear();
+    this.#presence.clear();
     this.#pageStatuses.clear();
     this.#canonicalErrors.clear();
-    this.#canonicalFiles.clear();
-    this.#expectedWrites.clear();
     this.#projectId = projectId;
     this.#hierarchyRevision += 1;
     await cleanupRuntimeCache(this.#options.projectRoot);
-    await this.#initializeCanonicalWatcher();
-  }
-
-  async #initialize(): Promise<void> {
-    const path = synchronizationGenerationPath(this.#options.projectRoot);
-    await assertRuntimePath(this.#options.projectRoot, path);
-    const stored = await readOptional(path);
-    const generation = stored === undefined ? undefined : UTF8_DECODER.decode(stored).trim();
-    if (generation !== undefined && UUID_GENERATION_PATTERN.test(generation)) {
-      this.#synchronizationGeneration = generation;
-    } else {
-      await this.#writeSynchronizationGeneration(this.#synchronizationGeneration);
-    }
-    await this.#initializeCanonicalWatcher();
-  }
-
-  async #rotateSynchronizationGeneration(): Promise<void> {
-    const generation = randomUUID();
-    await this.#writeSynchronizationGeneration(generation);
-    this.#synchronizationGeneration = generation;
-  }
-
-  async #writeSynchronizationGeneration(generation: string): Promise<void> {
-    const path = synchronizationGenerationPath(this.#options.projectRoot);
-    await assertRuntimePath(this.#options.projectRoot, path);
-    await mkdir(join(this.#options.projectRoot, ".squillpad-runtime"), { recursive: true });
-    await assertRuntimePath(this.#options.projectRoot, path);
-    await atomicWrite(path, new TextEncoder().encode(`${generation}\n`));
+    await this.#startWatching();
   }
 
   /** Keeps live room baselines intact while removing unused runtime history. */
@@ -617,9 +535,7 @@ export class HostSynchronizationService {
     if (this.#runtimeCleanup !== undefined) return this.#runtimeCleanup;
     const preservedFiles = new Set<string>();
     for (const roomId of this.#rooms.keys()) {
-      const key = createHash("sha256").update(roomId).digest("hex");
-      preservedFiles.add(`${key}.snapshot`);
-      preservedFiles.add(`${key}.updates`);
+      for (const name of runtimeFileNames(roomId)) preservedFiles.add(name);
     }
     const cleanup = cleanupRuntimeCache(this.#options.projectRoot, preservedFiles);
     this.#runtimeCleanup = cleanup;
@@ -634,26 +550,22 @@ export class HostSynchronizationService {
     return cleanup;
   }
 
+  /** Shuts down in the order described on the class; later calls are no-ops. */
   async close(options: { readonly notifyClients?: boolean } = {}): Promise<void> {
     if (this.#closed) return;
     this.#notifyClientsOnClose = options.notifyClients === true;
+    // New connections, messages, saves and file events are refused from here on.
     this.#closed = true;
     await this.#canonicalOperations;
-    if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
-    for (const watcher of this.#watchers.values()) watcher.close();
-    this.#watchers.clear();
+    this.#watcher.close();
     for (const room of await Promise.all(this.#rooms.values())) {
       for (const client of room.clients) this.#closeClient(client);
     }
     try {
       await this.flush();
     } finally {
-      for (const room of await Promise.all(this.#rooms.values())) {
-        this.#clearIdleTimer(room);
-        room.awareness.destroy();
-        room.document.destroy();
-      }
-      this.#projectPresence.clear();
+      for (const room of await Promise.all(this.#rooms.values())) disposeRoom(room);
+      this.#presence.clear();
       this.#webSockets.close();
     }
   }
@@ -664,30 +576,76 @@ export class HostSynchronizationService {
     username: string,
     ipAddress: string,
   ): readonly ProjectPresenceMember[] {
-    this.#expireProjectPresence();
-    this.#projectPresence.set(id, {
-      id,
-      username,
-      ipAddress,
-      lastSeenAt: Date.now(),
-    });
-    return this.listProjectPresence();
+    return this.#presence.update(id, username, ipAddress);
   }
 
   /** Removes one project client and returns the current active roster. */
   removeProjectPresence(id: string): readonly ProjectPresenceMember[] {
-    this.#projectPresence.delete(id);
-    return this.listProjectPresence();
+    return this.#presence.remove(id);
   }
 
   /** Returns named clients whose five-second heartbeats have not gone stale. */
   listProjectPresence(): readonly ProjectPresenceMember[] {
-    this.#expireProjectPresence();
-    return [...this.#projectPresence.values()].map(({ id, username, ipAddress }) => ({
-      id,
-      username,
-      ipAddress,
-    }));
+    return this.#presence.list();
+  }
+
+  async #initialize(): Promise<void> {
+    const stored = await readSynchronizationGeneration(this.#options.projectRoot);
+    if (stored !== undefined) {
+      this.#synchronizationGeneration = stored;
+    } else {
+      await writeSynchronizationGeneration(
+        this.#options.projectRoot,
+        this.#synchronizationGeneration,
+      );
+    }
+    await this.#startWatching();
+  }
+
+  async #rotateSynchronizationGeneration(): Promise<void> {
+    const generation = randomUUID();
+    await writeSynchronizationGeneration(this.#options.projectRoot, generation);
+    this.#synchronizationGeneration = generation;
+  }
+
+  async #startWatching(): Promise<void> {
+    try {
+      await this.#watcher.start();
+    } catch (error) {
+      this.#canonicalErrors.set("project", errorMessage(error));
+      this.#logger.error("sync.canonical_scan_failed", {
+        error: errorMessage(error),
+        projectId: this.#projectId,
+      });
+    }
+  }
+
+  #serializeCanonicalOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#canonicalOperations.then(operation);
+    this.#canonicalOperations = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  async #loadedRooms(): Promise<HostPageRoom[]> {
+    const rooms = await Promise.all(
+      [...this.#rooms.values()].map((room) => room.catch(() => undefined)),
+    );
+    return rooms.filter((room) => room !== undefined);
+  }
+
+  #retireDeletedRoom(room: HostPageRoom): void {
+    room.deletionState = "retired";
+    this.#persistence.stopTimers(room);
+    clearIdleTimer(room);
+    this.#rooms.delete(room.roomId);
+    this.#pageStatuses.delete(`${room.identity.projectId}:${room.identity.pageId}`);
+    for (const client of room.clients) {
+      client.close(PAGE_DELETED_CLOSE_CODE, "Page deleted");
+      this.#disconnect(room, client);
+    }
   }
 
   async #accept(
@@ -702,17 +660,30 @@ export class HostSynchronizationService {
       client.close(4401, "Session revoked");
       return false;
     };
+    // Admission is checked before and again after loading the room, which can take a while.
+    const admit = () => {
+      if (!checkAuthorization()) return false;
+      if (this.#closed) {
+        this.#closeClient(client);
+        return false;
+      }
+      if (!localClient && !this.#sharingEnabled) {
+        closeSharingClient(client);
+        return false;
+      }
+      return true;
+    };
     if (!checkAuthorization()) return;
     if (this.#closed) {
       this.#closeClient(client);
       return;
     }
     if (this.#connectionLimitReached(localClient)) {
-      this.#closeAtClientLimit(client);
+      closeAtClientLimit(client);
       return;
     }
     if (!localClient && !this.#sharingEnabled) {
-      this.#closeSharingClient(client);
+      closeSharingClient(client);
       return;
     }
     const state: { disconnected: boolean; room?: HostPageRoom } = { disconnected: false };
@@ -726,13 +697,13 @@ export class HostSynchronizationService {
         windowStart = Date.now();
         messages = 0;
       }
-      if (++messages > 200) {
+      if (++messages > MAX_MESSAGES_PER_SECOND) {
         client.close(4408, "Too many messages");
         return;
       }
       if (state.room === undefined) {
         bufferedBytes += rawBytes(data).length;
-        if (bufferedBytes > 8 * 1024 * 1024) {
+        if (bufferedBytes > MAX_PENDING_INBOUND_BYTES) {
           client.close(4408, "Too much pending data");
           return;
         }
@@ -757,22 +728,14 @@ export class HostSynchronizationService {
       client.close(REPOSITORY_OPERATION_CLOSE_CODE, REPOSITORY_OPERATION_CLOSE_REASON);
       return;
     }
-    if (!checkAuthorization()) return;
-    if (this.#closed) {
-      this.#closeClient(client);
-      return;
-    }
-    if (!localClient && !this.#sharingEnabled) {
-      this.#closeSharingClient(client);
-      return;
-    }
+    if (!admit()) return;
     if (state.disconnected || client.readyState !== WebSocket.OPEN) return;
     if (this.#connectionLimitReached(localClient)) {
-      this.#closeAtClientLimit(client);
+      closeAtClientLimit(client);
       return;
     }
     room.clients.add(client);
-    this.#clearIdleTimer(room);
+    clearIdleTimer(room);
     if (localClient) {
       room.localClients.add(client);
       this.#localClientCount += 1;
@@ -790,22 +753,6 @@ export class HostSynchronizationService {
   #closeClient(client: WebSocket): void {
     if (this.#notifyClientsOnClose && client.readyState === WebSocket.OPEN) {
       client.close(HOST_STOPPED_CLOSE_CODE, HOST_STOPPED_CLOSE_REASON);
-    } else {
-      client.terminate();
-    }
-  }
-
-  #closeSharingClient(client: WebSocket): void {
-    if (client.readyState === WebSocket.OPEN) {
-      client.close(HOST_STOPPED_CLOSE_CODE, HOST_STOPPED_CLOSE_REASON);
-    } else {
-      client.terminate();
-    }
-  }
-
-  #closeAtClientLimit(client: WebSocket): void {
-    if (client.readyState === WebSocket.OPEN) {
-      client.close(CLIENT_LIMIT_CLOSE_CODE, CLIENT_LIMIT_CLOSE_REASON);
     } else {
       client.terminate();
     }
@@ -839,25 +786,15 @@ export class HostSynchronizationService {
     );
     if (section === undefined) throw new Error("Synchronized page was not found");
     const canonical = await this.#options.hierarchy.loadPage(section.manifest.id, identity.pageId);
-    const runtimeDirectory = join(this.#options.projectRoot, ".squillpad-runtime", "sync");
-    await assertRuntimePath(this.#options.projectRoot, runtimeDirectory);
-    await mkdir(runtimeDirectory, { recursive: true });
-    const fileKey = createHash("sha256").update(roomId).digest("hex");
-    const snapshotPath = join(runtimeDirectory, `${fileKey}.snapshot`);
-    const updatesPath = join(runtimeDirectory, `${fileKey}.updates`);
-    await assertRuntimePath(this.#options.projectRoot, snapshotPath);
-    await assertRuntimePath(this.#options.projectRoot, updatesPath);
-    const document = await loadRuntimeDocument(snapshotPath, updatesPath, canonical).catch(
-      async () => {
-        this.#logger.warn("sync.runtime_state_rebuilt", {
-          pageId: identity.pageId,
-          projectId: identity.projectId,
-        });
-        await quarantineCorruptState(snapshotPath);
-        await quarantineCorruptState(updatesPath);
-        return createPageDocument(canonical);
-      },
-    );
+    const runtimeFiles = await prepareRuntimeFiles(this.#options.projectRoot, roomId);
+    const document = await loadRuntimeDocument(runtimeFiles, canonical).catch(async () => {
+      this.#logger.warn("sync.runtime_state_rebuilt", {
+        pageId: identity.pageId,
+        projectId: identity.projectId,
+      });
+      await quarantineRuntimeFiles(runtimeFiles);
+      return createPageDocument(canonical);
+    });
     const content: SynchronizedPageContent = {
       canvas: canonical.canvas,
       markdown: canonical.markdown,
@@ -868,11 +805,12 @@ export class HostSynchronizationService {
     if (this.#releasedRooms.delete(roomId)) {
       const released = materializePageDocument(document);
       if (!samePageContent(released, content)) {
-        reconcilePageContentById(document, released, content, "external-canonical");
+        reconcilePageContentById(document, released, content, EXTERNAL_CANONICAL_ORIGIN);
         reconciled = true;
       }
     }
     const room: HostPageRoom = {
+      ...runtimeFiles,
       roomId,
       document,
       awareness: new Awareness(document),
@@ -881,8 +819,6 @@ export class HostSynchronizationService {
       controlledAwarenessIds: new Map(),
       identity,
       sectionId: section.manifest.id,
-      snapshotPath,
-      updatesPath,
       pendingWrites: Promise.resolve(),
       materializationTimer: undefined,
       runtimeFlushTimer: undefined,
@@ -894,14 +830,17 @@ export class HostSynchronizationService {
       materializedContent: content,
       materializationStatus: "saved",
       materializationError: undefined,
-      projectRoot: this.#options.projectRoot,
       canonicalBlocked: false,
     };
     // Persist hydration before incremental updates can refer to its Yjs structures.
-    if (this.#sharingEnabled || reconciled) await compactRoom(room);
+    if (this.#sharingEnabled || reconciled) await this.#persistence.compact(room);
     this.#publishRoomStatus(room);
     document.on("update", (update: Uint8Array, origin: unknown) => {
-      this.#onDocumentUpdate(room, update, origin);
+      const message = syncUpdateMessage(update);
+      for (const client of this.#broadcastClients(room)) {
+        if (client !== origin) send(client, message);
+      }
+      this.#persistence.recordUpdate(room, update, origin);
     });
     room.awareness.on(
       "update",
@@ -912,18 +851,24 @@ export class HostSynchronizationService {
         const ids = [...added, ...updated, ...removed];
         if (ids.length === 0) return;
         const message = awarenessMessage(room.awareness, ids);
-        const clients = this.#sharingEnabled ? room.clients : room.localClients;
-        for (const client of clients) if (client !== origin) send(client, message);
+        for (const client of this.#broadcastClients(room)) {
+          if (client !== origin) send(client, message);
+        }
       },
     );
 
     const runtimeContent = materializePageDocument(document);
     if (!samePageContent(runtimeContent, content)) {
       room.dirtyRevision = 1;
-      this.#scheduleMaterialization(room, this.#sharingEnabled ? 0 : undefined);
+      this.#persistence.scheduleFollowUp(room);
     }
     this.#scheduleIdleRelease(room);
     return room;
+  }
+
+  /** Remote clients receive updates only while LAN sharing is enabled. */
+  #broadcastClients(room: HostPageRoom): Set<WebSocket> {
+    return this.#sharingEnabled ? room.clients : room.localClients;
   }
 
   #receive(
@@ -934,7 +879,7 @@ export class HostSynchronizationService {
   ): void {
     if (this.#closed || client.readyState !== WebSocket.OPEN) return;
     if (!this.#sharingEnabled && !room.localClients.has(client)) {
-      this.#closeSharingClient(client);
+      closeSharingClient(client);
       return;
     }
     try {
@@ -969,7 +914,7 @@ export class HostSynchronizationService {
         const { id } = request;
         const result =
           request.action === "status"
-            ? Promise.resolve(this.#pagePersistenceSnapshot(room))
+            ? Promise.resolve(pagePersistenceSnapshot(room))
             : this.#saveSubmittedPage(room, client, hostAuthorized);
         void result.then(
           (snapshot) => send(client, encodePagePersistenceMessage({ id, snapshot })),
@@ -1006,7 +951,7 @@ export class HostSynchronizationService {
     };
     this.#manualSaves.add(client);
     try {
-      await this.#flushRoom(room, submitted);
+      await this.#persistence.flush(room, submitted);
       if (
         this.#closed ||
         this.#repositoryOperationActive ||
@@ -1016,117 +961,36 @@ export class HostSynchronizationService {
       ) {
         throw new Error("The page room became unavailable during the save. Try again.");
       }
-      return this.#pagePersistenceSnapshot(room);
+      return pagePersistenceSnapshot(room);
     } finally {
       this.#manualSaves.delete(client);
     }
   }
 
-  #onDocumentUpdate(room: HostPageRoom, update: Uint8Array, origin: unknown): void {
-    const encoder = encoding.createEncoder();
-    encoding.writeVarUint(encoder, MESSAGE_SYNC);
-    syncProtocol.writeUpdate(encoder, update);
-    const message = encoding.toUint8Array(encoder);
-    const clients = this.#sharingEnabled ? room.clients : room.localClients;
-    for (const client of clients) if (client !== origin) send(client, message);
-
-    if (this.#sharingEnabled) {
-      room.bufferedRuntimeUpdates.push(update);
-      room.bufferedRuntimeBytes += update.byteLength;
-      if (isExternalOrigin(origin)) {
-        this.#queueRuntimeFlush(room);
-      } else if (
-        room.bufferedRuntimeBytes >=
-        (this.#options.runtimeFlushSizeBytes ?? RUNTIME_FLUSH_SIZE_BYTES)
-      ) {
-        this.#queueRuntimeFlush(room);
-      } else if (room.runtimeFlushTimer === undefined) {
-        room.runtimeFlushTimer = setTimeout(() => {
-          room.runtimeFlushTimer = undefined;
-          this.#queueRuntimeFlush(room);
-        }, this.#options.runtimeFlushDelayMs ?? RUNTIME_FLUSH_DELAY_MS);
-      }
-    }
-
-    room.dirtyRevision += 1;
-    this.#publishRoomStatus(room);
-    if (
-      !isExternalOrigin(origin) &&
-      !this.#canonicalRescanInProgress &&
-      !this.#canonicalRescanPending
-    ) {
-      this.#scheduleMaterialization(room);
-    }
-  }
-
-  #queueRuntimeFlush(room: HostPageRoom): void {
-    const update = takeBufferedRuntimeUpdate(room);
-    if (update === undefined) return;
-    room.pendingWrites = room.pendingWrites
-      .then(() => this.#persistRuntimeUpdate(room, update))
-      .catch((error: unknown) => this.#reportRuntimePersistenceError(room, error));
-  }
-
-  async #persistRuntimeUpdate(room: HostPageRoom, update: Uint8Array): Promise<void> {
-    await appendRuntimeUpdate(room, frameUpdate(update));
-    room.updatesSinceCompaction += 1;
-    if (room.updatesSinceCompaction < COMPACT_AFTER_UPDATES) return;
-    await compactRoom(room);
-    room.updatesSinceCompaction = 0;
-  }
-
-  #reportRuntimePersistenceError(room: HostPageRoom, error: unknown): void {
-    room.materializationError = `Runtime synchronization persistence failed: ${errorMessage(error)}`;
-    this.#logger.error("sync.runtime_persistence_failed", {
-      error: errorMessage(error),
-      pageId: room.identity.pageId,
-      projectId: this.#projectId,
-    });
-    this.#publishRoomStatus(room);
-  }
-
-  #scheduleMaterialization(room: HostPageRoom, delay?: number): void {
-    if (
-      room.deletionState !== undefined ||
-      room.canonicalBlocked ||
-      this.#canonicalErrors.size > 0 ||
-      this.#closed
-    ) return;
-    const effectiveDelay = delay ?? this.#defaultMaterializationDelay();
-    if (effectiveDelay === undefined) return;
-    if (room.materializationTimer !== undefined) {
-      if (!this.#sharingEnabled && delay === undefined) return;
-      clearTimeout(room.materializationTimer);
-    }
-    room.materializationStatus = "saving";
-    this.#publishRoomStatus(room);
-    room.materializationTimer = setTimeout(() => {
-      room.materializationTimer = undefined;
-      room.pendingWrites = room.pendingWrites
-        .then(() => this.#materialize(room, !this.#sharingEnabled))
-        .catch((error: unknown) => {
-          room.materializationStatus = "error";
-          room.materializationError = errorMessage(error);
-          this.#logger.error("sync.canonical_materialization_failed", {
-            error: errorMessage(error),
-            pageId: room.identity.pageId,
-            projectId: this.#projectId,
-          });
-          this.#publishRoomStatus(room);
-        });
-    }, effectiveDelay);
-  }
-
-  #defaultMaterializationDelay(): number | undefined {
-    return this.#sharingEnabled
-      ? (this.#options.materializeDelayMs ?? MATERIALIZE_DELAY_MS)
-      : this.#autosaveIntervalSeconds * 1000 || undefined;
-  }
-
-  #roomIsDirty(room: HostPageRoom): boolean {
-    return (
-      room.dirtyRevision !== room.materializedRevision || room.materializationStatus !== "saved"
+  /** Writes page content through storage while the watcher treats the files as expected. */
+  async #writeCanonical(room: HostPageRoom, content: SynchronizedPageContent): Promise<void> {
+    const expected = this.#watcher.expectPageWrite(
+      room.sectionId,
+      room.identity.pageId,
+      content,
+      room.materializedContent,
     );
+    try {
+      if (this.#options.materializePage !== undefined) {
+        await this.#options.materializePage(room.sectionId, room.identity.pageId, content);
+      } else {
+        await this.#options.hierarchy.savePageContent(
+          room.sectionId,
+          room.identity.pageId,
+          content.canvas,
+          content.markdown,
+        );
+      }
+    } catch (error) {
+      this.#watcher.completeWrites(expected, false);
+      throw error;
+    }
+    this.#watcher.completeWrites(expected, true);
   }
 
   #disconnect(room: HostPageRoom, client: WebSocket): void {
@@ -1143,18 +1007,12 @@ export class HostSynchronizationService {
 
   #scheduleIdleRelease(room: HostPageRoom): void {
     if (this.#closed || room.released || room.deletionState !== undefined) return;
-    this.#clearIdleTimer(room);
+    clearIdleTimer(room);
     room.idleTimer = setTimeout(() => {
       room.idleTimer = undefined;
       void this.#releaseIdleRoom(room);
     }, this.#options.idleRoomReleaseMs ?? IDLE_ROOM_RELEASE_MS);
     room.idleTimer.unref?.();
-  }
-
-  #clearIdleTimer(room: HostPageRoom): void {
-    if (room.idleTimer === undefined) return;
-    clearTimeout(room.idleTimer);
-    room.idleTimer = undefined;
   }
 
   /** Reports whether nothing would be lost or interrupted by unloading the room now. */
@@ -1167,15 +1025,14 @@ export class HostSynchronizationService {
       this.#rooms.has(room.roomId) &&
       !this.#repositoryOperationActive &&
       this.#hierarchyDeletion === undefined &&
-      !this.#canonicalRescanInProgress &&
-      !this.#canonicalRescanPending &&
+      !this.#watcher.busy &&
       this.#runtimeCleanup === undefined &&
       !room.canonicalBlocked &&
       room.materializationError === undefined &&
       room.materializationTimer === undefined &&
       room.runtimeFlushTimer === undefined &&
       room.bufferedRuntimeUpdates.length === 0 &&
-      !this.#roomIsDirty(room)
+      !roomIsDirty(room)
     );
   }
 
@@ -1190,7 +1047,9 @@ export class HostSynchronizationService {
     }
     const revision = room.dirtyRevision;
     const compaction = room.pendingWrites.then(() =>
-      this.#roomIsReleasable(room) ? compactRoom(room) : Promise.reject(new Error("busy")),
+      this.#roomIsReleasable(room)
+        ? this.#persistence.compact(room)
+        : Promise.reject(new Error("busy")),
     );
     room.pendingWrites = compaction.catch(() => undefined);
     const stored = await compaction.then(
@@ -1204,208 +1063,13 @@ export class HostSynchronizationService {
     room.released = true;
     this.#rooms.delete(room.roomId);
     this.#releasedRooms.add(room.roomId);
-    room.awareness.destroy();
-    room.document.destroy();
+    disposeRoom(room);
   }
 
-  #expireProjectPresence(now = Date.now()): void {
-    for (const [id, entry] of this.#projectPresence) {
-      if (now - entry.lastSeenAt > PROJECT_PRESENCE_STALE_AFTER_MS) {
-        this.#projectPresence.delete(id);
-      }
-    }
-  }
-
-  async #materialize(
-    room: HostPageRoom,
-    compactRuntime = false,
-    submitted?: PageRevision,
-  ): Promise<void> {
-    if (
-      room.deletionState !== undefined ||
-      room.released ||
-      room.canonicalBlocked ||
-      this.#canonicalErrors.size > 0
-    )
-      return;
-    const revision = submitted?.revision ?? room.dirtyRevision;
-    if (revision < room.materializedRevision) return;
-    const content = submitted?.content ?? materializePageDocument(room.document);
-    const runtimeUpdate = takeBufferedRuntimeUpdate(room);
-    if (runtimeUpdate !== undefined) await this.#persistRuntimeUpdate(room, runtimeUpdate);
-    if (
-      room.materializationError === undefined &&
-      samePageContent(content, room.materializedContent)
-    ) {
-      room.materializedRevision = revision;
-      room.materializationStatus = "saved";
-      room.materializationError = undefined;
-      if (compactRuntime) await compactRoom(room);
-      this.#publishRoomStatus(room);
-      return;
-    }
-
-    room.materializationStatus = "saving";
-    room.materializationError = undefined;
-    this.#publishRoomStatus(room);
-    const expected = canonicalPageFiles(
-      room.sectionId,
-      room.identity.pageId,
-      content,
-      room.materializedContent,
-    );
-    this.#expectWrites(expected);
-    try {
-      const materialize =
-        this.#options.materializePage ??
-        (async (sectionId: string, pageId: string, value: StoredPageContent) => {
-          await this.#options.hierarchy.savePageContent(
-            sectionId,
-            pageId,
-            value.canvas,
-            value.markdown,
-          );
-        });
-      await materialize(room.sectionId, room.identity.pageId, content);
-      this.#completeExpectedWrites(expected, true);
-      room.materializedContent = content;
-      room.materializedRevision = revision;
-      room.materializationStatus = "saved";
-      room.materializationError = undefined;
-      if (compactRuntime) await compactRoom(room);
-      this.#publishRoomStatus(room);
-      if (room.dirtyRevision !== revision) {
-        this.#scheduleMaterialization(room, this.#sharingEnabled ? 0 : undefined);
-      }
-    } catch (error) {
-      this.#completeExpectedWrites(expected, false);
-      room.materializationStatus = "error";
-      room.materializationError = `Canonical save failed: ${errorMessage(error)}`;
-      this.#logger.error("sync.canonical_materialization_failed", {
-        error: errorMessage(error),
-        pageId: room.identity.pageId,
-        projectId: this.#projectId,
-      });
-      this.#publishRoomStatus(room);
-    }
-  }
-
-  async #flushRoom(
-    room: HostPageRoom,
-    submitted?: PageRevision & { readonly runtime: Uint8Array | undefined },
-  ): Promise<void> {
-    if (room.materializationTimer !== undefined) {
-      clearTimeout(room.materializationTimer);
-      room.materializationTimer = undefined;
-    }
-    if (room.runtimeFlushTimer !== undefined) {
-      clearTimeout(room.runtimeFlushTimer);
-      room.runtimeFlushTimer = undefined;
-    }
-    const flush = room.pendingWrites.then(async () => {
-      if (room.deletionState !== undefined || room.released) return;
-      const materialize =
-        submitted === undefined || submitted.revision >= room.materializedRevision;
-      if (materialize) await this.#materialize(room, false, submitted);
-      if (
-        room.materializationError !== undefined ||
-        room.canonicalBlocked ||
-        this.#canonicalErrors.size > 0
-      ) {
-        throw new Error(
-          room.materializationError ??
-            firstError(this.#canonicalErrors) ??
-            "Canonical save is blocked",
-        );
-      }
-      if (materialize) {
-        try {
-          await compactRoom(room, this.#sharingEnabled ? undefined : submitted?.runtime);
-        } catch (error) {
-          room.materializationStatus = "error";
-          room.materializationError = `Runtime synchronization compaction failed: ${errorMessage(error)}`;
-          this.#publishRoomStatus(room);
-          throw error;
-        }
-      }
-    });
-    room.pendingWrites = flush.catch(() => undefined);
-    await flush;
-  }
-
-  async #initializeCanonicalWatcher(): Promise<void> {
-    try {
-      const current = await scanCanonicalFiles(this.#options.projectRoot);
-      for (const [path, state] of current) this.#canonicalFiles.set(path, state);
-      await this.#refreshWatchers();
-    } catch (error) {
-      this.#canonicalErrors.set("project", errorMessage(error));
-      this.#logger.error("sync.canonical_scan_failed", {
-        error: errorMessage(error),
-        projectId: this.#projectId,
-      });
-    }
-  }
-
-  async #refreshWatchers(): Promise<void> {
-    const directories = new Set<string>();
-    await collectWatchDirectories(this.#options.projectRoot, directories);
-    for (const [directory, watcher] of this.#watchers) {
-      if (directories.has(directory)) continue;
-      watcher.close();
-      this.#watchers.delete(directory);
-    }
-    for (const directory of directories) {
-      if (this.#watchers.has(directory)) continue;
-      try {
-        const watcher = watch(directory, { persistent: false }, (_eventType, filename) => {
-          this.#handleFileEvent(directory, filename);
-        });
-        this.#watchers.set(directory, watcher);
-      } catch (error) {
-        if (!isFileSystemError(error, "ENOENT"))
-          this.#canonicalErrors.set(directory, errorMessage(error));
-      }
-    }
-  }
-
-  #handleFileEvent(directory: string, filename: string | Buffer | null): void {
-    if (this.#closed) return;
-    const candidate = filename === null ? directory : resolve(directory, filename.toString());
-    if (
-      !isWithin(this.#options.projectRoot, candidate) ||
-      isIgnoredPath(candidate, this.#options.projectRoot)
-    ) {
-      return;
-    }
-    this.#pendingFileEvents.add(candidate);
-    this.#canonicalRescanPending = true;
-    for (const roomPromise of this.#rooms.values()) {
-      void roomPromise.then((room) => {
-        if (room.materializationTimer !== undefined) {
-          clearTimeout(room.materializationTimer);
-          room.materializationTimer = undefined;
-        }
-      });
-    }
-    if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
-    this.#watchTimer = setTimeout(() => {
-      this.#watchTimer = undefined;
-      void this.#runCanonicalRescan();
-    }, this.#options.canonicalRescanDelayMs ?? CANONICAL_RESCAN_DELAY_MS);
-  }
-
-  async #runCanonicalRescan(): Promise<void> {
-    await this.#serializeCanonicalOperation(() => this.#rescanCanonicalFiles());
-  }
-
+  /** Applies external canonical changes to loaded rooms; runs as a canonical operation. */
   async #rescanCanonicalFiles(): Promise<void> {
     if (this.#closed) return;
-    if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
-    this.#watchTimer = undefined;
-    this.#canonicalRescanInProgress = true;
-    const eventPaths = [...this.#pendingFileEvents];
-    this.#pendingFileEvents.clear();
+    const eventPaths = this.#watcher.beginRescan();
     try {
       await Promise.all(
         [...this.#rooms.values()].map(async (roomPromise) => {
@@ -1413,28 +1077,9 @@ export class HostSynchronizationService {
           await room?.pendingWrites;
         }),
       );
-      const current = await scanCanonicalFiles(this.#options.projectRoot);
-      await this.#refreshWatchers();
-      const changed = changedCanonicalPaths(this.#canonicalFiles, current).filter((path) => {
-        const expected = this.#expectedWrites.get(path);
-        if (expected === undefined) return true;
-        const state = current.get(path) ?? missingFileState();
-        return !sameFileState(state, expected.expected) && !sameFileState(state, expected.previous);
-      });
-      const massChange =
-        eventPaths.length > 1 ||
-        changed.length > 1 ||
-        eventPaths.some((path) => {
-          const relativePath = relative(this.#options.projectRoot, path).split(sep).join("/");
-          return (
-            relativePath === "notebook.json" ||
-            relativePath.endsWith("/section.json") ||
-            relativePath.endsWith("/page.json")
-          );
-        });
-      await this.#reconcileCanonicalChanges(changed, current, massChange);
-      this.#canonicalFiles.clear();
-      for (const [path, state] of current) this.#canonicalFiles.set(path, state);
+      const scan = await this.#watcher.scan(eventPaths);
+      await this.#reconcileCanonicalChanges(scan.changed, scan.massChange);
+      this.#watcher.accept(scan.current);
     } catch (error) {
       this.#canonicalErrors.set("project", errorMessage(error));
       this.#logger.error("sync.external_rescan_failed", {
@@ -1442,19 +1087,11 @@ export class HostSynchronizationService {
         projectId: this.#projectId,
       });
     } finally {
-      this.#canonicalRescanInProgress = false;
-      this.#canonicalRescanPending = false;
-      if (this.#pendingFileEvents.size > 0) {
-        this.#canonicalRescanPending = true;
-        this.#watchTimer = setTimeout(() => {
-          this.#watchTimer = undefined;
-          void this.#runCanonicalRescan();
-        }, this.#options.canonicalRescanDelayMs ?? CANONICAL_RESCAN_DELAY_MS);
-      } else {
+      if (!this.#watcher.finishRescan()) {
         for (const roomPromise of this.#rooms.values()) {
           void roomPromise.then((room) => {
             if (room.dirtyRevision > room.materializedRevision && !room.canonicalBlocked) {
-              this.#scheduleMaterialization(room);
+              this.#persistence.schedule(room);
             }
           });
         }
@@ -1462,20 +1099,12 @@ export class HostSynchronizationService {
     }
   }
 
-  async #reconcileCanonicalChanges(
-    changed: readonly string[],
-    _current: CanonicalFileMap,
-    massChange: boolean,
-  ): Promise<void> {
+  async #reconcileCanonicalChanges(changed: readonly string[], massChange: boolean): Promise<void> {
     if (changed.length === 0) return;
-    const hierarchyChanges = changed.some((path) => {
-      const relativePath = canonicalRelativePath(path, this.#options.projectRoot);
-      return (
-        relativePath === "notebook.json" ||
-        relativePath.endsWith("/section.json") ||
-        relativePath.endsWith("/page.json")
-      );
-    });
+    const root = this.#options.projectRoot;
+    const hierarchyChanges = changed.some((path) =>
+      isManifestPath(canonicalRelativePath(path, root)),
+    );
     let hierarchy;
     if (hierarchyChanges || massChange) {
       try {
@@ -1494,7 +1123,7 @@ export class HostSynchronizationService {
 
     const affectedPages = new Set<string>();
     for (const path of changed) {
-      const identity = pageIdentityFromCanonicalPath(path, this.#options.projectRoot);
+      const identity = pageIdentityFromCanonicalPath(path, root);
       if (identity !== undefined) affectedPages.add(identity.pageId);
     }
     for (const pageId of affectedPages) {
@@ -1514,7 +1143,7 @@ export class HostSynchronizationService {
         };
         const previous = room.materializedContent;
         if (massChange || !samePageContent(previous, next)) {
-          reconcilePageContentById(room.document, previous, next, "external-canonical");
+          reconcilePageContentById(room.document, previous, next, EXTERNAL_CANONICAL_ORIGIN);
         }
         room.sectionId = section.manifest.id;
         room.materializedContent = next;
@@ -1536,8 +1165,9 @@ export class HostSynchronizationService {
         room.materializationError = message;
         this.#publishRoomStatus(room);
         for (const path of changed) {
-          const identity = pageIdentityFromCanonicalPath(path, this.#options.projectRoot);
-          if (identity?.pageId === pageId) this.#canonicalErrors.set(path, message);
+          if (pageIdentityFromCanonicalPath(path, root)?.pageId === pageId) {
+            this.#canonicalErrors.set(path, message);
+          }
         }
       }
     }
@@ -1550,27 +1180,6 @@ export class HostSynchronizationService {
       return roomPromise;
     }
     return undefined;
-  }
-
-  #expectWrites(expected: CanonicalFileMap): void {
-    for (const [path, state] of expected) {
-      this.#expectedWrites.set(path, {
-        expected: state,
-        previous: this.#canonicalFiles.get(path) ?? missingFileState(),
-      });
-    }
-  }
-
-  #completeExpectedWrites(expected: CanonicalFileMap, success: boolean): void {
-    for (const [path, value] of expected) {
-      const expectedWrite = this.#expectedWrites.get(path);
-      if (expectedWrite !== undefined && sameFileState(expectedWrite.expected, value)) {
-        this.#expectedWrites.delete(path);
-      }
-      if (!success) continue;
-      if (value.exists) this.#canonicalFiles.set(path, value);
-      else this.#canonicalFiles.delete(path);
-    }
   }
 
   #markRoomBlocked(path: string, message: string): void {
@@ -1597,385 +1206,23 @@ export class HostSynchronizationService {
     if (room.deletionState === "retired") return;
     this.#pageStatuses.set(
       `${this.#projectId}:${room.identity.pageId}`,
-      this.#pagePersistenceSnapshot(room),
+      pagePersistenceSnapshot(room),
     );
   }
-
-  #pagePersistenceSnapshot(room: HostPageRoom): PagePersistenceSnapshot {
-    return {
-      status: room.materializationStatus,
-      revision: room.dirtyRevision,
-      persistedRevision: room.materializedRevision,
-      dirty: this.#roomIsDirty(room),
-      ...(room.materializationError === undefined ? {} : { error: room.materializationError }),
-    };
-  }
 }
 
-async function loadRuntimeDocument(
-  snapshotPath: string,
-  updatesPath: string,
-  canonical: Parameters<typeof createPageDocument>[0],
-): Promise<Y.Doc> {
-  const snapshot = await readOptional(snapshotPath);
-  const updates = await readOptional(updatesPath);
-  if (snapshot === undefined && updates === undefined) return createPageDocument(canonical);
-  const document = new Y.Doc();
-  if (snapshot !== undefined && snapshot.length > 0) Y.applyUpdate(document, snapshot);
-  if (updates !== undefined) {
-    for (const update of parseUpdateFrames(updates)) Y.applyUpdate(document, update);
-  }
-  materializePageDocument(document);
-  return document;
+function closeSharingClient(client: WebSocket): void {
+  closeWithReason(client, HOST_STOPPED_CLOSE_CODE, HOST_STOPPED_CLOSE_REASON);
 }
 
-function synchronizationGenerationPath(projectRoot: string): string {
-  return join(projectRoot, ".squillpad-runtime", "synchronization-generation");
-}
-
-async function compactRoom(room: HostPageRoom, snapshot?: Uint8Array): Promise<void> {
-  await assertRuntimePath(room.projectRoot, room.snapshotPath);
-  await assertRuntimePath(room.projectRoot, room.updatesPath);
-  await atomicWrite(room.snapshotPath, snapshot ?? Y.encodeStateAsUpdate(room.document));
-  await atomicWrite(room.updatesPath, new Uint8Array());
-}
-
-function takeBufferedRuntimeUpdate(room: HostPageRoom): Uint8Array | undefined {
-  if (room.runtimeFlushTimer !== undefined) {
-    clearTimeout(room.runtimeFlushTimer);
-    room.runtimeFlushTimer = undefined;
-  }
-  if (room.bufferedRuntimeUpdates.length === 0) return undefined;
-  const updates = room.bufferedRuntimeUpdates;
-  room.bufferedRuntimeUpdates = [];
-  room.bufferedRuntimeBytes = 0;
-  return updates.length === 1 ? updates[0] : Y.mergeUpdates(updates);
-}
-
-async function appendRuntimeUpdate(room: HostPageRoom, frame: Uint8Array): Promise<void> {
-  await assertRuntimePath(room.projectRoot, room.updatesPath);
-  const handle = await open(
-    room.updatesPath,
-    fsConstants.O_CREAT | fsConstants.O_APPEND | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW,
-    0o600,
-  );
-  try {
-    const status = await handle.stat();
-    if (!status.isFile() || status.nlink !== 1) {
-      throw new Error("Runtime journals must be regular files without hard links");
-    }
-    await handle.writeFile(frame);
-  } finally {
-    await handle.close();
-  }
-}
-
-async function atomicWrite(filePath: string, bytes: Uint8Array): Promise<void> {
-  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    handle = await open(temporaryPath, "wx", 0o600);
-    await handle.writeFile(bytes);
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-    await rename(temporaryPath, filePath);
-    await syncDirectory(filePath);
-  } catch (error) {
-    await handle?.close().catch(() => undefined);
-    await unlink(temporaryPath).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function syncDirectory(filePath: string): Promise<void> {
-  try {
-    const directory = await open(resolve(filePath, ".."), "r");
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
-  } catch {
-    // Directory fsync is unavailable on some supported platforms and is best effort for runtime data.
-  }
-}
-
-async function readOptional(filePath: string): Promise<Uint8Array | undefined> {
-  try {
-    return await readFile(filePath);
-  } catch (error) {
-    if (isFileSystemError(error, "ENOENT")) return undefined;
-    throw error;
-  }
-}
-
-async function quarantineCorruptState(filePath: string): Promise<void> {
-  try {
-    await rename(filePath, `${filePath}.corrupt-${Date.now()}`);
-  } catch (error) {
-    if (!isFileSystemError(error, "ENOENT")) throw error;
-  }
-}
-
-function frameUpdate(update: Uint8Array): Uint8Array {
-  const frame = new Uint8Array(4 + update.length);
-  new DataView(frame.buffer).setUint32(0, update.length);
-  frame.set(update, 4);
-  return frame;
-}
-
-function parseUpdateFrames(bytes: Uint8Array): readonly Uint8Array[] {
-  const result: Uint8Array[] = [];
-  let offset = 0;
-  while (offset < bytes.length) {
-    if (offset + 4 > bytes.length) throw new Error("Truncated synchronization update header");
-    const length = new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0);
-    offset += 4;
-    if (length === 0 || offset + length > bytes.length) {
-      throw new Error("Truncated synchronization update payload");
-    }
-    result.push(bytes.slice(offset, offset + length));
-    offset += length;
-  }
-  return result;
-}
-
-function sendSyncStepOne(client: WebSocket, document: Y.Doc): void {
-  const encoder = encoding.createEncoder();
-  encoding.writeVarUint(encoder, MESSAGE_SYNC);
-  syncProtocol.writeSyncStep1(encoder, document);
-  send(client, encoding.toUint8Array(encoder));
-}
-
-function sendAwareness(client: WebSocket, awareness: Awareness, ids: readonly number[]): void {
-  if (ids.length > 0) send(client, awarenessMessage(awareness, ids));
-}
-
-function awarenessMessage(awareness: Awareness, ids: readonly number[]): Uint8Array {
-  const encoder = encoding.createEncoder();
-  encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
-  encoding.writeVarUint8Array(encoder, encodeAwarenessUpdate(awareness, [...ids]));
-  return encoding.toUint8Array(encoder);
-}
-
-function awarenessClientIds(update: Uint8Array): readonly number[] {
-  const decoder = decoding.createDecoder(update);
-  const count = decoding.readVarUint(decoder);
-  const ids: number[] = [];
-  for (let index = 0; index < count; index += 1) {
-    ids.push(decoding.readVarUint(decoder));
-    decoding.readVarUint(decoder);
-    decoding.readVarString(decoder);
-  }
-  return ids;
-}
-
-function send(client: WebSocket, message: Uint8Array): void {
-  if (client.readyState !== WebSocket.OPEN) return;
-  if (client.bufferedAmount + message.byteLength > 8 * 1024 * 1024) {
-    client.close(4408, "Too much pending outbound data");
-    return;
-  }
-  client.send(message);
-}
-
-function rawBytes(data: RawData): Uint8Array {
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data));
-  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-}
-
-function roomFromUrl(url: string | undefined): string | undefined {
-  const match = /^\/sync\/([^/?]+)(?:\?.*)?$/.exec(url ?? "");
-  try {
-    return match?.[1] === undefined ? undefined : decodeURIComponent(match[1]);
-  } catch {
-    return undefined;
-  }
-}
-
-function rejectClientLimitUpgrade(socket: NodeJS.ReadWriteStream): void {
-  socket.end(
-    "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n",
-  );
-}
-
-function isExternalOrigin(origin: unknown): boolean {
-  return origin === "external-canonical";
-}
-
-function samePageContent(left: SynchronizedPageContent, right: SynchronizedPageContent): boolean {
-  return (
-    JSON.stringify(left.canvas) === JSON.stringify(right.canvas) &&
-    JSON.stringify(left.markdown) === JSON.stringify(right.markdown)
-  );
-}
-
-function canonicalPageFiles(
-  sectionId: string,
-  pageId: string,
-  content: SynchronizedPageContent,
-  previous: SynchronizedPageContent,
-): CanonicalFileMap {
-  const files: CanonicalFileMap = new Map();
-  const pageDirectory = `sections/${sectionId}/pages/${pageId}`;
-  files.set(
-    `${pageDirectory}/canvas.jsonl`,
-    presentFileState(serializeCanvasJsonLines(content.canvas)),
-  );
-  for (const [objectId, source] of Object.entries(content.markdown)) {
-    files.set(
-      `${pageDirectory}/markdown/${objectId}.md`,
-      presentFileState(canonicalMarkdown(source)),
-    );
-  }
-  for (const objectId of Object.keys(previous.markdown)) {
-    const path = `${pageDirectory}/markdown/${objectId}.md`;
-    if (!files.has(path)) files.set(path, missingFileState());
-  }
-  return files;
-}
-
-function canonicalMarkdown(source: string): string {
-  const withoutBom = source.startsWith("\uFEFF") ? source.slice(1) : source;
-  return withoutBom.replace(/\r\n?/g, "\n");
-}
-
-async function scanCanonicalFiles(projectRoot: string): Promise<CanonicalFileMap> {
-  const files: CanonicalFileMap = new Map();
-  await visit(projectRoot, "");
-  return files;
-
-  async function visit(directory: string, relativeDirectory: string): Promise<void> {
-    const entries = await readdir(directory, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name === ".squillpad-runtime" || entry.name === ".git") continue;
-      const absolutePath = join(directory, entry.name);
-      const relativePath = join(relativeDirectory, entry.name).split(sep).join("/");
-      if (entry.isDirectory()) {
-        await visit(absolutePath, relativePath);
-      } else if (entry.isFile() && CANONICAL_PATH.test(relativePath)) {
-        try {
-          files.set(
-            relativePath,
-            presentFileState(UTF8_DECODER.decode(await readFile(absolutePath))),
-          );
-        } catch (error) {
-          files.set(relativePath, { exists: true, readError: errorMessage(error) });
-        }
-      }
-    }
-  }
-}
-
-async function collectWatchDirectories(root: string, result: Set<string>): Promise<void> {
-  result.add(root);
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.name === ".squillpad-runtime" || entry.name === ".git" || !entry.isDirectory()) {
-      continue;
-    }
-    await collectWatchDirectories(join(root, entry.name), result);
-  }
-}
-
-function changedCanonicalPaths(
-  previous: CanonicalFileMap,
-  current: CanonicalFileMap,
-): readonly string[] {
-  const paths = new Set([...previous.keys(), ...current.keys()]);
-  return [...paths].filter(
-    (path) =>
-      !sameFileState(
-        previous.get(path) ?? missingFileState(),
-        current.get(path) ?? missingFileState(),
-      ),
-  );
-}
-
-function presentFileState(contents: string): CanonicalFileState {
-  return { exists: true, contents };
-}
-
-function missingFileState(): CanonicalFileState {
-  return { exists: false };
-}
-
-function sameFileState(left: CanonicalFileState, right: CanonicalFileState): boolean {
-  return (
-    left.exists === right.exists &&
-    left.contents === right.contents &&
-    left.readError === right.readError
-  );
-}
-
-function pageIdentityFromCanonicalPath(
-  path: string,
-  projectRoot: string,
-): { sectionId: string; pageId: string } | undefined {
-  const relativePath = canonicalRelativePath(path, projectRoot);
-  const match = new RegExp(
-    `^sections/(${UUID})/pages/(${UUID})/(?:page\\.json|canvas\\.jsonl|markdown/${UUID}\\.md)$`,
-  ).exec(relativePath);
-  if (match === null) return undefined;
-  return { sectionId: match[1] as string, pageId: match[2] as string };
-}
-
-function isIgnoredPath(path: string, root: string): boolean {
-  const relativePath = relative(root, path).split(sep).join("/");
-  return (
-    relativePath === ".squillpad-runtime" ||
-    relativePath.startsWith(".squillpad-runtime/") ||
-    relativePath === ".git" ||
-    relativePath.startsWith(".git/")
-  );
-}
-
-function isWithin(root: string, candidate: string): boolean {
-  const pathFromRoot = relative(root, candidate);
-  return (
-    pathFromRoot === "" ||
-    (!pathFromRoot.startsWith(`..${sep}`) && pathFromRoot !== ".." && !isAbsolute(pathFromRoot))
-  );
-}
-
-function canonicalRelativePath(path: string, projectRoot: string): string {
-  return isAbsolute(path)
-    ? relative(projectRoot, path).split(sep).join("/")
-    : path.split(sep).join("/");
+function closeAtClientLimit(client: WebSocket): void {
+  closeWithReason(client, CLIENT_LIMIT_CLOSE_CODE, CLIENT_LIMIT_CLOSE_REASON);
 }
 
 function firstError(errors: ReadonlyMap<string, string>): string | undefined {
   return errors.values().next().value;
 }
 
-function isFileSystemError(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-async function assertRuntimePath(root: string, path: string): Promise<void> {
-  if (!isWithin(root, path)) throw new Error("Runtime path escaped the project root");
-  let current = root;
-  const segments = relative(root, path).split(sep);
-  for (const [index, segment] of segments.entries()) {
-    current = join(current, segment);
-    try {
-      const status = await lstat(current);
-      if (
-        status.isSymbolicLink() ||
-        (status.isFile() && status.nlink !== 1) ||
-        (index < segments.length - 1
-          ? !status.isDirectory()
-          : !status.isDirectory() && !status.isFile())
-      ) {
-        throw new Error("Runtime synchronization paths must be real files and directories");
-      }
-    } catch (error) {
-      if (!isFileSystemError(error, "ENOENT")) throw error;
-    }
-  }
 }

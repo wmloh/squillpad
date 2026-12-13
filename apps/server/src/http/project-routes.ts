@@ -1,0 +1,446 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import {
+  createProjectSettingsExport,
+  isAutosaveIntervalSeconds,
+  isLaserPointerSettings,
+  isMarkdownBoxAppearance,
+  isMarkdownColorStyleLibrary,
+  isProjectSettingsExport,
+  isSectionColor,
+  isSynchronizedInkColors,
+  MARKDOWN_FONT_SIZE_MAX,
+  MARKDOWN_FONT_SIZE_MIN,
+  type AutosaveIntervalSeconds,
+  type CanvasRecord,
+  type LaserPointerSettings,
+  type MarkdownBoxAppearanceInput,
+  type MarkdownColorStyleLibrary,
+  type NotebookHierarchy,
+  type ProjectSettingsExport,
+  type SynchronizedInkColors,
+} from "@squillpad/core-model";
+import {
+  HierarchyError,
+  type CreatedHierarchy,
+  type ProjectHierarchyService,
+  type StoredPageContent,
+} from "@squillpad/storage";
+
+import { AuthenticationError, type AuthenticationService } from "../authentication.js";
+import type { HostSynchronizationService } from "../host-synchronization.js";
+import {
+  requireProjectSettingsHostAuthorization,
+  requireSharingAuthorization,
+} from "./authorization.js";
+import { always, type HostRoute } from "./host-route.js";
+import {
+  assertId,
+  errorMessage,
+  optionalInteger,
+  optionalString,
+  readJsonObject,
+  readRequestBytes,
+  requiredArray,
+  requiredBoolean,
+  requiredString,
+  requiredStringArray,
+  requiredStringRecord,
+  sendJson,
+  type JsonBody,
+} from "./request-io.js";
+
+const MAX_IMAGE_ASSET_BYTES = 25 * 1024 * 1024;
+const NO_PROJECT_MESSAGE =
+  "No project is open. Set SQUILLPAD_PROJECT to an existing project directory.";
+
+type HierarchyMutationListener = (
+  action: string,
+  hierarchy: NotebookHierarchy,
+) => Promise<void> | void;
+
+/** Portable project settings export and import, available only on the host. */
+export const projectSettingsRoutes: HostRoute = {
+  matches: (url) => url.startsWith("/api/project/settings"),
+  pausedDuringSnapshot: always,
+  handle: (request, response, { options }) =>
+    handleProjectSettingsRequest(
+      request,
+      response,
+      options.hierarchy,
+      options.authentication,
+      options.onHierarchyMutation,
+    ),
+};
+
+/** Notebook hierarchy reads and section/page/project-setting commands. */
+export const hierarchyRoutes: HostRoute = {
+  matches: (url) => url.startsWith("/api/hierarchy"),
+  pausedDuringSnapshot: always,
+  handle: (request, response, { options }) =>
+    handleHierarchyRequest(
+      request,
+      response,
+      options.hierarchy,
+      options.authentication,
+      options.onHierarchyMutation,
+      options.synchronization,
+    ),
+};
+
+/** Canonical page content and page-local image assets. */
+export const pageRoutes: HostRoute = {
+  matches: (url) => url.startsWith("/api/pages/"),
+  pausedDuringSnapshot: always,
+  handle: (request, response, { options }) =>
+    handlePageRequest(request, response, options.hierarchy),
+};
+
+async function handleProjectSettingsRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  hierarchy: ProjectHierarchyService | undefined,
+  authentication: AuthenticationService | undefined,
+  onHierarchyMutation: HierarchyMutationListener | undefined,
+): Promise<void> {
+  if (hierarchy === undefined) {
+    sendJson(response, 503, { error: "No project is open" });
+    return;
+  }
+  try {
+    requireProjectSettingsHostAuthorization(authentication, request);
+    if (request.method === "GET" && request.url === "/api/project/settings/export") {
+      const current = await hierarchy.load();
+      sendJson(response, 200, createProjectSettingsExport(current.notebook.settings));
+      return;
+    }
+    if (request.method === "POST" && request.url === "/api/project/settings/import") {
+      const body = await readJsonObject(request, 256 * 1024);
+      const exported = requiredProjectSettingsExport(body);
+      const next = await hierarchy.importProjectSettings(exported.settings);
+      await onHierarchyMutation?.("import-project-settings", next);
+      sendJson(response, 200, next);
+      return;
+    }
+    sendJson(response, 404, { error: "Not found" });
+  } catch (error) {
+    sendJson(response, error instanceof AuthenticationError ? error.status : 400, {
+      error: errorMessage(error),
+    });
+  }
+}
+
+async function handlePageRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  hierarchy: ProjectHierarchyService | undefined,
+): Promise<void> {
+  if (hierarchy === undefined) {
+    sendJson(response, 503, { error: NO_PROJECT_MESSAGE });
+    return;
+  }
+
+  try {
+    const assetMatch =
+      /^\/api\/pages\/([0-9a-f-]+)\/([0-9a-f-]+)\/assets(?:\/([0-9a-f]{64}\.(?:png|jpe?g|gif|webp)))?$/.exec(
+        request.url ?? "",
+      );
+    if (assetMatch !== null) {
+      const sectionId = assetMatch[1] as string;
+      const pageId = assetMatch[2] as string;
+      assertId(sectionId);
+      assertId(pageId);
+      const filename = assetMatch[3];
+      if (request.method === "PUT" && filename === undefined) {
+        const bytes = await readRequestBytes(request, MAX_IMAGE_ASSET_BYTES);
+        sendJson(response, 201, {
+          asset: await hierarchy.saveImageAsset(sectionId, pageId, bytes),
+        });
+        return;
+      }
+      if ((request.method === "GET" || request.method === "HEAD") && filename !== undefined) {
+        const bytes = await hierarchy.loadImageAsset(sectionId, pageId, `assets/${filename}`);
+        response.writeHead(200, {
+          "cache-control": "private, max-age=31536000, immutable",
+          "content-length": bytes.byteLength,
+          "content-type": imageContentType(filename),
+        });
+        response.end(request.method === "HEAD" ? undefined : bytes);
+        return;
+      }
+      sendJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+    const match = /^\/api\/pages\/([0-9a-f-]+)\/([0-9a-f-]+)$/.exec(request.url ?? "");
+    if (match === null) {
+      sendJson(response, 404, { error: "Not found" });
+      return;
+    }
+    const sectionId = match[1] as string;
+    const pageId = match[2] as string;
+    assertId(sectionId);
+    assertId(pageId);
+    if (request.method === "GET") {
+      sendJson(response, 200, await hierarchy.loadPage(sectionId, pageId));
+      return;
+    }
+    if (request.method === "PUT") {
+      const body = await readJsonObject(request);
+      // Storage validates the records and their Markdown sources before writing.
+      const canvas = requiredArray(body, "canvas") as unknown as readonly CanvasRecord[];
+      const markdown = requiredStringRecord(body, "markdown");
+      sendJson(response, 200, await hierarchy.savePageContent(sectionId, pageId, canvas, markdown));
+      return;
+    }
+    sendJson(response, 405, { error: "Method not allowed" });
+  } catch (error) {
+    const status = error instanceof HierarchyError && error.code === "not-found" ? 404 : 400;
+    sendJson(response, status, { error: errorMessage(error) });
+  }
+}
+
+function imageContentType(filename: string): string {
+  if (filename.endsWith(".png")) return "image/png";
+  if (/\.jpe?g$/.test(filename)) return "image/jpeg";
+  if (filename.endsWith(".gif")) return "image/gif";
+  return "image/webp";
+}
+
+async function handleHierarchyRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  hierarchy: ProjectHierarchyService | undefined,
+  authentication: AuthenticationService | undefined,
+  onHierarchyMutation: HierarchyMutationListener | undefined,
+  synchronization: HostSynchronizationService | undefined,
+): Promise<void> {
+  if (hierarchy === undefined) {
+    sendJson(response, 503, { error: NO_PROJECT_MESSAGE });
+    return;
+  }
+
+  try {
+    if (request.method === "GET" && request.url === "/api/hierarchy") {
+      sendJson(response, 200, await hierarchy.load());
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/api/hierarchy/commands") {
+      sendJson(response, 404, { error: "Not found" });
+      return;
+    }
+
+    const body = await readJsonObject(request);
+    const action = requiredString(body, "action");
+    if (action === "update-lan-sharing-default") {
+      requireSharingAuthorization(authentication, request);
+    } else if (action === "update-autosave-frequency") {
+      requireProjectSettingsHostAuthorization(authentication, request);
+    }
+    if (action === "duplicate-page" || action === "duplicate-section") {
+      const result = await duplicateLiveContent(hierarchy, synchronization, action, body);
+      await onHierarchyMutation?.(action, result);
+      sendJson(response, 200, result);
+      return;
+    }
+    const execute = () => executeHierarchyCommand(hierarchy, action, body);
+    const deletion =
+      body.confirmed === true && (action === "delete-section" || action === "delete-page")
+        ? {
+            sectionId: requiredString(body, "sectionId"),
+            ...(action === "delete-page" ? { pageId: requiredString(body, "pageId") } : {}),
+          }
+        : undefined;
+    const result =
+      synchronization === undefined
+        ? await execute()
+        : await synchronization.runHierarchyMutation(execute, deletion);
+    await onHierarchyMutation?.(action, result);
+    sendJson(response, 200, result);
+  } catch (error) {
+    const status =
+      error instanceof AuthenticationError
+        ? error.status
+        : error instanceof HierarchyError && error.code === "not-found"
+          ? 404
+          : 400;
+    sendJson(response, status, { error: errorMessage(error) });
+  }
+}
+
+/** Duplicates from loaded live rooms where available, without saving the source pages. */
+function duplicateLiveContent(
+  hierarchy: ProjectHierarchyService,
+  synchronization: HostSynchronizationService | undefined,
+  action: "duplicate-page" | "duplicate-section",
+  body: JsonBody,
+): Promise<CreatedHierarchy> {
+  const sourceSectionId = requiredString(body, "sourceSectionId");
+  const targetIndex = optionalInteger(body, "targetIndex");
+  const sourcePageId = action === "duplicate-page" ? requiredString(body, "sourcePageId") : "";
+  const targetSectionId =
+    action === "duplicate-page" ? requiredString(body, "targetSectionId") : "";
+  const receipts = optionalReceipts(body);
+  const duplicate = (content: ReadonlyMap<string, StoredPageContent>) =>
+    action === "duplicate-page"
+      ? hierarchy.duplicatePage(sourceSectionId, sourcePageId, targetSectionId, targetIndex, {
+          content,
+        })
+      : hierarchy.duplicateSection(sourceSectionId, targetIndex, { content });
+  if (synchronization === undefined) return duplicate(new Map());
+  return synchronization.runPageDuplication(
+    async () =>
+      action === "duplicate-page" ? [sourcePageId] : hierarchy.loadSectionPageIds(sourceSectionId),
+    receipts,
+    duplicate,
+  );
+}
+
+function optionalReceipts(body: JsonBody): ReadonlyMap<string, number> {
+  const value = body.receipts;
+  if (value === undefined) return new Map();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("receipts must map page IDs to revisions");
+  }
+  const receipts = new Map<string, number>();
+  for (const [pageId, revision] of Object.entries(value)) {
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+      throw new Error("receipts must map page IDs to revisions");
+    }
+    receipts.set(pageId, revision);
+  }
+  return receipts;
+}
+
+async function executeHierarchyCommand(
+  hierarchy: ProjectHierarchyService,
+  action: string,
+  body: JsonBody,
+) {
+  switch (action) {
+    case "create-section":
+      return hierarchy.createSection(
+        optionalString(body, "title") ?? "Untitled Section",
+        optionalInteger(body, "targetIndex"),
+      );
+    case "rename-section":
+      return hierarchy.renameSection(
+        requiredString(body, "sectionId"),
+        requiredString(body, "title"),
+      );
+    case "update-section-color":
+      return hierarchy.updateSectionColor(
+        requiredString(body, "sectionId"),
+        optionalSectionColor(body),
+      );
+    case "rename-project":
+      return hierarchy.renameProject(requiredString(body, "title"));
+    case "reorder-sections":
+      return hierarchy.reorderSections(requiredStringArray(body, "sectionIds"));
+    case "delete-section":
+      return hierarchy.deleteSection(requiredString(body, "sectionId"), body.confirmed === true);
+    case "create-page":
+      return hierarchy.createPage(
+        requiredString(body, "sectionId"),
+        optionalString(body, "title") ?? "Untitled Page",
+        optionalInteger(body, "targetIndex"),
+      );
+    case "rename-page":
+      return hierarchy.renamePage(
+        requiredString(body, "sectionId"),
+        requiredString(body, "pageId"),
+        requiredString(body, "title"),
+      );
+    case "reorder-pages":
+      return hierarchy.reorderPages(
+        requiredString(body, "sectionId"),
+        requiredStringArray(body, "pageIds"),
+      );
+    case "move-page":
+      return hierarchy.movePage(
+        requiredString(body, "sourceSectionId"),
+        requiredString(body, "targetSectionId"),
+        requiredString(body, "pageId"),
+        optionalInteger(body, "targetIndex"),
+      );
+    case "delete-page":
+      return hierarchy.deletePage(
+        requiredString(body, "sectionId"),
+        requiredString(body, "pageId"),
+        body.confirmed === true,
+      );
+    case "update-ink-colors":
+      return hierarchy.updateSynchronizedInkColors(requiredInkColors(body));
+    case "update-markdown-box-appearance":
+      return hierarchy.updateMarkdownBoxAppearance(requiredMarkdownBoxAppearance(body));
+    case "update-markdown-color-styles":
+      return hierarchy.updateMarkdownColorStyles(requiredMarkdownColorStyles(body));
+    case "update-laser-pointer-settings":
+      return hierarchy.updateLaserPointerSettings(requiredLaserPointerSettings(body));
+    case "update-lan-sharing-default":
+      return hierarchy.updateLanSharingDefault(requiredBoolean(body, "enabled"));
+    case "update-autosave-frequency":
+      return hierarchy.updateAutosaveIntervalSeconds(requiredAutosaveIntervalSeconds(body));
+    default:
+      throw new Error(`Unknown hierarchy action: ${action}`);
+  }
+}
+
+function requiredInkColors(body: JsonBody): SynchronizedInkColors {
+  const colors = { pen: body.pen, highlighter: body.highlighter };
+  if (!isSynchronizedInkColors(colors)) {
+    throw new Error("pen and highlighter must be six-digit hexadecimal colors");
+  }
+  return colors;
+}
+
+function optionalSectionColor(body: JsonBody): string | undefined {
+  const color = body.color;
+  if (color === undefined) return undefined;
+  if (!isSectionColor(color)) {
+    throw new Error("color must be a six-digit hexadecimal color");
+  }
+  return color;
+}
+
+function requiredProjectSettingsExport(body: JsonBody): ProjectSettingsExport {
+  if (!isProjectSettingsExport(body.export)) {
+    throw new Error("export is not a valid SquillPad project-settings file");
+  }
+  return body.export;
+}
+
+function requiredMarkdownBoxAppearance(body: JsonBody): MarkdownBoxAppearanceInput {
+  const appearance = {
+    opacity: body.opacity,
+    ...(body.fontSize === undefined ? {} : { fontSize: body.fontSize }),
+  };
+  if (!isMarkdownBoxAppearance(appearance)) {
+    throw new Error(
+      `opacity must be between zero and one and fontSize must be between ${MARKDOWN_FONT_SIZE_MIN} and ${MARKDOWN_FONT_SIZE_MAX}`,
+    );
+  }
+  return appearance;
+}
+
+function requiredMarkdownColorStyles(body: JsonBody): MarkdownColorStyleLibrary {
+  if (!isMarkdownColorStyleLibrary(body.library)) {
+    throw new Error("library has an invalid Markdown color-style shape");
+  }
+  return body.library;
+}
+
+function requiredLaserPointerSettings(body: JsonBody): LaserPointerSettings {
+  const settings = { decaySeconds: body.decaySeconds };
+  if (!isLaserPointerSettings(settings)) {
+    throw new Error("decaySeconds must be between 0.5 and 5 seconds");
+  }
+  return settings;
+}
+
+function requiredAutosaveIntervalSeconds(body: JsonBody): AutosaveIntervalSeconds {
+  const value = body.intervalSeconds;
+  if (!isAutosaveIntervalSeconds(value)) {
+    throw new Error("intervalSeconds must be one of the supported project intervals");
+  }
+  return value;
+}

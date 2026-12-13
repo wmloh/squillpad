@@ -3,16 +3,10 @@ import {
   serializeCanvasJsonLines,
   validateCanvasRecords,
   type CanvasRecord,
+  type RepositoryMergeConflict,
 } from "@squillpad/core-model";
 
-export type RepositoryMergeConflictKind = "canonical-file" | "canonical-field" | "canvas-record";
-
-export interface RepositoryMergeConflict {
-  readonly kind: RepositoryMergeConflictKind;
-  readonly path: string;
-  readonly message: string;
-  readonly editable: boolean;
-}
+export type { RepositoryMergeConflict, RepositoryMergeConflictKind } from "@squillpad/core-model";
 
 export interface CanonicalMergeResult {
   readonly files: ReadonlyMap<string, Buffer>;

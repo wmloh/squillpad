@@ -1,0 +1,112 @@
+import {
+  serializeCanvasJsonLines,
+  validateCanvasRecords,
+  type CanvasRecord,
+  type PageManifest,
+  type ValidationIssue,
+} from "@squillpad/core-model";
+
+import { canvasPath, markdownPath } from "./canonical-paths.js";
+
+/** Fully loaded page data, with Markdown source keyed by permanent object ID. */
+export interface StoredPage {
+  readonly manifest: PageManifest;
+  readonly canvas: readonly CanvasRecord[];
+  readonly markdown: Readonly<Record<string, string>>;
+}
+
+/** Editable page content that can be persisted without rewriting its manifest. */
+export interface StoredPageContent {
+  readonly canvas: readonly CanvasRecord[];
+  readonly markdown: Readonly<Record<string, string>>;
+}
+
+/** Result of checking page content that is about to be written by any save path. */
+export type PageContentValidation =
+  | { readonly success: true; readonly data: StoredPageContent }
+  | {
+      readonly success: false;
+      /** `canvas` for invalid records; `markdown` for sources that do not match them. */
+      readonly field: "canvas" | "markdown";
+      readonly message: string;
+      readonly issues: readonly ValidationIssue[];
+    };
+
+/** Validates canvas records and requires exactly one Markdown source per Markdown record. */
+export function validatePageContent(content: {
+  readonly canvas: unknown;
+  readonly markdown: unknown;
+}): PageContentValidation {
+  const canvasResult = validateCanvasRecords(content.canvas);
+  if (!canvasResult.success) {
+    return {
+      success: false,
+      field: "canvas",
+      message: "Canvas records are invalid",
+      issues: canvasResult.issues,
+    };
+  }
+  const canvas = canvasResult.data;
+  const markdown = content.markdown;
+  if (typeof markdown !== "object" || markdown === null || Array.isArray(markdown)) {
+    return markdownFailure("Markdown sources must be an object keyed by object ID");
+  }
+  const sources = markdown as Readonly<Record<string, unknown>>;
+  const markdownIds = markdownRecordIds(canvas);
+  const suppliedIds = Object.keys(sources).sort();
+  if (
+    markdownIds.length !== suppliedIds.length ||
+    markdownIds.some((id, index) => suppliedIds[index] !== id)
+  ) {
+    return markdownFailure(
+      "Markdown sources must exactly match the page's Markdown canvas records",
+    );
+  }
+  for (const objectId of markdownIds) {
+    if (typeof sources[objectId] !== "string") {
+      return markdownFailure(`Markdown source ${objectId} must be a string`);
+    }
+  }
+  return {
+    success: true,
+    data: { canvas, markdown: sources as Readonly<Record<string, string>> },
+  };
+}
+
+/** Normalizes Markdown source to its canonical on-disk text. */
+export function canonicalMarkdown(markdown: string): string {
+  const withoutBom = markdown.startsWith("﻿") ? markdown.slice(1) : markdown;
+  return withoutBom.replace(/\r\n?/g, "\n");
+}
+
+/**
+ * Serializes validated page content to project-relative canonical files: Markdown sources in
+ * object ID order, then the canvas, so a reader never sees a canvas without its sources.
+ */
+export function serializePageContentFiles(
+  sectionId: string,
+  pageId: string,
+  content: StoredPageContent,
+): ReadonlyMap<string, string> {
+  const files = new Map<string, string>();
+  for (const objectId of markdownRecordIds(content.canvas)) {
+    files.set(
+      markdownPath(sectionId, pageId, objectId),
+      canonicalMarkdown(content.markdown[objectId] as string),
+    );
+  }
+  files.set(canvasPath(sectionId, pageId), serializeCanvasJsonLines(content.canvas));
+  return files;
+}
+
+/** Returns the sorted IDs of Markdown records, which name the page's Markdown files. */
+export function markdownRecordIds(canvas: readonly CanvasRecord[]): string[] {
+  return canvas
+    .filter((record) => record.kind === "markdown")
+    .map((record) => record.id)
+    .sort();
+}
+
+function markdownFailure(message: string): PageContentValidation {
+  return { success: false, field: "markdown", message, issues: [{ path: "markdown", message }] };
+}

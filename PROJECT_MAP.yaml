@@ -25,10 +25,13 @@ apps/:
       main.ts: Node host entry point
       index.ts: Host service public exports
       host-service.ts: Host and project lifecycle
-      app.ts: HTTP routes and static assets
+      app.ts: HTTP server, central request checks, and route table
+      http/: Request parsing, authorization, route groups, and static assets
       "{authentication,security,logging}.ts": Profiles, request access, and logging
-      host-synchronization.ts: Live page rooms, presence, and persistence
-      "repository-{synchronization,merge}.ts": Git snapshots and canonical merge
+      host-synchronization.ts: Live page room lifecycle, admission, and shutdown
+      live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
+      "repository-{synchronization,merge}.ts": Snapshot policy and canonical merge
+      "{git-repository,repository-snapshot-content}.ts": Git operations and snapshot validation
     e2e/: Browser test host
 packages/:
   core-model/:
@@ -37,9 +40,12 @@ packages/:
       "canvas-{elements,spatial-index}.ts": Canvas operations and spatial queries
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences
       markdown-interoperability.ts: Canvas Markdown ordering and export
+      repository-snapshots.ts: Snapshot API response types shared by host and browser
   storage/:
     src/:
-      index.ts: Canonical filesystem storage and public exports
+      index.ts: Public storage exports
+      filesystem-storage.ts: Canonical file reads and atomic or journaled writes
+      "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
       project-lifecycle.ts: Project creation, sessions, locking, and recovery
       hierarchy.ts: Section and page filesystem operations
       operation-journal.ts: Recoverable multi-file page saves and moves
@@ -67,7 +73,7 @@ scripts/:
   project-manager.mjs: Local project manager service
   project-manager-ui/: Project manager browser interface
   "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
-  check-package-boundaries.mjs: Workspace dependency checks
+  check-package-boundaries.mjs: Workspace dependency and source import checks
 launchers/: Local project launchers
 start-squillpad.sh: Project chooser entry point
 package.json: Workspace commands and toolchain requirements

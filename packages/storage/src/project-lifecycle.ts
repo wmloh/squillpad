@@ -31,13 +31,9 @@ import {
   type SectionManifest,
 } from "@squillpad/core-model";
 
-import {
-  CanonicalStorageError,
-  FileSystemProjectStorage,
-  type ProjectStorage,
-  type StoredPage,
-  type StoredPageContent,
-} from "./index.js";
+import { CanonicalStorageError } from "./canonical-documents.js";
+import { FileSystemProjectStorage, type ProjectStorage } from "./filesystem-storage.js";
+import type { StoredPage, StoredPageContent } from "./page-content.js";
 import {
   cleanupOrphanImageAssets as cleanupProjectOrphanImageAssets,
   cleanupRuntimeCache as cleanupProjectRuntimeCache,
