@@ -17,6 +17,7 @@ import {
   reconcilePageContentById,
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
+  SESSION_REVOKED_CLOSE_REASON,
   REPOSITORY_OPERATION_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_REASON,
   PROJECT_RELOADED_CLOSE_CODE,
@@ -285,7 +286,7 @@ export class HostSynchronizationService {
         const hostAuthorized = () =>
           localClient && (authentication?.isHostRequest(request, true) ?? true);
         const revoke = () => {
-          if (!authorized()) client.close(4401, "Session revoked");
+          if (!authorized()) client.close(HOST_STOPPED_CLOSE_CODE, SESSION_REVOKED_CLOSE_REASON);
         };
         const unsubscribe = authentication?.onSessionsRevoked(revoke);
         client.once("close", () => unsubscribe?.());
@@ -657,7 +658,7 @@ export class HostSynchronizationService {
   ): Promise<void> {
     const checkAuthorization = () => {
       if (authorized()) return true;
-      client.close(4401, "Session revoked");
+      client.close(HOST_STOPPED_CLOSE_CODE, SESSION_REVOKED_CLOSE_REASON);
       return false;
     };
     // Admission is checked before and again after loading the room, which can take a while.

@@ -61,29 +61,39 @@ async function handleAuthenticationRequest(
       sendJson(response, 200, authentication.status(request));
       return;
     }
+    if (request.method === "GET" && request.url === "/api/auth/profiles") {
+      sendJson(response, 200, { profiles: authentication.listProfileNames() });
+      return;
+    }
     if (request.method === "POST" && request.url === "/api/auth/login") {
       const body = await readJsonObject(request, 16 * 1024);
       const username = requiredString(body, "username");
+      const setInitialPassword = body.setInitialPassword === true;
+      if (setInitialPassword && !authentication.hasProfileInvitation(request)) {
+        throw new AuthenticationError(
+          403,
+          "A current invitation or local host access token is required",
+        );
+      }
       const attemptKey = request.socket.remoteAddress ?? "unknown";
       enforceLoginRateLimit(loginAttempts, attemptKey);
       recordLoginFailure(loginAttempts, attemptKey);
-      const sessionToken = await authentication.login(username, requiredString(body, "password"));
+      const sessionToken = await authentication.login(
+        username,
+        optionalString(body, "password"),
+        setInitialPassword,
+      );
       loginAttempts.delete(attemptKey);
       response.setHeader("set-cookie", sessionCookieHeader(sessionToken, requestIsSecure(request)));
       sendJson(response, 200, { authenticated: true });
       return;
     }
     if (request.method === "POST" && request.url === "/api/auth/register") {
-      if (!authentication.canRegister(request)) {
-        throw new AuthenticationError(
-          403,
-          "A current invitation or local host access token is required",
-        );
-      }
       const body = await readJsonObject(request, 16 * 1024);
       const sessionToken = await authentication.register(
         requiredString(body, "username"),
-        requiredString(body, "password"),
+        optionalString(body, "password"),
+        request,
       );
       response.setHeader("set-cookie", sessionCookieHeader(sessionToken, requestIsSecure(request)));
       sendJson(response, 201, { authenticated: true });
@@ -126,6 +136,9 @@ async function handleAuthenticationRequest(
   } catch (error) {
     sendJson(response, error instanceof AuthenticationError ? error.status : 400, {
       error: errorMessage(error),
+      ...(error instanceof AuthenticationError && error.code !== undefined
+        ? { code: error.code }
+        : {}),
     });
   }
 }

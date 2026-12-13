@@ -15,12 +15,14 @@ import {
   readLaserPointerSettings,
   readMarkdownBoxAppearance,
   readMarkdownColorStyles,
+  readPasswordsRequired,
   readSynchronizedInkColors,
   withAutosaveIntervalSeconds,
   withLanSharingDefault,
   withLaserPointerSettings,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
+  withPasswordsRequired,
   withSynchronizedInkColors,
   type AutosaveIntervalSeconds,
   type LaserPointerSettings,
@@ -41,6 +43,7 @@ export interface PortableProjectSettings {
   readonly markdownColorStyles?: MarkdownColorStyleLibrary;
   readonly laserPointerSettings?: LaserPointerSettings;
   readonly lanSharingDefault?: boolean;
+  readonly passwordsRequired?: boolean;
   readonly autosaveIntervalSeconds?: AutosaveIntervalSeconds;
 }
 
@@ -67,6 +70,7 @@ export function createProjectSettingsExport(settings: NotebookSettings): Project
         readLaserPointerSettings(settings.metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
       lanSharingDefault:
         readLanSharingDefault(settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED,
+      passwordsRequired: readPasswordsRequired(settings.metadata),
       autosaveIntervalSeconds:
         readAutosaveIntervalSeconds(settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
     },
@@ -91,15 +95,20 @@ export function isProjectSettingsExport(value: unknown): value is ProjectSetting
 export function isPortableProjectSettings(value: unknown): value is PortableProjectSettings {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, [], [
-      "defaultZoom",
-      "synchronizedInkColors",
-      "markdownBoxAppearance",
-      "markdownColorStyles",
-      "laserPointerSettings",
-      "lanSharingDefault",
-      "autosaveIntervalSeconds",
-    ])
+    !hasExactKeys(
+      value,
+      [],
+      [
+        "defaultZoom",
+        "synchronizedInkColors",
+        "markdownBoxAppearance",
+        "markdownColorStyles",
+        "laserPointerSettings",
+        "lanSharingDefault",
+        "passwordsRequired",
+        "autosaveIntervalSeconds",
+      ],
+    )
   ) {
     return false;
   }
@@ -114,6 +123,7 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
     (value.laserPointerSettings === undefined ||
       isLaserPointerSettings(value.laserPointerSettings)) &&
     (value.lanSharingDefault === undefined || typeof value.lanSharingDefault === "boolean") &&
+    (value.passwordsRequired === undefined || typeof value.passwordsRequired === "boolean") &&
     (value.autosaveIntervalSeconds === undefined ||
       isAutosaveIntervalSeconds(value.autosaveIntervalSeconds))
   );
@@ -146,6 +156,9 @@ export function mergePortableProjectSettings(
   }
   if (imported.lanSharingDefault !== undefined) {
     metadata = withLanSharingDefault(metadata, imported.lanSharingDefault);
+  }
+  if (imported.passwordsRequired !== undefined) {
+    metadata = withPasswordsRequired(metadata, imported.passwordsRequired);
   }
   if (imported.autosaveIntervalSeconds !== undefined) {
     metadata = withAutosaveIntervalSeconds(metadata, imported.autosaveIntervalSeconds);

@@ -62,6 +62,7 @@ export function createRequestGuard(options: HostSecurityOptions = {}) {
     const publicAuthenticationRoute =
       !websocket &&
       (request.url === "/api/auth/status" ||
+        (request.method === "GET" && request.url === "/api/auth/profiles") ||
         request.url === "/api/auth/login" ||
         request.url === "/api/auth/register");
     const protectedResource =

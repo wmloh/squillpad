@@ -114,10 +114,19 @@ async function handleProjectSettingsRequest(
       sendJson(response, 200, createProjectSettingsExport(current.notebook.settings));
       return;
     }
-    if (request.method === "POST" && request.url === "/api/project/settings/import") {
+    const importing = request.method === "POST" && request.url === "/api/project/settings/import";
+    const updatingPasswords =
+      request.method === "PUT" && request.url === "/api/project/settings/passwords";
+    if (importing || updatingPasswords) {
       const body = await readJsonObject(request, 256 * 1024);
-      const exported = requiredProjectSettingsExport(body);
-      const next = await hierarchy.importProjectSettings(exported.settings);
+      const settings = updatingPasswords
+        ? { passwordsRequired: requiredBoolean(body, "passwordsRequired") }
+        : requiredProjectSettingsExport(body).settings;
+      const save = () => hierarchy.importProjectSettings(settings);
+      const next =
+        settings.passwordsRequired !== undefined && authentication !== undefined
+          ? await authentication.updatePasswordPolicy(settings.passwordsRequired, save)
+          : await save();
       await onHierarchyMutation?.("import-project-settings", next);
       sendJson(response, 200, next);
       return;

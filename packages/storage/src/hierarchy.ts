@@ -210,12 +210,14 @@ export class ProjectHierarchyService {
 
   /** Atomically imports the explicitly portable project-wide settings. */
   importProjectSettings(settings: PortableProjectSettings): Promise<NotebookHierarchy> {
-    return this.#mutate(async () => {
-      const notebook = await this.#session.loadNotebook();
-      await this.#session.saveNotebook({
-        ...notebook,
-        settings: mergePortableProjectSettings(notebook.settings, settings),
-      });
+    return this.#mutateContent(async () => {
+      const current = await this.load();
+      const notebook = {
+        ...current.notebook,
+        settings: mergePortableProjectSettings(current.notebook.settings, settings),
+      };
+      await this.#session.saveNotebook(notebook);
+      return { ...current, notebook };
     });
   }
 

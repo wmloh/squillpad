@@ -24,6 +24,10 @@ There is no response-time or remediation SLA.
   grant no administrative authority. Administrative controls require the host token and a loopback
   connection. Treat invitation links as credentials and keep them within the trusted network.
   The built-in server uses unencrypted HTTP; it does not provide TLS for notebook traffic or password login. Do not port-forward it to the public internet.
+- Only the local host can change whether profiles require passwords, including through project
+  settings imports. When passwords are off, anyone who can reach the project can create a profile
+  or sign in as an existing profile. When passwords are turned back on, passwordless sessions are
+  revoked and profiles without a password need a current invitation or host link to set one.
 - Profile passwords are stored as salted scrypt hashes, while credentials and sessions are kept in
   the ignored `.squillpad-runtime/` directory. Non-secret profile preferences may be stored in
   `profiles/<username>.json` and can be included in GitHub snapshots; do not put secrets there.

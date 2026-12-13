@@ -9,6 +9,7 @@ import {
   DEFAULT_LAN_SHARING_ENABLED,
   readAutosaveIntervalSeconds,
   readLanSharingDefault,
+  readPasswordsRequired,
   type NotebookHierarchy,
   type NotebookManifest,
 } from "@squillpad/core-model";
@@ -102,9 +103,12 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           connections: [],
         };
     const authentication =
-      session === undefined || token === undefined
+      session === undefined || token === undefined || notebook === undefined
         ? undefined
-        : await AuthenticationService.open(session.projectRoot, token, profileSettings);
+        : await AuthenticationService.open(session.projectRoot, token, profileSettings, {
+            projectId: notebook.projectId,
+            passwordsRequired: readPasswordsRequired(notebook.settings.metadata),
+          });
     const hierarchy = session === undefined ? undefined : new ProjectHierarchyService(session);
     synchronization =
       session === undefined || hierarchy === undefined || notebook === undefined
@@ -130,6 +134,11 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             flushProfileSettings: () => profileSettings?.flush() ?? Promise.resolve(),
             cleanupOrphanImageAssets: () => projectSession.cleanupOrphanImageAssets(),
             reloadCanonical: async (projectId) => {
+              const restored = await projectSession.loadNotebook();
+              await authentication?.updatePasswordPolicy(
+                readPasswordsRequired(restored.settings.metadata),
+                () => Promise.resolve(),
+              );
               await synchronization!.reloadCanonicalProject(projectId);
               await profileSettings?.reload();
             },

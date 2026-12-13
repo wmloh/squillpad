@@ -142,6 +142,7 @@
 [data-theme="dark"] .editable-title:focus,
 [data-theme="dark"] .page-heading select,
 [data-theme="dark"] .connection-card input,
+[data-theme="dark"] .connection-card select,
 [data-theme="dark"] .tool-style input[type="color"],
 [data-theme="dark"] .markdown-search input[type="search"] {
   border-color: var(--app-control-border);

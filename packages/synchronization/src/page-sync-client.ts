@@ -21,10 +21,12 @@ export type SynchronizationStatus =
   | "host-disconnected"
   | "project-reloaded"
   | "page-deleted"
+  | "session-revoked"
   | "host-stopped";
 
 export const HOST_STOPPED_CLOSE_CODE = 4401;
 export const HOST_STOPPED_CLOSE_REASON = "Host stopped";
+export const SESSION_REVOKED_CLOSE_REASON = "Session revoked";
 export const REPOSITORY_OPERATION_CLOSE_CODE = 4423;
 export const REPOSITORY_OPERATION_CLOSE_REASON = "Repository snapshot operation in progress";
 export const PROJECT_RELOADED_CLOSE_CODE = 4409;
@@ -131,7 +133,9 @@ export class PageSyncClient {
         event.code === PROJECT_RELOADED_CLOSE_CODE
           ? "project-reloaded"
           : event.code === HOST_STOPPED_CLOSE_CODE
-            ? "host-stopped"
+            ? event.reason === SESSION_REVOKED_CLOSE_REASON
+              ? "session-revoked"
+              : "host-stopped"
             : event.code === PAGE_DELETED_CLOSE_CODE
               ? "page-deleted"
               : undefined;

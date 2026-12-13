@@ -555,6 +555,8 @@ function syncStatusLabel(status: SynchronizationStatus): string {
       return "Page deleted";
     case "host-stopped":
       return "Host stopped";
+    case "session-revoked":
+      return "Signed out";
   }
 }
 

@@ -6,8 +6,14 @@ import { resolve, join } from "node:path";
 import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   readAutosaveIntervalSeconds,
+  readPasswordsRequired,
 } from "@squillpad/core-model";
-import { createProject, openProject, ProjectHierarchyService } from "@squillpad/storage";
+import {
+  createProject,
+  openProject,
+  ProfileSettingsStore,
+  ProjectHierarchyService,
+} from "@squillpad/storage";
 import { createHostServer } from "../src/app.js";
 import { AuthenticationService } from "../src/authentication.js";
 import { HostSynchronizationService } from "../src/host-synchronization.js";
@@ -127,14 +133,20 @@ async function createSecuredHost() {
   const testToken = "e".repeat(43);
   const securedSession = await createProject(await temporaryProjectRoot("security-"));
   const securedHierarchy = new ProjectHierarchyService(securedSession);
+  const notebook = await securedSession.loadNotebook();
   const securedSynchronization = new HostSynchronizationService({
     hierarchy: securedHierarchy,
-    projectId: (await securedSession.loadNotebook()).projectId,
+    projectId: notebook.projectId,
     projectRoot: securedSession.projectRoot,
   });
   const securedAuthentication = await AuthenticationService.open(
     securedSession.projectRoot,
     testToken,
+    await ProfileSettingsStore.open(securedSession.projectRoot),
+    {
+      projectId: notebook.projectId,
+      passwordsRequired: readPasswordsRequired(notebook.settings.metadata),
+    },
   );
   const connectionUrl = `http://127.0.0.1:4274/#access_token=${securedAuthentication.invitationToken}`;
   const qr = await QRCode.toDataURL(connectionUrl);
@@ -144,7 +156,7 @@ async function createSecuredHost() {
     hierarchy: securedHierarchy,
     synchronization: securedSynchronization,
     token: testToken,
-    webRoot: resolve("../web/dist"),
+    webRoot: resolve(process.env.SQUILLPAD_E2E_WEB_ROOT ?? "../web/dist"),
     sharing: () => ({ enabled: true, connections: [{ url: connectionUrl, qr }] }),
   });
   return {

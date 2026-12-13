@@ -60,7 +60,10 @@ export interface RuntimeCacheCleanupResponse {
 
 export interface AuthenticationStatusResponse {
   readonly authenticated: boolean;
+  readonly canRegister?: boolean;
   readonly hostAuthorized: boolean;
+  readonly passwordsRequired?: boolean;
+  readonly projectId?: string;
   readonly profileSettingsAvailable?: boolean;
   readonly profileSettings?: ProfileSettings;
   readonly palmRejection?: boolean;

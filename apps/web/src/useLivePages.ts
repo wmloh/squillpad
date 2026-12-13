@@ -308,7 +308,8 @@ export function useLivePages({
         });
         const disposeStatusObserver = client.subscribe((status) => {
           setSyncStatuses((current) => ({ ...current, [pageId]: status }));
-          if (status === "project-reloaded") window.location.reload();
+          if (status === "project-reloaded" || status === "session-revoked")
+            window.location.reload();
           if (status === "host-stopped" || status === "host-disconnected") {
             if (!hostSessionRef.current) {
               setReadyPageIds((current) => new Set([...current, ...Object.keys(pagesRef.current)]));

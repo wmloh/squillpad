@@ -14,7 +14,7 @@ import {
   type ProfileSettingsExport,
   type ProfileSettingsRecord,
 } from "@squillpad/core-model";
-import { ProfileSettingsStore } from "@squillpad/storage";
+import type { ProfileSettingsStore } from "@squillpad/storage";
 
 import { isLoopbackAddress } from "./security.js";
 
@@ -28,8 +28,8 @@ export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
 interface StoredAccount {
   readonly username: string;
-  readonly salt: string;
-  readonly passwordHash: string;
+  readonly salt?: string;
+  readonly passwordHash?: string;
   readonly createdAt: string;
   readonly preferences?: AccountPreferences;
 }
@@ -44,6 +44,12 @@ interface StoredSession {
   readonly username: string;
   readonly tokenHash: string;
   readonly createdAt: string;
+  readonly passwordless?: true;
+}
+
+interface ProjectAuthenticationOptions {
+  readonly projectId?: string;
+  readonly passwordsRequired?: boolean;
 }
 
 interface CredentialDocument {
@@ -57,6 +63,8 @@ export interface AuthenticationStatus {
   readonly canRegister: boolean;
   readonly hasAccounts: boolean;
   readonly hostAuthorized: boolean;
+  readonly passwordsRequired: boolean;
+  readonly projectId?: string;
   readonly profileSettingsAvailable?: boolean;
   readonly profileSettings?: ProfileSettings;
   readonly palmRejection: boolean;
@@ -70,10 +78,12 @@ export class AuthenticationService {
   readonly #accessToken: string | undefined;
   readonly #filePath: string;
   readonly #profileSettings: ProfileSettingsStore | undefined;
+  readonly #projectId: string | undefined;
   readonly invitationToken = randomBytes(32).toString("base64url");
   readonly #sessionListeners = new Set<() => void>();
   #sessionHashes: Set<string>;
   #document: CredentialDocument;
+  #passwordsRequired: boolean;
   #mutationQueue = Promise.resolve();
   #writeQueue = Promise.resolve();
 
@@ -82,18 +92,22 @@ export class AuthenticationService {
     accessToken: string | undefined,
     document: CredentialDocument,
     profileSettings: ProfileSettingsStore | undefined,
+    options: ProjectAuthenticationOptions,
   ) {
     this.#filePath = filePath;
     this.#accessToken = accessToken;
     this.#document = document;
     this.#sessionHashes = new Set(document.sessions.map((session) => session.tokenHash));
     this.#profileSettings = profileSettings;
+    this.#projectId = options.projectId;
+    this.#passwordsRequired = options.passwordsRequired ?? true;
   }
 
   static async open(
     projectRoot: string,
     accessToken?: string,
     profileSettings?: ProfileSettingsStore,
+    options: ProjectAuthenticationOptions = {},
   ): Promise<AuthenticationService> {
     const directory = join(projectRoot, ".squillpad-runtime", "auth");
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -114,7 +128,15 @@ export class AuthenticationService {
     } catch (error) {
       if (!isMissingFile(error)) throw error;
     }
-    return new AuthenticationService(filePath, accessToken, document, profileSettings);
+    const service = new AuthenticationService(
+      filePath,
+      accessToken,
+      document,
+      profileSettings,
+      options,
+    );
+    if (service.#passwordsRequired) await service.#revokePasswordlessSessions();
+    return service;
   }
 
   status(request: IncomingMessage): AuthenticationStatus {
@@ -131,6 +153,8 @@ export class AuthenticationService {
       canRegister: this.canRegister(request),
       hasAccounts: this.#document.accounts.length > 0,
       hostAuthorized,
+      passwordsRequired: this.#passwordsRequired,
+      ...(this.#projectId === undefined ? {} : { projectId: this.#projectId }),
       ...(this.#profileSettings === undefined ? {} : { profileSettingsAvailable: true }),
       ...(profile === undefined ? {} : { profileSettings: cloneProfileSettings(profile) }),
       palmRejection,
@@ -152,6 +176,10 @@ export class AuthenticationService {
   }
 
   canRegister(request: IncomingMessage): boolean {
+    return !this.#passwordsRequired || this.hasProfileInvitation(request);
+  }
+
+  hasProfileInvitation(request: IncomingMessage): boolean {
     const credential = requestCredential(request);
     return (
       this.isHostRequest(request) ||
@@ -177,55 +205,96 @@ export class AuthenticationService {
     };
   }
 
-  async register(usernameInput: string, password: string): Promise<string> {
+  async updatePasswordPolicy<T>(required: boolean, saveSettings: () => Promise<T>): Promise<T> {
     return this.#exclusive(async () => {
+      // Flush any earlier revocation before a restart could accept passwordless sessions again.
+      if (!required && this.#passwordsRequired) await this.#persist();
+      const saved = await saveSettings();
+      this.#passwordsRequired = required;
+      if (required) await this.#revokePasswordlessSessions();
+      return saved;
+    });
+  }
+
+  async register(
+    usernameInput: string,
+    password?: string,
+    request?: IncomingMessage,
+  ): Promise<string> {
+    return this.#exclusive(async () => {
+      if (request !== undefined && !this.canRegister(request)) {
+        throw new AuthenticationError(
+          403,
+          "A current invitation or local host access token is required",
+        );
+      }
       const username = normalizeUsername(usernameInput);
       if (this.#document.accounts.some((account) => account.username === username)) {
         throw new AuthenticationError(409, "That username is already registered");
       }
-      const salt = randomBytes(16);
-      const passwordHash = await derivePassword(password, salt);
       const account: StoredAccount = {
         username,
-        salt: salt.toString("base64url"),
-        passwordHash: passwordHash.toString("base64url"),
+        ...(this.#passwordsRequired ? await createPasswordCredentials(password) : {}),
         createdAt: new Date().toISOString(),
       };
-      const session = createSession(username);
-      this.#document = {
+      const session = createSession(username, !this.#passwordsRequired);
+      await this.#commitCredentials({
         version: 1,
         accounts: [...this.#document.accounts, account],
         sessions: appendSession(this.#document.sessions, session.stored),
-      };
-      await this.#persist();
+      });
       return session.token;
     });
   }
 
-  async login(usernameInput: string, password: string): Promise<string> {
+  async login(
+    usernameInput: string,
+    password?: string,
+    setInitialPassword = false,
+  ): Promise<string> {
     return this.#exclusive(async () => {
       const username = normalizeUsername(usernameInput);
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      const salt =
-        account === undefined ? Buffer.alloc(16) : Buffer.from(account.salt, "base64url");
-      const actual = await derivePassword(password, salt);
-      const expected =
-        account === undefined
-          ? Buffer.alloc(actual.length)
-          : Buffer.from(account.passwordHash, "base64url");
-      if (
-        expected.length !== actual.length ||
-        !timingSafeEqual(expected, actual) ||
-        account === undefined
-      ) {
-        throw new AuthenticationError(401, "Invalid username or password");
+      let accounts = this.#document.accounts;
+      if (this.#passwordsRequired) {
+        if (account !== undefined && account.passwordHash === undefined) {
+          if (!setInitialPassword) {
+            throw new AuthenticationError(
+              409,
+              "Set a password for this profile",
+              "password-setup-required",
+            );
+          }
+          const credentials = await createPasswordCredentials(password);
+          accounts = accounts.map((candidate) =>
+            candidate === account ? { ...account, ...credentials } : candidate,
+          );
+        } else {
+          if (setInitialPassword) {
+            throw new AuthenticationError(
+              409,
+              "This profile already has a password",
+              "password-already-set",
+            );
+          }
+          await verifyPassword(account, password);
+        }
+      } else {
+        if (setInitialPassword) {
+          throw new AuthenticationError(
+            409,
+            "This project no longer requires passwords",
+            "password-mode-changed",
+          );
+        }
+        if (account === undefined) throw new AuthenticationError(401, "Profile not found");
       }
-      const session = createSession(username);
-      this.#document = {
+      const session = createSession(username, !this.#passwordsRequired);
+      await this.#commitCredentials({
         ...this.#document,
+        accounts,
         sessions: appendSession(this.#document.sessions, session.stored),
-      };
-      await this.#persist();
+      });
       return session.token;
     });
   }
@@ -339,6 +408,10 @@ export class AuthenticationService {
     return this.#document.accounts.map(({ username, createdAt }) => ({ username, createdAt }));
   }
 
+  listProfileNames(): readonly string[] {
+    return this.#document.accounts.map(({ username }) => username).sort();
+  }
+
   /** Returns the complete settings record for the signed-in profile. */
   profileSettings(request: IncomingMessage): ProfileSettings {
     const username = this.#requireProfileUsername(request);
@@ -404,16 +477,14 @@ export class AuthenticationService {
       const username = normalizeUsername(usernameInput);
       const existing = this.#document.accounts.find((account) => account.username === username);
       if (existing === undefined) throw new AuthenticationError(404, "Account not found");
-      const salt = randomBytes(16);
-      const passwordHash = await derivePassword(password, salt);
+      const credentials = await createPasswordCredentials(password);
       this.#document = {
         version: 1,
         accounts: this.#document.accounts.map((account) =>
           account.username === username
             ? {
                 ...account,
-                salt: salt.toString("base64url"),
-                passwordHash: passwordHash.toString("base64url"),
+                ...credentials,
               }
             : account,
         ),
@@ -503,12 +574,33 @@ export class AuthenticationService {
     return result;
   }
 
-  #persist(): Promise<void> {
+  async #revokePasswordlessSessions(): Promise<void> {
+    const sessions = this.#document.sessions.filter((session) => session.passwordless !== true);
+    if (sessions.length === this.#document.sessions.length) return;
+    this.#document = { ...this.#document, sessions };
+    await this.#persist();
+  }
+
+  async #commitCredentials(document: CredentialDocument): Promise<void> {
+    await this.#write(document);
+    this.#document = document;
+    this.#notifyRevocations();
+  }
+
+  #notifyRevocations(): void {
     const current = new Set(this.#document.sessions.map((session) => session.tokenHash));
     const revoked = [...this.#sessionHashes].some((hash) => !current.has(hash));
     this.#sessionHashes = current;
     if (revoked) for (const listener of this.#sessionListeners) listener();
-    const contents = JSON.stringify(this.#document, null, 2) + "\n";
+  }
+
+  #persist(): Promise<void> {
+    this.#notifyRevocations();
+    return this.#write(this.#document);
+  }
+
+  #write(document: CredentialDocument): Promise<void> {
+    const contents = JSON.stringify(document, null, 2) + "\n";
     const operation = this.#writeQueue.then(async () => {
       const temporaryPath = `${this.#filePath}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
       try {
@@ -526,11 +618,13 @@ export class AuthenticationService {
 
 export class AuthenticationError extends Error {
   readonly status: number;
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "AuthenticationError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -581,11 +675,40 @@ async function derivePassword(password: string, salt: Buffer): Promise<Buffer> {
   });
 }
 
-function createSession(username: string): { token: string; stored: StoredSession } {
+async function createPasswordCredentials(password: string | undefined) {
+  if (!password) throw new AuthenticationError(400, "Enter a password for this profile");
+  const salt = randomBytes(16);
+  const passwordHash = await derivePassword(password, salt);
+  return { salt: salt.toString("base64url"), passwordHash: passwordHash.toString("base64url") };
+}
+
+async function verifyPassword(account: StoredAccount | undefined, password: string | undefined) {
+  if (!password) throw new AuthenticationError(400, "Enter your password");
+  const salt =
+    account?.salt === undefined ? Buffer.alloc(16) : Buffer.from(account.salt, "base64url");
+  const actual = await derivePassword(password, salt);
+  const expected =
+    account?.passwordHash === undefined
+      ? Buffer.alloc(actual.length)
+      : Buffer.from(account.passwordHash, "base64url");
+  if (!timingSafeEqual(expected, actual) || account === undefined) {
+    throw new AuthenticationError(401, "Invalid username or password");
+  }
+}
+
+function createSession(
+  username: string,
+  passwordless: boolean,
+): { token: string; stored: StoredSession } {
   const token = randomBytes(32).toString("base64url");
   return {
     token,
-    stored: { username, tokenHash: hashToken(token), createdAt: new Date().toISOString() },
+    stored: {
+      username,
+      tokenHash: hashToken(token),
+      createdAt: new Date().toISOString(),
+      ...(passwordless ? { passwordless: true } : {}),
+    },
   };
 }
 
@@ -622,9 +745,12 @@ function parseCredentialDocument(contents: string): CredentialDocument {
   if (new Set(accounts.map((account) => account.username)).size !== accounts.length) {
     throw new Error("Credential store contains duplicate accounts");
   }
-  const usernames = new Set(accounts.map((account) => account.username));
+  const accountsByName = new Map(accounts.map((account) => [account.username, account]));
   if (
-    sessions.some((session) => !usernames.has(session.username)) ||
+    sessions.some((session) => {
+      const account = accountsByName.get(session.username);
+      return account === undefined || (account.passwordHash === undefined && !session.passwordless);
+    }) ||
     new Set(sessions.map((session) => session.tokenHash)).size !== sessions.length
   ) {
     throw new Error("Credential store contains invalid sessions");
@@ -635,18 +761,18 @@ function parseCredentialDocument(contents: string): CredentialDocument {
 function parseAccount(value: unknown): StoredAccount {
   if (typeof value !== "object" || value === null) throw new Error("Invalid account record");
   const record = value as Record<string, unknown>;
+  const { username, salt, passwordHash, createdAt } = record;
+  const hasPassword = salt !== undefined || passwordHash !== undefined;
   if (
-    ![record.username, record.salt, record.passwordHash, record.createdAt].every(
-      (item) => typeof item === "string",
-    )
-  ) {
-    throw new Error("Invalid account record");
-  }
-  if (
-    !USERNAME_PATTERN.test(record.username as string) ||
-    !/^[A-Za-z0-9_-]{22}$/.test(record.salt as string) ||
-    !/^[A-Za-z0-9_-]{43}$/.test(record.passwordHash as string) ||
-    !validDate(record.createdAt as string)
+    typeof username !== "string" ||
+    !USERNAME_PATTERN.test(username) ||
+    typeof createdAt !== "string" ||
+    !validDate(createdAt) ||
+    (hasPassword &&
+      (typeof salt !== "string" ||
+        !/^[A-Za-z0-9_-]{22}$/.test(salt) ||
+        typeof passwordHash !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(passwordHash)))
   ) {
     throw new Error("Invalid account record");
   }
@@ -699,7 +825,8 @@ function parseSession(value: unknown): StoredSession {
   if (
     !USERNAME_PATTERN.test(record.username as string) ||
     !/^[A-Za-z0-9_-]{43}$/.test(record.tokenHash as string) ||
-    !validDate(record.createdAt as string)
+    !validDate(record.createdAt as string) ||
+    (record.passwordless !== undefined && record.passwordless !== true)
   ) {
     throw new Error("Invalid session record");
   }

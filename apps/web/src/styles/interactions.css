@@ -83,7 +83,8 @@ a,
   font-size: calc(var(--app-font-size-compact) * var(--app-text-scale));
   line-height: 1.7;
 }
-.connection-card input {
+.connection-card input,
+.connection-card select {
   color: var(--app-text);
   background: var(--app-surface);
 }

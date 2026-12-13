@@ -22,9 +22,8 @@ for (const mode of ["host", "invitation"] as const) {
     );
     await expect(page.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Create profile" })).toBeDisabled();
-    await page.screenshot({
-      path: `../../.squillpad-runtime/auth-${mode}-light.png`,
-    });
+    const profiles = page.getByRole("combobox", { name: "Profile", exact: true });
+    await expect(profiles).toHaveValue(":new");
     await page.evaluate(() =>
       localStorage.setItem(
         "squillpad:application-preferences:v1",
@@ -33,10 +32,9 @@ for (const mode of ["host", "invitation"] as const) {
     );
     await page.reload();
     await expect(page.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
-    await page.screenshot({
-      path: `../../.squillpad-runtime/auth-${mode}-dark.png`,
-    });
-    await page.getByLabel("Username").fill(`collaborator-${mode}`);
+    const name = page.getByRole("textbox", { name: "Profile name" });
+    await expect(name).toHaveAccessibleDescription(/Use 3–32/);
+    await name.fill(`collaborator-${mode}`);
     await page.getByLabel("Password", { exact: true }).fill("x");
     const createProfile = page.getByRole("button", { name: "Create profile" });
     await createProfile.focus();
@@ -60,10 +58,97 @@ for (const mode of ["host", "invitation"] as const) {
     ).toBeVisible();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
-    await page.getByLabel("Username").fill(`collaborator-${mode}`);
+    await expect(profiles).toHaveValue(`collaborator-${mode}`);
+    await expect(name).toBeHidden();
     await page.getByLabel("Password", { exact: true }).fill("x");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
+
+test("supports passwordless profile creation, revocation and first-password setup", async ({
+  page,
+  browser,
+}) => {
+  const base = "http://127.0.0.1:4274";
+  const token = "e".repeat(43);
+  const hostHeaders = { authorization: `Bearer ${token}` };
+  await page.goto(base);
+  await expect(page.getByRole("combobox", { name: "Profile" })).toBeDisabled();
+  await expect(
+    page.getByText("Open an invitation from the host to create a profile."),
+  ).toBeVisible();
+  const hostRegistration = await page.request.post(`${base}/api/auth/register`, {
+    headers: hostHeaders,
+    data: { username: "owner", password: "owner-password" },
+  });
+  expect(hostRegistration.status()).toBe(201);
+  const sharing = await page.request.get(`${base}/api/sharing`, { headers: hostHeaders });
+  const invitation = (await sharing.json()).connections[0].url as string;
+  await page.goto(`${base}/#access_token=${token}`);
+  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await page.locator(".section-settings > summary").click();
+  const requirePasswords = page.getByRole("checkbox", { name: "Require profile passwords" });
+  await expect(requirePasswords).toBeChecked();
+  await requirePasswords.press("Space");
+  await expect(requirePasswords).not.toBeChecked();
+
+  const guestContext = await browser.newContext({ viewport: { width: 420, height: 800 } });
+  try {
+    const guest = await guestContext.newPage();
+    await guest.goto(base);
+    const profiles = guest.getByRole("combobox", { name: "Profile", exact: true });
+    await expect(profiles).toBeEnabled();
+    await expect(profiles).toHaveValue("");
+    expect(await profiles.ariaSnapshot()).toContain('option "owner"');
+    await profiles.selectOption("owner");
+    await guest.reload();
+    await expect(profiles).toHaveValue("owner");
+    await guest.keyboard.press("Tab");
+    await expect(profiles).toBeFocused();
+    expect(await profiles.evaluate((control) => getComputedStyle(control).outlineStyle)).toBe(
+      "solid",
+    );
+    await profiles.press("End");
+    await expect(profiles).toHaveValue(":new");
+    await guest.keyboard.press("Tab");
+    const name = guest.getByRole("textbox", { name: "Profile name" });
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAccessibleDescription(/Start with a letter or number/);
+    await name.fill("Lan-Writer");
+    await expect(guest.getByLabel("Password", { exact: true })).toBeHidden();
+    await name.press("Enter");
+    await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+    await guest.locator(".section-settings > summary").click();
+    await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
+    await guest.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(profiles).toHaveValue("lan-writer");
+    await guest.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+
+    await page.getByText("Require profile passwords", { exact: true }).click();
+    await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
+    await expect(profiles).toHaveValue("lan-writer");
+    await guest.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(guest.getByRole("alert")).toContainText("Open a current invitation");
+    await guest.goto(invitation);
+    await expect(profiles).toHaveValue("lan-writer");
+    await guest.getByRole("button", { name: "Sign in", exact: true }).click();
+    const password = guest.getByLabel("Choose a password", { exact: true });
+    await expect(password).toBeFocused();
+    await password.fill("lan-password");
+    await password.press("Enter");
+    await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+
+    const removal = await page.request.post(`${base}/api/auth/remove-account`, {
+      headers: hostHeaders,
+      data: { username: "lan-writer" },
+    });
+    expect(removal).toBeOK();
+    await expect(profiles).toHaveValue("");
+    await expect(profiles.locator('option[value="lan-writer"]')).toHaveCount(0);
+  } finally {
+    await guestContext.close();
+  }
+});

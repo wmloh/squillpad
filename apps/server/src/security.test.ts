@@ -5,6 +5,7 @@ import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { readPasswordsRequired } from "@squillpad/core-model";
 import {
   replacePageContent,
   updateMarkdownSource,
@@ -396,6 +397,112 @@ it("scopes invitations to registration and keeps administration local", async ()
     ).status,
   ).toBe(200);
   expect(auth.acceptsCredential(await auth.login("invited", "changed"))).toBe(true);
+});
+
+it("lets only the host change password policy and enforces it for LAN profiles", async () => {
+  const f = await fixture(createAccessToken(), true);
+  const auth = f.authentication!;
+  const host = { authorization: `Bearer ${f.token}`, "content-type": "application/json" };
+  const invite = { authorization: `Bearer ${auth.invitationToken}` };
+  const sendFromLan = (path: string, method: string, data: object, headers = {}) =>
+    requestFromRemote(`${f.base}${path}`, {
+      method,
+      body: JSON.stringify(data),
+      headers: { "content-type": "application/json", ...headers },
+    });
+  const updatePath = "/api/project/settings/passwords";
+  const importPath = "/api/project/settings/import";
+  const importedPolicy = (passwordsRequired: boolean) => ({
+    export: {
+      format: "squillpad-project-settings",
+      schemaVersion: 1,
+      settings: { passwordsRequired },
+    },
+  });
+  const login = (username: string, credentials: object = {}, headers = {}) =>
+    sendFromLan("/api/auth/login", "POST", { username, ...credentials }, headers);
+  const protectedSession = await auth.register("protected-profile", "original-password");
+  const protectedCookie = { cookie: `squillpad_session=${protectedSession}` };
+
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(true);
+  expect((await login("protected-profile", { password: "wrong" })).status).toBe(401);
+  expect((await login("protected-profile", { password: "original-password" })).status).toBe(200);
+  for (const credential of [protectedCookie, { ...protectedCookie, ...host }]) {
+    expect(
+      (await sendFromLan(updatePath, "PUT", { passwordsRequired: false }, credential)).status,
+    ).toBe(403);
+    expect((await sendFromLan(importPath, "POST", importedPolicy(false), credential)).status).toBe(
+      403,
+    );
+  }
+  const unavailableHierarchy = vi
+    .spyOn(f.hierarchy, "load")
+    .mockRejectedValueOnce(new Error("Cannot read hierarchy"));
+  expect(
+    (
+      await fetch(`${f.base}${updatePath}`, {
+        method: "PUT",
+        headers: host,
+        body: JSON.stringify({ passwordsRequired: false }),
+      })
+    ).status,
+  ).toBe(400);
+  unavailableHierarchy.mockRestore();
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(true);
+  expect(
+    (
+      await fetch(`${f.base}${updatePath}`, {
+        method: "PUT",
+        headers: host,
+        body: JSON.stringify({ passwordsRequired: false }),
+      })
+    ).status,
+  ).toBe(200);
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(false);
+  expect(
+    (await sendFromLan("/api/auth/register", "POST", { username: "lan-profile" })).status,
+  ).toBe(201);
+  expect((await login("lan-profile")).status).toBe(200);
+  const names = await requestFromRemote(`${f.base}/api/auth/profiles`);
+  expect(names.status).toBe(200);
+  expect(JSON.parse(names.body)).toEqual({ profiles: ["lan-profile", "protected-profile"] });
+  expect(
+    (
+      await requestFromRemote(`${f.base}/api/auth/profiles`, {
+        headers: { origin: "https://untrusted.example" },
+      })
+    ).status,
+  ).toBe(403);
+
+  const passwordlessSession = await auth.login("protected-profile");
+  const client = f.connect(passwordlessSession);
+  await expect.poll(() => client.status).toBe("synchronized");
+  expect(
+    (
+      await fetch(`${f.base}${importPath}`, {
+        method: "POST",
+        headers: host,
+        body: JSON.stringify(importedPolicy(true)),
+      })
+    ).status,
+  ).toBe(200);
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(true);
+  await expect.poll(() => client.status).toBe("session-revoked");
+  expect(auth.acceptsCredential(passwordlessSession)).toBe(false);
+  expect(auth.acceptsCredential(protectedSession)).toBe(true);
+  expect((await login("protected-profile", { password: "original-password" })).status).toBe(200);
+  const setup = await login("lan-profile");
+  expect(setup.status).toBe(409);
+  expect(JSON.parse(setup.body)).toMatchObject({ code: "password-setup-required" });
+  const firstPassword = { password: "new-password", setInitialPassword: true };
+  expect((await login("lan-profile", firstPassword)).status).toBe(403);
+  expect((await login("lan-profile", firstPassword, invite)).status).toBe(200);
+  expect((await login("lan-profile", firstPassword, invite)).status).toBe(409);
+  expect((await login("lan-profile", { password: "new-password" })).status).toBe(200);
+  expect(
+    (await sendFromLan("/api/auth/register", "POST", { username: "no-invite", password: "x" }))
+      .status,
+  ).toBe(403);
 });
 
 it.each(["logout", "reset", "remove", "evict"] as const)(

@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   isProjectSettingsExport,
+  readPasswordsRequired,
   serializeCanonicalJson,
   type NotebookHierarchy,
   type ProjectSettingsExport,
@@ -62,7 +63,7 @@ const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
 const PROJECT_PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const SAVE_STATUS_POSSIBILITIES = "Saving, Saved, Save error";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
-  "Connecting, Waiting for a connection slot, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Host stopped";
+  "Connecting, Waiting for a connection slot, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Signed out, Host stopped";
 let nextPictureInPictureId = 0;
 
 type PendingDeletion =
@@ -555,7 +556,10 @@ export function App() {
         });
         if (!cancelled) setProjectPresence(next.participants);
       } catch {
-        // Presence is auxiliary; keep the last roster when a heartbeat is unavailable.
+        const status = await requestJson<AuthenticationStatusResponse>("/api/auth/status", {
+          method: "GET",
+        }).catch(() => undefined);
+        if (!cancelled && requiresProfileAuthentication(status)) location.reload();
       }
     };
     void refresh();
@@ -828,22 +832,37 @@ export function App() {
       if (!isProjectSettingsExport(parsed)) {
         throw new Error("Choose a valid SquillPad project-settings export file");
       }
-      await mutateHierarchy((isCurrent) =>
-        withRepositoryOperationRetry(() => {
-          if (!isCurrent() || clientReadOnlyRef.current) return Promise.resolve(undefined);
-          return requestJson<NotebookHierarchy>("/api/project/settings/import", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ export: parsed }),
-          });
-        }),
-      );
+      await writeProjectSettings("/api/project/settings/import", "POST", { export: parsed });
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
       setBusy(false);
     }
   };
+  const updatePasswordsRequired = async (passwordsRequired: boolean) => {
+    if (!hostSessionRef.current || clientReadOnlyRef.current) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await writeProjectSettings("/api/project/settings/passwords", "PUT", { passwordsRequired });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+  function writeProjectSettings(url: string, method: "POST" | "PUT", settings: object) {
+    return mutateHierarchy((isCurrent) =>
+      withRepositoryOperationRetry(() => {
+        if (!isCurrent() || clientReadOnlyRef.current) return Promise.resolve(undefined);
+        return requestJson<NotebookHierarchy>(url, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(settings),
+        });
+      }),
+    );
+  }
   const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
   const logout = async () => {
     invalidateProfileSession();
@@ -966,6 +985,7 @@ export function App() {
           authenticatedUsername,
           applicationPageBackground: applicationPreferences.pageBackground,
           hostSession,
+          passwordsRequired: readPasswordsRequired(hierarchy.notebook.settings.metadata),
           clientReadOnly,
           busy,
           profileSettingsImportRef,
@@ -991,6 +1011,7 @@ export function App() {
           onImportProfileSettings: (event) => void importProfileSettings(event),
           onExportProjectSettings: () => void exportProjectSettings(),
           onImportProjectSettings: (event) => void importProjectSettings(event),
+          onPasswordsRequiredChange: (required) => void updatePasswordsRequired(required),
         }}
         onCreateSection={createSection}
         onCreatePage={createPage}
@@ -1219,6 +1240,8 @@ function synchronizationStatusDescription(status: SynchronizationStatus): string
       return "This page was deleted from the notebook.";
     case "host-stopped":
       return "The host stopped, so this page is read-only.";
+    case "session-revoked":
+      return "This profile session ended. Sign in again to continue.";
   }
 }
 

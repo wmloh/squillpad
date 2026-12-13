@@ -5,6 +5,7 @@ export const MARKDOWN_BOX_APPEARANCE_METADATA_KEY = "squillpad:markdown-box-appe
 export const MARKDOWN_COLOR_STYLES_METADATA_KEY = "squillpad:markdown-color-styles";
 export const LASER_POINTER_SETTINGS_METADATA_KEY = "squillpad:laser-pointer-settings";
 export const LAN_SHARING_DEFAULT_METADATA_KEY = "squillpad:lan-sharing-default";
+export const PASSWORDS_REQUIRED_METADATA_KEY = "squillpad:passwords-required";
 export const AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY = "squillpad:autosave-interval-seconds";
 export const SECTION_COLOR_METADATA_KEY = "squillpad:section-color";
 
@@ -120,6 +121,19 @@ export const DEFAULT_MARKDOWN_BOX_APPEARANCE: MarkdownBoxAppearance = {
   fontSize: DEFAULT_MARKDOWN_FONT_SIZE,
 };
 export const DEFAULT_LASER_POINTER_SETTINGS: LaserPointerSettings = { decaySeconds: 1.4 };
+
+/** Existing projects and invalid values default to requiring passwords. */
+export function readPasswordsRequired(metadata: CanonicalMetadata): boolean {
+  return metadata[PASSWORDS_REQUIRED_METADATA_KEY] !== false;
+}
+
+export function withPasswordsRequired(
+  metadata: CanonicalMetadata,
+  required: boolean,
+): CanonicalMetadata {
+  if (typeof required !== "boolean") throw new Error("Passwords required must be a boolean");
+  return { ...metadata, [PASSWORDS_REQUIRED_METADATA_KEY]: required };
+}
 
 /** Reads the project default for LAN sharing from notebook metadata. */
 export function readLanSharingDefault(metadata: CanonicalMetadata): boolean | undefined {

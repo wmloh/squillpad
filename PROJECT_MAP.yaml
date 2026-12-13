@@ -9,7 +9,7 @@ apps/:
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       PageWorkspace.tsx: Selected page and shared canvas integration
-      "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection and sharing controls
+      "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       "{ConfirmationDialog.tsx,useModalDialog.ts}": Confirmations and shared native modal dialog lifecycle
       useRepositorySynchronization.ts: Snapshot operation state and API calls
@@ -27,7 +27,7 @@ apps/:
       host-service.ts: Host and project lifecycle
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups, and static assets
-      "{authentication,security,logging}.ts": Profiles, request access, and logging
+      "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
       "repository-{synchronization,merge}.ts": Snapshot policy and canonical merge

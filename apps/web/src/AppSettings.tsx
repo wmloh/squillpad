@@ -49,6 +49,7 @@ export interface AppSettingsProps {
   readonly authenticatedUsername: string | undefined;
   readonly applicationPageBackground: "blank" | "ruled" | "grid";
   readonly hostSession: boolean;
+  readonly passwordsRequired: boolean;
   readonly clientReadOnly: boolean;
   readonly busy: boolean;
   readonly profileSettingsImportRef: RefObject<HTMLInputElement | null>;
@@ -67,6 +68,7 @@ export interface AppSettingsProps {
   readonly onImportProfileSettings: (event: ChangeEvent<HTMLInputElement>) => void;
   readonly onExportProjectSettings: () => void;
   readonly onImportProjectSettings: (event: ChangeEvent<HTMLInputElement>) => void;
+  readonly onPasswordsRequiredChange: (required: boolean) => void;
 }
 
 export function AppSettings({
@@ -82,6 +84,7 @@ export function AppSettings({
   authenticatedUsername,
   applicationPageBackground,
   hostSession,
+  passwordsRequired,
   clientReadOnly,
   busy,
   profileSettingsImportRef,
@@ -100,6 +103,7 @@ export function AppSettings({
   onImportProfileSettings,
   onExportProjectSettings,
   onImportProjectSettings,
+  onPasswordsRequiredChange,
 }: AppSettingsProps) {
   useEffect(() => {
     const repositionSettingsMenu = () => {
@@ -380,6 +384,12 @@ export function AppSettings({
                 <span title="Project preferences only; hierarchy, names, pages, and content are never included.">
                   Project settings
                 </span>
+                <ToggleSwitch
+                  checked={passwordsRequired}
+                  disabled={busy || clientReadOnly}
+                  label="Require profile passwords"
+                  onChange={onPasswordsRequiredChange}
+                />
                 <div className="settings-action-row">
                   <button
                     type="button"

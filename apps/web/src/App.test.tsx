@@ -230,6 +230,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     authenticatedUsername: "owner",
     applicationPageBackground: "grid",
     hostSession,
+    passwordsRequired: true,
     clientReadOnly: false,
     busy: false,
     profileSettingsImportRef: createRef<HTMLInputElement>(),
@@ -248,6 +249,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     onImportProfileSettings: () => undefined,
     onExportProjectSettings: () => undefined,
     onImportProjectSettings: () => undefined,
+    onPasswordsRequiredChange: () => undefined,
   };
 }
 
@@ -390,12 +392,12 @@ describe("App session and chrome", () => {
     expect(buttonWithText(root, "Connect")).toBeDefined();
   });
 
-  it("explains username rules without a password composition minimum", () => {
+  it("waits for profile choices before displaying credential fields", () => {
     const root = staticDom(<ConnectionScreen authentication />);
 
-    expect(root.textContent).toContain("3–32 characters");
-    expect(root.textContent).toContain("Usernames are saved in lowercase");
-    expect(root.querySelector('input[minlength="12"]')).toBeNull();
+    expect(root.querySelector('label[for="account-profile"]')?.textContent).toBe("Profile");
+    expect(root.querySelector("select:disabled")?.textContent).toBe("Loading profiles…");
+    expect(root.querySelector("input")).toBeNull();
   });
 
   it("keeps a profiled host browser authorized for host-only controls", () => {

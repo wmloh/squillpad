@@ -123,6 +123,26 @@ it("stores complete profile settings separately from credentials", async () => {
   expect(await readFile(join(root, "profiles", "alice.json"), "utf8")).not.toContain(sessionToken);
 });
 
+it("keeps passwordless profiles and settings across restart and drops their sessions in required mode", async () => {
+  const { root } = await disposableProject();
+  const token = "h".repeat(43);
+  const profiles = await ProfileSettingsStore.open(root);
+  const options = { passwordsRequired: false };
+  const authentication = await AuthenticationService.open(root, token, profiles, options);
+  const session = await authentication.register("passwordless");
+  await authentication.updateToolbarHeight(request({ cookie: cookieValue(session) }), 72);
+  const reopened = await AuthenticationService.open(root, token, profiles, options);
+  expect(reopened.acceptsCredential(session)).toBe(true);
+  const required = await AuthenticationService.open(root, token, profiles);
+  expect(required.acceptsCredential(session)).toBe(false);
+  const newSession = await required.login("passwordless", "new-password", true);
+  const final = await AuthenticationService.open(root, token, profiles, options);
+  expect(final.acceptsCredential(session)).toBe(false);
+  expect(final.profileSettings(request({ cookie: cookieValue(newSession) })).toolbarHeight).toBe(
+    72,
+  );
+});
+
 it("creates a persistent HttpOnly same-site cookie", () => {
   expect(sessionCookieHeader("s".repeat(43))).toContain(
     "Path=/; HttpOnly; SameSite=Strict; Max-Age=315360000",

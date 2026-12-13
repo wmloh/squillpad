@@ -7,6 +7,7 @@ import {
   MARKDOWN_BOX_APPEARANCE_METADATA_KEY,
   MARKDOWN_COLOR_KEYS,
   MARKDOWN_COLOR_STYLES_METADATA_KEY,
+  readPasswordsRequired,
   withMarkdownColorStyles,
   type MarkdownColorStyle,
 } from "./project-preferences.js";
@@ -52,6 +53,7 @@ describe("project settings export", () => {
       markdownBoxAppearance: { opacity: 0.6, fontSize: 19 },
       laserPointerSettings: { decaySeconds: 2.5 },
       autosaveIntervalSeconds: 120,
+      passwordsRequired: true,
     });
     expect(exported).not.toHaveProperty("title");
     expect(JSON.stringify(exported)).not.toContain("privateToThisProject");
@@ -63,6 +65,10 @@ describe("project settings export", () => {
     {
       name: "an unlisted autosave interval",
       change: { settings: { autosaveIntervalSeconds: 17 } },
+    },
+    {
+      name: "a non-boolean password setting",
+      change: { settings: { passwordsRequired: "false" } },
     },
   ])("rejects an export with $name", ({ change }) => {
     const base = createProjectSettingsExport({ defaultZoom: 1, metadata: {} });
@@ -94,6 +100,14 @@ describe("project settings export", () => {
       fontSize: 16,
     });
     expect(merged.metadata[LASER_POINTER_SETTINGS_METADATA_KEY]).toEqual({ decaySeconds: 3.2 });
+  });
+
+  it("defaults to requiring passwords and preserves an explicit opt-out through older imports", () => {
+    const original = { defaultZoom: 1, metadata: {} };
+    expect(readPasswordsRequired(original.metadata)).toBe(true);
+    const passwordless = mergePortableProjectSettings(original, { passwordsRequired: false });
+    const updated = mergePortableProjectSettings(passwordless, { defaultZoom: 2 });
+    expect(createProjectSettingsExport(updated).settings.passwordsRequired).toBe(false);
   });
 
   it("merges styles by name then ID, with imported colors and default winning", () => {

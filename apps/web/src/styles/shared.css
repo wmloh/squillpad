@@ -79,12 +79,17 @@
   color: var(--app-muted);
   font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
 }
-.connection-card input {
+.connection-card input,
+.connection-card select {
   width: 100%;
   min-height: var(--ui-control-height-large);
   padding: var(--ui-space-7) 0.7rem;
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-control-radius);
+}
+.connection-card select:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 .connection-card button {
   min-height: var(--ui-control-height-large);
