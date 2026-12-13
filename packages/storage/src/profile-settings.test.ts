@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,17 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROFILE_SETTINGS } from "@squillpad/core-model";
 
 import { ProfileSettingsStore } from "./profile-settings.js";
+import { removeTemporaryDirectories, temporaryDirectory } from "./test-support.js";
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+afterEach(removeTemporaryDirectories);
 
 describe("profile settings store", () => {
   it("persists one validated settings-only file per profile and reloads it", async () => {
-    const root = await mkdtemp(join(tmpdir(), "squillpad-profile-settings-"));
-    roots.push(root);
+    const root = await temporaryDirectory("squillpad-profile-settings-");
     const store = await ProfileSettingsStore.open(root);
     const settings = {
       ...DEFAULT_PROFILE_SETTINGS,
@@ -37,8 +32,7 @@ describe("profile settings store", () => {
   });
 
   it("keeps profile updates out while a repository snapshot owns the store", async () => {
-    const root = await mkdtemp(join(tmpdir(), "squillpad-profile-settings-"));
-    roots.push(root);
+    const root = await temporaryDirectory("squillpad-profile-settings-");
     const store = await ProfileSettingsStore.open(root);
     const release = await store.beginRepositoryOperation();
     await expect(store.save("alice", DEFAULT_PROFILE_SETTINGS)).rejects.toThrow(
@@ -51,8 +45,7 @@ describe("profile settings store", () => {
   });
 
   it("loads legacy profile files with the default arrow-key pan speed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "squillpad-profile-settings-"));
-    roots.push(root);
+    const root = await temporaryDirectory("squillpad-profile-settings-");
     await mkdir(join(root, "profiles"));
     const legacySettings = { ...DEFAULT_PROFILE_SETTINGS };
     delete legacySettings.keyboardPanSpeedMultiplier;

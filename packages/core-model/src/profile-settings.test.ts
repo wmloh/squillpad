@@ -12,6 +12,18 @@ import {
   validateProfileSettingsExport,
 } from "./profile-settings.js";
 
+type EditableSettings = Record<string, unknown> & {
+  application: Record<string, unknown>;
+  drawingPalettes: Record<string, Record<string, unknown>>;
+};
+
+/** Returns a deep copy of the defaults after applying a mutation to it. */
+function settingsWith(mutate: (settings: EditableSettings) => void): unknown {
+  const settings = structuredClone(DEFAULT_PROFILE_SETTINGS) as unknown as EditableSettings;
+  mutate(settings);
+  return settings;
+}
+
 describe("profile settings format", () => {
   it("accepts the complete default settings and wraps them as a portable export", () => {
     expect(isProfileSettings(DEFAULT_PROFILE_SETTINGS)).toBe(true);
@@ -23,8 +35,7 @@ describe("profile settings format", () => {
 
   it("rejects credential-like fields in an export document", () => {
     const exported = createProfileSettingsExport(DEFAULT_PROFILE_SETTINGS);
-    const invalid = { ...exported, password: "secret" };
-    const validation = validateProfileSettingsExport(invalid);
+    const validation = validateProfileSettingsExport({ ...exported, password: "secret" });
     expect(validation.success).toBe(false);
     if (!validation.success) {
       expect(validation.issues).toContainEqual({
@@ -34,46 +45,49 @@ describe("profile settings format", () => {
     }
   });
 
-  it("rejects unknown fields nested inside a palette", () => {
-    const invalid = structuredClone(DEFAULT_PROFILE_SETTINGS) as unknown as Record<string, unknown>;
-    const drawingPalettes = invalid.drawingPalettes as Record<string, unknown>;
-    const pen = drawingPalettes.pen as Record<string, unknown>;
-    pen.password = "secret";
-
-    expect(isProfileSettings(invalid)).toBe(false);
+  it.each([
+    {
+      name: "an unknown field nested inside a palette",
+      settings: settingsWith((settings) => {
+        settings.drawingPalettes.pen!.password = "secret";
+      }),
+    },
+    {
+      name: "an arrow-key pan speed below the profile bounds",
+      settings: { ...DEFAULT_PROFILE_SETTINGS, keyboardPanSpeedMultiplier: 0.1 },
+    },
+    {
+      name: "an app text scale off the percentage steps",
+      settings: settingsWith((settings) => {
+        settings.application.textScalePercent = 82;
+      }),
+    },
+  ])("rejects $name", ({ settings }) => {
+    expect(isProfileSettings(settings)).toBe(false);
   });
 
-  it("defaults the arrow-key pan speed for profiles written before the setting existed", () => {
-    const { keyboardPanSpeedMultiplier: _ignored, ...legacySettings } = DEFAULT_PROFILE_SETTINGS;
+  it.each([
+    {
+      name: "arrow-key pan speed",
+      settings: settingsWith((settings) => {
+        delete settings.keyboardPanSpeedMultiplier;
+      }),
+    },
+    {
+      name: "app text scale",
+      settings: settingsWith((settings) => {
+        delete settings.application.textScalePercent;
+      }),
+    },
+  ])("accepts profiles written before the $name setting existed", ({ settings }) => {
+    expect(isProfileSettings(settings)).toBe(true);
+  });
 
-    expect(isProfileSettings(legacySettings)).toBe(true);
+  it("reads missing or out-of-range optional values as their defaults", () => {
     expect(readKeyboardPanSpeedMultiplier(undefined)).toBe(DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER);
     expect(readKeyboardPanSpeedMultiplier(4.5)).toBe(DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER);
-  });
-
-  it("rejects arrow-key pan speed multipliers outside the profile bounds", () => {
-    const invalid = {
-      ...DEFAULT_PROFILE_SETTINGS,
-      keyboardPanSpeedMultiplier: 0.1,
-    };
-
-    expect(isProfileSettings(invalid)).toBe(false);
-  });
-
-  it("defaults the app text scale for profiles written before the setting existed", () => {
-    const legacySettings = structuredClone(DEFAULT_PROFILE_SETTINGS);
-    delete legacySettings.application.textScalePercent;
-
-    expect(isProfileSettings(legacySettings)).toBe(true);
     expect(readApplicationTextScalePercent(undefined)).toBe(DEFAULT_APPLICATION_TEXT_SCALE_PERCENT);
     expect(readApplicationTextScalePercent(120)).toBe(120);
     expect(readApplicationTextScalePercent(125)).toBe(DEFAULT_APPLICATION_TEXT_SCALE_PERCENT);
-  });
-
-  it("rejects app text scales outside the percentage step range", () => {
-    const invalid = structuredClone(DEFAULT_PROFILE_SETTINGS);
-    invalid.application.textScalePercent = 82;
-
-    expect(isProfileSettings(invalid)).toBe(false);
   });
 });

@@ -1,68 +1,48 @@
-import { link, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { createProject, ProjectHierarchyService } from "@squillpad/storage";
 import {
-  createPageDocument,
-  PageSyncClient,
   replacePageContent,
   updateMarkdownSource,
   materializePageDocument,
 } from "@squillpad/synchronization";
-import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
-import { HostSynchronizationService } from "./host-synchronization.js";
 import { createAccessToken, createRequestGuard } from "./security.js";
+import {
+  disposableProject,
+  hostSynchronization,
+  liveClient,
+  rejectedSocket,
+  releaseTestResources,
+  startServer,
+} from "./test-support/host-fixtures.js";
 
-const cleanups: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-  cleanups.length = 0;
-});
+afterEach(releaseTestResources);
 
 async function fixture(token: string | undefined = createAccessToken(), authenticated = false) {
-  const directory = await mkdtemp(join(tmpdir(), "security-"));
-  const session = await createProject(join(directory, "project"));
-  cleanups.push(() => session.close());
-  const hierarchy = new ProjectHierarchyService(session);
-  const notebook = await hierarchy.load();
-  const section = notebook.sections[0]!;
-  const pageId = section.pages[0]!.id;
-  const projectId = notebook.notebook.projectId;
-  const synchronization = new HostSynchronizationService({
-    hierarchy,
-    projectId,
-    projectRoot: session.projectRoot,
-  });
-  await synchronization.ready();
+  const project = await disposableProject();
+  const { directory, hierarchy, projectId, sectionId, pageId } = project;
+  const synchronization = await hostSynchronization(project);
   const webRoot = join(directory, "web");
   await mkdir(webRoot);
   await writeFile(join(webRoot, "index.html"), "<title>Notebook</title>");
   await writeFile(join(directory, "private.txt"), "PRIVATE SENTINEL");
   const authentication = authenticated
-    ? await AuthenticationService.open(session.projectRoot, token)
+    ? await AuthenticationService.open(project.root, token)
     : undefined;
-  const server = createHostServer({
+  const base = await startServer({
     ...(authentication === undefined ? {} : { authentication }),
     hierarchy,
     synchronization,
     webRoot,
     ...(token === undefined ? {} : { token }),
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanups.push(async () => {
-    await synchronization.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing address");
-  const base = `http://127.0.0.1:${address.port}`;
   const generation = synchronization.status().synchronizationGeneration;
+  const syncUrl = `${base.replace("http:", "ws:")}/sync`;
   return {
     directory,
     authentication,
@@ -70,31 +50,21 @@ async function fixture(token: string | undefined = createAccessToken(), authenti
     base,
     token,
     synchronization,
-    sectionId: section.manifest.id,
+    sectionId,
     pageId,
     projectId,
-    room: `${base.replace("http:", "ws:")}/sync/${generation}:${projectId}:${pageId}`,
+    room: `${syncUrl}/${generation}:${projectId}:${pageId}`,
+    /** Connects a page client to this fixture's starter page. */
+    connect: (accessToken: string | undefined, headers?: Record<string, string>) =>
+      liveClient({
+        url: syncUrl,
+        projectId,
+        pageId,
+        synchronizationGeneration: generation,
+        ...(accessToken === undefined ? {} : { accessToken }),
+        ...(headers === undefined ? {} : { headers }),
+      }),
   };
-}
-
-function rejectedSocket(
-  url: string,
-  headers: Record<string, string> = {},
-  protocols: string[] = [],
-) {
-  return new Promise<number>((resolve, reject) => {
-    const socket = new WebSocket(url, protocols, { headers });
-    socket.on("unexpected-response", (_request, response) => {
-      response.resume();
-      socket.terminate();
-      resolve(response.statusCode!);
-    });
-    socket.on("open", () => {
-      socket.terminate();
-      reject(new Error("Unauthorized connection opened"));
-    });
-    socket.on("error", () => undefined);
-  });
 }
 
 function requestFromRemote(
@@ -122,9 +92,7 @@ function requestFromRemote(
         response.on("data", (chunk) => {
           responseBody += String(chunk);
         });
-        response.on("end", () =>
-          resolve({ status: response.statusCode ?? 0, body: responseBody }),
-        );
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: responseBody }));
       },
     );
     request.on("error", reject);
@@ -176,21 +144,7 @@ it("protects every HTTP API and WS rooms before loading project data", async () 
   });
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
-  const client = new PageSyncClient({
-    document: createPageDocument(),
-    serverUrl: f.base.replace("http:", "ws:") + "/sync",
-    projectId: f.projectId,
-    pageId: f.pageId,
-    synchronizationGeneration: f.synchronization.status().synchronizationGeneration,
-    accessToken: f.token,
-    disableIndexedDb: true,
-    WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
-  });
-  cleanups.push(() => {
-    client.destroy();
-    client.document.destroy();
-    return Promise.resolve();
-  });
+  const client = f.connect(f.token);
   await expect.poll(() => client.status).toBe("synchronized");
 });
 
@@ -452,22 +406,7 @@ it.each(["logout", "reset", "remove", "evict"] as const)(
     const token = await auth.register("victim", "x");
     const otherToken = await auth.register("unrelated", "x");
     const connect = async (credential: string, cookie?: string) => {
-      class SessionWebSocket extends WebSocket {
-        constructor(address: string, protocols?: string | string[]) {
-          super(address, protocols, cookie === undefined ? {} : { headers: { cookie } });
-        }
-      }
-      const value = new PageSyncClient({
-        document: createPageDocument(),
-        projectId: f.projectId,
-        pageId: f.pageId,
-        synchronizationGeneration: f.synchronization.status().synchronizationGeneration,
-        serverUrl: `${f.base.replace("http:", "ws:")}/sync`,
-        disableIndexedDb: true,
-        accessToken: credential,
-        WebSocketPolyfill: SessionWebSocket as unknown as typeof globalThis.WebSocket,
-      });
-      cleanups.push(async () => value.destroy());
+      const value = f.connect(credential, cookie === undefined ? undefined : { cookie });
       await expect.poll(() => value.status).toBe("synchronized");
       return value;
     };

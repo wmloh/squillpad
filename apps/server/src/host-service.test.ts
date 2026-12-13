@@ -1,22 +1,27 @@
 import { afterEach, expect, it } from "vitest";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 
-import { startHostService, type HostService } from "./host-service.js";
-import { createProject, ProjectHierarchyService } from "@squillpad/storage";
+import { startHostService, type HostServiceOptions } from "./host-service.js";
+import {
+  disposableProject,
+  onTestCleanup,
+  releaseTestResources,
+  temporaryDirectory,
+} from "./test-support/host-fixtures.js";
 
-const services: HostService[] = [];
+afterEach(releaseTestResources);
 
-afterEach(async () => {
-  await Promise.all(services.splice(0).map((service) => service.close()));
-});
+async function startService(options: HostServiceOptions) {
+  const service = await startHostService(options);
+  onTestCleanup(() => service.close());
+  return service;
+}
 
 it("starts a reusable host and stops its listener from the host API", async () => {
-  const webRoot = await mkdtemp(join(tmpdir(), "squillpad-host-service-"));
+  const webRoot = await temporaryDirectory("squillpad-host-service-");
   await writeFile(join(webRoot, "index.html"), "<!doctype html><title>SquillPad</title>");
-  const service = await startHostService({ port: 0, webRoot });
-  services.push(service);
+  const service = await startService({ port: 0, webRoot });
 
   expect(service.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   expect(await (await fetch(`${service.origin}/health`)).json()).toMatchObject({ status: "ok" });
@@ -31,13 +36,11 @@ it("starts a reusable host and stops its listener from the host API", async () =
 });
 
 it("uses the project sharing default and toggles remote access without stopping the host", async () => {
-  const root = join(await mkdtemp(join(tmpdir(), "squillpad-host-project-")), "project");
-  const session = await createProject(root);
-  await new ProjectHierarchyService(session).updateLanSharingDefault(false);
+  const { root, session, hierarchy } = await disposableProject();
+  await hierarchy.updateLanSharingDefault(false);
   await session.close();
 
-  const service = await startHostService({ port: 0, projectPath: root });
-  services.push(service);
+  const service = await startService({ port: 0, projectPath: root });
   expect(service.sharing()).toMatchObject({ enabled: false, defaultEnabled: false });
   const headers = {
     authorization: `Bearer ${service.accessToken}`,
@@ -82,12 +85,10 @@ it("uses the project sharing default and toggles remote access without stopping 
 });
 
 it("applies a host-only client limit in memory and resets it on relaunch", async () => {
-  const root = join(await mkdtemp(join(tmpdir(), "squillpad-host-limit-")), "project");
-  const session = await createProject(root);
+  const { root, session } = await disposableProject();
   await session.close();
 
-  const service = await startHostService({ port: 0, projectPath: root });
-  services.push(service);
+  const service = await startService({ port: 0, projectPath: root });
   expect(service.sharing()).toMatchObject({ clientLimit: 5, clientSlotsUsed: 1 });
   const headers = {
     authorization: `Bearer ${service.accessToken}`,
@@ -111,7 +112,6 @@ it("applies a host-only client limit in memory and resets it on relaunch", async
   expect(invalid.status).toBe(400);
 
   await service.close();
-  const relaunched = await startHostService({ port: 0, projectPath: root });
-  services.push(relaunched);
+  const relaunched = await startService({ port: 0, projectPath: root });
   expect(relaunched.sharing()).toMatchObject({ clientLimit: 5, clientSlotsUsed: 1 });
 });

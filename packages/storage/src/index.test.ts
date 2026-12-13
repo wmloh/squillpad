@@ -2,7 +2,6 @@ import {
   access,
   chmod,
   link,
-  mkdtemp,
   mkdir,
   readFile,
   readdir,
@@ -11,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { execFile as execFileCallback } from "node:child_process";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -28,10 +27,11 @@ import {
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
   serializeCanvasJsonLines,
   type CanvasRecord,
+  type NotebookHierarchy,
   type NotebookManifest,
   type SectionManifest,
 } from "@squillpad/core-model";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   CanonicalStorageError,
@@ -49,6 +49,11 @@ import {
   type StoredPage,
 } from "./index.js";
 import { RECOVERY_DIRECTORY, recoverInterruptedOperations } from "./operation-journal.js";
+import {
+  removeTemporaryDirectories,
+  temporaryDirectory,
+  temporaryProjectRoot,
+} from "./test-support.js";
 
 const PROJECT_ID = "018f1f2e-7c8a-7b1c-8d2e-3f4a5b6c7d8e";
 const SECTION_ID = "123e4567-e89b-42d3-a456-426614174000";
@@ -72,6 +77,10 @@ const section: SectionManifest = {
   pageIds: [PAGE_ID],
   metadata: {},
 };
+
+const markdownColors = Object.fromEntries(
+  MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
+) as Record<(typeof MARKDOWN_COLOR_KEYS)[number], { light: string; dark: string }>;
 
 const markdownRecord: CanvasRecord = {
   kind: "markdown",
@@ -103,12 +112,14 @@ const page: StoredPage = {
   markdown: { [MARKDOWN_ID]: "# Heading\r\n\r\nText\r\n" },
 };
 
+afterEach(removeTemporaryDirectories);
+
 describe("filesystem canonical persistence", () => {
   let projectRoot: string;
   let storage: FileSystemProjectStorage;
 
   beforeEach(async () => {
-    projectRoot = await mkdtemp(join(tmpdir(), "squillpad-storage-"));
+    projectRoot = await temporaryDirectory("squillpad-storage-");
     storage = new FileSystemProjectStorage(projectRoot);
   });
 
@@ -318,7 +329,7 @@ describe("filesystem canonical persistence", () => {
   });
 
   it("rejects symlinks in canonical paths", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "squillpad-outside-"));
+    const outside = await temporaryDirectory("squillpad-outside-");
     const markdownDirectory = join(
       projectRoot,
       "sections",
@@ -378,7 +389,7 @@ describe("project lifecycle", () => {
   let projectRoot: string;
 
   beforeEach(async () => {
-    parentDirectory = await mkdtemp(join(tmpdir(), "squillpad-lifecycle-"));
+    parentDirectory = await temporaryDirectory("squillpad-lifecycle-");
     projectRoot = join(parentDirectory, "project");
   });
 
@@ -722,7 +733,7 @@ describe("project hierarchy", () => {
   let projectRoot: string;
 
   beforeEach(async () => {
-    projectRoot = join(await mkdtemp(join(tmpdir(), "squillpad-hierarchy-")), "project");
+    projectRoot = await temporaryProjectRoot("squillpad-hierarchy-");
   });
 
   it("creates, renames, orders, and moves stable section and page identities", async () => {
@@ -982,27 +993,61 @@ describe("project hierarchy", () => {
     await session.close();
   });
 
-  it("stores synchronized ink colors in the notebook settings metadata", async () => {
-    const session = await createProject(projectRoot);
-    const hierarchy = new ProjectHierarchyService(session);
-    const result = await hierarchy.updateSynchronizedInkColors({
-      pen: "#fb923c",
-      highlighter: "#4ade80",
-    });
-
-    expect(result.notebook.settings.metadata[SYNCHRONIZED_INK_COLORS_METADATA_KEY]).toEqual({
-      pen: "#fb923c",
-      highlighter: "#4ade80",
-    });
-    expect(JSON.parse(await readFile(join(projectRoot, "notebook.json"), "utf8"))).toMatchObject({
-      settings: {
-        metadata: {
-          [SYNCHRONIZED_INK_COLORS_METADATA_KEY]: {
-            pen: "#fb923c",
-            highlighter: "#4ade80",
-          },
+  it.each<{
+    readonly name: string;
+    readonly update: (hierarchy: ProjectHierarchyService) => Promise<NotebookHierarchy>;
+    readonly metadata: Record<string, unknown>;
+  }>([
+    {
+      name: "synchronized ink colors",
+      update: (hierarchy) =>
+        hierarchy.updateSynchronizedInkColors({ pen: "#fb923c", highlighter: "#4ade80" }),
+      metadata: {
+        [SYNCHRONIZED_INK_COLORS_METADATA_KEY]: { pen: "#fb923c", highlighter: "#4ade80" },
+      },
+    },
+    {
+      name: "Markdown appearance",
+      update: (hierarchy) => hierarchy.updateMarkdownBoxAppearance({ opacity: 0, fontSize: 22 }),
+      metadata: { [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0, fontSize: 22 } },
+    },
+    {
+      name: "Markdown color styles",
+      update: (hierarchy) =>
+        hierarchy.updateMarkdownColorStyles({
+          defaultStyleId: MARKDOWN_ID,
+          styles: [{ id: MARKDOWN_ID, name: "Lecture", colors: markdownColors }],
+        }),
+      metadata: {
+        [MARKDOWN_COLOR_STYLES_METADATA_KEY]: {
+          defaultStyleId: MARKDOWN_ID,
+          styles: [{ id: MARKDOWN_ID, name: "Lecture", colors: markdownColors }],
         },
       },
+    },
+    {
+      name: "laser pointer decay",
+      update: (hierarchy) => hierarchy.updateLaserPointerSettings({ decaySeconds: 2.7 }),
+      metadata: { [LASER_POINTER_SETTINGS_METADATA_KEY]: { decaySeconds: 2.7 } },
+    },
+    {
+      name: "sharing default and autosave frequency",
+      update: async (hierarchy) => {
+        await hierarchy.updateLanSharingDefault(false);
+        return hierarchy.updateAutosaveIntervalSeconds(300);
+      },
+      metadata: {
+        [LAN_SHARING_DEFAULT_METADATA_KEY]: false,
+        [AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY]: 300,
+      },
+    },
+  ])("stores $name in the notebook settings metadata", async ({ update, metadata }) => {
+    const session = await createProject(projectRoot);
+    const result = await update(new ProjectHierarchyService(session));
+
+    expect(result.notebook.settings.metadata).toMatchObject(metadata);
+    expect(JSON.parse(await readFile(join(projectRoot, "notebook.json"), "utf8"))).toMatchObject({
+      settings: { metadata },
     });
     await session.close();
   });
@@ -1021,81 +1066,6 @@ describe("project hierarchy", () => {
 
     const cleared = await hierarchy.updateSectionColor(sectionId, undefined);
     expect(cleared.sections[0]?.manifest.metadata[SECTION_COLOR_METADATA_KEY]).toBeUndefined();
-    await session.close();
-  });
-
-  it("stores Markdown appearance in the notebook settings metadata", async () => {
-    const session = await createProject(projectRoot);
-    const hierarchy = new ProjectHierarchyService(session);
-    const result = await hierarchy.updateMarkdownBoxAppearance({ opacity: 0, fontSize: 22 });
-
-    expect(result.notebook.settings.metadata[MARKDOWN_BOX_APPEARANCE_METADATA_KEY]).toEqual({
-      opacity: 0,
-      fontSize: 22,
-    });
-    expect(JSON.parse(await readFile(join(projectRoot, "notebook.json"), "utf8"))).toMatchObject({
-      settings: {
-        metadata: {
-          [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0, fontSize: 22 },
-        },
-      },
-    });
-    await session.close();
-  });
-
-  it("stores Markdown color styles in the notebook settings metadata", async () => {
-    const session = await createProject(projectRoot);
-    const hierarchy = new ProjectHierarchyService(session);
-    const id = "323e4567-e89b-42d3-a456-426614174002";
-    const colors = Object.fromEntries(
-      MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
-    ) as Record<(typeof MARKDOWN_COLOR_KEYS)[number], { light: string; dark: string }>;
-    const result = await hierarchy.updateMarkdownColorStyles({
-      defaultStyleId: id,
-      styles: [{ id, name: "Lecture", colors }],
-    });
-
-    expect(result.notebook.settings.metadata[MARKDOWN_COLOR_STYLES_METADATA_KEY]).toMatchObject({
-      defaultStyleId: id,
-      styles: [{ id, name: "Lecture" }],
-    });
-    await session.close();
-  });
-
-  it("stores laser pointer decay settings in the notebook settings metadata", async () => {
-    const session = await createProject(projectRoot);
-    const hierarchy = new ProjectHierarchyService(session);
-    const result = await hierarchy.updateLaserPointerSettings({ decaySeconds: 2.7 });
-
-    expect(result.notebook.settings.metadata[LASER_POINTER_SETTINGS_METADATA_KEY]).toEqual({
-      decaySeconds: 2.7,
-    });
-    expect(JSON.parse(await readFile(join(projectRoot, "notebook.json"), "utf8"))).toMatchObject({
-      settings: {
-        metadata: {
-          [LASER_POINTER_SETTINGS_METADATA_KEY]: { decaySeconds: 2.7 },
-        },
-      },
-    });
-    await session.close();
-  });
-
-  it("stores sharing default and autosave frequency in project metadata", async () => {
-    const session = await createProject(projectRoot);
-    const hierarchy = new ProjectHierarchyService(session);
-    const withDefault = await hierarchy.updateLanSharingDefault(false);
-    const result = await hierarchy.updateAutosaveIntervalSeconds(300);
-
-    expect(withDefault.notebook.settings.metadata[LAN_SHARING_DEFAULT_METADATA_KEY]).toBe(false);
-    expect(result.notebook.settings.metadata[AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY]).toBe(300);
-    expect(JSON.parse(await readFile(join(projectRoot, "notebook.json"), "utf8"))).toMatchObject({
-      settings: {
-        metadata: {
-          [LAN_SHARING_DEFAULT_METADATA_KEY]: false,
-          [AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY]: 300,
-        },
-      },
-    });
     await session.close();
   });
 
@@ -1119,7 +1089,7 @@ describe("project hierarchy", () => {
     const pageId = initial.sections[0]?.pages[0]?.id as string;
     const withTarget = await hierarchy.createSection("Target");
     const targetSectionId = withTarget.sections[1]?.manifest.id as string;
-    const outside = await mkdtemp(join(tmpdir(), "squillpad-move-outside-"));
+    const outside = await temporaryDirectory("squillpad-move-outside-");
     await symlink(outside, join(projectRoot, "sections", targetSectionId, "pages"), "dir");
 
     await expect(
@@ -1176,7 +1146,7 @@ describe("interrupted operation recovery", () => {
   };
 
   async function newProjectRoot(): Promise<string> {
-    return join(await mkdtemp(join(tmpdir(), "squillpad-journal-")), "project");
+    return await temporaryProjectRoot("squillpad-journal-");
   }
 
   async function savedPageProject() {

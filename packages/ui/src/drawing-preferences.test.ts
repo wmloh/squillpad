@@ -85,22 +85,32 @@ describe("drawing preferences", () => {
     expect(DEFAULT_DRAWING_PREFERENCES.highlighter.width).toBe(HIGHLIGHTER_WIDTH_MIN);
   });
 
-  it("uses the pen thickness range for shapes and normalizes saved preferences", () => {
-    expect(clampShapeWidth(1)).toBe(INK_WIDTH_MIN);
-    expect(clampShapeWidth(30)).toBe(INK_WIDTH_MAX);
-    expect(clampShapeWidth(90)).toBe(INK_WIDTH_MAX);
+  it.each([
+    { name: "a thin shape stroke", clamp: () => clampShapeWidth(1), expected: INK_WIDTH_MIN },
+    {
+      name: "a shape stroke at the pen maximum",
+      clamp: () => clampShapeWidth(30),
+      expected: INK_WIDTH_MAX,
+    },
+    { name: "a thick shape stroke", clamp: () => clampShapeWidth(90), expected: INK_WIDTH_MAX },
+    { name: "a highlighter below the minimum", clamp: () => clampInkWidth(9, true), expected: 10 },
+    { name: "an odd highlighter height", clamp: () => clampInkWidth(11, true), expected: 12 },
+    {
+      name: "a highlighter just under the maximum",
+      clamp: () => clampInkWidth(39, true),
+      expected: 40,
+    },
+    { name: "a highlighter above the maximum", clamp: () => clampInkWidth(45, true), expected: 40 },
+  ])("clamps $name to $expected", ({ clamp, expected }) => {
+    expect(clamp()).toBe(expected);
+  });
+
+  it("normalizes thin saved shape strokes to the pen minimum", () => {
     const stored = JSON.stringify({
       ...DEFAULT_DRAWING_PREFERENCES,
       shape: { ...DEFAULT_DRAWING_PREFERENCES.shape, strokeWidth: 1 },
     });
     expect(loadDrawingPreferences({ getItem: () => stored }).shape.strokeWidth).toBe(2);
-  });
-
-  it("moves highlighter heights in two-pixel increments", () => {
-    expect(clampInkWidth(9, true)).toBe(10);
-    expect(clampInkWidth(11, true)).toBe(12);
-    expect(clampInkWidth(39, true)).toBe(40);
-    expect(clampInkWidth(45, true)).toBe(40);
   });
 
   it("seeds independent profile palettes with default styles", () => {

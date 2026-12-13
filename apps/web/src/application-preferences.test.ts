@@ -27,13 +27,14 @@ describe("application preferences", () => {
     expect(loadApplicationPreferences(storage)).toEqual(preferences);
   });
 
-  it("validates stored values and falls back for malformed data", () => {
-    expect(
-      loadApplicationPreferences({
-        getItem: () => JSON.stringify({ theme: "neon", pageBackground: "dots" }),
-      }),
-    ).toEqual(DEFAULT_APPLICATION_PREFERENCES);
-    expect(loadApplicationPreferences({ getItem: () => "not json" })).toBe(
+  it.each([
+    {
+      name: "unknown theme and background values",
+      stored: JSON.stringify({ theme: "neon", pageBackground: "dots" }),
+    },
+    { name: "malformed JSON", stored: "not json" },
+  ])("falls back to the defaults for $name", ({ stored }) => {
+    expect(loadApplicationPreferences({ getItem: () => stored })).toEqual(
       DEFAULT_APPLICATION_PREFERENCES,
     );
   });

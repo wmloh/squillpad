@@ -58,16 +58,18 @@ describe("project settings export", () => {
     expect(JSON.parse(serializeProjectSettingsExport(settings))).toEqual(exported);
   });
 
-  it("rejects hierarchy fields and malformed setting values", () => {
+  it.each([
+    { name: "a hierarchy field", change: { title: "Project A" } },
+    {
+      name: "an unlisted autosave interval",
+      change: { settings: { autosaveIntervalSeconds: 17 } },
+    },
+  ])("rejects an export with $name", ({ change }) => {
     const base = createProjectSettingsExport({ defaultZoom: 1, metadata: {} });
+    const settings =
+      "settings" in change ? { ...base.settings, ...change.settings } : base.settings;
 
-    expect(isProjectSettingsExport({ ...base, title: "Project A" })).toBe(false);
-    expect(
-      isProjectSettingsExport({
-        ...base,
-        settings: { ...base.settings, autosaveIntervalSeconds: 17 },
-      }),
-    ).toBe(false);
+    expect(isProjectSettingsExport({ ...base, ...change, settings })).toBe(false);
   });
 
   it("applies included scalar settings while preserving omitted and unknown metadata", () => {
@@ -119,10 +121,7 @@ describe("project settings export", () => {
   it("rejects an ambiguous style collision instead of silently losing an imported style", () => {
     const current = { styles: [style(FIRST_ID, "Shared", "#111111")] };
     const imported = {
-      styles: [
-        style(IMPORTED_ID, "Shared", "#abcdef"),
-        style(FIRST_ID, "Different", "#fedcba"),
-      ],
+      styles: [style(IMPORTED_ID, "Shared", "#abcdef"), style(FIRST_ID, "Different", "#fedcba")],
     };
 
     expect(() => mergeMarkdownColorStyleLibraries(current, imported)).toThrow(

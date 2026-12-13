@@ -24,22 +24,24 @@ describe("profile drawing palettes", () => {
     expect(isProfileDrawingPalettes(palettes())).toBe(true);
   });
 
-  it("rejects malformed slots and indexes", () => {
-    const value = palettes();
-    expect(
-      isProfileDrawingPalettes({
+  it.each([
+    {
+      name: "a selected index past the last slot",
+      change: (value: ProfileDrawingPalettes) => ({
         ...value,
         pen: { ...value.pen, selectedIndex: DRAWING_PALETTE_SLOT_COUNT },
       }),
-    ).toBe(false);
-    expect(
-      isProfileDrawingPalettes({
+    },
+    {
+      name: "a missing slot",
+      change: (value: ProfileDrawingPalettes) => ({
         ...value,
         shape: { ...value.shape, slots: value.shape.slots.slice(0, -1) },
       }),
-    ).toBe(false);
-    expect(
-      isProfileDrawingPalettes({
+    },
+    {
+      name: "a slot opacity above one",
+      change: (value: ProfileDrawingPalettes) => ({
         ...value,
         highlighter: {
           ...value.highlighter,
@@ -48,6 +50,8 @@ describe("profile drawing palettes", () => {
           ),
         },
       }),
-    ).toBe(false);
+    },
+  ])("rejects $name", ({ change }) => {
+    expect(isProfileDrawingPalettes(change(palettes()))).toBe(false);
   });
 });

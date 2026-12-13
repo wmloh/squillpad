@@ -1,24 +1,18 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_PROFILE_SETTINGS, type ProfileDrawingPalettes } from "@squillpad/core-model";
-import { createProject, ProfileSettingsStore } from "@squillpad/storage";
+import { ProfileSettingsStore } from "@squillpad/storage";
 import { afterEach, expect, it } from "vitest";
 
 import { AuthenticationService, sessionCookieHeader } from "./authentication.js";
+import { disposableProject, releaseTestResources } from "./test-support/host-fixtures.js";
 
-const sessions: { close(): Promise<void> }[] = [];
-
-afterEach(async () => {
-  await Promise.all(sessions.splice(0).map((session) => session.close()));
-});
+afterEach(releaseTestResources);
 
 it("persists salted password credentials and hashed revocable sessions per project", async () => {
-  const root = join(await mkdtemp(join(tmpdir(), "squillpad-auth-")), "project");
-  const project = await createProject(root);
-  sessions.push(project);
+  const { root } = await disposableProject();
   const hostToken = "h".repeat(43);
   const authentication = await AuthenticationService.open(root, hostToken);
 
@@ -75,9 +69,7 @@ it("persists salted password credentials and hashed revocable sessions per proje
 });
 
 it("accepts passwords without composition rules and invalidates sessions on reset or removal", async () => {
-  const root = join(await mkdtemp(join(tmpdir(), "squillpad-auth-")), "project");
-  const project = await createProject(root);
-  sessions.push(project);
+  const { root } = await disposableProject();
   const authentication = await AuthenticationService.open(root, "a".repeat(43));
 
   await expect(authentication.register("x", "short")).rejects.toMatchObject({ status: 400 });
@@ -98,9 +90,7 @@ it("accepts passwords without composition rules and invalidates sessions on rese
 });
 
 it("stores complete profile settings separately from credentials", async () => {
-  const root = join(await mkdtemp(join(tmpdir(), "squillpad-auth-")), "project");
-  const project = await createProject(root);
-  sessions.push(project);
+  const { root } = await disposableProject();
   const profileStore = await ProfileSettingsStore.open(root);
   const authentication = await AuthenticationService.open(root, "h".repeat(43), profileStore);
   const sessionToken = await authentication.register("Alice", "correct horse battery staple");

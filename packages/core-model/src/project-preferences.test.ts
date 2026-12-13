@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { CanonicalMetadata } from "./canonical-format.js";
+
 import {
   AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
@@ -35,89 +37,174 @@ import {
   withSynchronizedInkColors,
 } from "./project-preferences";
 
-describe("project preferences", () => {
-  it("round-trips project sharing and autosave defaults", () => {
-    const withSharing = withLanSharingDefault({ retained: true }, false);
-    const metadata = withAutosaveIntervalSeconds(withSharing, 300);
+type Metadata = CanonicalMetadata;
 
-    expect(readLanSharingDefault(metadata)).toBe(false);
-    expect(readAutosaveIntervalSeconds(metadata)).toBe(300);
-    expect(metadata.retained).toBe(true);
-    expect(DEFAULT_AUTOSAVE_INTERVAL_SECONDS).toBe(30);
-    expect(isAutosaveIntervalSeconds(0)).toBe(true);
-    expect(isAutosaveIntervalSeconds(11)).toBe(false);
-    expect(AUTOSAVE_INTERVAL_SECONDS).toEqual([0, 10, 30, 60, 120, 300]);
-  });
+const STYLE_ID = "323e4567-e89b-42d3-a456-426614174002";
+const colors = Object.fromEntries(
+  MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
+) as MarkdownColors;
+const library = { defaultStyleId: STYLE_ID, styles: [{ id: STYLE_ID, name: "Lecture", colors }] };
 
-  it("round-trips synchronized ink colors without dropping metadata", () => {
-    const metadata = withSynchronizedInkColors(
-      { existing: { retained: true } },
-      { pen: "#60a5fa", highlighter: "#c4b5fd" },
-    );
+/** Each project preference writer must round-trip its value and keep unrelated metadata. */
+const roundTrips: readonly {
+  readonly name: string;
+  readonly write: (metadata: Metadata) => Metadata;
+  readonly read: (metadata: Metadata) => unknown;
+  readonly value: unknown;
+}[] = [
+  {
+    name: "LAN sharing default",
+    write: (metadata) => withLanSharingDefault(metadata, false),
+    read: readLanSharingDefault,
+    value: false,
+  },
+  {
+    name: "autosave interval",
+    write: (metadata) => withAutosaveIntervalSeconds(metadata, 300),
+    read: readAutosaveIntervalSeconds,
+    value: 300,
+  },
+  {
+    name: "synchronized ink colors",
+    write: (metadata) =>
+      withSynchronizedInkColors(metadata, { pen: "#60a5fa", highlighter: "#c4b5fd" }),
+    read: readSynchronizedInkColors,
+    value: { pen: "#60a5fa", highlighter: "#c4b5fd" },
+  },
+  {
+    name: "section color",
+    write: (metadata) => withSectionColor(metadata, "#ef4444"),
+    read: readSectionColor,
+    value: "#ef4444",
+  },
+  {
+    name: "Markdown appearance",
+    write: (metadata) => withMarkdownBoxAppearance(metadata, { opacity: 0, fontSize: 22 }),
+    read: readMarkdownBoxAppearance,
+    value: { opacity: 0, fontSize: 22 },
+  },
+  {
+    name: "Markdown color styles",
+    write: (metadata) => withMarkdownColorStyles(metadata, library),
+    read: readMarkdownColorStyles,
+    value: library,
+  },
+  {
+    name: "laser pointer decay",
+    write: (metadata) => withLaserPointerSettings(metadata, { decaySeconds: 2.7 }),
+    read: readLaserPointerSettings,
+    value: { decaySeconds: 2.7 },
+  },
+];
 
-    expect(readSynchronizedInkColors(metadata)).toEqual({
-      pen: "#60a5fa",
-      highlighter: "#c4b5fd",
-    });
-    expect(metadata.existing).toEqual({ retained: true });
-  });
-
-  it("round-trips and clears an optional section color without dropping metadata", () => {
-    const metadata = withSectionColor({ existing: "yes" }, "#ef4444");
-
-    expect(readSectionColor(metadata)).toBe("#ef4444");
-    expect(metadata[SECTION_COLOR_METADATA_KEY]).toBe("#ef4444");
-    expect(metadata.existing).toBe("yes");
-    expect(withSectionColor(metadata, undefined)).toEqual({ existing: "yes" });
-    expect(isSectionColor("#60a5fa")).toBe(true);
-    expect(isSectionColor("blue")).toBe(false);
-    expect(readSectionColor({ [SECTION_COLOR_METADATA_KEY]: "blue" })).toBeUndefined();
-  });
-
-  it("rejects malformed synchronized ink colors", () => {
-    expect(isSynchronizedInkColors({ pen: "blue", highlighter: "#60a5fa" })).toBe(false);
-    expect(readSynchronizedInkColors({})).toBeUndefined();
-  });
-
-  it("round-trips project-wide Markdown appearance", () => {
-    expect(DEFAULT_MARKDOWN_BOX_APPEARANCE).toEqual({ opacity: 0.4, fontSize: 16 });
-
-    const metadata = withMarkdownBoxAppearance({ existing: "yes" }, { opacity: 0, fontSize: 22 });
-
-    expect(readMarkdownBoxAppearance(metadata)).toEqual({ opacity: 0, fontSize: 22 });
-    expect(metadata.existing).toBe("yes");
-    expect(isMarkdownBoxAppearance({ opacity: 0.5 })).toBe(true);
-    expect(
-      readMarkdownBoxAppearance({ [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0.5 } }),
-    ).toEqual({
-      opacity: 0.5,
-      fontSize: DEFAULT_MARKDOWN_FONT_SIZE,
-    });
-    expect(isMarkdownBoxAppearance({ opacity: 2 })).toBe(false);
-    expect(readMarkdownBoxAppearance({})).toBeUndefined();
-  });
-
-  it("round-trips validated Markdown color styles", () => {
-    const id = "323e4567-e89b-42d3-a456-426614174002";
-    const colors = Object.fromEntries(
-      MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
-    ) as MarkdownColors;
-    const library = { defaultStyleId: id, styles: [{ id, name: "Lecture", colors }] };
-    const metadata = withMarkdownColorStyles({ retained: true }, library);
-
-    expect(readMarkdownColorStyles(metadata)).toEqual(library);
-    expect(metadata.retained).toBe(true);
-    expect(isMarkdownColorStyleLibrary(library)).toBe(true);
-    expect(
+/** Validators accept values inside the stored ranges and formats only. */
+const validations: readonly {
+  readonly name: string;
+  readonly valid: boolean;
+  readonly check: () => boolean;
+}[] = [
+  { name: "a disabled autosave interval", valid: true, check: () => isAutosaveIntervalSeconds(0) },
+  {
+    name: "an unlisted autosave interval",
+    valid: false,
+    check: () => isAutosaveIntervalSeconds(11),
+  },
+  { name: "a hex section color", valid: true, check: () => isSectionColor("#60a5fa") },
+  { name: "a named section color", valid: false, check: () => isSectionColor("blue") },
+  {
+    name: "ink colors with a named color",
+    valid: false,
+    check: () => isSynchronizedInkColors({ pen: "blue", highlighter: "#60a5fa" }),
+  },
+  {
+    name: "Markdown appearance without a font size",
+    valid: true,
+    check: () => isMarkdownBoxAppearance({ opacity: 0.5 }),
+  },
+  {
+    name: "Markdown appearance above full opacity",
+    valid: false,
+    check: () => isMarkdownBoxAppearance({ opacity: 2 }),
+  },
+  {
+    name: "a complete style library",
+    valid: true,
+    check: () => isMarkdownColorStyleLibrary(library),
+  },
+  {
+    name: "a style library whose default is not one of its styles",
+    valid: false,
+    check: () =>
       isMarkdownColorStyleLibrary({
         ...library,
         defaultStyleId: "423e4567-e89b-42d3-a456-426614174003",
       }),
-    ).toBe(false);
+  },
+  {
+    name: "the default laser decay",
+    valid: true,
+    check: () => isLaserPointerSettings(DEFAULT_LASER_POINTER_SETTINGS),
+  },
+  {
+    name: "the minimum laser decay",
+    valid: true,
+    check: () => isLaserPointerSettings({ decaySeconds: LASER_POINTER_DECAY_MIN_SECONDS }),
+  },
+  {
+    name: "the maximum laser decay",
+    valid: true,
+    check: () => isLaserPointerSettings({ decaySeconds: LASER_POINTER_DECAY_MAX_SECONDS }),
+  },
+  {
+    name: "a laser decay below the slider",
+    valid: false,
+    check: () => isLaserPointerSettings({ decaySeconds: 0 }),
+  },
+  {
+    name: "a laser decay above the slider",
+    valid: false,
+    check: () => isLaserPointerSettings({ decaySeconds: 5.1 }),
+  },
+];
+
+describe("project preferences", () => {
+  it.each(roundTrips)("round-trips the $name without dropping metadata", (row) => {
+    const metadata = row.write({ retained: { kept: true } });
+
+    expect(row.read(metadata)).toEqual(row.value);
+    expect(metadata.retained).toEqual({ kept: true });
+  });
+
+  it.each(validations)("treats $name as valid: $valid", ({ check, valid }) => {
+    expect(check()).toBe(valid);
+  });
+
+  it("offers fixed autosave intervals with a 30-second default", () => {
+    expect(DEFAULT_AUTOSAVE_INTERVAL_SECONDS).toBe(30);
+    expect(AUTOSAVE_INTERVAL_SECONDS).toEqual([0, 10, 30, 60, 120, 300]);
+  });
+
+  it("reads missing or invalid stored preferences as absent", () => {
+    expect(readSynchronizedInkColors({})).toBeUndefined();
+    expect(readMarkdownBoxAppearance({})).toBeUndefined();
+    expect(readLaserPointerSettings({})).toBeUndefined();
+    expect(readSectionColor({ [SECTION_COLOR_METADATA_KEY]: "blue" })).toBeUndefined();
+  });
+
+  it("clears an optional section color", () => {
+    const metadata = withSectionColor({ existing: "yes" }, "#ef4444");
+    expect(metadata[SECTION_COLOR_METADATA_KEY]).toBe("#ef4444");
+    expect(withSectionColor(metadata, undefined)).toEqual({ existing: "yes" });
+  });
+
+  it("fills the default font size into older Markdown appearance records", () => {
+    expect(DEFAULT_MARKDOWN_BOX_APPEARANCE).toEqual({ opacity: 0.4, fontSize: 16 });
+    expect(
+      readMarkdownBoxAppearance({ [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0.5 } }),
+    ).toEqual({ opacity: 0.5, fontSize: DEFAULT_MARKDOWN_FONT_SIZE });
   });
 
   it("migrates legacy single-color Markdown styles and removes inherited elements", () => {
-    const id = "323e4567-e89b-42d3-a456-426614174002";
     const legacyKeys = [
       ...MARKDOWN_COLOR_KEYS,
       "strikethrough",
@@ -129,31 +216,29 @@ describe("project preferences", () => {
     const legacyColors = Object.fromEntries(legacyKeys.map((key) => [key, "#123456"]));
     const migrated = readMarkdownColorStyles({
       ["squillpad:markdown-color-styles"]: {
-        styles: [{ id, name: "Legacy", colors: legacyColors }],
+        styles: [{ id: STYLE_ID, name: "Legacy", colors: legacyColors }],
       },
     });
 
     expect(migrated).toEqual({
       styles: [
         {
-          id,
+          id: STYLE_ID,
           name: "Legacy",
           colors: Object.fromEntries(
-            MARKDOWN_COLOR_KEYS.map((key) => [
-              key,
-              { light: "#123456", dark: "#123456" },
-            ]),
+            MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#123456" }]),
           ),
         },
       ],
     });
     expect(
-      isMarkdownColorStyleLibrary({ styles: [{ id, name: "Legacy", colors: legacyColors }] }),
+      isMarkdownColorStyleLibrary({
+        styles: [{ id: STYLE_ID, name: "Legacy", colors: legacyColors }],
+      }),
     ).toBe(false);
   });
 
   it("adds the code background when migrating previous named Markdown styles", () => {
-    const id = "323e4567-e89b-42d3-a456-426614174002";
     const previousColors = Object.fromEntries(
       MARKDOWN_COLOR_KEYS.filter((key) => key !== "codeBackground").map((key) => [
         key,
@@ -164,36 +249,17 @@ describe("project preferences", () => {
     expect(
       readMarkdownColorStyles({
         ["squillpad:markdown-color-styles"]: {
-          styles: [{ id, name: "Previous", colors: previousColors }],
+          styles: [{ id: STYLE_ID, name: "Previous", colors: previousColors }],
         },
       }),
     ).toEqual({
       styles: [
         {
-          id,
+          id: STYLE_ID,
           name: "Previous",
-          colors: {
-            ...previousColors,
-            codeBackground: DEFAULT_MARKDOWN_CODE_BACKGROUND_COLORS,
-          },
+          colors: { ...previousColors, codeBackground: DEFAULT_MARKDOWN_CODE_BACKGROUND_COLORS },
         },
       ],
     });
-  });
-
-  it("round-trips project-wide laser pointer decay settings", () => {
-    const metadata = withLaserPointerSettings({ existing: "yes" }, { decaySeconds: 2.7 });
-
-    expect(readLaserPointerSettings(metadata)).toEqual({ decaySeconds: 2.7 });
-    expect(metadata.existing).toBe("yes");
-    expect(readLaserPointerSettings({})).toBeUndefined();
-  });
-
-  it("rejects laser pointer decay settings outside the slider range", () => {
-    expect(isLaserPointerSettings(DEFAULT_LASER_POINTER_SETTINGS)).toBe(true);
-    expect(isLaserPointerSettings({ decaySeconds: LASER_POINTER_DECAY_MIN_SECONDS })).toBe(true);
-    expect(isLaserPointerSettings({ decaySeconds: LASER_POINTER_DECAY_MAX_SECONDS })).toBe(true);
-    expect(isLaserPointerSettings({ decaySeconds: 0 })).toBe(false);
-    expect(isLaserPointerSettings({ decaySeconds: 5.1 })).toBe(false);
   });
 });

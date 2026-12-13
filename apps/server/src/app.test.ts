@@ -1,17 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WebSocket } from "ws";
-import { createPageDocument, PageSyncClient } from "@squillpad/synchronization";
 
-import {
-  createProject,
-  ProfileSettingsStore,
-  ProjectHierarchyService,
-  type ProjectSession,
-} from "@squillpad/storage";
+import { ProfileSettingsStore } from "@squillpad/storage";
 import {
   DEFAULT_PROFILE_SETTINGS,
   LASER_POINTER_SETTINGS_METADATA_KEY,
@@ -27,36 +19,107 @@ import {
 
 import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
-import { HostSynchronizationService } from "./host-synchronization.js";
 import type { RepositorySynchronizationService } from "./repository-synchronization.js";
+import {
+  disposableProject,
+  hostSynchronization,
+  liveClient,
+  markdownRecord,
+  MARKDOWN_ID,
+  onTestCleanup,
+  PASSPHRASE,
+  postJson,
+  registerProfile,
+  releaseTestResources,
+  startServer,
+  temporaryDirectory,
+  type DisposableProject,
+} from "./test-support/host-fixtures.js";
 
-const MARKDOWN_ID = "323e4567-e89b-42d3-a456-426614174002";
+afterEach(releaseTestResources);
 
-const servers = new Set<ReturnType<typeof createHostServer>>();
-const sessions = new Set<ProjectSession>();
-const synchronizations = new Set<HostSynchronizationService>();
+function markdownColors(light: string, dark: string): MarkdownColors {
+  return Object.fromEntries(
+    MARKDOWN_COLOR_KEYS.map((key) => [key, { light, dark }]),
+  ) as MarkdownColors;
+}
 
-afterEach(async () => {
-  for (const server of servers) {
-    server.close();
-  }
-  servers.clear();
-  await Promise.all([...synchronizations].map((synchronization) => synchronization.close()));
-  synchronizations.clear();
-  await Promise.all([...sessions].map((session) => session.close()));
-  sessions.clear();
-});
+/** Hierarchy commands that store one validated preference in canonical metadata. */
+const metadataCommands: readonly {
+  readonly name: string;
+  readonly command: (project: DisposableProject) => Record<string, unknown>;
+  readonly expected: (project: DisposableProject) => Record<string, unknown>;
+}[] = [
+  {
+    name: "LAN sharing default",
+    command: () => ({ action: "update-lan-sharing-default", enabled: false }),
+    expected: () => notebookMetadata({ [LAN_SHARING_DEFAULT_METADATA_KEY]: false }),
+  },
+  {
+    name: "autosave frequency",
+    command: () => ({ action: "update-autosave-frequency", intervalSeconds: 300 }),
+    expected: () => notebookMetadata({ [AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY]: 300 }),
+  },
+  {
+    name: "synchronized ink colors",
+    command: () => ({ action: "update-ink-colors", pen: "#fb923c", highlighter: "#c4b5fd" }),
+    expected: () =>
+      notebookMetadata({
+        [SYNCHRONIZED_INK_COLORS_METADATA_KEY]: { pen: "#fb923c", highlighter: "#c4b5fd" },
+      }),
+  },
+  {
+    name: "section color",
+    command: ({ sectionId }) => ({ action: "update-section-color", sectionId, color: "#ef4444" }),
+    expected: ({ sectionId }) => ({
+      sections: [
+        { manifest: { id: sectionId, metadata: { [SECTION_COLOR_METADATA_KEY]: "#ef4444" } } },
+      ],
+    }),
+  },
+  {
+    name: "Markdown appearance",
+    command: () => ({ action: "update-markdown-box-appearance", opacity: 0, fontSize: 22 }),
+    expected: () =>
+      notebookMetadata({ [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0, fontSize: 22 } }),
+  },
+  {
+    name: "Markdown color styles",
+    command: () => ({
+      action: "update-markdown-color-styles",
+      library: {
+        styles: [
+          { id: MARKDOWN_ID, name: "Lecture", colors: markdownColors("#123456", "#654321") },
+        ],
+      },
+    }),
+    expected: () =>
+      notebookMetadata({
+        [MARKDOWN_COLOR_STYLES_METADATA_KEY]: { styles: [{ id: MARKDOWN_ID, name: "Lecture" }] },
+      }),
+  },
+  {
+    name: "laser pointer decay",
+    command: () => ({ action: "update-laser-pointer-settings", decaySeconds: 2.7 }),
+    expected: () =>
+      notebookMetadata({ [LASER_POINTER_SETTINGS_METADATA_KEY]: { decaySeconds: 2.7 } }),
+  },
+];
+
+function notebookMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  return { notebook: { settings: { metadata } } };
+}
 
 describe("host server", () => {
   it("can be constructed without listening", () => {
     const server = createHostServer();
-    servers.add(server);
+    onTestCleanup(() => server.close());
     expect(server.listening).toBe(false);
   });
 
   it("exposes storage diagnostics and a runtime-only cleanup operation", async () => {
     let cleaned = false;
-    const server = createHostServer({
+    const base = await startServer({
       storageDiagnostics: () =>
         Promise.resolve({
           canonicalBytes: 120,
@@ -70,11 +133,6 @@ describe("host server", () => {
         return Promise.resolve({ removedBytes: 36, removedFileCount: 1 });
       },
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
 
     expect(await (await fetch(`${base}/api/storage/diagnostics`)).json()).toMatchObject({
       canonicalBytes: 120,
@@ -88,19 +146,13 @@ describe("host server", () => {
 
   it("acknowledges a host stop request before running the shutdown callback", async () => {
     let stopped = false;
-    const server = createHostServer({
+    const base = await startServer({
       stopHosting: async () => {
         stopped = true;
       },
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
 
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/host/stop`, {
-      method: "POST",
-    });
+    const response = await fetch(`${base}/api/host/stop`, { method: "POST" });
     expect(response.status).toBe(202);
     expect(response.headers.get("connection")).toBe("close");
     expect(await response.json()).toEqual({ stopping: true });
@@ -109,20 +161,15 @@ describe("host server", () => {
   });
 
   it("serves the production web build and exposes synchronization status", async () => {
-    const webRoot = await mkdtemp(join(tmpdir(), "squillpad-web-"));
+    const webRoot = await temporaryDirectory("squillpad-web-");
     await mkdir(join(webRoot, "assets"));
     await writeFile(join(webRoot, "index.html"), "<!doctype html><title>SquillPad</title>");
     await writeFile(join(webRoot, "assets", "app.js"), "export const ready = true;");
     await writeFile(join(webRoot, "manifest.webmanifest"), '{"name":"SquillPad"}');
-    const server = createHostServer({ webRoot });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
+    const base = await startServer({ webRoot });
 
-    expect(await (await fetch(`${base}/`)).text()).toContain("SquillPad");
     const rootResponse = await fetch(`${base}/`);
+    expect(await rootResponse.text()).toContain("SquillPad");
     expect(rootResponse.headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(rootResponse.headers.get("x-frame-options")).toBe("DENY");
     expect(await (await fetch(`${base}/projects/example`)).text()).toContain("SquillPad");
@@ -137,25 +184,16 @@ describe("host server", () => {
   });
 
   it("serves canonical hierarchy queries and commands", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const server = createHostServer({ hierarchy: new ProjectHierarchyService(session) });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
 
     const initial = await fetch(`${base}/api/hierarchy`);
     expect(initial.status).toBe(200);
-    const initialBody = (await initial.json()) as { sections: readonly unknown[] };
-    expect(initialBody.sections).toHaveLength(1);
+    expect(((await initial.json()) as { sections: readonly unknown[] }).sections).toHaveLength(1);
 
-    const created = await fetch(`${base}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "create-section", title: "Research" }),
+    const created = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "create-section",
+      title: "Research",
     });
     expect(created.status).toBe(200);
     const createdBody = (await created.json()) as {
@@ -166,145 +204,77 @@ describe("host server", () => {
       "Research",
     ]);
 
-    const renamed = await fetch(`${base}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "rename-project", title: "Research notebook" }),
+    const renamed = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "rename-project",
+      title: "Research notebook",
     });
     expect(renamed.status).toBe(200);
-    const renamedBody = (await renamed.json()) as { readonly notebook: { readonly title: string } };
-    expect(renamedBody.notebook.title).toBe("Research notebook");
+    expect(await renamed.json()).toMatchObject({ notebook: { title: "Research notebook" } });
+  });
 
-    const sharingDefault = await fetch(`${base}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "update-lan-sharing-default", enabled: false }),
-    });
-    expect(sharingDefault.status).toBe(200);
-    const sharingDefaultBody = (await sharingDefault.json()) as {
-      notebook: { settings: { metadata: Record<string, unknown> } };
-    };
-    expect(sharingDefaultBody.notebook.settings.metadata[LAN_SHARING_DEFAULT_METADATA_KEY]).toBe(
-      false,
-    );
+  it.each(metadataCommands)("persists the $name through the hierarchy command API", async (row) => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
 
-    const autosave = await fetch(`${base}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "update-autosave-frequency", intervalSeconds: 300 }),
-    });
-    expect(autosave.status).toBe(200);
-    const autosaveBody = (await autosave.json()) as {
-      notebook: { settings: { metadata: Record<string, unknown> } };
-    };
-    expect(autosaveBody.notebook.settings.metadata[AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY]).toBe(
-      300,
-    );
+    const response = await postJson(`${base}/api/hierarchy/commands`, row.command(project));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject(row.expected(project));
+    expect(await project.hierarchy.load()).toMatchObject(row.expected(project));
   });
 
   it("returns a transient conflict when repository work owns mutable project data", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const hierarchy = new ProjectHierarchyService(session);
+    const project = await disposableProject();
     const repositorySynchronization = { mutationActive: true } as RepositorySynchronizationService;
-    const server = createHostServer({ hierarchy, repositorySynchronization });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
+    const base = await startServer({ hierarchy: project.hierarchy, repositorySynchronization });
+    const conflict = { error: "Repository snapshot operation in progress; retry shortly" };
 
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy`);
+    const response = await fetch(`${base}/api/hierarchy`);
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: "Repository snapshot operation in progress; retry shortly",
-    });
-    const legacyPreferences = await fetch(`http://127.0.0.1:${address.port}/api/auth/preferences`, {
-      method: "POST",
-    });
+    expect(await response.json()).toEqual(conflict);
+    const legacyPreferences = await fetch(`${base}/api/auth/preferences`, { method: "POST" });
     expect(legacyPreferences.status).toBe(409);
-    expect(await legacyPreferences.json()).toEqual({
-      error: "Repository snapshot operation in progress; retry shortly",
-    });
+    expect(await legacyPreferences.json()).toEqual(conflict);
   });
 
   it("authorizes a manual save only for the local host connection", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const hierarchy = new ProjectHierarchyService(session);
-    const tree = await hierarchy.load();
-    const section = tree.sections[0];
-    const page = section?.pages[0];
-    if (page === undefined) throw new Error("Missing fixture page");
+    const project = await disposableProject();
     const token = "t".repeat(43);
-    const authentication = await AuthenticationService.open(root, token);
-    const sessionToken = await authentication.register("reader", "a secure passphrase");
-    const synchronization = new HostSynchronizationService({
-      hierarchy,
-      projectId: tree.notebook.projectId,
-      projectRoot: root,
-    });
-    synchronizations.add(synchronization);
-    await synchronization.ready();
-    const server = createHostServer({
-      hierarchy,
+    const authentication = await AuthenticationService.open(project.root, token);
+    const sessionToken = await authentication.register("reader", PASSPHRASE);
+    const synchronization = await hostSynchronization(project);
+    const base = await startServer({
+      hierarchy: project.hierarchy,
       synchronization,
       authentication,
       token,
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-
     const connect = (accessToken: string) =>
-      new PageSyncClient({
+      liveClient({
         accessToken,
-        disableIndexedDb: true,
-        document: createPageDocument(),
-        projectId: tree.notebook.projectId,
-        pageId: page.id,
-        serverUrl: `ws://127.0.0.1:${address.port}/sync`,
+        projectId: project.projectId,
+        pageId: project.pageId,
+        url: `${base.replace("http:", "ws:")}/sync`,
         synchronizationGeneration: synchronization.status().synchronizationGeneration,
-        WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
       });
     const host = connect(token);
     const peer = connect(sessionToken);
-    try {
-      await expect.poll(() => [host.status, peer.status]).toEqual(["synchronized", "synchronized"]);
-      await expect(peer.save()).rejects.toThrow("local host access token");
-      await expect(host.save()).resolves.toMatchObject({
-        dirty: false,
-        status: "saved",
-      });
-    } finally {
-      for (const client of [host, peer]) {
-        client.destroy();
-        client.document.destroy();
-      }
-    }
+
+    await expect.poll(() => [host.status, peer.status]).toEqual(["synchronized", "synchronized"]);
+    await expect(peer.save()).rejects.toThrow("local host access token");
+    await expect(host.save()).resolves.toMatchObject({ dirty: false, status: "saved" });
   });
 
   it("registers with the host token and later authenticates with username and password", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
+    const project = await disposableProject();
     const token = "t".repeat(43);
-    const authentication = await AuthenticationService.open(root, token);
-    const server = createHostServer({
+    const authentication = await AuthenticationService.open(project.root, token);
+    const base = await startServer({
       authentication,
       authenticate: (credential) => authentication.acceptsCredential(credential),
-      hierarchy: new ProjectHierarchyService(session),
+      hierarchy: project.hierarchy,
       sharing: () => ({ enabled: true, connections: [{ url: "secret" }] }),
       token,
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
-    const hostHeaders = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
     const remoteSharing = await new Promise<number>((resolve, reject) => {
       const request = httpRequest(
@@ -320,167 +290,94 @@ describe("host server", () => {
     });
     expect(remoteSharing).toBe(401);
 
-    const registered = await fetch(`${base}/api/auth/register`, {
-      method: "POST",
-      headers: hostHeaders,
-      body: JSON.stringify({ username: "reader", password: "a secure passphrase" }),
-    });
-    expect(registered.status).toBe(201);
-    const cookie = registered.headers.get("set-cookie")?.split(";")[0];
+    const cookie = await registerProfile(base, token, "reader");
     expect(cookie).toMatch(/^squillpad_session=/);
-    const preferences = await fetch(`${base}/api/auth/preferences`, {
-      method: "POST",
-      headers: { cookie: cookie!, "content-type": "application/json" },
-      body: JSON.stringify({ toolbarHeight: 68 }),
-    });
-    expect(preferences.status).toBe(200);
-    expect(await preferences.json()).toEqual({ toolbarHeight: 68 });
-    const palmRejection = await fetch(`${base}/api/auth/preferences`, {
-      method: "POST",
-      headers: { cookie: cookie!, "content-type": "application/json" },
-      body: JSON.stringify({ palmRejection: true }),
-    });
-    expect(palmRejection.status).toBe(200);
-    expect(await palmRejection.json()).toEqual({ palmRejection: true });
+    const profile = { cookie };
+    const savePreference = async (preference: Record<string, unknown>) => {
+      const response = await postJson(`${base}/api/auth/preferences`, preference, profile);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(preference);
+    };
+    const slots = (widths: readonly number[], opacities: readonly number[]) =>
+      widths.map((width, index) => ({
+        color: `#${String(index + 1).repeat(6)}`,
+        width,
+        opacity: opacities[index]!,
+      }));
     const drawingPalettes = {
       pen: {
         custom: true,
         selectedIndex: 1,
-        slots: [
-          { color: "#111111", width: 2, opacity: 1 },
-          { color: "#222222", width: 3, opacity: 0.9 },
-          { color: "#333333", width: 4, opacity: 0.8 },
-          { color: "#444444", width: 5, opacity: 0.7 },
-          { color: "#555555", width: 6, opacity: 0.6 },
-          { color: "#666666", width: 7, opacity: 0.5 },
-        ],
+        slots: slots([2, 3, 4, 5, 6, 7], [1, 0.9, 0.8, 0.7, 0.6, 0.5]),
       },
       highlighter: {
         custom: false,
         selectedIndex: 0,
-        slots: [
-          { color: "#111111", width: 10, opacity: 0.35 },
-          { color: "#222222", width: 10, opacity: 0.35 },
-          { color: "#333333", width: 10, opacity: 0.35 },
-          { color: "#444444", width: 10, opacity: 0.35 },
-          { color: "#555555", width: 10, opacity: 0.35 },
-          { color: "#666666", width: 10, opacity: 0.35 },
-        ],
+        slots: slots([10, 10, 10, 10, 10, 10], Array<number>(6).fill(0.35)),
       },
       shape: {
         custom: false,
         selectedIndex: 0,
-        slots: [
-          { color: "#111111", width: 3, opacity: 1 },
-          { color: "#222222", width: 3, opacity: 1 },
-          { color: "#333333", width: 3, opacity: 1 },
-          { color: "#444444", width: 3, opacity: 1 },
-          { color: "#555555", width: 3, opacity: 1 },
-          { color: "#666666", width: 3, opacity: 1 },
-        ],
+        slots: slots([3, 3, 3, 3, 3, 3], Array<number>(6).fill(1)),
       },
     };
-    const savedPalettes = await fetch(`${base}/api/auth/preferences`, {
-      method: "POST",
-      headers: { cookie: cookie!, "content-type": "application/json" },
-      body: JSON.stringify({ drawingPalettes }),
-    });
-    expect(savedPalettes.status).toBe(200);
-    expect(await savedPalettes.json()).toEqual({ drawingPalettes });
+    await savePreference({ toolbarHeight: 68 });
+    await savePreference({ palmRejection: true });
+    await savePreference({ drawingPalettes });
     expect(
-      await (await fetch(`${base}/api/auth/status`, { headers: { cookie: cookie! } })).json(),
+      await (await fetch(`${base}/api/auth/status`, { headers: profile })).json(),
     ).toMatchObject({
       username: "reader",
       toolbarHeight: 68,
       palmRejection: true,
       drawingPalettes,
     });
-    expect((await fetch(`${base}/api/hierarchy`, { headers: { cookie: cookie! } })).status).toBe(
-      200,
-    );
-    expect((await fetch(`${base}/api/sharing`, { headers: { cookie: cookie! } })).status).toBe(403);
-    expect(
-      (
-        await fetch(`${base}/api/sharing`, {
-          method: "POST",
-          headers: { cookie: cookie!, "content-type": "application/json" },
-          body: JSON.stringify({ enabled: false }),
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(`${base}/api/sharing`, {
-          method: "POST",
-          headers: { cookie: cookie!, "content-type": "application/json" },
-          body: JSON.stringify({ clientLimit: 12 }),
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(`${base}/api/hierarchy/commands`, {
-          method: "POST",
-          headers: { cookie: cookie!, "content-type": "application/json" },
-          body: JSON.stringify({ action: "update-autosave-frequency", intervalSeconds: 0 }),
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (await fetch(`${base}/api/repository-sync/status`, { headers: { cookie: cookie! } })).status,
-    ).toBe(403);
-    expect(
-      (await fetch(`${base}/api/storage/diagnostics`, { headers: { cookie: cookie! } })).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(`${base}/api/storage/runtime-cache/cleanup`, {
-          method: "POST",
-          headers: { cookie: cookie! },
-        })
-      ).status,
-    ).toBe(403);
+    expect((await fetch(`${base}/api/hierarchy`, { headers: profile })).status).toBe(200);
 
-    const loggedIn = await fetch(`${base}/api/auth/login`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "reader", password: "a secure passphrase" }),
+    // A profile cookie reads the notebook but never reaches host-only controls.
+    const hostOnly = [
+      fetch(`${base}/api/sharing`, { headers: profile }),
+      postJson(`${base}/api/sharing`, { enabled: false }, profile),
+      postJson(`${base}/api/sharing`, { clientLimit: 12 }, profile),
+      postJson(
+        `${base}/api/hierarchy/commands`,
+        { action: "update-autosave-frequency", intervalSeconds: 0 },
+        profile,
+      ),
+      fetch(`${base}/api/repository-sync/status`, { headers: profile }),
+      fetch(`${base}/api/storage/diagnostics`, { headers: profile }),
+      fetch(`${base}/api/storage/runtime-cache/cleanup`, { method: "POST", headers: profile }),
+    ];
+    expect((await Promise.all(hostOnly)).map((response) => response.status)).toEqual(
+      Array<number>(hostOnly.length).fill(403),
+    );
+
+    const loggedIn = await postJson(`${base}/api/auth/login`, {
+      username: "reader",
+      password: PASSPHRASE,
     });
     expect(loggedIn.status).toBe(200);
     expect(loggedIn.headers.get("set-cookie")).toContain("HttpOnly");
     expect(
-      await fetch(`${base}/api/auth/register`, {
-        method: "POST",
-        headers: { cookie: cookie!, "content-type": "application/json" },
-        body: JSON.stringify({ username: "other", password: "another secure passphrase" }),
-      }),
+      await postJson(
+        `${base}/api/auth/register`,
+        { username: "other", password: "another secure passphrase" },
+        profile,
+      ),
     ).toMatchObject({ status: 403 });
   });
 
   it("serves settings-only profile records and portable imports", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
+    const project = await disposableProject();
     const token = "p".repeat(43);
-    const profileStore = await ProfileSettingsStore.open(root);
-    const authentication = await AuthenticationService.open(root, token, profileStore);
-    const server = createHostServer({
+    const profileStore = await ProfileSettingsStore.open(project.root);
+    const authentication = await AuthenticationService.open(project.root, token, profileStore);
+    const base = await startServer({
       authentication,
       authenticate: (credential) => authentication.acceptsCredential(credential),
       token,
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
-    const registered = await fetch(`${base}/api/auth/register`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ username: "profile-reader", password: "a secure passphrase" }),
-    });
-    const cookie = registered.headers.get("set-cookie")?.split(";")[0];
-    expect(cookie).toBeDefined();
+    const profile = { cookie: await registerProfile(base, token, "profile-reader") };
 
     const settings = {
       ...DEFAULT_PROFILE_SETTINGS,
@@ -489,7 +386,7 @@ describe("host server", () => {
     };
     const saved = await fetch(`${base}/api/profile/settings`, {
       method: "PUT",
-      headers: { cookie: cookie!, "content-type": "application/json" },
+      headers: { ...profile, "content-type": "application/json" },
       body: JSON.stringify({ settings }),
     });
     expect(saved.status).toBe(200);
@@ -497,7 +394,7 @@ describe("host server", () => {
 
     const mismatchedSave = await fetch(`${base}/api/profile/settings`, {
       method: "PUT",
-      headers: { cookie: cookie!, "content-type": "application/json" },
+      headers: { ...profile, "content-type": "application/json" },
       body: JSON.stringify({
         settings: DEFAULT_PROFILE_SETTINGS,
         expectedUsername: "previous-profile",
@@ -509,7 +406,7 @@ describe("host server", () => {
     });
 
     const exportedResponse = await fetch(`${base}/api/profile/settings/export`, {
-      headers: { cookie: cookie! },
+      headers: profile,
     });
     const exported = (await exportedResponse.json()) as Record<string, unknown>;
     expect(exported).toMatchObject({ format: "squillpad-profile-settings", schemaVersion: 1 });
@@ -523,19 +420,19 @@ describe("host server", () => {
         application: { theme: "light" as const, pageBackground: "blank" as const },
       },
     };
-    const mismatchedImport = await fetch(`${base}/api/profile/settings/import`, {
-      method: "POST",
-      headers: { cookie: cookie!, "content-type": "application/json" },
-      body: JSON.stringify({ export: imported, expectedUsername: "previous-profile" }),
-    });
+    const mismatchedImport = await postJson(
+      `${base}/api/profile/settings/import`,
+      { export: imported, expectedUsername: "previous-profile" },
+      profile,
+    );
     expect(mismatchedImport.status).toBe(409);
     expect(profileStore.get("profile-reader")).toEqual(settings);
 
-    const importedResponse = await fetch(`${base}/api/profile/settings/import`, {
-      method: "POST",
-      headers: { cookie: cookie!, "content-type": "application/json" },
-      body: JSON.stringify({ export: imported, expectedUsername: "profile-reader" }),
-    });
+    const importedResponse = await postJson(
+      `${base}/api/profile/settings/import`,
+      { export: imported, expectedUsername: "profile-reader" },
+      profile,
+    );
     expect(importedResponse.status).toBe(200);
     expect(await importedResponse.json()).toEqual({ settings: imported.settings });
 
@@ -546,92 +443,60 @@ describe("host server", () => {
     expect(await allProfiles.json()).toMatchObject({
       profiles: [{ username: "profile-reader", settings: imported.settings }],
     });
-    expect(
-      (
-        await fetch(`${base}/api/profile/settings/all`, {
-          headers: { cookie: cookie! },
-        })
-      ).status,
-    ).toBe(403);
+    expect((await fetch(`${base}/api/profile/settings/all`, { headers: profile })).status).toBe(
+      403,
+    );
   });
 
   it("exports and imports project settings only for the host without hierarchy data", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const hierarchy = new ProjectHierarchyService(session);
-    const colors = Object.fromEntries(
-      MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
-    ) as MarkdownColors;
-    await hierarchy.updateMarkdownColorStyles({
-      styles: [{ id: MARKDOWN_ID, name: "Lecture", colors }],
+    const project = await disposableProject();
+    await project.hierarchy.updateMarkdownColorStyles({
+      styles: [{ id: MARKDOWN_ID, name: "Lecture", colors: markdownColors("#123456", "#654321") }],
     });
     const token = "q".repeat(43);
-    const authentication = await AuthenticationService.open(root, token);
+    const authentication = await AuthenticationService.open(project.root, token);
     const mutations: string[] = [];
-    const server = createHostServer({
+    const base = await startServer({
       authentication,
-      hierarchy,
+      hierarchy: project.hierarchy,
       onHierarchyMutation: (action) => {
         mutations.push(action);
       },
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
-    const registered = await fetch(`${base}/api/auth/register`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ username: "project-reader", password: "a secure passphrase" }),
-    });
-    const cookie = registered.headers.get("set-cookie")?.split(";")[0];
-    expect(cookie).toBeDefined();
+    const cookie = await registerProfile(base, token, "project-reader");
+    const host = { authorization: `Bearer ${token}` };
 
     expect(
-      (await fetch(`${base}/api/project/settings/export`, { headers: { cookie: cookie! } })).status,
+      (await fetch(`${base}/api/project/settings/export`, { headers: { cookie } })).status,
     ).toBe(403);
 
-    const exportedResponse = await fetch(`${base}/api/project/settings/export`, {
-      headers: { authorization: `Bearer ${token}` },
-    });
+    const exportedResponse = await fetch(`${base}/api/project/settings/export`, { headers: host });
     expect(exportedResponse.status).toBe(200);
     const exported = (await exportedResponse.json()) as Record<string, unknown>;
     expect(exported).toMatchObject({
       format: "squillpad-project-settings",
       schemaVersion: 1,
-      settings: {
-        markdownColorStyles: { styles: [{ id: MARKDOWN_ID, name: "Lecture" }] },
-      },
+      settings: { markdownColorStyles: { styles: [{ id: MARKDOWN_ID, name: "Lecture" }] } },
     });
     expect(exported).not.toHaveProperty("projectId");
     expect(exported).not.toHaveProperty("title");
     expect(JSON.stringify(exported)).not.toContain("sectionIds");
 
-    const importedColors = Object.fromEntries(
-      MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#abcdef", dark: "#fedcba" }]),
-    );
-    const imported = structuredClone(exported) as {
-      settings: Record<string, unknown>;
-    };
+    const importedColors = markdownColors("#abcdef", "#fedcba");
+    const importedId = "423e4567-e89b-42d3-a456-426614174003";
+    const imported = structuredClone(exported) as { settings: Record<string, unknown> };
     imported.settings.defaultZoom = 1.5;
     imported.settings.markdownColorStyles = {
-      defaultStyleId: "423e4567-e89b-42d3-a456-426614174003",
-      styles: [
-        {
-          id: "423e4567-e89b-42d3-a456-426614174003",
-          name: "Lecture",
-          colors: importedColors,
-        },
-      ],
+      defaultStyleId: importedId,
+      styles: [{ id: importedId, name: "Lecture", colors: importedColors }],
     };
-    const importedResponse = await fetch(`${base}/api/project/settings/import`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ export: imported }),
-    });
+    const importedResponse = await postJson(
+      `${base}/api/project/settings/import`,
+      { export: imported },
+      host,
+    );
     expect(importedResponse.status).toBe(200);
+    // A same-named imported style keeps the existing ID while taking the imported colors.
     expect(await importedResponse.json()).toMatchObject({
       notebook: {
         settings: {
@@ -649,280 +514,62 @@ describe("host server", () => {
   });
 
   it("returns authenticated project presence with observed addresses and explicit removal", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const hierarchy = new ProjectHierarchyService(session);
-    const notebook = await hierarchy.load();
-    const synchronization = new HostSynchronizationService({
-      hierarchy,
-      projectId: notebook.notebook.projectId,
-      projectRoot: root,
-    });
-    synchronizations.add(synchronization);
-    await synchronization.ready();
+    const project = await disposableProject();
+    const synchronization = await hostSynchronization(project);
     const token = "t".repeat(43);
-    const authentication = await AuthenticationService.open(root, token);
-    const server = createHostServer({
+    const authentication = await AuthenticationService.open(project.root, token);
+    const base = await startServer({
       authentication,
       authenticate: (credential) => authentication.acceptsCredential(credential),
-      hierarchy,
+      hierarchy: project.hierarchy,
       synchronization,
       token,
     });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}`;
-    const registered = await fetch(`${base}/api/auth/register`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ username: "reader", password: "a secure passphrase" }),
-    });
-    const cookie = registered.headers.get("set-cookie")?.split(";")[0];
-    expect(cookie).toBeDefined();
+    const cookie = await registerProfile(base, token, "reader");
+    const participant = (id: string) => ({ id, username: "reader", ipAddress: "127.0.0.1" });
+    const firstHeaders = { cookie, "x-squillpad-presence-id": "reader-client-one" };
 
-    const firstHeaders = {
-      cookie: cookie!,
-      "x-squillpad-presence-id": "reader-client-one",
-    };
     const first = await fetch(`${base}/api/presence`, { headers: firstHeaders });
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({
-      participants: [{ id: "reader-client-one", username: "reader", ipAddress: "127.0.0.1" }],
-    });
+    expect(await first.json()).toEqual({ participants: [participant("reader-client-one")] });
 
     const second = await fetch(`${base}/api/presence`, {
       headers: { ...firstHeaders, "x-squillpad-presence-id": "reader-client-two" },
     });
     expect(await second.json()).toEqual({
-      participants: [
-        { id: "reader-client-one", username: "reader", ipAddress: "127.0.0.1" },
-        { id: "reader-client-two", username: "reader", ipAddress: "127.0.0.1" },
-      ],
+      participants: [participant("reader-client-one"), participant("reader-client-two")],
     });
 
-    const left = await fetch(`${base}/api/presence`, {
-      method: "POST",
-      headers: firstHeaders,
-    });
-    expect(await left.json()).toEqual({
-      participants: [{ id: "reader-client-two", username: "reader", ipAddress: "127.0.0.1" }],
-    });
+    const left = await fetch(`${base}/api/presence`, { method: "POST", headers: firstHeaders });
+    expect(await left.json()).toEqual({ participants: [participant("reader-client-two")] });
   });
 
   it("rejects hierarchy deletion commands without explicit confirmation", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const service = new ProjectHierarchyService(session);
-    const sectionId = (await service.load()).sections[0]?.manifest.id as string;
-    const server = createHostServer({ hierarchy: service });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
 
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "delete-section", sectionId }),
+    const response = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "delete-section",
+      sectionId: project.sectionId,
     });
     expect(response.status).toBe(400);
-    const body: unknown = await response.json();
-    expect(body).toEqual({ error: "Deleting a section requires explicit confirmation" });
-    expect((await service.load()).sections).toHaveLength(1);
-  });
-
-  it("persists synchronized ink colors through the hierarchy command API", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const server = createHostServer({ hierarchy: new ProjectHierarchyService(session) });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "update-ink-colors",
-        pen: "#fb923c",
-        highlighter: "#c4b5fd",
-      }),
+    expect(await response.json()).toEqual({
+      error: "Deleting a section requires explicit confirmation",
     });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      notebook: {
-        settings: {
-          metadata: {
-            [SYNCHRONIZED_INK_COLORS_METADATA_KEY]: {
-              pen: "#fb923c",
-              highlighter: "#c4b5fd",
-            },
-          },
-        },
-      },
-    });
-  });
-
-  it("persists section colors through the hierarchy command API", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const hierarchy = new ProjectHierarchyService(session);
-    const sectionId = (await hierarchy.load()).sections[0]?.manifest.id as string;
-    const server = createHostServer({ hierarchy });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "update-section-color",
-        sectionId,
-        color: "#ef4444",
-      }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      sections: [
-        {
-          manifest: {
-            id: sectionId,
-            metadata: { [SECTION_COLOR_METADATA_KEY]: "#ef4444" },
-          },
-        },
-      ],
-    });
-  });
-
-  it("persists Markdown appearance through the hierarchy command API", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const server = createHostServer({ hierarchy: new ProjectHierarchyService(session) });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "update-markdown-box-appearance", opacity: 0, fontSize: 22 }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      notebook: {
-        settings: {
-          metadata: {
-            [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0, fontSize: 22 },
-          },
-        },
-      },
-    });
-  });
-
-  it("persists Markdown color styles through the hierarchy command API", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const server = createHostServer({ hierarchy: new ProjectHierarchyService(session) });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const colors = Object.fromEntries(
-      MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#654321" }]),
-    );
-
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "update-markdown-color-styles",
-        library: { styles: [{ id: MARKDOWN_ID, name: "Lecture", colors }] },
-      }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      notebook: {
-        settings: {
-          metadata: {
-            [MARKDOWN_COLOR_STYLES_METADATA_KEY]: {
-              styles: [{ id: MARKDOWN_ID, name: "Lecture" }],
-            },
-          },
-        },
-      },
-    });
-  });
-
-  it("persists laser pointer decay settings through the hierarchy command API", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const server = createHostServer({ hierarchy: new ProjectHierarchyService(session) });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/hierarchy/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "update-laser-pointer-settings", decaySeconds: 2.7 }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      notebook: {
-        settings: {
-          metadata: {
-            [LASER_POINTER_SETTINGS_METADATA_KEY]: { decaySeconds: 2.7 },
-          },
-        },
-      },
-    });
+    expect((await project.hierarchy.load()).sections).toHaveLength(1);
   });
 
   it("loads and persists native Markdown page content without HTML conversion", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const service = new ProjectHierarchyService(session);
-    const hierarchy = await service.load();
-    const sectionId = hierarchy.sections[0]?.manifest.id as string;
-    const pageId = hierarchy.sections[0]?.pages[0]?.id as string;
-    const server = createHostServer({ hierarchy: service });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const url = `http://127.0.0.1:${address.port}/api/pages/${sectionId}/${pageId}`;
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const url = `${base}/api/pages/${project.sectionId}/${project.pageId}`;
     const source = "# Native source\n\n| A | B |\n| - | - |\n| *one* | <future-syntax> |\n";
 
     const saved = await fetch(url, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        canvas: [
-          {
-            id: MARKDOWN_ID,
-            kind: "markdown",
-            position: [-25, 40],
-            z: 0,
-            width: 420,
-            height: 160,
-            source: `markdown/${MARKDOWN_ID}.md`,
-          },
-        ],
+        canvas: [markdownRecord({ position: [-25, 40], width: 420 })],
         markdown: { [MARKDOWN_ID]: source },
       }),
     });
@@ -937,19 +584,8 @@ describe("host server", () => {
   });
 
   it("stores and serves page-local image assets through the guarded API", async () => {
-    const root = join(await mkdtemp(join(tmpdir(), "squillpad-server-")), "project");
-    const session = await createProject(root);
-    sessions.add(session);
-    const service = new ProjectHierarchyService(session);
-    const hierarchy = await service.load();
-    const sectionId = hierarchy.sections[0]?.manifest.id as string;
-    const pageId = hierarchy.sections[0]?.pages[0]?.id as string;
-    const server = createHostServer({ hierarchy: service });
-    servers.add(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing server address");
-    const base = `http://127.0.0.1:${address.port}/api/pages/${sectionId}/${pageId}`;
+    const project = await disposableProject();
+    const base = `${await startServer({ hierarchy: project.hierarchy })}/api/pages/${project.sectionId}/${project.pageId}`;
     const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
 
     const stored = await fetch(`${base}/assets`, { method: "PUT", body: bytes });
