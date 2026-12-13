@@ -23,7 +23,7 @@ test("keeps destructive confirmation modal and returns focus to a surviving cont
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const target = pageItems(page).last();
   const targetId = await target.getAttribute("data-reorder-id");
@@ -102,15 +102,15 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
     return json({ error: "Not available in this test" }, 503);
   });
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
-  const syncButton = page.getByRole("button", { name: "Sync", exact: true });
+  const syncButton = page.getByRole("button", { name: "GitHub snapshots", exact: true });
   const main = page.locator("dialog.repository-sync-dialog:not(.repository-sync-history-dialog)");
   const history = page.locator("dialog.repository-sync-history-dialog");
   await syncButton.click();
   await expect(main).toHaveAttribute("data-dialog-phase", "open");
   expect(await isModal(main)).toBe(true);
-  await expect(main.getByRole("button", { name: "Close synchronization dialog" })).toBeFocused();
+  await expect(main.getByRole("button", { name: "Close GitHub snapshots" })).toBeFocused();
   await expectTabContainment(page, main, 12);
 
   const previous = main.getByRole("button", { name: "Previous snapshots", exact: true });
@@ -136,7 +136,7 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
   await expect(history).toHaveCount(0);
   await expect(main).toHaveCount(1);
   await expect(previous).toBeFocused();
-  await expect(main.getByRole("button", { name: "Close synchronization dialog" })).toBeEnabled();
+  await expect(main.getByRole("button", { name: "Close GitHub snapshots" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(main).toHaveCount(0);
   await expect(syncButton).toBeFocused();

@@ -105,12 +105,17 @@ export function LanSharing({
   const enabled = status === "enabled";
   const statusLabel =
     status === "enabled"
-      ? "enabled"
+      ? "on"
       : status === "disabled"
-        ? "disabled"
+        ? "off"
         : status === "error"
           ? "unavailable"
           : "checking";
+  // Visible on/off text doubles as the accessible name; other states add a short qualifier.
+  const summaryLabel =
+    status === "enabled" || status === "disabled"
+      ? `LAN sharing ${statusLabel}`
+      : `LAN sharing: ${statusLabel}`;
 
   const updateSharing = async (nextEnabled: boolean = !enabled) => {
     if (!host || busy || status === "pending" || status === "error") return;
@@ -121,10 +126,13 @@ export function LanSharing({
         headers: { ...accessHeaders(), "content-type": "application/json" },
         body: JSON.stringify({ enabled: nextEnabled }),
       });
-      if (!response.ok) throw new Error("Could not update LAN sharing");
+      if (!response.ok) throw new Error("Could not turn LAN sharing on or off. Try again.");
       applySharing((await response.json()) as Sharing);
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "Could not update LAN sharing";
+      const message =
+        reason instanceof Error
+          ? reason.message
+          : "Could not turn LAN sharing on or off. Try again.";
       void refreshSharing()
         .catch(() => undefined)
         .then(() => setActionError(message));
@@ -145,12 +153,15 @@ export function LanSharing({
           enabled: nextDefaultEnabled,
         }),
       });
-      if (!response.ok) throw new Error("Could not update the LAN sharing default");
+      if (!response.ok)
+        throw new Error("Could not change whether LAN sharing turns on at start. Try again.");
       setDefaultEnabled(nextDefaultEnabled);
       setActionError(undefined);
     } catch (reason) {
       setActionError(
-        reason instanceof Error ? reason.message : "Could not update the LAN sharing default",
+        reason instanceof Error
+          ? reason.message
+          : "Could not change whether LAN sharing turns on at start. Try again.",
       );
     } finally {
       setBusy(false);
@@ -163,7 +174,7 @@ export function LanSharing({
     const nextClientLimit = parseClientLimit(clientLimitDraft);
     if (nextClientLimit === undefined) {
       setActionError(
-        `Client limit must be a whole number between ${MIN_CLIENT_LIMIT} and ${MAX_CLIENT_LIMIT}`,
+        `Enter a whole number from ${MIN_CLIENT_LIMIT} to ${MAX_CLIENT_LIMIT} for the connection limit`,
       );
       return;
     }
@@ -179,12 +190,14 @@ export function LanSharing({
         headers: { ...accessHeaders(), "content-type": "application/json" },
         body: JSON.stringify({ clientLimit: nextClientLimit }),
       });
-      if (!response.ok) throw new Error("Could not update the client limit");
+      if (!response.ok) throw new Error("Could not change the connection limit. Try again.");
       clientLimitDraftDirtyRef.current = false;
       applySharing((await response.json()) as Sharing);
     } catch (reason) {
       setActionError(
-        reason instanceof Error ? reason.message : "Could not update the client limit",
+        reason instanceof Error
+          ? reason.message
+          : "Could not change the connection limit. Try again.",
       );
     } finally {
       setBusy(false);
@@ -210,14 +223,18 @@ export function LanSharing({
     >
       <summary
         className="save-status topbar-status-control lan-sharing__summary"
-        aria-label={`Sharing: ${statusLabel}`}
-        title={enabled ? "Show LAN sharing controls and links" : `LAN sharing is ${statusLabel}`}
+        aria-label={summaryLabel}
+        title={
+          enabled
+            ? "Other devices on this network can open and edit this notebook. Show links and controls."
+            : `LAN sharing is ${statusLabel}. Show sharing controls.`
+        }
         onClick={(event) => {
           if (!host && !enabled) event.preventDefault();
           else prepareAnimatedMenuFromSummary(event.currentTarget, event);
         }}
       >
-        Sharing
+        {status === "enabled" || status === "disabled" ? summaryLabel : "LAN sharing"}
       </summary>
       {(enabled || host) && status !== "pending" && status !== "error" && (
         <div className="lan-sharing__content" data-animated-menu>
@@ -228,8 +245,8 @@ export function LanSharing({
           )}
           <p>
             {enabled
-              ? "Anyone with this link can read and edit this notebook. HTTP does not encrypt notes or credentials. Use only a trusted local network unless you intentionally configure secure HTTPS / reverse-proxy infrastructure."
-              : "LAN sharing is disabled. The host remains editable locally; connected LAN clients are read-only until LAN sharing is enabled and they reload."}
+              ? "Anyone on this network with a link below can read and edit this notebook. The connection is unencrypted HTTP, so use only a trusted network unless you have set up HTTPS yourself."
+              : "LAN sharing is off. You can keep editing here; other devices stay read-only until you turn it on and they reload."}
           </p>
           {host && (
             <div className="lan-sharing__controls">
@@ -244,7 +261,7 @@ export function LanSharing({
                 className="lan-sharing__toggle"
                 checked={defaultEnabled}
                 disabled={busy}
-                label="Start with LAN sharing by default"
+                label="Turn on LAN sharing when the host starts"
                 onChange={(checked) => void updateDefault(checked)}
               />
             </div>
@@ -252,16 +269,18 @@ export function LanSharing({
           {host && (
             <section className="lan-sharing__client-limit" aria-label="Client capacity">
               <p className="lan-sharing__capacity" role="status">
-                {clientSlotsUsed} of {configuredClientLimit} client slots in use, including this
+                {clientSlotsUsed} of {configuredClientLimit} connections in use, including this
                 host.
                 {clientSlotsUsed >= configuredClientLimit &&
-                  " New connections are currently blocked."}
+                  " New devices cannot connect until one disconnects or you raise the limit."}
               </p>
               <form
                 className="lan-sharing__limit-form"
                 onSubmit={(event) => void updateClientLimit(event)}
               >
-                <label htmlFor="lan-sharing-client-limit">Maximum clients (including host)</label>
+                <label htmlFor="lan-sharing-client-limit">
+                  Maximum connections (including host)
+                </label>
                 <div className="lan-sharing__limit-control">
                   <input
                     id="lan-sharing-client-limit"
@@ -289,8 +308,8 @@ export function LanSharing({
                   </button>
                 </div>
                 <p className="lan-sharing__limit-help" id="lan-sharing-client-limit-help">
-                  Use a whole number from {MIN_CLIENT_LIMIT} to {MAX_CLIENT_LIMIT}. The limit is
-                  reset to {DEFAULT_CLIENT_LIMIT} whenever the host restarts.
+                  Use a whole number from {MIN_CLIENT_LIMIT} to {MAX_CLIENT_LIMIT}. The limit
+                  returns to {DEFAULT_CLIENT_LIMIT} when the host restarts.
                 </p>
               </form>
             </section>

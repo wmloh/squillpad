@@ -50,6 +50,7 @@ export function CanvasFileMenu({
       }}
     >
       <summary
+        aria-label="Page actions"
         title="Import and export Markdown and images"
         onClick={(event) => {
           if (disabled) event.preventDefault();

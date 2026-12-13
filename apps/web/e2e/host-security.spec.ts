@@ -41,10 +41,10 @@ for (const mode of ["host", "invitation"] as const) {
     await expect(createProfile).toBeFocused();
     await createProfile.hover();
     await createProfile.press("Enter");
-    await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
     expect(page.url()).not.toContain(token);
     await page.getByRole("button", { name: "New page", exact: true }).click();
-    await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
     const bounds = (await page.getByLabel("Infinite page canvas").boundingBox())!;
     await page.getByRole("button", { name: "Text", exact: true }).click();
     await page.mouse.click(bounds.x + 180, bounds.y + 140);
@@ -52,7 +52,7 @@ for (const mode of ["host", "invitation"] as const) {
     await page.keyboard.press("Escape");
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
     await expect(
       page.locator(".kind-markdown").filter({ hasText: "Authenticated LAN note" }),
     ).toBeVisible();
@@ -62,7 +62,7 @@ for (const mode of ["host", "invitation"] as const) {
     await expect(name).toBeHidden();
     await page.getByLabel("Password", { exact: true }).fill("x");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
@@ -87,7 +87,7 @@ test("supports passwordless profile creation, revocation and first-password setu
   const sharing = await page.request.get(`${base}/api/sharing`, { headers: hostHeaders });
   const invitation = (await sharing.json()).connections[0].url as string;
   await page.goto(`${base}/#access_token=${token}`);
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await page.locator(".section-settings > summary").click();
   const requirePasswords = page.getByRole("checkbox", { name: "Require profile passwords" });
   await expect(requirePasswords).toBeChecked();
@@ -119,7 +119,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await name.fill("Lan-Writer");
     await expect(guest.getByLabel("Password", { exact: true })).toBeHidden();
     await name.press("Enter");
-    await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(guest.getByText("Synced", { exact: true })).toBeVisible();
     await openNavigation(guest);
     await guest.locator(".section-settings > summary").click();
     await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
@@ -127,7 +127,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await guest.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(profiles).toHaveValue("lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(guest.getByText("Synced", { exact: true })).toBeVisible();
 
     await page.getByText("Require profile passwords", { exact: true }).click();
     await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
@@ -141,7 +141,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(password).toBeFocused();
     await password.fill("lan-password");
     await password.press("Enter");
-    await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(guest.getByText("Synced", { exact: true })).toBeVisible();
 
     const removal = await page.request.post(`${base}/api/auth/remove-account`, {
       headers: hostHeaders,

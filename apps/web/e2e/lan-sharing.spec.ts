@@ -8,16 +8,16 @@ test("configures the host-only client limit from the Sharing panel", async ({ pa
   await expect(sharingSummary).toBeVisible();
   await sharingSummary.click();
 
-  const limitInput = page.getByLabel("Maximum clients (including host)");
+  const limitInput = page.getByLabel("Maximum connections (including host)");
   await expect(limitInput).toHaveValue("5");
   await expect(limitInput).toHaveAttribute("min", "1");
   await expect(limitInput).toHaveAttribute("max", "20");
-  await expect(page.getByText(/1 of 5 client slots in use, including this host\./)).toBeVisible();
+  await expect(page.getByText(/1 of 5 connections in use, including this host\./)).toBeVisible();
 
   await limitInput.fill("6");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(limitInput).toHaveValue("6");
-  await expect(page.getByText(/\d+ of 6 client slots in use, including this host\./)).toBeVisible();
+  await expect(page.getByText(/\d+ of 6 connections in use, including this host\./)).toBeVisible();
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(page.locator('.notebook-app[data-theme="dark"]')).toBeVisible();
@@ -38,21 +38,21 @@ test("applies the LAN hosting setting when the notebook host reopens", async ({ 
   const liveSharing = page.getByRole("checkbox", { name: "LAN sharing", exact: true });
 
   await page.goto("/");
-  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+  await expect(sharing).toHaveAccessibleName("LAN sharing on");
   await settingsTrigger.click();
   await expect(settings).toHaveAttribute("data-menu-phase", "open");
   await expect(hosting).toBeChecked();
   await expect(hosting).toHaveAccessibleDescription("Applies after restarting the notebook host.");
   await hosting.press("Space");
   await expect(hosting).not.toBeChecked();
-  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+  await expect(sharing).toHaveAccessibleName("LAN sharing on");
 
   await sharing.click();
   await expect(liveSharing).toBeChecked();
   await liveSharing.press("Space");
-  await expect(sharing).toHaveAccessibleName("Sharing: disabled");
+  await expect(sharing).toHaveAccessibleName("LAN sharing off");
   await liveSharing.press("Space");
-  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+  await expect(sharing).toHaveAccessibleName("LAN sharing on");
 
   expect(await page.request.post(`${HOST}/e2e/reopen`)).toBeOK();
   await page.reload();
@@ -73,5 +73,5 @@ test("applies the LAN hosting setting when the notebook host reopens", async ({ 
 
   expect(await page.request.post(`${HOST}/e2e/reopen`)).toBeOK();
   await page.reload();
-  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+  await expect(sharing).toHaveAccessibleName("LAN sharing on");
 });

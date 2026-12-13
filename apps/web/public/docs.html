@@ -658,7 +658,7 @@
           <li>
             <p>
               <strong>Start on the host device.</strong> Run the project's launcher with LAN hosting
-              enabled. Open <strong>Sharing</strong> in the top bar to see the current state, the
+              enabled. Open <strong>LAN sharing</strong> in the top bar to see the current state, the
               connection link, and the option to show a QR code.
             </p>
             <p>
@@ -685,7 +685,7 @@
           <li>
             <p>
               <strong>Check the page status.</strong> Open the same page on both devices. When the
-              header says <strong>Synchronized</strong>, Markdown, ink, shapes, and page changes
+              header says <strong>Synced</strong>, Markdown, ink, shapes, and page changes
               appear on the other device without a reload. Presence avatars show the profiles that
               are currently active in the project.
             </p>
@@ -710,12 +710,12 @@
               </li>
               <li><strong>LAN sharing:</strong> turn live remote editing on or off.</li>
               <li>
-                <strong>Start with LAN sharing by default:</strong> choose what the next host start
-                should do.
+                <strong>Turn on LAN sharing when the host starts:</strong> choose what the next
+                host start should do.
               </li>
               <li>
-                <strong>Maximum clients:</strong> set the number of client slots, including the
-                host. The setting resets to its default when the host restarts.
+                <strong>Maximum connections:</strong> set how many devices can connect, including
+                the host. The setting resets to its default when the host restarts.
               </li>
             </ul>
           </article>
@@ -723,11 +723,16 @@
             <h3>When the connection changes</h3>
             <ul>
               <li>
-                <strong>Offline — editing locally:</strong> keep working; the browser will
-                synchronize again after reconnecting.
+                The header shows three separate statuses. <strong>Saved</strong> means the page is
+                written to disk on the host, <strong>Synced</strong> means this browser is live with
+                the host, and <strong>LAN sharing on</strong> means other devices can connect.
               </li>
               <li>
-                <strong>Sharing disabled:</strong> the host can still edit locally, while remote
+                <strong>Offline:</strong> keep working; edits stay in this browser and sync again
+                after reconnecting.
+              </li>
+              <li>
+                <strong>LAN sharing off:</strong> the host can still edit locally, while remote
                 clients become read-only after they reload.
               </li>
               <li>
@@ -915,7 +920,7 @@
                 <p>
                   Turn on the <strong>Radial toolbar</strong> toggle in the fullscreen canvas
                   toolbar. With the stylus, press and hold anywhere on the canvas to open the quick
-                  tool ring at that spot, then choose Pen, Highlight, Erase, Text, Laser, or a color
+                  tool ring at that spot, then choose Pen, Highlighter, Erase, Text, Laser, or a color
                   without reaching for the toolbar.
                 </p>
               </li>
@@ -1012,8 +1017,8 @@
             <ol class="mini-steps">
               <li>
                 <p>
-                  Watch the status in the header. <strong>Offline — editing locally</strong> means
-                  the browser is keeping your changes locally.
+                  Watch the status in the header. <strong>Offline</strong> means the browser is
+                  keeping your changes locally.
                 </p>
               </li>
               <li>
@@ -1025,7 +1030,7 @@
               <li>
                 <p>
                   Return to the trusted network or bring the host back, then wait for
-                  <strong>Synchronized</strong>.
+                  <strong>Synced</strong>.
                 </p>
               </li>
               <li>
@@ -1048,14 +1053,14 @@
               </li>
               <li>
                 <p>
-                  On the first host, choose <strong>Sync now</strong> to publish a reviewed local
-                  snapshot.
+                  On the first host, choose <strong>Sync with GitHub</strong> to publish a reviewed
+                  local snapshot.
                 </p>
               </li>
               <li>
                 <p>
                   On the second host, choose <strong>Previous snapshots</strong> or
-                  <strong>Sync now</strong> and inspect the side-by-side pages before applying
+                  <strong>Sync with GitHub</strong> and inspect the side-by-side pages before applying
                   anything.
                 </p>
               </li>
@@ -1097,8 +1102,8 @@
             into a <a href="#text-box-groups">Markdown text box group</a>.
           </li>
           <li>
-            <strong>Search your writing:</strong> use the <strong>Search Markdown</strong> field in
-            the toolbar. Search matches the text the preview shows, ignoring case. A phrase can run
+            <strong>Search your writing:</strong> use the <strong>Search Markdown</strong> field
+            beside the page title, or press <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>F</kbd>. Search matches the text the preview shows, ignoring case. A phrase can run
             across bold, italic, links or code, but not from one paragraph, list item or table cell
             to the next. Markdown symbols and hidden link addresses are not searched. Press
             <kbd>Enter</kbd> for the next match and <kbd>Shift</kbd>+<kbd>Enter</kbd> for the
@@ -1314,14 +1319,17 @@
       <section class="card" aria-labelledby="settings">
         <h2 id="settings">Make the notebook fit you</h2>
         <p>
-          Open <strong>Settings</strong> in the top bar for preferences that make long sessions and
-          different devices more comfortable.
+          Open <strong>Settings</strong> with the gear at the bottom of the sidebar for
+          preferences that make long sessions and different devices more comfortable. Settings are
+          grouped by where they are kept: <strong>Your preferences</strong> are saved to your
+          profile, or to this browser when nobody is signed in, and <strong>This project</strong>
+          applies to everyone who opens the project.
         </p>
         <ul>
           <li><strong>Page background:</strong> choose Blank, Ruled, or Grid.</li>
           <li>
-            <strong>Readable text:</strong> adjust Markdown box opacity, rendered Markdown font
-            size, and the overall app text scale.
+            <strong>Readable text:</strong> adjust the app text scale for yourself, and Markdown
+            box opacity and rendered Markdown font size for the whole project.
           </li>
           <li>
             <strong>Touch and stylus work:</strong> choose whether pen input draws while touch
@@ -1335,17 +1343,18 @@
           </li>
           <li>
             <strong>Autosave:</strong> when LAN sharing is disabled, a host can choose how often
-            pending changes are saved. You can also use the Save control in the header.
+            pending changes are saved to disk. You can also choose <strong>Save now</strong> in
+            the header.
           </li>
           <li>
             <strong>Profile settings:</strong> signed-in profiles can carry drawing palettes across
-            devices. Settings also offer <strong>Export profile</strong> and
-            <strong>Import profile</strong>; these transfer settings only, never passwords,
+            devices. Settings also offer <strong>Export profile settings</strong> and
+            <strong>Import profile settings</strong>; these transfer settings only, never passwords,
             sessions, or access tokens.
           </li>
           <li>
-            <strong>Project settings:</strong> hosts can use <strong>Export project</strong> and
-            <strong>Import project</strong> to transfer notebook-wide preferences such as default
+            <strong>Project settings:</strong> hosts can use <strong>Export project settings</strong>
+            and <strong>Import project settings</strong> to transfer project-wide preferences such as default
             zoom, Markdown appearance and named styles, ink colors, laser decay, LAN-sharing
             defaults, password requirements, and autosave frequency. Project, section, and page
             names and content are not included. Imported Markdown styles are merged with existing styles.
@@ -1498,8 +1507,8 @@
           </li>
           <li>
             <p>
-              <strong>Open the host-only Sync control.</strong> Choose the circular-arrow
-              <strong>Sync</strong> button in the top bar. Connected clients do not see this
+              <strong>Open GitHub snapshots on the host.</strong> Choose the circular-arrow
+              <strong>GitHub snapshots</strong> button in the top bar. Connected clients do not see this
               control. Enter the GitHub SSH repository URL
               <code>git@github.com:owner/repository.git</code> and, if useful, an optional first
               snapshot note.
@@ -1526,7 +1535,7 @@
           treated as a live notebook connection. Use LAN sharing when people need to edit together
           in real time.
         </p>
-        <h3>What happens when you choose Sync now</h3>
+        <h3>What happens when you choose Sync with GitHub</h3>
         <p>
           SquillPad first flushes pending notebook changes, may make a local snapshot, fetches the
           configured GitHub branch, and compares the two sides. If the local side is newer, it can
@@ -1568,7 +1577,7 @@
                 </td>
               </tr>
               <tr>
-                <td>Sync now</td>
+                <td>Sync with GitHub</td>
                 <td>
                   Saves pending local project changes, fetches GitHub, and performs the next
                   synchronization. It may publish local work, show that everything is current, or
@@ -1736,7 +1745,7 @@ pnpm build
                 Make sure the launcher terminal is still open, sharing is enabled, and both devices
                 are on the same trusted network. Paste the complete authorized URL, including the
                 access token. A client device cannot use a host-only <code>localhost</code> URL; use
-                the network URL printed by the launcher or shown in Sharing.
+                the network URL printed by the launcher or shown in LAN sharing.
               </p>
               <ul>
                 <li>
@@ -1747,7 +1756,7 @@ pnpm build
                   <strong>Private</strong>. A Public profile may block incoming connections.
                 </li>
                 <li>
-                  <strong>Allow the host port.</strong> Check the port in the launcher or Sharing
+                  <strong>Allow the host port.</strong> Check the port in the launcher or LAN sharing
                   link (for example, <code>4173</code>), then allow inbound TCP traffic to that port
                   in the host's firewall for the trusted local network. On Windows, open
                   <strong>Windows Security → Firewall &amp; network protection → Advanced settings
@@ -1771,7 +1780,7 @@ pnpm build
             <summary>The QR code or link does not work.</summary>
             <div>
               <p>
-                Open Sharing on the host and show a fresh QR code. Check that the client is on the
+                Open LAN sharing on the host and show a fresh QR code. Check that the client is on the
                 same network, then try copying the complete link into the connection screen instead.
                 Do not remove the part after the <code>#</code>; it carries the access token.
               </p>
@@ -1792,19 +1801,19 @@ pnpm build
             <div>
               <p>
                 Check that both people opened the same page and that the header says
-                <strong>Synchronized</strong>. Collaboration updates are page-scoped. If one person
+                <strong>Synced</strong>. Collaboration updates are page-scoped. If one person
                 is looking at a different page, use Picture in picture to keep that page visible and
                 live. A Picture-in-picture view is read-only, so edit from the main canvas.
               </p>
             </div>
           </details>
           <details>
-            <summary>The status says “Offline — editing locally.”</summary>
+            <summary>The status says “Offline.”</summary>
             <div>
               <p>
                 Keep working if you are comfortable doing so. The browser is holding the edits
                 locally. Restore the network or restart the host, keep the notebook tab open, and
-                wait for <strong>Synchronized</strong>. Avoid clearing the browser's site data while
+                wait for <strong>Synced</strong>. Avoid clearing the browser's site data while
                 offline edits are waiting. If the host was deliberately stopped, the page is
                 read-only instead; restart the host first.
               </p>
@@ -1852,7 +1861,7 @@ pnpm build
             <div>
               <p>
                 Another sync may have changed the local or GitHub snapshot. Close or finish the old
-                review, choose <strong>Sync now</strong> or <strong>Refresh</strong>, and reopen the
+                review, choose <strong>Sync with GitHub</strong> or <strong>Refresh</strong>, and reopen the
                 review from the new comparison. Do not rely on an old review after either side has
                 moved on.
               </p>

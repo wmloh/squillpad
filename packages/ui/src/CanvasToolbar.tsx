@@ -267,14 +267,27 @@ export function CanvasToolbar({
     observer?.observe(details);
     if (details.parentElement !== null)
       observer?.observe(details.parentElement);
-    window.addEventListener("resize", reposition);
+    // Toolbar density settles a frame after a resize and can move the trigger back.
+    let settleFrame: number | undefined;
+    const repositionAfterResize = () => {
+      reposition();
+      if (settleFrame !== undefined) window.cancelAnimationFrame(settleFrame);
+      settleFrame = window.requestAnimationFrame(() => {
+        settleFrame = window.requestAnimationFrame(() => {
+          settleFrame = undefined;
+          reposition();
+        });
+      });
+    };
+    window.addEventListener("resize", repositionAfterResize);
     window.addEventListener("scroll", reposition, true);
-    window.visualViewport?.addEventListener("resize", reposition);
+    window.visualViewport?.addEventListener("resize", repositionAfterResize);
     return () => {
       observer?.disconnect();
-      window.removeEventListener("resize", reposition);
+      if (settleFrame !== undefined) window.cancelAnimationFrame(settleFrame);
+      window.removeEventListener("resize", repositionAfterResize);
       window.removeEventListener("scroll", reposition, true);
-      window.visualViewport?.removeEventListener("resize", reposition);
+      window.visualViewport?.removeEventListener("resize", repositionAfterResize);
     };
   }, [fullscreen, toolbarHeight, shapeOpacityMenuRef, onPositionShapeMenu]);
   const fillableShapes = selectedShapes.filter(
@@ -1050,6 +1063,7 @@ function clearToolbarMenuPosition(event: AnimationEvent<HTMLDetailsElement>) {
   if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
     event.currentTarget.style.removeProperty("--canvas-tool-menu-left");
     event.currentTarget.style.removeProperty("--canvas-tool-menu-top");
+    event.currentTarget.style.removeProperty("--canvas-tool-menu-max-height");
   }
 }
 

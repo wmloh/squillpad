@@ -1087,8 +1087,10 @@
 }
 .markdown-editor-heading {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
+  gap: 0.3rem;
   margin-bottom: 0.4rem;
   color: var(--app-muted);
   font-size: var(--app-font-size-caption);
@@ -1113,12 +1115,23 @@
 }
 .markdown-editor-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.3rem;
 }
+.markdown-editor-popover .markdown-editor-move-handle {
+  display: block;
+  overflow: hidden;
+  line-height: 2rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Footer actions wrap as whole controls on narrow editors instead of squeezing their labels. */
 .markdown-editor-group-bar {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 0.35rem;
   margin-top: 0.45rem;
@@ -1127,12 +1140,16 @@
 }
 .markdown-editor-style-select {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 0.35rem;
   margin-right: auto;
+  white-space: nowrap;
   font-size: var(--app-font-size-caption);
 }
 .markdown-editor-style-select select {
+  min-width: 0;
+  max-width: 11rem;
   min-height: 1.75rem;
   border: 1px solid rgb(var(--markdown-editor-border) / 48%);
   border-radius: 0.35rem;
@@ -1140,6 +1157,8 @@
   background: rgb(var(--markdown-editor-input) / 68%);
 }
 .markdown-editor-group-bar button {
+  flex: 0 0 auto;
+  white-space: nowrap;
   min-height: 1.75rem;
   padding: 0.2rem 0.65rem;
   border: 1px solid rgb(var(--markdown-editor-border) / 48%);

@@ -71,20 +71,42 @@
   color: var(--app-accent);
   background: var(--app-accent-soft);
 }
+/* Positioned from measured trigger bounds in AppSettings, bounded to the visual viewport and
+   scrolled internally. A denser tint keeps labels readable over the header and canvas. */
 .section-settings__menu {
-  top: auto;
+  top: var(--section-settings-menu-top, auto);
   right: auto;
-  bottom: calc(100% + 0.45rem);
-  left: 0;
+  bottom: auto;
+  left: var(--section-settings-menu-left, 0);
+  width: min(20rem, calc(100vw - 1rem));
+  max-height: var(--section-settings-menu-max-height, calc(100dvh - 1rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--app-glass-dense-surface);
+}
+.settings-scope {
+  display: grid;
+  gap: var(--ui-space-5);
+}
+.settings-scope + .settings-scope,
+.settings-help {
+  padding-top: var(--ui-space-7);
+  border-top: var(--ui-control-border-width) solid var(--app-border);
+  border-top-color: color-mix(in srgb, var(--app-control-border) 48%, transparent);
+}
+.settings-scope__heading {
+  margin: 0;
+  color: var(--app-text);
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-weight: 650;
+}
+.settings-scope__heading + .settings-fineprint {
+  margin: calc(var(--ui-space-4) * -1) 0 0;
 }
 .settings-group {
   display: grid;
   gap: var(--ui-space-5);
-}
-.settings-group + .settings-group {
-  padding-top: var(--ui-space-7);
-  border-top: var(--ui-control-border-width) solid var(--app-border);
-  border-top-color: color-mix(in srgb, var(--app-control-border) 48%, transparent);
 }
 .settings-range-control {
   display: grid;
@@ -208,23 +230,17 @@
   color: var(--app-muted);
   font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
 }
-.settings-profile-transfer {
-  display: grid;
-  gap: var(--ui-space-4);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
-}
 .settings-action-row {
   display: flex;
   min-width: 0;
   max-width: 100%;
   gap: var(--ui-space-3);
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 .settings-action-row > * {
   flex: 0 0 auto;
 }
-.settings-profile-transfer button,
+.settings-action-row button,
 .section-settings .settings-guide-link,
 .canvas-export-menu__content button,
 .canvas-export-menu__content select {
@@ -243,8 +259,8 @@
   width: fit-content;
   text-decoration: none;
 }
-.settings-profile-transfer button:not(:disabled):hover,
-.settings-profile-transfer button:focus-visible,
+.settings-action-row button:not(:disabled):hover,
+.settings-action-row button:focus-visible,
 .section-settings .settings-guide-link:hover,
 .section-settings .settings-guide-link:focus-visible,
 .canvas-export-menu__content button:not(:disabled):hover,
@@ -443,9 +459,6 @@ button.topbar-status-control:not(:disabled):focus-visible,
 .save-status.save-status--shared:disabled {
   opacity: 0.78;
 }
-.save-status.sync-sharing-disabled::before {
-  background: var(--app-danger);
-}
 .storage-diagnostics {
   position: relative;
   display: flex;
@@ -487,15 +500,21 @@ button.topbar-status-control:not(:disabled):focus-visible,
   display: grid;
   gap: var(--ui-space-5);
   min-width: 13rem;
+  max-width: min(17rem, calc(100vw - 1rem));
   padding: var(--ui-space-8);
   border: var(--ui-control-border-width) solid var(--app-glass-border-color);
   border-radius: var(--ui-radius-popover);
   color: var(--app-text);
+  white-space: normal;
   background: var(--app-surface);
   background: var(--app-glass-surface);
   box-shadow: var(--app-glass-shadow);
   -webkit-backdrop-filter: var(--app-glass-backdrop);
   backdrop-filter: var(--app-glass-backdrop);
+}
+.storage-diagnostics > div small {
+  color: var(--app-muted);
+  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
 }
 .notebook-layout {
   display: grid;

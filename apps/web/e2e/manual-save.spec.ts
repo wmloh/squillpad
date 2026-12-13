@@ -202,7 +202,7 @@ test("a failed save never satisfies the saved-page check", async ({ page }) => {
   await expect.poll(async () => (await page.request.get(gate)).text()).toBe("true");
   expect(await page.request.post(`${gate}/fail`)).toBeOK();
   await expect(
-    page.getByRole("button", { name: "Save status: Save error", exact: true }),
+    page.getByRole("button", { name: "Save status: Save failed", exact: true }),
   ).toBeVisible();
   await expect(expectSaved(page, undefined, { timeout: 2_000 })).rejects.toThrow();
   expect((await canonicalPage(page)).canvas).toHaveLength(0);

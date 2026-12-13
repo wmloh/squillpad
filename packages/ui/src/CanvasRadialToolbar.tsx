@@ -34,7 +34,7 @@ const RADIAL_MENU_VIEW_BOX = `-${RADIAL_MENU_EXTENT_SCREEN_PX} -${RADIAL_MENU_EX
 const RADIAL_TOOLS: readonly { readonly tool: RadialTool; readonly label: string }[] = [
   { tool: "text", label: "Text" },
   { tool: "pen", label: "Pen" },
-  { tool: "highlighter", label: "Highlight" },
+  { tool: "highlighter", label: "Highlighter" },
   { tool: "eraser", label: "Erase" },
   { tool: "laser", label: "Laser" },
 ];

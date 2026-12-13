@@ -39,7 +39,6 @@ import {
   requiresProfileAuthentication,
   resolveSelection,
   saveStatusTooltip,
-  synchronizationStatusForSharing,
   synchronizationStatusTooltip,
 } from "./App";
 import { AppChrome, type AppChromeProps } from "./AppChrome";
@@ -280,9 +279,9 @@ describe("App session and chrome", () => {
       name: "project-settings transfer",
       render: (host: boolean) => staticDom(<AppSettings {...appSettingsProps(host)} />),
       present: (root: HTMLElement) => [
-        root.textContent?.includes("Project settings") ?? false,
-        buttonWithText(root, "Export project") !== undefined,
-        buttonWithText(root, "Import project") !== undefined,
+        root.querySelector('[aria-label="Transfer project settings"]') !== null,
+        buttonWithText(root, "Export project settings") !== undefined,
+        buttonWithText(root, "Import project settings") !== undefined,
       ],
     },
     {
@@ -310,13 +309,17 @@ describe("App session and chrome", () => {
     expect(onDismiss).toHaveBeenCalledOnce();
   });
 
-  it("reports local editing when LAN sharing is disabled and keeps tooltips untruncated", () => {
-    expect(synchronizationStatusForSharing("synchronized", false)).toBe("offline");
-    expect(synchronizationStatusForSharing("synchronized", undefined)).toBe("synchronized");
+  it("keeps sync, LAN sharing and disk saves distinct in untruncated tooltips", () => {
+    const unshared = synchronizationStatusTooltip("synchronized", false);
+    expect(unshared).toContain("live with the notebook host");
+    expect(unshared).toContain("LAN sharing is off");
+    expect(synchronizationStatusTooltip("synchronized", true)).not.toContain("LAN sharing");
 
     const synchronizationTooltip = synchronizationStatusTooltip("offline");
     const saveTooltip = saveStatusTooltip("saving", false, true, false);
-    expect(synchronizationTooltip).toContain("Offline — editing locally");
+    expect(synchronizationTooltip).toContain("sync when it returns");
+    expect(saveTooltip).toContain("to disk");
+    expect(saveTooltip).toContain("LAN sharing is on");
     expect(`${synchronizationTooltip}\n${saveTooltip}`).not.toMatch(/…|\.\.\./);
   });
 

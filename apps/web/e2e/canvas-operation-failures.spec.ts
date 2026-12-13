@@ -10,7 +10,7 @@ test("reports a failed image upload once and retries without partial objects or 
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.locator(".page-workspace .spatial-canvas");
   const images = page.locator("[data-canvas-element-id].kind-image");
@@ -66,7 +66,7 @@ test("keeps import cancellation quiet and explains unsupported Markdown files", 
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const input = page.locator('input[type="file"][accept*=".md"]');
 
@@ -97,7 +97,7 @@ test("shows export failures in fullscreen and retries the export for the same pa
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.locator(".page-workspace .spatial-canvas");
   const bounds = (await canvas.boundingBox())!;

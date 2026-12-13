@@ -25,19 +25,19 @@ export const RepositorySynchronization = forwardRef<
         className="repository-sync-button"
         type="button"
         aria-haspopup="dialog"
-        aria-label="Sync"
+        aria-label="GitHub snapshots"
         title={
           state.review === undefined
-            ? "Synchronize project snapshots through GitHub"
+            ? "Save and compare project snapshots on GitHub"
             : state.open
-              ? "A snapshot review is open; finish or close it before synchronizing again"
+              ? "A snapshot review is open. Finish or close it before syncing again."
               : "Reopen the snapshot review to finish or close it"
         }
         disabled={state.busy || state.reloadRequested || (state.review !== undefined && state.open)}
         onClick={() => state.setOpen(true)}
       >
         <SyncIcon />
-        <span className="visually-hidden">Sync</span>
+        <span className="visually-hidden">GitHub snapshots</span>
       </button>
       <RepositorySynchronizationDialogs state={state} theme={theme} />
     </>

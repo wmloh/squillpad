@@ -68,11 +68,11 @@ describe("RepositorySynchronization", () => {
     );
     await renderSynchronization();
 
-    expect(view.querySelector(".repository-sync-button")?.textContent).toContain("Sync");
-    await openDialog();
-    expect(view.querySelector("dialog")?.textContent).toContain(
-      "Cross-host snapshot synchronization",
+    expect(view.querySelector(".repository-sync-button")?.textContent).toContain(
+      "GitHub snapshots",
     );
+    await openDialog();
+    expect(view.querySelector("dialog")?.textContent).toContain("GitHub snapshots");
     const help = view.querySelector<HTMLButtonElement>(".repository-sync-help");
     expect(help?.getAttribute("aria-describedby")).toBe("repository-sync-instructions");
     expect(view.querySelector('[role="tooltip"]')?.textContent).toContain(
@@ -348,15 +348,13 @@ describe("RepositorySynchronization", () => {
       ".repository-sync-actions .repository-sync-run-button",
       ".repository-sync-actions button:not(.repository-sync-run-button)",
       '[aria-label="Refresh change comparison"]',
-      '[aria-label="Sync"]',
+      '[aria-label="GitHub snapshots"]',
     ]) {
       expect(view.querySelector<HTMLButtonElement>(selector)?.disabled, selector).toBe(true);
     }
 
-    await click(
-      view.querySelector<HTMLButtonElement>('[aria-label="Close synchronization dialog"]'),
-    );
-    const sync = view.querySelector<HTMLButtonElement>('[aria-label="Sync"]');
+    await click(view.querySelector<HTMLButtonElement>('[aria-label="Close GitHub snapshots"]'));
+    const sync = view.querySelector<HTMLButtonElement>('[aria-label="GitHub snapshots"]');
     expect(sync?.disabled).toBe(false);
     expect(sync?.title).toBe("Reopen the snapshot review to finish or close it");
     await click(sync);
@@ -409,7 +407,7 @@ describe("RepositorySynchronization", () => {
     for (const selector of [
       ".repository-sync-actions .repository-sync-run-button",
       ".repository-sync-actions button:not(.repository-sync-run-button)",
-      '[aria-label="Close synchronization dialog"]',
+      '[aria-label="Close GitHub snapshots"]',
     ]) {
       expect(view.querySelector<HTMLButtonElement>(selector)?.disabled, selector).toBe(true);
     }

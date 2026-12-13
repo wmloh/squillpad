@@ -877,11 +877,11 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
   left.on("pageerror", (error) => errors.push(error));
   try {
     await left.goto("/");
-    await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     await openNewPage(left);
-    await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     await right.goto(left.url());
-    await expect(right.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(right.getByText("Synced", { exact: true })).toBeVisible();
     const canvas = left.getByLabel("Infinite page canvas");
     const bounds = (await canvas.boundingBox())!;
     const leftImages = left.locator("[data-canvas-element-id].kind-image");
@@ -1006,7 +1006,7 @@ test("abandons a delayed paste when the client becomes read-only", async ({ page
   });
   const holdUploads = await controlUploads(page);
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   const bounds = (await canvas.boundingBox())!;

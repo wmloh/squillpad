@@ -62,9 +62,9 @@ const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const PRESENCE_CLIENT_ID_HEADER = "x-squillpad-presence-id";
 const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
 const PROJECT_PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
-const SAVE_STATUS_POSSIBILITIES = "Saving, Saved, Save error";
+const SAVE_STATUS_POSSIBILITIES = "Saved, Unsaved, Saving, Save failed";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
-  "Connecting, Waiting for a connection slot, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Page deleted, Signed out, Host stopped";
+  "Synced, Connecting, Waiting for a slot, Offline, Sync failed, Host disconnected, Reloading, Page deleted, Host stopped, Signed out";
 let nextPictureInPictureId = 0;
 
 type PendingDeletion =
@@ -692,7 +692,7 @@ export function App() {
   const syncNowBeforeStopping = () => {
     const synchronization = repositorySynchronizationRef.current;
     if (synchronization === null) {
-      setError("Synchronization controls are still loading. Try again in a moment.");
+      setError("GitHub snapshots are still loading. Try again in a moment.");
       return;
     }
     synchronization.syncNow();
@@ -846,7 +846,9 @@ export function App() {
         requestJson<ProjectSettingsExport>("/api/project/settings/export", { method: "GET" }),
       );
       if (!isProjectSettingsExport(exported)) {
-        throw new Error("The host returned invalid project settings");
+        throw new Error(
+          "Could not export project settings: the host sent an unreadable file. Try again.",
+        );
       }
       downloadExport(
         "squillpad-project-settings.json",
@@ -867,11 +869,13 @@ export function App() {
     setError(undefined);
     try {
       if (file.size > PROJECT_SETTINGS_IMPORT_MAX_BYTES) {
-        throw new Error("Project-settings imports must be 256 KiB or smaller");
+        throw new Error("Could not import project settings: the file must be 256 KiB or smaller.");
       }
       const parsed: unknown = JSON.parse(await file.text());
       if (!isProjectSettingsExport(parsed)) {
-        throw new Error("Choose a valid SquillPad project-settings export file");
+        throw new Error(
+          "Could not import project settings: choose a file made by Export project settings.",
+        );
       }
       await writeProjectSettings("/api/project/settings/import", "POST", { export: parsed });
     } catch (reason) {
@@ -938,10 +942,7 @@ export function App() {
       ? "Retry save"
       : "Save now"
     : saveStatusLabel(selectedSaveStatus, selectedSaveDirty);
-  const selectedSyncStatus = synchronizationStatusForSharing(
-    syncStatuses[selectedPage?.id ?? ""] ?? "connecting",
-    lanSharingEnabled,
-  );
+  const selectedSyncStatus = syncStatuses[selectedPage?.id ?? ""] ?? "connecting";
   const saveTooltip = saveStatusTooltip(
     selectedSaveStatus,
     selectedSaveDirty,
@@ -952,7 +953,7 @@ export function App() {
     manualSaveActive && selectedSaveSnapshot?.error
       ? `${selectedSaveSnapshot.error}\n${saveTooltip}`
       : saveTooltip;
-  const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus);
+  const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus, lanSharingEnabled);
 
   return (
     <main
@@ -1227,6 +1228,7 @@ export function App() {
           )
         }
         confirmLabel={pendingDeletion?.kind === "section" ? "Delete section" : "Delete page"}
+        busyLabel="Deleting…"
         busy={busy}
         onConfirm={confirmPendingDeletion}
         onCancel={() => setPendingDeletion(undefined)}
@@ -1260,40 +1262,41 @@ export function createProjectPresenceClientId(): string {
   return clientId;
 }
 
-export function synchronizationStatusForSharing(
-  status: SynchronizationStatus,
-  lanSharingEnabled: boolean | undefined,
-): SynchronizationStatus {
-  return lanSharingEnabled === false ? "offline" : status;
-}
-
 function synchronizationStatusDescription(status: SynchronizationStatus): string {
   switch (status) {
     case "connecting":
-      return "Connecting to the host to synchronize this page.";
+      return "Connecting this page to the notebook host.";
     case "waiting-for-slot":
-      return "The host is at its connection limit. This page will retry automatically.";
+      return "The host has reached its connection limit. This page retries automatically.";
     case "synchronized":
-      return "This page is synchronized with the host.";
+      return "This page is live with the notebook host.";
     case "offline":
-      return "The page is offline and changes are being kept locally.";
+      return "The connection to the host is lost. Edits stay in this browser and sync when it returns.";
     case "error":
-      return "Synchronization encountered an error.";
+      return "Syncing this page with the host failed. Reload the page if this continues.";
     case "host-disconnected":
-      return "The host disconnected, so this page is read-only until synchronization resumes.";
+      return "The host disconnected, so this page is read-only until it reconnects.";
     case "project-reloaded":
-      return "The project snapshot changed; reloading into the new synchronization generation.";
+      return "The project changed on the host, for example after a snapshot. This page is reloading.";
     case "page-deleted":
       return "This page was deleted from the notebook.";
     case "host-stopped":
       return "The host stopped, so this page is read-only.";
     case "session-revoked":
-      return "This profile session ended. Sign in again to continue.";
+      return "This profile was signed out. Sign in again to keep editing.";
   }
 }
 
-export function synchronizationStatusTooltip(status: SynchronizationStatus): string {
-  return `${synchronizationStatusDescription(status)}\nPossible statuses: ${SYNCHRONIZATION_STATUS_POSSIBILITIES}`;
+/** Live page connection; LAN sharing and disk saves have their own header statuses. */
+export function synchronizationStatusTooltip(
+  status: SynchronizationStatus,
+  lanSharingEnabled?: boolean,
+): string {
+  const sharing =
+    lanSharingEnabled === false && status === "synchronized"
+      ? "\nLAN sharing is off, so other devices cannot open or edit this notebook."
+      : "";
+  return `${synchronizationStatusDescription(status)}${sharing}\nPossible statuses: ${SYNCHRONIZATION_STATUS_POSSIBILITIES}`;
 }
 
 function saveStatusLabel(status: SaveStatus, dirty = false): string {
@@ -1301,12 +1304,13 @@ function saveStatusLabel(status: SaveStatus, dirty = false): string {
     case "saving":
       return "Saving…";
     case "saved":
-      return dirty ? "Save" : "Saved";
+      return dirty ? "Unsaved" : "Saved";
     case "error":
-      return "Save error";
+      return "Save failed";
   }
 }
 
+/** Describes whether the selected page's changes are written to the project files on disk. */
 export function saveStatusTooltip(
   status: SaveStatus,
   dirty: boolean,
@@ -1317,21 +1321,24 @@ export function saveStatusTooltip(
   if (manualSaveActive) {
     description =
       status === "error"
-        ? "The last save failed; click to retry manually."
-        : "Pending changes can be saved manually.";
-  } else if (lanSharingEnabled === true) {
-    description = "Changes are saved automatically while LAN sharing is enabled.";
+        ? "The last save to disk failed. Select to try again."
+        : "This page has changes that are not on disk yet. Select to save now, or wait for autosave.";
   } else {
     switch (status) {
       case "saving":
-        description = "Changes are currently being saved.";
+        description = "Writing this page's changes to disk.";
         break;
       case "saved":
-        description = dirty ? "Changes are waiting to be saved." : "All changes are saved.";
+        description = dirty
+          ? "This page has changes waiting to be written to disk."
+          : "All changes to this page are on disk.";
         break;
       case "error":
-        description = "The last save failed.";
+        description = "The last save to disk failed.";
         break;
+    }
+    if (lanSharingEnabled === true) {
+      description += "\nWhile LAN sharing is on, changes are saved automatically.";
     }
   }
   return manualSaveActive

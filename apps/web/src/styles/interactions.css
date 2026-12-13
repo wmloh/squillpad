@@ -110,16 +110,16 @@ a,
 .save-status.sync-synchronized::before {
   background: var(--app-status-success);
 }
-.save-status.save-saving::before {
+.save-status.save-saving::before,
+.save-status.save-saved.is-dirty::before,
+.save-status.sync-connecting::before,
+.save-status.sync-waiting-for-slot::before {
   background: var(--app-status-warning);
 }
 .save-status.save-error::before,
 .save-status.sync-offline::before,
 .save-status.sync-error::before {
   background: var(--app-status-error);
-}
-.save-status.sync-sharing-disabled::before {
-  background: var(--app-danger);
 }
 .empty-message {
   padding: var(--ui-space-11) var(--ui-space-6);

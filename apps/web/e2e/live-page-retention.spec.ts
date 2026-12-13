@@ -33,14 +33,14 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
   const openSockets = trackSyncSockets(left);
   try {
     await left.goto("/");
-    await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     const pages = left.locator(".page-list > li > .page-select");
     const firstNew = await pages.count();
     for (let index = 0; index < 6; index += 1) {
       await left.getByRole("button", { name: "New page", exact: true }).click();
       await expect(pages).toHaveCount(firstNew + index + 1);
       await expect(left.locator(".page-list > li").nth(firstNew + index)).toHaveClass(/is-active/);
-      await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+      await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     }
     const items = left.locator(".page-list > li");
     const visit = async (index: number) => {
@@ -48,7 +48,7 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
       await expect(items.nth(firstNew + index)).toHaveClass(/is-active/);
       await expect(left.getByLabel("Infinite page canvas")).toBeVisible();
       // A page may wait for a host client slot until earlier pages are released.
-      await expect(left.getByText("Synchronized", { exact: true })).toBeVisible({
+      await expect(left.getByText("Synced", { exact: true })).toBeVisible({
         timeout: 15_000,
       });
     };
@@ -69,9 +69,9 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
     // An offline edit pins its page while the user visits others, then reaches a peer once.
     await visit(0);
     await peer.goto(left.url());
-    await expect(peer.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(peer.getByText("Synced", { exact: true })).toBeVisible();
     await leftContext.setOffline(true);
-    await expect(left.getByText("Offline — editing locally", { exact: true })).toBeVisible();
+    await expect(left.getByText("Offline", { exact: true })).toBeVisible();
     const canvas = left.getByLabel("Infinite page canvas");
     const bounds = (await canvas.boundingBox())!;
     await left.getByRole("button", { name: "Text", exact: true }).click();
@@ -112,13 +112,13 @@ test("retries after releasing the warm page that holds the only host slot", asyn
     true,
   );
   await page.goto("/");
-  const synchronized = page.getByText("Synchronized", { exact: true });
+  const synchronized = page.getByText("Synced", { exact: true });
   await expect(synchronized).toBeVisible();
   const firstPage = page.url();
 
   await page.getByRole("button", { name: "New page", exact: true }).click();
   await expect(page).not.toHaveURL(firstPage);
-  await expect(page.getByText("Waiting for a connection slot…", { exact: true })).toBeVisible();
+  await expect(page.getByText("Waiting for a slot…", { exact: true })).toBeVisible();
   await expect(synchronized).toBeVisible();
   await expect.poll(async () => (await hostStatus(page)).connectedClients).toBe(1);
 });

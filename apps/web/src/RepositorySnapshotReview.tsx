@@ -410,9 +410,8 @@ export function RepositorySnapshotReview({
             : "Review the newer GitHub snapshot before applying it to this host."}
         </p>
         <p className="repository-sync-review-explanation">
-          <strong>Sync now</strong> performs a fresh synchronization: it flushes and may commit
-          pending local canonical changes before comparing heads, which can turn this review into a
-          conflict. The choices below apply one specific snapshot decision.
+          The choices below settle this review. Running <strong>Sync with GitHub</strong> again
+          instead records any newer page changes first, which can turn this review into a conflict.
         </p>
       </header>
       <div className="repository-sync-review-commits">

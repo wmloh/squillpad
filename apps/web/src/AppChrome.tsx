@@ -161,7 +161,7 @@ export function AppChrome({
                 <div className="status-control">
                   <button
                     type="button"
-                    className={`save-status topbar-status-control ${lanSharingEnabled === true ? "sync-synchronized save-status--shared" : `save-${selectedSaveStatus}${selectedSaveDirty ? " is-dirty" : ""}`}`}
+                    className={`save-status topbar-status-control save-${selectedSaveStatus}${selectedSaveDirty ? " is-dirty" : ""}${lanSharingEnabled === true ? " save-status--shared" : ""}`}
                     aria-label={`Save status: ${selectedSaveLabel}`}
                     aria-describedby="save-status-tooltip"
                     disabled={
@@ -181,10 +181,10 @@ export function AppChrome({
                 </div>
                 <div className="status-control">
                   <span
-                    className={`save-status topbar-status-control sync-${selectedSyncStatus}${lanSharingEnabled === false ? " sync-sharing-disabled" : ""}`}
+                    className={`save-status topbar-status-control sync-${selectedSyncStatus}`}
                     role="status"
                     tabIndex={0}
-                    aria-label={`Synchronization status: ${syncStatusLabel(selectedSyncStatus)}`}
+                    aria-label={`Sync status: ${syncStatusLabel(selectedSyncStatus)}`}
                     aria-describedby="synchronization-status-tooltip"
                   >
                     {syncStatusLabel(selectedSyncStatus)}
@@ -221,15 +221,16 @@ export function AppChrome({
                 >
                   Storage
                 </summary>
-                <div data-animated-menu aria-label="Project storage diagnostics">
+                <div data-animated-menu aria-label="Project storage">
                   <span>Project files {formatByteCount(storageDiagnostics.canonicalBytes)}</span>
-                  <span>Runtime {formatByteCount(storageDiagnostics.runtimeCacheBytes)}</span>
+                  <span>Runtime cache {formatByteCount(storageDiagnostics.runtimeCacheBytes)}</span>
+                  <small>Clearing removes stored sync history only. Project files are kept.</small>
                   <button
                     type="button"
                     disabled={cleaningRuntimeCache || clientReadOnly}
                     onClick={onClearRuntimeCache}
                   >
-                    {cleaningRuntimeCache ? "Cleaning…" : "Clear runtime cache"}
+                    {cleaningRuntimeCache ? "Clearing…" : "Clear runtime cache"}
                   </button>
                 </div>
               </details>
@@ -558,17 +559,17 @@ function syncStatusLabel(status: SynchronizationStatus): string {
     case "connecting":
       return "Connecting…";
     case "waiting-for-slot":
-      return "Waiting for a connection slot…";
+      return "Waiting for a slot…";
     case "synchronized":
-      return "Synchronized";
+      return "Synced";
     case "offline":
-      return "Offline — editing locally";
+      return "Offline";
     case "error":
-      return "Synchronization error";
+      return "Sync failed";
     case "host-disconnected":
       return "Host disconnected";
     case "project-reloaded":
-      return "Project reloaded";
+      return "Reloading…";
     case "page-deleted":
       return "Page deleted";
     case "host-stopped":

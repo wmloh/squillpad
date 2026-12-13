@@ -16,13 +16,13 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
   try {
     await Promise.all([left.goto("/"), right.goto("/")]);
     await Promise.all([
-      expect(left.getByText("Synchronized", { exact: true })).toBeVisible(),
-      expect(right.getByText("Synchronized", { exact: true })).toBeVisible(),
+      expect(left.getByText("Synced", { exact: true })).toBeVisible(),
+      expect(right.getByText("Synced", { exact: true })).toBeVisible(),
     ]);
     await openNewPage(left);
-    await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     await right.goto(left.url());
-    await expect(right.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(right.getByText("Synced", { exact: true })).toBeVisible();
     const canvas = left.getByLabel("Infinite page canvas");
     const bounds = (await canvas.boundingBox())!;
     await left.getByRole("button", { name: "Text", exact: true }).click();
@@ -37,7 +37,7 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
     await expect(right.locator(".kind-ink")).toHaveCount(1);
 
     await rightContext.setOffline(true);
-    await expect(right.getByText("Offline — editing locally", { exact: true })).toBeVisible();
+    await expect(right.getByText("Offline", { exact: true })).toBeVisible();
     await remoteMarkdown.dblclick();
     await expect(right.locator(".markdown-editor-popover .cm-content")).toBeVisible();
     await right.keyboard.press("Control+a");
@@ -48,7 +48,7 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
     ).toBeVisible();
 
     await rightContext.setOffline(false);
-    await expect(right.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(right.getByText("Synced", { exact: true })).toBeVisible();
     await expect(
       left.locator(".kind-markdown").filter({ hasText: "Offline source" }),
     ).toBeVisible();
@@ -58,8 +58,8 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
     );
     await reopenHost(left.request);
     await Promise.all([
-      expect(left.getByText("Synchronized", { exact: true })).toBeVisible(),
-      expect(right.getByText("Synchronized", { exact: true })).toBeVisible(),
+      expect(left.getByText("Synced", { exact: true })).toBeVisible(),
+      expect(right.getByText("Synced", { exact: true })).toBeVisible(),
     ]);
     await expect(left.locator(".kind-ink")).toHaveCount(1);
     await expect(

@@ -37,7 +37,7 @@ test("restores an image removed by cleanup for undo and redo in an open session"
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   const bounds = (await canvas.boundingBox())!;

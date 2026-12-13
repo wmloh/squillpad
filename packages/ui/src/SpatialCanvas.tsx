@@ -3219,41 +3219,41 @@ function SpatialCanvasImpl(
     setSelectedIds(new Set());
   };
 
-  const positionShapeMenu = (details: HTMLDetailsElement) => {
-    const bounds = details.getBoundingClientRect();
-    const menuWidth = 13 * 16;
-    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - menuWidth - 8));
-    details.style.setProperty("--canvas-tool-menu-left", `${left}px`);
-    details.style.setProperty("--canvas-tool-menu-top", `${bounds.bottom + 6}px`);
-  };
-  const positionMiscellaneousMenu = (details: HTMLDetailsElement) => {
-    const bounds = details.getBoundingClientRect();
-    const menuWidth = 13 * 16;
-    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - menuWidth - 8));
-    details.style.setProperty("--canvas-tool-menu-left", `${left}px`);
-    details.style.setProperty("--canvas-tool-menu-top", `${bounds.bottom + 6}px`);
-  };
   useEffect(() => {
     // Fixed toolbar menus follow their triggers through toolbar, layout and viewport changes.
     const repositionToolbarMenus = () => {
-      for (const [details, position] of [
-        [shapeMenuRef.current, positionShapeMenu],
-        [shapeOpacityMenuRef.current, positionShapeMenu],
-        [miscellaneousMenuRef.current, positionMiscellaneousMenu],
-        [editMenuRef.current, positionMiscellaneousMenu],
-      ] as const) {
+      for (const details of [
+        shapeMenuRef.current,
+        shapeOpacityMenuRef.current,
+        miscellaneousMenuRef.current,
+        editMenuRef.current,
+      ]) {
         if (details === null || !details.open) continue;
-        position(details);
+        positionToolbarMenu(details);
         refreshAnimatedMenuOrigin(details);
       }
     };
-    window.addEventListener("resize", repositionToolbarMenus);
+    // Toolbar density settles a frame after a resize and can move triggers back, so measure
+    // again once layout has settled.
+    let settleFrame: number | undefined;
+    const repositionAfterResize = () => {
+      repositionToolbarMenus();
+      if (settleFrame !== undefined) window.cancelAnimationFrame(settleFrame);
+      settleFrame = window.requestAnimationFrame(() => {
+        settleFrame = window.requestAnimationFrame(() => {
+          settleFrame = undefined;
+          repositionToolbarMenus();
+        });
+      });
+    };
+    window.addEventListener("resize", repositionAfterResize);
     window.addEventListener("scroll", repositionToolbarMenus, true);
-    window.visualViewport?.addEventListener("resize", repositionToolbarMenus);
+    window.visualViewport?.addEventListener("resize", repositionAfterResize);
     return () => {
-      window.removeEventListener("resize", repositionToolbarMenus);
+      if (settleFrame !== undefined) window.cancelAnimationFrame(settleFrame);
+      window.removeEventListener("resize", repositionAfterResize);
       window.removeEventListener("scroll", repositionToolbarMenus, true);
-      window.visualViewport?.removeEventListener("resize", repositionToolbarMenus);
+      window.visualViewport?.removeEventListener("resize", repositionAfterResize);
     };
   }, []);
   const positionMarkdownStyleMenu = useCallback((details: HTMLDetailsElement) => {
@@ -3398,8 +3398,8 @@ function SpatialCanvasImpl(
           onUpdatePaletteSlot={updatePaletteSlot}
           onClosePaletteEditorMenu={closePaletteEditorMenu}
           onPositionPaletteEditor={positionPaletteEditor}
-          onPositionShapeMenu={positionShapeMenu}
-          onPositionMiscellaneousMenu={positionMiscellaneousMenu}
+          onPositionShapeMenu={positionToolbarMenu}
+          onPositionMiscellaneousMenu={positionToolbarMenu}
           onPositionMarkdownStyleMenu={positionMarkdownStyleMenu}
           onSendToBack={() => updateLayers(sendToBack)}
           onSendBackward={() => updateLayers(sendBackward)}
@@ -3928,4 +3928,34 @@ function appendLaserPoint(current: readonly Point[], point: Point): readonly Poi
   const compacted = next.filter((_, index) => index % 2 === 0);
   if (compacted[compacted.length - 1] !== point) compacted.push(point);
   return compacted;
+}
+
+const TOOLBAR_MENU_GUTTER = 8;
+const TOOLBAR_MENU_GAP = 6;
+
+/**
+ * Places a fixed toolbar menu under its trigger, or above it when there is more room there,
+ * and bounds it to the visual viewport so long menus scroll instead of leaving the screen.
+ */
+function positionToolbarMenu(details: HTMLDetailsElement): void {
+  const bounds = details.getBoundingClientRect();
+  const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
+  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+  const menuWidth = Math.min(13 * 16, viewportWidth - TOOLBAR_MENU_GUTTER * 2);
+  const left = Math.max(
+    TOOLBAR_MENU_GUTTER,
+    Math.min(bounds.left, viewportWidth - menuWidth - TOOLBAR_MENU_GUTTER),
+  );
+  const menu = details.querySelector<HTMLElement>(":scope > [data-animated-menu]");
+  const menuHeight = menu?.scrollHeight ?? 0;
+  const spaceBelow = viewportHeight - bounds.bottom - TOOLBAR_MENU_GAP - TOOLBAR_MENU_GUTTER;
+  const spaceAbove = bounds.top - TOOLBAR_MENU_GAP - TOOLBAR_MENU_GUTTER;
+  const openAbove = menuHeight > spaceBelow && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+  const top = openAbove
+    ? bounds.top - TOOLBAR_MENU_GAP - Math.min(menuHeight, maxHeight)
+    : bounds.bottom + TOOLBAR_MENU_GAP;
+  details.style.setProperty("--canvas-tool-menu-left", `${left}px`);
+  details.style.setProperty("--canvas-tool-menu-top", `${top}px`);
+  details.style.setProperty("--canvas-tool-menu-max-height", `${maxHeight}px`);
 }

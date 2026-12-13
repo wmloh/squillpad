@@ -30,12 +30,12 @@ describe("LanSharing", () => {
     );
     const container = await renderSharing(true);
 
-    expect(container.querySelector("summary")?.textContent).toBe("Sharing");
+    expect(container.querySelector("summary")?.textContent).toBe("LAN sharing on");
     expect(container.querySelector("summary")?.classList.contains("save-status")).toBe(true);
     expect(container.querySelector(".lan-sharing--enabled")).not.toBeNull();
     expect(container.querySelector("[data-animated-menu]")).not.toBeNull();
     expect(container.textContent).toContain(
-      "Anyone with this link can read and edit this notebook.",
+      "Anyone on this network with a link below can read and edit this notebook.",
     );
     expect(container.textContent).toContain("http://192.168.1.4:4173/#access_token=test");
     expect(container.querySelector("img")).toBeNull();
@@ -90,9 +90,7 @@ describe("LanSharing", () => {
     const container = await renderSharing(true);
 
     expect(container.querySelector(".lan-sharing--disabled")).not.toBeNull();
-    expect(container.querySelector("summary")?.getAttribute("aria-label")).toBe(
-      "Sharing: disabled",
-    );
+    expect(container.querySelector("summary")?.getAttribute("aria-label")).toBe("LAN sharing off");
     expect(container.querySelector("[data-animated-menu]")).not.toBeNull();
   });
 
@@ -102,7 +100,7 @@ describe("LanSharing", () => {
 
     expect(container.querySelector(".lan-sharing--error")).not.toBeNull();
     expect(container.querySelector("summary")?.getAttribute("aria-label")).toBe(
-      "Sharing: unavailable",
+      "LAN sharing: unavailable",
     );
   });
 });

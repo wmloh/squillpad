@@ -455,7 +455,7 @@ test("keeps a LAN client editable in fullscreen", async ({ page }) => {
     });
   });
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await expect(page.locator(".storage-diagnostics")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Clear runtime cache", exact: true })).toHaveCount(
     0,
@@ -470,7 +470,7 @@ test("keeps a LAN client editable in fullscreen", async ({ page }) => {
 
 test("creates and reopens a complete mixed page workflow", async ({ browser, page }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "New section", exact: true }).click();
   const sections = page.getByRole("navigation", { name: "Sections" }).locator("li");
@@ -578,7 +578,7 @@ test("creates and reopens a complete mixed page workflow", async ({ browser, pag
   await reopenHost(page.request);
   const { context: fresh, page: reopened } = await openFreshClient(browser, page.url());
   try {
-    await expect(reopened.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(reopened.getByText("Synced", { exact: true })).toBeVisible();
     expect(new URL(reopened.url()).hash).toBe(route);
     await expect(reopened.locator(".kind-markdown .katex")).toHaveCount(2);
     await expect(reopened.locator(".kind-ink")).toHaveCount(1);
@@ -590,7 +590,7 @@ test("creates and reopens a complete mixed page workflow", async ({ browser, pag
 
 test("selects a different page with a normal click", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const pageItems = page.locator(".page-list > li[data-reorder-id]");
   const pageSelects = pageItems.locator(".page-select");
@@ -1004,8 +1004,8 @@ test("shows host project-settings controls and imports a portable setting", asyn
   await page.goto("/");
   await page.locator(".section-settings > summary").click();
 
-  const exportButton = page.getByRole("button", { name: "Export project", exact: true });
-  const importButton = page.getByRole("button", { name: "Import project", exact: true });
+  const exportButton = page.getByRole("button", { name: "Export project settings", exact: true });
+  const importButton = page.getByRole("button", { name: "Import project settings", exact: true });
   await expect(exportButton).toBeVisible();
   await expect(importButton).toBeVisible();
 
@@ -1242,7 +1242,7 @@ test("exposes the profile-level arrow-key pan speed setting", async ({ page }) =
 
 test("reorders navigation and uses hierarchy context actions", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const pageItems = page.locator(".page-list > li[data-reorder-id]");
   const newPage = page.getByRole("button", { name: "New page", exact: true });
@@ -1402,7 +1402,7 @@ test("reorders navigation and uses hierarchy context actions", async ({ page }) 
 
 test("moves pages from page actions and by dragging onto a section", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const sectionItems = page
     .getByRole("navigation", { name: "Sections" })
@@ -1529,7 +1529,7 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
 test("stacks sections and pages in one resizable sidebar", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const sidebar = page.locator(".navigation-sidebar");
   const sections = page.getByRole("navigation", { name: "Sections" });
@@ -1683,4 +1683,82 @@ test("stacks sections and pages in one resizable sidebar", async ({ page }) => {
   await expect(sections).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await page.screenshot({ path: "test-results/navigation-sidebar-dark.png" });
+});
+
+test("names save, sync and sharing separately and bounds scoped Settings at FHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  const status = page.getByRole("group", { name: "Notebook status" });
+  await expect(
+    status.getByRole("button", { name: "Save status: Saved", exact: true }),
+  ).toBeVisible();
+  await expect(status.getByText("Synced", { exact: true })).toBeVisible();
+  await expect(page.locator(".lan-sharing > summary")).toHaveAccessibleName("LAN sharing on");
+
+  await page.locator(".section-settings > summary").click();
+  await expect(page.locator(".section-settings")).toHaveAttribute("data-menu-phase", "open");
+  const menu = page.locator(".section-settings__menu");
+  await expect(menu.getByRole("heading", { name: "Your preferences" })).toBeVisible();
+  await expect(menu.getByRole("heading", { name: "This project" })).toBeVisible();
+  // One persistence note per scope rather than one per preference.
+  await expect(menu.getByText(/^Saved (in this browser|to the )/u)).toHaveCount(1);
+  await expect(
+    menu.getByRole("button", { name: "Export project settings", exact: true }),
+  ).toBeVisible();
+
+  const geometry = await menu.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return {
+      top: bounds.top,
+      bottom: bounds.bottom,
+      maxHeight: Number.parseFloat(style.maxHeight),
+      overflowY: style.overflowY,
+      background: style.backgroundImage,
+      viewportHeight: window.innerHeight,
+    };
+  });
+  expect(geometry.top).toBeGreaterThanOrEqual(8);
+  expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight - 8);
+  expect(geometry.maxHeight).toBeLessThanOrEqual(geometry.viewportHeight - 16);
+  expect(geometry.overflowY).toBe("auto");
+  // Dense glass: the gradient's tint alpha stays near opaque so the header does not show through.
+  expect(geometry.background).toMatch(/rgba\(\d+, \d+, \d+, 0\.9[4-9]\)|rgb\(\d+, \d+, \d+\)/u);
+});
+
+test("wraps Markdown editor actions as whole controls in a narrow editor", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(bounds.x + 240, bounds.y + 160);
+  await page.keyboard.insertText("Narrow editor");
+  const editor = page.locator(".markdown-editor-popover.is-open");
+  await expect(editor).toBeVisible();
+
+  const resize = (await page
+    .getByRole("button", { name: "Resize Markdown editor" })
+    .boundingBox())!;
+  await drag(page, resize.x + resize.width / 2, resize.y + resize.height / 2, -900, 0);
+  await expect(editor).toHaveClass(/is-custom-layout/u);
+  expect((await editor.boundingBox())!.width).toBeLessThan(320);
+
+  const footer = await editor.locator(".markdown-editor-group-bar").evaluate((bar) => {
+    const barBounds = bar.getBoundingClientRect();
+    return [...bar.querySelectorAll<HTMLElement>("button, select")].map((control) => {
+      const controlBounds = control.getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(control).lineHeight) || 20;
+      return {
+        singleLine: controlBounds.height < lineHeight * 2 + 8,
+        inside:
+          controlBounds.left >= barBounds.left - 1 && controlBounds.right <= barBounds.right + 1,
+      };
+    });
+  });
+  expect(footer.length).toBeGreaterThan(0);
+  for (const control of footer) expect(control).toEqual({ singleLine: true, inside: true });
+  await expect(page.getByRole("button", { name: "Close Markdown editor" })).toBeInViewport();
 });

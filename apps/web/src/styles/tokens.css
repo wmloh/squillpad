@@ -58,12 +58,20 @@
   --app-glass-alpha-floating: 0.9;
   --app-glass-highlight-alpha-chrome: 0.62;
   --app-glass-highlight-alpha-floating: 0.83;
+  --app-glass-alpha-dense: 0.96;
+  --app-glass-highlight-alpha-dense: 0.94;
   --app-glass-border-color: rgb(var(--app-glass-border) / 0.2);
   --app-glass-edge: inset 0 1px 0 rgb(var(--app-glass-highlight) / 0.7);
   --app-glass-surface: linear-gradient(
     180deg,
     rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-floating)),
     rgb(var(--app-glass-tint) / var(--app-glass-alpha-floating))
+  );
+  /* Dense floating glass for text-heavy panels such as Settings that can overlap the header. */
+  --app-glass-dense-surface: linear-gradient(
+    180deg,
+    rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-dense)),
+    rgb(var(--app-glass-tint) / var(--app-glass-alpha-dense))
   );
   --app-glass-chrome-surface: linear-gradient(
     180deg,
@@ -214,6 +222,8 @@
     --app-glass-alpha-floating: 1;
     --app-glass-highlight-alpha-chrome: 1;
     --app-glass-highlight-alpha-floating: 1;
+    --app-glass-alpha-dense: 1;
+    --app-glass-highlight-alpha-dense: 1;
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -222,5 +232,7 @@
     --app-glass-alpha-floating: 1;
     --app-glass-highlight-alpha-chrome: 1;
     --app-glass-highlight-alpha-floating: 1;
+    --app-glass-alpha-dense: 1;
+    --app-glass-highlight-alpha-dense: 1;
   }
 }

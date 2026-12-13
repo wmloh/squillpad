@@ -244,11 +244,13 @@ export function useProfilePreferences({
     setError(undefined);
     try {
       if (file.size > PROFILE_SETTINGS_IMPORT_MAX_BYTES) {
-        throw new Error("Profile-settings imports must be 256 KiB or smaller");
+        throw new Error("Could not import profile settings: the file must be 256 KiB or smaller.");
       }
       const parsed: unknown = JSON.parse(await file.text());
       if (!isProfileSettingsExport(parsed)) {
-        throw new Error("Choose a valid SquillPad profile-settings export file");
+        throw new Error(
+          "Could not import profile settings: choose a file made by Export profile settings.",
+        );
       }
       const result = await sendProfileSettings(session, "/api/profile/settings/import", "POST", {
         export: parsed,

@@ -8,6 +8,8 @@ export interface ConfirmationDialogProps {
   readonly description: ReactNode;
   readonly confirmLabel?: string;
   readonly cancelLabel?: string;
+  /** Confirm button text while the action runs, such as "Deleting…". */
+  readonly busyLabel?: string;
   readonly busy?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
@@ -22,6 +24,7 @@ export function ConfirmationDialog({
   description,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
+  busyLabel = "Working…",
   busy = false,
   onConfirm,
   onCancel,
@@ -74,7 +77,7 @@ export function ConfirmationDialog({
           disabled={busy}
           onClick={onConfirm}
         >
-          {busy ? "Working…" : confirmLabel}
+          {busy ? busyLabel : confirmLabel}
         </button>
       </div>
     </dialog>

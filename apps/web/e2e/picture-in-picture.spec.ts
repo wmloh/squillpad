@@ -143,15 +143,15 @@ test("a peer releases a deleted page and its reference while the surviving page 
   browser,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   const survivorUrl = page.url();
   await openNewPage(page);
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   const peerContext = await browser.newContext();
   try {
     const peer = await peerContext.newPage();
     await peer.goto(page.url());
-    await expect(peer.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(peer.getByText("Synced", { exact: true })).toBeVisible();
     const canvas = peer.getByLabel("Infinite page canvas");
     const bounds = (await canvas.boundingBox())!;
     await peer.getByLabel("More tools", { exact: true }).click();
@@ -169,7 +169,7 @@ test("a peer releases a deleted page and its reference while the surviving page 
     await page.getByRole("button", { name: "Delete page", exact: true }).click();
     await expect(peer).toHaveURL(survivorUrl);
     await expect(reference).toHaveCount(0);
-    await expect(peer.getByText("Synchronized", { exact: true })).toBeVisible();
+    await expect(peer.getByText("Synced", { exact: true })).toBeVisible();
 
     const survivorBounds = (await canvas.boundingBox())!;
     await peer.getByRole("button", { name: "Text", exact: true }).click();

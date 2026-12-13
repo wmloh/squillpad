@@ -31,14 +31,6 @@
     min-height: 0;
     overflow: hidden;
   }
-  .section-settings__menu {
-    top: var(--section-settings-menu-top, calc(100% + 0.45rem));
-    right: auto;
-    bottom: auto;
-    left: var(--section-settings-menu-left, 0);
-    max-height: var(--section-settings-menu-max-height, calc(100dvh - 8rem));
-    overflow-y: auto;
-  }
   .page-workspace {
     min-height: 0;
     overflow-x: hidden;

@@ -265,8 +265,11 @@
   top: var(--canvas-tool-menu-top, calc(100% + 0.35rem));
   right: auto;
   left: var(--canvas-tool-menu-left, 0.5rem);
-  width: 13rem;
-  min-width: 13rem;
+  width: min(13rem, calc(100vw - 1rem));
+  min-width: min(13rem, calc(100vw - 1rem));
+  max-height: var(--canvas-tool-menu-max-height, calc(100dvh - 1rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-color: color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
   background: var(--app-frosted-surface);
   box-shadow: var(--app-glass-shadow);
@@ -409,15 +412,15 @@
 .canvas-toolbar.is-fullscreen .canvas-edit-menu .canvas-tool-menu__content,
 .canvas-toolbar.is-fullscreen .canvas-opacity-menu .canvas-tool-menu__content,
 .canvas-toolbar.is-fullscreen .canvas-shape-menu .canvas-tool-menu__content {
-  width: 13rem;
-  min-width: 13rem;
+  width: min(13rem, calc(100vw - 1rem));
+  min-width: min(13rem, calc(100vw - 1rem));
 }
 .canvas-opacity-menu .canvas-tool-menu__content {
   position: fixed;
   top: var(--canvas-tool-menu-top);
   right: auto;
   left: var(--canvas-tool-menu-left);
-  width: 13rem;
+  width: min(13rem, calc(100vw - 1rem));
 }
 [data-animated-menu] {
   --menu-origin-x: 0px;

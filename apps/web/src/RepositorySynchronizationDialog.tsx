@@ -127,12 +127,12 @@ export function RepositorySynchronizationDialogs({
           <header>
             <div>
               <div className="repository-sync-title-row">
-                <h2 id="repository-sync-title">Cross-host snapshot synchronization</h2>
+                <h2 id="repository-sync-title">GitHub snapshots</h2>
                 <span className="repository-sync-help-control">
                   <button
                     type="button"
                     className="repository-sync-help"
-                    aria-label="Show synchronization setup instructions"
+                    aria-label="Show GitHub setup instructions"
                     aria-describedby="repository-sync-instructions"
                   >
                     <InfoIcon />
@@ -150,24 +150,24 @@ export function RepositorySynchronizationDialogs({
                       </li>
                       <li>Configure SSH keys or an SSH agent outside SquillPad.</li>
                       <li>
-                        Sync checks both histories before pushing and opens a review whenever both
-                        changed.
+                        Sync with GitHub compares both histories before pushing and opens a review
+                        when both changed.
                       </li>
                     </ol>
                   </div>
                 </span>
               </div>
               <p>
-                This host-only feature stores canonical project snapshots in a dedicated GitHub
-                repository. The link must use SSH, and Git credentials must already be configured on
-                this host; SquillPad never exposes synchronization controls to connected clients.
+                Snapshots copy this project's files to a dedicated GitHub repository so another host
+                can continue from them. They are separate from live page sync and disk saves. Only
+                this host can use them, and Git must already have SSH access on this computer.
               </p>
             </div>
             <button
               ref={mainCloseRef}
               type="button"
               className="repository-sync-close"
-              aria-label="Close synchronization dialog"
+              aria-label="Close GitHub snapshots"
               disabled={busy || reloadRequested}
               onClick={closeSynchronization}
             >
@@ -255,7 +255,7 @@ export function RepositorySynchronizationDialogs({
                   {busy ? "Checking repository…" : "Save link and inspect"}
                 </button>
               </section>
-              <section className="repository-sync-actions" aria-label="Synchronize snapshots">
+              <section className="repository-sync-actions" aria-label="Sync with GitHub">
                 <p>
                   <strong>{status.remoteUrl}</strong>
                   {status.branch === undefined ? "" : ` · ${status.branch}`}
@@ -270,11 +270,11 @@ export function RepositorySynchronizationDialogs({
                   />
                 </label>
                 <p className="repository-sync-action-explanation">
-                  <strong>Refresh</strong> fetches the current GitHub branch and recomputes this
-                  comparison without publishing or applying a snapshot. <strong>Sync now</strong>{" "}
-                  flushes pending canonical changes and may commit them before comparing local and
-                  GitHub heads. Use the review choices for a specific snapshot decision; a fresh
-                  sync can turn an open remote-update review into a conflict.
+                  <strong>Refresh</strong> fetches the GitHub branch and updates this comparison
+                  without changing either side. <strong>Sync with GitHub</strong> saves pending page
+                  changes, records a snapshot if anything changed, then compares it with GitHub.
+                  When both sides changed, a review asks which to keep before anything is
+                  overwritten.
                 </p>
                 <div>
                   <button
@@ -283,7 +283,7 @@ export function RepositorySynchronizationDialogs({
                     disabled={busy || review !== undefined || reloadRequested}
                     onClick={() => void run("/api/repository-sync/run", { note })}
                   >
-                    {busy ? "Checking…" : "Sync now"}
+                    {busy ? "Checking…" : "Sync with GitHub"}
                   </button>
                   <button
                     type="button"
@@ -305,9 +305,9 @@ export function RepositorySynchronizationDialogs({
           {message !== undefined && <p className="repository-sync-message">{message}</p>}
           {error !== undefined && (
             <div className="repository-sync-error" role="alert">
-              <strong>Synchronization stopped.</strong>
+              <strong>Sync with GitHub stopped.</strong>
               <p>{error}</p>
-              <p>No remote history was intentionally overwritten. Correct the issue and retry.</p>
+              <p>GitHub history was not overwritten. Fix the problem above, then try again.</p>
             </div>
           )}
 
@@ -337,7 +337,10 @@ export function RepositorySynchronizationDialogs({
                   </ul>
                 </>
               ) : (
-                <p>This action changes the project’s global snapshot.</p>
+                <p>
+                  This replaces the project files on this host and the snapshot other hosts sync
+                  from.
+                </p>
               )}
               <label>
                 Type <code>{confirmation.phrase}</code> to continue
