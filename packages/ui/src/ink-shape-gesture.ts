@@ -18,7 +18,7 @@ import {
 } from "./ink-shape-recognition";
 
 export const INK_SHAPE_HOLD_MS = 650;
-export const INK_SHAPE_HOLD_JITTER_PX = 4;
+export const INK_SHAPE_HOLD_JITTER_PX = 8;
 
 export interface InkShapeStroke {
   readonly id: string;
@@ -60,6 +60,7 @@ export function inkShapeRecord(shape: InkShapePreview, z: number): ShapeCanvasRe
 interface PendingStroke {
   stroke: InkShapeStroke;
   screenAnchor: Point;
+  anchorSampleCount: number;
   world: Point;
   screenScale: number;
 }
@@ -90,7 +91,13 @@ export class InkShapeGesture {
     screenScale: number,
   ): void {
     this.cancel();
-    this.pending = { stroke, screenAnchor: screen, world, screenScale };
+    this.pending = {
+      stroke,
+      screenAnchor: screen,
+      anchorSampleCount: stroke.samples.length,
+      world,
+      screenScale,
+    };
     this.schedule();
   }
 
@@ -106,6 +113,7 @@ export class InkShapeGesture {
       this.onPreview(this.adjustedShape(world));
       return;
     }
+    const hasNewSamples = stroke.samples.length > pending.stroke.samples.length;
     pending.stroke = stroke;
     pending.world = world;
     pending.screenScale = screenScale;
@@ -116,6 +124,9 @@ export class InkShapeGesture {
       ) > INK_SHAPE_HOLD_JITTER_PX
     ) {
       pending.screenAnchor = screen;
+      pending.anchorSampleCount = stroke.samples.length;
+      this.schedule();
+    } else if (this.timer === undefined && hasNewSamples) {
       this.schedule();
     }
   }
@@ -155,12 +166,14 @@ export class InkShapeGesture {
       this.timer = undefined;
       const pending = this.pending;
       if (pending === undefined) return;
-      const recognized = recognizeInkShape(
-        pending.stroke.samples,
-        pending.screenScale,
-      );
+      const { stroke, world, screenScale, anchorSampleCount } = pending;
+      const { samples } = stroke;
+      let recognized = recognizeInkShape(samples, screenScale);
+      if (recognized === undefined && anchorSampleCount < samples.length) {
+        // A held pointer can add a short back-and-forth tail to a finished outline.
+        recognized = recognizeInkShape(samples.slice(0, anchorSampleCount), screenScale);
+      }
       if (recognized === undefined) return;
-      const { stroke, world } = pending;
       const shape: InkShapePreview = {
         ...recognized,
         id: stroke.id,

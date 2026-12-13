@@ -313,6 +313,38 @@ const imperfectMouseShapes = [
       [2, 120],
     ],
   },
+  {
+    name: "wobbly rectangle with rounded corners and a closure overshoot",
+    element: "rect",
+    points: [
+      [38, 5], [53, 2], [69, 9], [93, 11], [118, 5], [140, 8],
+      [151, 15], [160, 31], [157, 48], [150, 62], [148, 83],
+      [142, 94], [130, 99], [105, 96], [86, 86], [65, 86],
+      [42, 89], [26, 92], [13, 84], [9, 72], [16, 54], [6, 33],
+      [9, 21], [14, 12], [25, 8], [43, 10], [57, 8],
+    ],
+  },
+  {
+    name: "wobbly triangle with a closure gap",
+    element: "polygon",
+    points: [
+      [38, 122], [53, 120], [66, 123], [87, 118], [113, 118],
+      [130, 112], [149, 114], [157, 109], [156, 102], [143, 87],
+      [138, 75], [122, 58], [117, 44], [104, 31], [97, 17],
+      [90, 12], [84, 13], [75, 25], [67, 42], [57, 56],
+      [54, 65], [39, 78], [33, 93], [21, 105], [15, 116],
+    ],
+  },
+  {
+    name: "rough triangle with an unfinished corner",
+    element: "polygon",
+    points: [
+      [38, 69], [53, 60], [61, 41], [79, 21], [91, 10], [99, 12],
+      [113, 22], [128, 42], [138, 66], [158, 84], [173, 105],
+      [169, 114], [155, 119], [128, 126], [101, 123], [77, 133],
+      [48, 129],
+    ],
+  },
 ] as const;
 
 for (const shape of imperfectMouseShapes) {
@@ -329,6 +361,20 @@ for (const shape of imperfectMouseShapes) {
     await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(0);
   });
 }
+
+test("recognizes a mouse-drawn triangle while the held pointer wobbles", async ({ page }) => {
+  await freshPage(page);
+  const tip = await drawHeld(page, [
+    [0, 60], [11, 39], [24, 1], [32, 26], [47, 64], [28, 62], [2, 60],
+  ]);
+  for (const dx of [-6, 6, -6, 6, -6, 6, -6]) {
+    await page.mouse.move(tip.x + dx, tip.y);
+    await page.waitForTimeout(100);
+  }
+  await expect(page.locator(".canvas-shape-preview polygon")).toBeVisible({ timeout: 400 });
+  await page.mouse.up();
+  await expect(page.locator("[data-canvas-element-id].kind-shape polygon")).toBeVisible();
+});
 
 test("recognizes a tilted stylus rectangle and leaves held handwriting as ink", async ({ page }) => {
   const canvas = await freshPage(page);

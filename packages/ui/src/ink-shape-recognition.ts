@@ -21,9 +21,11 @@ const MIN_WINDING = FULL_TURN * 0.8;
 const MAX_WINDING = FULL_TURN * 1.35;
 /** The largest gap a loop may leave, as a share of its drawn length. */
 const MAX_GAP_SHARE = 0.16;
+const MAX_ROUGH_TRIANGLE_GAP_SHARE = 0.32;
 const AXIS_SNAP_DEGREES = 5;
 const EQUAL_SIDES_SNAP = 0.08;
 const MIN_TRIANGLE_ANGLE_DEGREES = 15;
+const MIN_ROUGH_TRIANGLE_ANGLE_DEGREES = 8;
 
 interface Fit {
   readonly shape: RecognizedInkShape;
@@ -71,19 +73,53 @@ export function recognizeInkShape(
   if (width * screenScale < 12 || height * screenScale < 12) return;
   const loop = singleLoop(sampled);
   if (loop === undefined) return;
-  const gap = distance(loop[0]!, loop[loop.length - 1]!);
-  if (gap > perimeter(loop, false) * MAX_GAP_SHARE) return;
-  const outline = resample(loop, RESAMPLE_COUNT, true);
+  const gap = distance(loop.points[0]!, loop.points[loop.points.length - 1]!);
+  const gapShare = gap / perimeter(loop.points, false);
+  if (gapShare > MAX_ROUGH_TRIANGLE_GAP_SHARE) return;
+  const outline = resample(loop.points, RESAMPLE_COUNT, true);
   const hull = convexHull(outline);
   const hullArea = polygonArea(hull);
-  // Convex shapes trace close to their hull; detours and scribbles do not.
-  if (hullArea <= 0 || perimeter(outline, true) > perimeter(hull, true) * 1.2)
-    return;
+  if (hullArea <= 0) return;
+  const perimeterRatio = perimeter(outline, true) / perimeter(hull, true);
+  if (
+    loop.winding >= MIN_WINDING &&
+    loop.backtracking <= 1.2 &&
+    loop.sectors >= 13 &&
+    gapShare <= MAX_GAP_SHARE &&
+    perimeterRatio <= 1.2
+  ) {
+    const shape = bestLoopShape(outline, hull, hullArea);
+    if (shape !== undefined) return shape;
+  }
+  if (perimeterRatio > 1.35) return;
+  // Extend the two sides across a missed corner, then score only the drawn trace.
+  if (gapShare > MAX_GAP_SHARE) {
+    const corner = cornerAcrossGap(loop.points, gap);
+    if (corner !== undefined) {
+      const extendedHull = convexHull([...hull, corner]);
+      const triangle = fitTriangle(
+        loop.points,
+        extendedHull,
+        polygonArea(extendedHull),
+        true,
+        corner,
+      );
+      if (triangle !== undefined) return triangle.shape;
+    }
+  }
+  return fitTriangle(loop.points, hull, hullArea, true)?.shape;
+}
+
+function bestLoopShape(
+  outline: readonly Point[],
+  hull: readonly Point[],
+  hullArea: number,
+): RecognizedInkShape | undefined {
   const scale = Math.sqrt(hullArea);
   const fits = [
     fitBox("rectangle", outline, hull, scale),
     fitBox("ellipse", outline, hull, scale),
-    fitTriangle(outline, hull, scale),
+    fitTriangle(outline, hull, hullArea),
   ]
     .filter((fit): fit is Fit => fit !== undefined)
     .sort((a, b) => a.rms - b.rms);
@@ -120,7 +156,7 @@ function fitLine(
   const errors = points.map((point) =>
     Math.abs((point.x - center.x) * axis.y - (point.y - center.y) * axis.x),
   );
-  if (rms(errors) > extent * 0.035 || Math.max(...errors) > extent * 0.075)
+  if (rms(errors) > extent * 0.05 || Math.max(...errors) > extent * 0.1)
     return;
   const startProjection = projections[0]!;
   const endProjection = projections[projections.length - 1]!;
@@ -149,9 +185,9 @@ function fitLine(
 
 /**
  * Returns the stroke as one loop around its centroid: an overshoot past a full turn is trimmed
- * and a small gap is left for the caller to close. Multiple laps and partial arcs are rejected.
+ * and a gap is left for the fit to evaluate. Multiple laps and major reversals are rejected.
  */
-function singleLoop(points: readonly Point[]): readonly Point[] | undefined {
+function singleLoop(points: readonly Point[]) {
   const center = centroid(points);
   const sectors = new Set<number>();
   let winding = 0;
@@ -172,14 +208,42 @@ function singleLoop(points: readonly Point[]): readonly Point[] | undefined {
       end = index + 1;
   }
   const total = Math.abs(winding);
+  const backtracking = travel - total;
+  if (total < FULL_TURN * 0.6 || total > MAX_WINDING || backtracking > 1.8)
+    return;
+  return {
+    points: points.slice(0, end),
+    winding: total,
+    backtracking,
+    sectors: sectors.size,
+  };
+}
+
+function cornerAcrossGap(points: readonly Point[], gap: number): Point | undefined {
+  if (points.length < 13) return;
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  // Use a stretch of each endpoint's trace to anchor the direction despite local wobble.
+  const startInner = points[6]!;
+  const endInner = points[points.length - 7]!;
+  const dx = start.x - startInner.x;
+  const dy = start.y - startInner.y;
+  const ex = end.x - endInner.x;
+  const ey = end.y - endInner.y;
+  const determinant = dx * ey - dy * ex;
+  if (determinant === 0) return;
+  const gapX = end.x - start.x;
+  const gapY = end.y - start.y;
+  const fromStart = (gapX * ey - gapY * ex) / determinant;
+  const fromEnd = (gapX * dy - gapY * dx) / determinant;
   if (
-    total < MIN_WINDING ||
-    total > MAX_WINDING ||
-    travel > total + 1.2 ||
-    sectors.size < 13
+    fromStart < 0 ||
+    fromEnd < 0 ||
+    fromStart * Math.hypot(dx, dy) > gap * 1.5 ||
+    fromEnd * Math.hypot(ex, ey) > gap * 1.5
   )
     return;
-  return points.slice(0, end);
+  return { x: start.x + dx * fromStart, y: start.y + dy * fromStart };
 }
 
 function fitBox(
@@ -212,16 +276,17 @@ function fitBox(
   });
   const error = rms(errors);
   if (kind === "rectangle") {
+    // Rounded corners can miss the hull box's corners while still tracing all four sides.
     const cornersCovered = [-1, 1].every((x) =>
       [-1, 1].every((y) =>
         local.some(
-          (point) => Math.hypot(point.x / a - x, point.y / b - y) < 0.38,
+          (point) => Math.hypot(point.x / a - x, point.y / b - y) < 0.47,
         ),
       ),
     );
-    if (!cornersCovered || error > scale * 0.05 || Math.max(...errors) > scale * 0.14)
+    if (!cornersCovered || error > scale * 0.075 || Math.max(...errors) > scale * 0.19)
       return;
-  } else if (error > scale * 0.045 || Math.max(...errors) > scale * 0.13) {
+  } else if (error > scale * 0.06 || Math.max(...errors) > scale * 0.16) {
     return;
   }
   return { shape: snapBox(kind, box), rms: error };
@@ -254,7 +319,9 @@ function snapBox(
 function fitTriangle(
   outline: readonly Point[],
   hull: readonly Point[],
-  scale: number,
+  hullArea: number,
+  allowRough = false,
+  gapCorner?: Point,
 ): Fit | undefined {
   const candidates =
     hull.length <= 48
@@ -274,8 +341,14 @@ function fitTriangle(
       }
     }
   }
-  if (best === undefined) return;
+  // Three corners should explain most of the outline even when the sides bow.
+  if (best === undefined || bestArea < hullArea * (allowRough ? 0.6 : 0.7))
+    return;
   const vertices = best;
+  const minimumAngle = allowRough
+    ? MIN_ROUGH_TRIANGLE_ANGLE_DEGREES
+    : MIN_TRIANGLE_ANGLE_DEGREES;
+  const scale = Math.sqrt(hullArea);
   for (let index = 0; index < 3; index++) {
     const vertex = vertices[index]!;
     const previous = vertices[(index + 2) % 3]!;
@@ -286,7 +359,12 @@ function fitTriangle(
         (previous.x - vertex.x) * (next.x - vertex.x) + (previous.y - vertex.y) * (next.y - vertex.y),
       ),
     );
-    if ((angle * 180) / Math.PI < MIN_TRIANGLE_ANGLE_DEGREES) return;
+    if ((angle * 180) / Math.PI < minimumAngle) return;
+    if (
+      allowRough &&
+      !tracesTriangleSide(outline, vertex, next, bestArea, scale, gapCorner)
+    )
+      return;
   }
   const errors = outline.map((point) =>
     Math.min(
@@ -296,8 +374,36 @@ function fitTriangle(
     ),
   );
   const error = rms(errors);
-  if (error > scale * 0.045 || Math.max(...errors) > scale * 0.14) return;
+  const rmsLimit = allowRough ? 0.15 : 0.075;
+  const peakLimit = allowRough ? 0.32 : 0.18;
+  if (error > scale * rmsLimit || Math.max(...errors) > scale * peakLimit)
+    return;
   return { shape: { kind: "triangle", vertices }, rms: error };
+}
+
+/** Check two interior points on each side, with less leeway where the triangle is narrow. */
+function tracesTriangleSide(
+  points: readonly Point[],
+  start: Point,
+  end: Point,
+  triangleArea: number,
+  scale: number,
+  gapCorner: Point | undefined,
+): boolean {
+  const altitude = (2 * triangleArea) / distance(start, end);
+  const tolerance = Math.min(scale * 0.24, altitude * 0.3);
+  // Sample further from an inferred corner where the adjoining edges end early.
+  const fractions =
+    start === gapCorner ? [0.55, 0.75]
+    : end === gapCorner ? [0.25, 0.45]
+    : [1 / 3, 2 / 3];
+  return fractions.every((fraction) => {
+    const target = {
+      x: start.x + (end.x - start.x) * fraction,
+      y: start.y + (end.y - start.y) * fraction,
+    };
+    return points.some((point) => distance(point, target) <= tolerance);
+  });
 }
 
 /** Rotating-calipers search over hull edge directions. */

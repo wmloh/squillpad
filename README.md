@@ -83,7 +83,26 @@ The project directory must be empty or absent when creating a new project. If yo
 project, regenerate its launcher with `--launcher-only --replace-launcher` and the new directory;
 the launcher records an absolute project path.
 
-Every time the repository is updated, you will need to run `pnpm build`. In addition, if there are changes to [package.json](package.json), you will need to run `pnpm install` before building. After these steps, you can directly run your launcher.
+After code changes, rebuild before running a generated launcher; launchers use the compiled runtime
+and do not rebuild it:
+
+```sh
+pnpm build
+./launchers/personal-notes.sh
+```
+
+If workspace dependencies have changed, run `pnpm install` before building.
+
+To rebuild and run against a separate test project in one step, use:
+
+```sh
+./scripts/start-browser.sh ../sp-test
+```
+
+This builds the workspace, starts the host, and opens its authorized URL. It creates a starter
+project if the path does not exist; an existing directory must contain a SquillPad project. Edits
+are saved to that project. Stop the host with `Ctrl+C` and rerun the command after further code
+changes to rebuild and restart it.
 
 To run the development server against an existing project, set `SQUILLPAD_PROJECT` in the same
 shell before running `pnpm dev`:

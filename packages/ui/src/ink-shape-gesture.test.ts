@@ -58,23 +58,31 @@ describe("hold-to-shape gesture", () => {
     gesture.begin(stroke, { x: 0, y: 0 }, { x: 0, y: 0 }, 1);
     vi.advanceTimersByTime(400);
     gesture.move(stroke, { x: 2, y: 0 }, { x: 2, y: 0 }, 1);
-    gesture.move(stroke, { x: 5, y: 0 }, { x: 5, y: 0 }, 1);
+    gesture.move(stroke, { x: 7, y: 0 }, { x: 7, y: 0 }, 1);
+    gesture.move(stroke, { x: 9, y: 0 }, { x: 9, y: 0 }, 1);
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS - 1);
     expect(preview).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(preview).toHaveBeenCalledOnce();
   });
 
-  it("does not postpone conversion indefinitely for stationary jitter", () => {
+  it("recognizes a completed triangle while the held pointer wobbles six pixels", () => {
     const preview = vi.fn();
     const gesture = new InkShapeGesture(preview);
-    gesture.begin(stroke, { x: 0, y: 0 }, { x: 0, y: 0 }, 1);
+    const samples: InkShapeStroke["samples"] = [
+      [0, 60], [11, 39], [24, 1], [32, 26], [47, 64], [28, 62], [2, 60],
+    ];
+    gesture.begin({ ...stroke, samples }, { x: 2, y: 60 }, { x: 2, y: 60 }, 1);
+    let current = samples;
     for (let index = 0; index < 6; index++) {
       vi.advanceTimersByTime(100);
-      gesture.move(stroke, { x: index % 2, y: 0 }, { x: index % 2, y: 0 }, 1);
+      const tip = { x: index % 2 === 0 ? -4 : 8, y: 60 };
+      current = [...current, [tip.x, tip.y]];
+      gesture.move({ ...stroke, samples: current }, tip, tip, 1);
     }
     vi.advanceTimersByTime(50);
-    expect(gesture.recognized).toBe(true);
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ kind: "triangle" }));
+    expect(gesture.finish(stroke.pointerId, { x: 8, y: 60 })?.kind).toBe("triangle");
   });
 
   it("resizes from the nearest corner by delta without jumping and includes the release position", () => {
