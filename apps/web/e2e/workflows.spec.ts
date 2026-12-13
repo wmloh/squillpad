@@ -1152,14 +1152,17 @@ test("keeps canvas tool icons and code highlighting theme-aware", async ({ page 
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
   const selectIcon = page.getByRole("button", { name: "Select", exact: true }).locator("svg path");
+  // Outline icons draw with the button's current color and leave their shapes unfilled.
   const lightSelectColors = await selectIcon.evaluate((element) => {
     const path = element as SVGPathElement;
     return {
       fill: getComputedStyle(path).fill,
+      stroke: getComputedStyle(path).stroke,
       buttonColor: getComputedStyle(path.parentElement!).color,
     };
   });
-  expect(lightSelectColors.fill).toBe(lightSelectColors.buttonColor);
+  expect(lightSelectColors.stroke).toBe(lightSelectColors.buttonColor);
+  expect(lightSelectColors.fill).toBe("none");
 
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.mouse.click(bounds.x + 160, bounds.y + 120);
@@ -1178,14 +1181,17 @@ test("keeps canvas tool icons and code highlighting theme-aware", async ({ page 
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // Outline icons draw with the button's current color and leave their shapes unfilled.
   const darkSelectColors = await selectIcon.evaluate((element) => {
     const path = element as SVGPathElement;
     return {
       fill: getComputedStyle(path).fill,
+      stroke: getComputedStyle(path).stroke,
       buttonColor: getComputedStyle(path.parentElement!).color,
     };
   });
-  expect(darkSelectColors.fill).toBe(darkSelectColors.buttonColor);
+  expect(darkSelectColors.stroke).toBe(darkSelectColors.buttonColor);
+  expect(darkSelectColors.fill).toBe("none");
   const darkCodeColors = await code.evaluate((element) => ({
     code: getComputedStyle(element).color,
     keyword: getComputedStyle(element.querySelector(".hljs-keyword")!).color,

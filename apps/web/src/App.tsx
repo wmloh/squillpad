@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type KeyboardEvent,
   type PointerEvent,
   type RefObject,
 } from "react";
@@ -20,6 +21,7 @@ import type { SynchronizationStatus } from "@squillpad/synchronization";
 import {
   CanvasSession,
   MOTION_LAYOUT_MS,
+  closeAnimatedMenuOnEscape,
   dismissAnimatedMenuFromInteraction,
   downloadExport,
   searchMarkdown,
@@ -506,18 +508,29 @@ export function App() {
     },
     [],
   );
-  const dismissSelectionMenus = useCallback((target?: EventTarget | null) => {
-    const menus = [
+  const appMenus = useCallback(
+    () => [
       fileMenuRef.current,
       sectionSettingsRef.current,
       lanSharingRef.current,
       storageDiagnosticsRef.current,
       hostStopRef.current,
-    ];
-    for (const menu of menus) {
-      dismissAnimatedMenuFromInteraction(menu, target);
-    }
-  }, []);
+    ],
+    [],
+  );
+  const dismissSelectionMenus = useCallback(
+    (target?: EventTarget | null) => {
+      for (const menu of appMenus()) dismissAnimatedMenuFromInteraction(menu, target);
+    },
+    [appMenus],
+  );
+  // Escape inside an app menu closes it before the canvas can treat the key as its own.
+  const handleMenuKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      for (const menu of appMenus()) if (closeAnimatedMenuOnEscape(menu, event)) return;
+    },
+    [appMenus],
+  );
   const handleMenuPointerDown = useCallback(
     (event: PointerEvent<HTMLElement>) => dismissSelectionMenus(event.target),
     [dismissSelectionMenus],
@@ -985,6 +998,7 @@ export function App() {
       data-fullscreen-phase={canvasFullscreenPhase}
       onPointerDownCapture={handleMenuPointerDown}
       onFocusCapture={(event) => dismissSelectionMenus(event.target)}
+      onKeyDown={handleMenuKeyDown}
     >
       <AppChrome
         theme={applicationPreferences.theme}

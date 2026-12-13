@@ -32,6 +32,7 @@ import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   ANIMATED_MENU_CLOSE,
   closeAnimatedMenu,
+  closeAnimatedMenuOnEscape,
   finishAnimatedMenu,
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
@@ -1063,11 +1064,7 @@ function closeToolbarMenuAfterCommand(event: MouseEvent<HTMLDetailsElement>) {
 }
 
 function closeToolbarMenuOnEscape(event: KeyboardEvent<HTMLDetailsElement>) {
-  if (event.key !== "Escape" || !event.currentTarget.open) return;
-  event.preventDefault();
-  event.stopPropagation();
-  closeAnimatedMenu(event.currentTarget);
-  event.currentTarget.querySelector("summary")?.focus();
+  closeAnimatedMenuOnEscape(event.currentTarget, event);
 }
 
 function ToolButton({

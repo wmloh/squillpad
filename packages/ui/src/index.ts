@@ -29,6 +29,7 @@ export {
   ANIMATED_MENU_CLOSE,
   ANIMATED_MENU_OPEN,
   closeAnimatedMenu,
+  closeAnimatedMenuOnEscape,
   dismissAnimatedMenuFromInteraction,
   finishAnimatedMenu,
   prepareAnimatedMenu,

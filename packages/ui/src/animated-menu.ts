@@ -118,6 +118,28 @@ export function dismissAnimatedMenuFromInteraction(
   closeAnimatedMenu(details);
 }
 
+/**
+ * Closes an open menu when Escape is pressed inside it and returns focus to its summary.
+ * Returns whether the key was handled, so callers can stop other Escape behavior.
+ */
+export function closeAnimatedMenuOnEscape(
+  details: HTMLDetailsElement | null,
+  event: {
+    readonly key: string;
+    readonly target: EventTarget | null;
+    preventDefault(): void;
+    stopPropagation(): void;
+  },
+): boolean {
+  if (event.key !== "Escape" || details === null || !details.open) return false;
+  if (!(event.target instanceof Node) || !details.contains(event.target)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  closeAnimatedMenu(details);
+  details.querySelector("summary")?.focus();
+  return true;
+}
+
 export function finishAnimatedMenu(
   details: HTMLDetailsElement,
   animationName: string,
