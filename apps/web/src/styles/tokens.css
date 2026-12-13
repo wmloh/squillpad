@@ -43,35 +43,55 @@
   --canvas-rule: #ddd6ea;
   --canvas-placeholder-dot: #ded9e6;
 
-  /* Shared glass and elevation roles */
-  --app-glass-tint: 226 220 235;
+  /* Depth roles: raised controls, docked chrome, floating menus and modal dialogs. */
+  --ui-depth-shade: 33 27 55;
+  --ui-depth-1: 0 1px 2px rgb(var(--ui-depth-shade) / 6%);
+  --ui-depth-2: 0 4px 14px rgb(var(--ui-depth-shade) / 7%);
+  --ui-depth-3: 0 14px 36px rgb(var(--ui-depth-shade) / 18%);
+  --ui-depth-4: 0 24px 64px rgb(var(--ui-depth-shade) / 30%);
+
+  /* Shared glass roles. Tints are RGB channels so each surface can set its own alpha. */
+  --app-glass-tint: 236 232 244;
   --app-glass-highlight: 255 255 255;
   --app-glass-border: 75 53 99;
-  --app-glass-border-color: rgb(var(--app-glass-border) / 0.4);
+  --app-glass-alpha-chrome: 0.82;
+  --app-glass-alpha-floating: 0.9;
+  --app-glass-highlight-alpha-chrome: 0.62;
+  --app-glass-highlight-alpha-floating: 0.83;
+  --app-glass-border-color: rgb(var(--app-glass-border) / 0.2);
+  --app-glass-edge: inset 0 1px 0 rgb(var(--app-glass-highlight) / 0.7);
   --app-glass-surface: linear-gradient(
-    135deg,
-    rgb(var(--app-glass-highlight) / 0.58),
-    rgb(var(--app-glass-tint) / 0.84)
+    180deg,
+    rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-floating)),
+    rgb(var(--app-glass-tint) / var(--app-glass-alpha-floating))
   );
-  --app-glass-shadow:
-    0 18px 42px rgb(33 27 55 / 18%), inset 0 1px 0 rgb(var(--app-glass-highlight) / 0.5);
-  --app-glass-backdrop: blur(28px) saturate(1.25);
-  --app-frosted-surface: color-mix(in srgb, var(--app-surface) 88%, transparent);
-  --app-frosted-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--app-text) 12%, transparent),
-    0 16px 34px color-mix(in srgb, var(--app-topbar) 28%, transparent);
-  --app-frosted-backdrop: blur(14px);
-  --app-shadow: 0 8px 28px rgb(33 27 55 / 5%);
-  --app-shadow-card: 0 12px 36px rgb(33 27 55 / 10%);
-  --app-shadow-floating: 0 8px 24px rgb(33 27 55 / 16%);
+  --app-glass-chrome-surface: linear-gradient(
+    180deg,
+    rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-chrome)),
+    rgb(var(--app-glass-tint) / var(--app-glass-alpha-chrome))
+  );
+  --app-glass-shadow: var(--ui-depth-3), var(--app-glass-edge);
+  --app-glass-backdrop: blur(16px) saturate(1.2);
+  --app-glass-chrome-backdrop: blur(12px) saturate(1.15);
+  --app-frosted-surface: var(--app-glass-surface);
+  --app-frosted-shadow: var(--ui-depth-3), var(--app-glass-edge);
+  --app-frosted-backdrop: var(--app-glass-backdrop);
+  --app-topbar-surface: linear-gradient(
+    180deg,
+    rgb(52 42 86 / var(--app-glass-alpha-floating)),
+    rgb(38 31 64 / var(--app-glass-alpha-floating))
+  );
+  --app-topbar-edge:
+    inset 0 1px 0 rgb(255 255 255 / 12%), inset 0 -1px 0 rgb(255 255 255 / 8%), var(--ui-depth-2);
+  --app-shadow: var(--ui-depth-2);
+  --app-shadow-card: var(--ui-depth-3);
+  --app-shadow-floating: var(--ui-depth-3);
   --app-shadow-picture-in-picture:
     var(--app-shadow-floating), 0 0 0.9rem color-mix(in srgb, var(--app-accent) 34%, transparent);
-  --app-shadow-notification: 0 12px 32px rgb(33 27 55 / 20%);
-  --app-shadow-dialog: 0 22px 70px rgb(33 27 55 / 35%);
-  --app-shadow-confirmation:
-    inset 0 1px 0 color-mix(in srgb, var(--app-text) 14%, transparent),
-    0 24px 64px color-mix(in srgb, var(--app-topbar) 36%, transparent);
-  --app-shadow-control: 0 2px 4px rgb(33 27 55 / 3%);
+  --app-shadow-notification: var(--ui-depth-3);
+  --app-shadow-dialog: var(--ui-depth-4);
+  --app-shadow-confirmation: var(--app-glass-edge), var(--ui-depth-4);
+  --app-shadow-control: var(--ui-depth-1);
   --app-shadow-active: 0 2px 5px rgb(65 44 106 / 15%);
   --app-shadow-thumb: 0 1px 2px rgb(0 0 0 / 22%);
   --app-accent-glow-shadow:
@@ -82,14 +102,19 @@
     0 0 0.45rem color-mix(in srgb, var(--app-accent) 88%, var(--app-accent-glow)),
     0 0 1.15rem color-mix(in srgb, var(--app-accent) 72%, transparent),
     0 0 2.4rem color-mix(in srgb, var(--app-accent) 42%, transparent);
+  /* Positive status is green in both themes; pair it with text or a symbol. */
+  --app-positive: #1d7a4c;
+  --app-positive-soft: #e3f4ea;
+  --app-positive-on-chrome: #7fe0a8;
   --app-status-neutral: rgb(255 255 255 / 72%);
-  --app-status-success: #c6f6d5;
+  --app-status-success: var(--app-positive-on-chrome);
   --app-status-warning: #fefcbf;
   --app-status-error: #fed7d7;
   --app-diff-add: #008000;
   --app-diff-delete: #800000;
 
-  /* Shared typography roles. The scale is applied at each app-text use site. */
+  /* Shared typography roles. The scale is applied at each app-text use site.
+     Roles: page title, label (14px controls), supporting (13px), caption (12px). */
   --app-text-scale: 1;
   --app-font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   --app-font-size-body: 1rem;
@@ -105,10 +130,25 @@
   --app-font-size-icon: 1.25rem;
   --app-font-size-emphasis: 1.35rem;
   --app-font-size-subheading: 1.18rem;
-  --app-font-size-heading: 1.8rem;
+  --app-font-size-heading: 1.625rem;
+  --app-font-size-label: 0.875rem;
+  --app-font-size-supporting: 0.8125rem;
+  --app-font-weight-strong: 650;
+  --app-letter-spacing-heading: -0.03em;
   --app-topbar-height: 3.25rem;
 
-  /* Shared spacing, radius, and control roles. */
+  /* Shared spacing, radius, and control roles. Steps follow a 4/8/12/16/24/32px rhythm;
+     the numbered --ui-space-* values remain for existing fine adjustments. */
+  --ui-step-1: 0.25rem;
+  --ui-step-2: 0.5rem;
+  --ui-step-3: 0.75rem;
+  --ui-step-4: 1rem;
+  --ui-step-5: 1.5rem;
+  --ui-step-6: 2rem;
+  --ui-radius-sm: 0.375rem;
+  --ui-radius-md: 0.5rem;
+  --ui-radius-lg: 0.75rem;
+  --ui-radius-xl: 1rem;
   --ui-space-1: 0.15rem;
   --ui-space-2: 0.2rem;
   --ui-space-3: 0.25rem;
@@ -126,14 +166,14 @@
   --ui-space-sidebar-inline: 0.85rem;
   --ui-space-workspace-block: 1.6rem;
   --ui-space-workspace-inline: 1.75rem;
-  --ui-radius-small: 0.35rem;
-  --ui-radius-control: 0.4rem;
-  --ui-radius-action: 0.45rem;
-  --ui-radius-medium: 0.5rem;
-  --ui-radius-popover: 0.55rem;
-  --ui-radius-panel: 0.75rem;
-  --ui-radius-group: 0.65rem;
-  --ui-radius-card: 1rem;
+  --ui-radius-small: var(--ui-radius-sm);
+  --ui-radius-control: var(--ui-radius-sm);
+  --ui-radius-action: var(--ui-radius-sm);
+  --ui-radius-medium: var(--ui-radius-md);
+  --ui-radius-popover: var(--ui-radius-lg);
+  --ui-radius-panel: var(--ui-radius-lg);
+  --ui-radius-group: var(--ui-radius-md);
+  --ui-radius-card: var(--ui-radius-xl);
   --ui-radius-pill: 999px;
   --ui-control-height: 1.9rem;
   --ui-control-height-inline: 1.8rem;
@@ -165,4 +205,22 @@
   -webkit-font-smoothing: antialiased;
   color: var(--app-text);
   background: var(--app-background);
+}
+
+/* Opaque glass when blur is unavailable or the reader asks for less transparency. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --app-glass-alpha-chrome: 1;
+    --app-glass-alpha-floating: 1;
+    --app-glass-highlight-alpha-chrome: 1;
+    --app-glass-highlight-alpha-floating: 1;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --app-glass-alpha-chrome: 1;
+    --app-glass-alpha-floating: 1;
+    --app-glass-highlight-alpha-chrome: 1;
+    --app-glass-highlight-alpha-floating: 1;
+  }
 }

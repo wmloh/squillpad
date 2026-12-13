@@ -1,12 +1,11 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --app-shadow: 0 8px 28px rgb(0 0 0 / 42%);
-  --app-shadow-card: 0 12px 36px rgb(0 0 0 / 28%);
-  --app-shadow-floating: 0 8px 24px rgb(0 0 0 / 18%);
-  --app-shadow-notification: 0 12px 32px rgb(0 0 0 / 28%);
-  --app-shadow-dialog: 0 22px 70px rgb(0 0 0 / 35%);
-  --app-shadow-control: 0 2px 4px rgb(0 0 0 / 18%);
-  --app-shadow-active: 0 2px 5px rgb(10 20 29 / 28%);
+  --ui-depth-shade: 0 0 0;
+  --ui-depth-1: 0 1px 2px rgb(0 0 0 / 24%);
+  --ui-depth-2: 0 4px 14px rgb(0 0 0 / 26%);
+  --ui-depth-3: 0 14px 36px rgb(0 0 0 / 40%);
+  --ui-depth-4: 0 24px 64px rgb(0 0 0 / 52%);
+  --app-shadow-active: 0 2px 6px rgb(0 0 0 / 34%);
   --app-background: #151616;
   --app-surface: #222322;
   --app-surface-muted: #1b1c1b;
@@ -15,32 +14,43 @@
   --app-muted: #a4a7a1;
   --app-border: #3a3d39;
   --app-control-border: #555a54;
-  --app-accent: #9fc5b1;
-  --app-accent-soft: #28352f;
+  --app-accent: #b9a5f6;
+  --app-accent-soft: #2f2944;
   --app-toolbar-group: color-mix(in srgb, var(--app-surface) 96%, var(--app-text) 4%);
-  --app-accent-strong: #80ae96;
-  --app-accent-border: #80ae96;
-  --app-accent-foreground: #e9f4ec;
-  --app-accent-contrast: #15221a;
-  --app-topbar: #0c0d0c;
+  --app-accent-strong: #a18aef;
+  --app-accent-border: #a18aef;
+  --app-accent-foreground: #ece6ff;
+  --app-accent-contrast: #1a1430;
+  --app-accent-glow: #6f5bd0;
+  --app-positive: #86d9a8;
+  --app-positive-soft: #1f3529;
+  --app-positive-on-chrome: #86d9a8;
+  --app-topbar: #0c0c0f;
   --app-topbar-text: #eceeea;
-  --app-topbar-focus: var(--app-accent-strong);
-  --app-toolbar-surface: rgb(31 32 31 / 94%);
-  --app-control-track: #59605a;
-  --app-code-background: #282b29;
-  --app-glass-tint: 61 70 65;
-  --app-glass-highlight: 151 185 164;
-  --app-glass-border: 174 213 187;
-  --app-glass-shadow:
-    0 18px 42px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(var(--app-glass-highlight) / 0.5);
-  --app-onboarding-glow: #28352f;
-  --markdown-glass-tint: 61 70 65;
-  --markdown-glass-highlight: 151 185 164;
-  --markdown-glass-border: 174 213 187;
-  --markdown-editor-tint: 53 62 57;
-  --markdown-editor-highlight: 155 194 170;
-  --markdown-editor-border: 174 218 190;
-  --markdown-editor-input: 42 49 45;
+  --app-topbar-focus: var(--app-accent);
+  --app-topbar-surface: linear-gradient(
+    180deg,
+    rgb(26 25 32 / var(--app-glass-alpha-floating)),
+    rgb(14 14 18 / var(--app-glass-alpha-floating))
+  );
+  --app-topbar-edge:
+    inset 0 1px 0 rgb(255 255 255 / 7%), inset 0 -1px 0 rgb(255 255 255 / 7%), var(--ui-depth-2);
+  --app-toolbar-surface: rgb(31 31 36 / 94%);
+  --app-control-track: #5c5868;
+  --app-code-background: #29282e;
+  --app-glass-tint: 30 30 36;
+  --app-glass-highlight: 50 48 62;
+  --app-glass-border: 196 184 240;
+  --app-glass-border-color: rgb(var(--app-glass-border) / 0.16);
+  --app-glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --app-onboarding-glow: #2f2944;
+  --markdown-glass-tint: 44 42 54;
+  --markdown-glass-highlight: 122 112 162;
+  --markdown-glass-border: 196 184 240;
+  --markdown-editor-tint: 46 44 58;
+  --markdown-editor-highlight: 150 136 196;
+  --markdown-editor-border: 190 176 240;
+  --markdown-editor-input: 36 35 44;
   --markdown-editor-markup-color: var(--app-text);
   --app-danger: #ffb8c1;
   --app-danger-background: #4a2a34;
@@ -57,13 +67,6 @@
   color: var(--app-text);
   background: var(--app-background);
 }
-[data-theme="dark"] .topbar {
-  background: var(--app-topbar);
-}
-[data-theme="dark"] .section-rail {
-  background: var(--app-rail);
-}
-[data-theme="dark"] .page-sidebar,
 [data-theme="dark"] .page-workspace,
 [data-theme="dark"] .connection-card {
   background: var(--app-surface-muted);
@@ -94,7 +97,6 @@
 [data-theme="dark"] .navigation-floating-toggle,
 [data-theme="dark"] .settings-number-control input,
 [data-theme="dark"] .settings-select-control select,
-[data-theme="dark"] .canvas-toolbar,
 [data-theme="dark"] .canvas-export-menu__content,
 [data-theme="dark"] .canvas-tool-menu__content,
 [data-theme="dark"] .page-markdown-search button,
@@ -156,10 +158,6 @@
 [data-theme="dark"] .spatial-canvas-frame {
   border-color: var(--app-border);
   background: var(--canvas-background);
-}
-[data-theme="dark"] .canvas-toolbar {
-  border-color: var(--app-border);
-  background: var(--app-toolbar-surface);
 }
 [data-theme="dark"] .spatial-canvas {
   background-color: var(--canvas-background);
@@ -235,7 +233,7 @@
   border-color: var(--app-border);
 }
 [data-theme="dark"] .markdown-content a {
-  color: #afd0bb;
+  color: var(--app-accent);
 }
 [data-theme="dark"] .canvas-markdown-drag-handle {
   border-color: var(--app-accent-strong);

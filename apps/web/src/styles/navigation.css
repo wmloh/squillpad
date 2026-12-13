@@ -7,7 +7,8 @@
     opacity 220ms ease,
     transform 360ms var(--ui-motion-snappy),
     border-color 220ms ease;
-  will-change: transform, opacity;
+  /* Only transform: will-change opacity would isolate the backdrop of nested glass menus. */
+  will-change: transform;
 }
 .notebook-layout.navigation-collapsed .section-rail,
 .notebook-layout.navigation-collapsed .page-sidebar {
@@ -516,8 +517,8 @@
 }
 .page-heading > .editable-title {
   font-size: calc(var(--app-font-size-heading) * var(--app-text-scale));
-  font-weight: 650;
-  letter-spacing: -0.045em;
+  font-weight: var(--app-font-weight-strong);
+  letter-spacing: var(--app-letter-spacing-heading);
 }
 .page-heading select {
   max-width: 13rem;

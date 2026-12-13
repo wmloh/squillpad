@@ -1067,8 +1067,8 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
   expect(darkSettingsGlassStyle.backgroundImage).toContain("linear-gradient");
   const darkGuide = page.getByRole("link", { name: "Guide", exact: true });
   await darkGuide.hover();
-  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(159, 197, 177)");
-  await expect(darkGuide).toHaveCSS("background-color", "rgb(40, 53, 47)");
+  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(185, 165, 246)");
+  await expect(darkGuide).toHaveCSS("background-color", "rgb(47, 41, 68)");
 });
 
 test("keeps canvas tool icons and code highlighting theme-aware", async ({ page }) => {
@@ -1152,12 +1152,12 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await expect(importButton).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await importButton.hover();
-  await expect(importButton).toHaveCSS("border-top-color", "rgb(159, 197, 177)");
-  await expect(importButton).toHaveCSS("background-color", "rgb(40, 53, 47)");
+  await expect(importButton).toHaveCSS("border-top-color", "rgb(185, 165, 246)");
+  await expect(importButton).toHaveCSS("background-color", "rgb(47, 41, 68)");
 
   await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(159, 197, 177)");
+  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(185, 165, 246)");
   await exportRegion.click();
   await expect(menu).toBeVisible();
 });

@@ -16,6 +16,48 @@ a,
 .topbar :focus-visible {
   outline-color: var(--app-topbar-focus);
 }
+/* Pressed feedback without movement, so trigger-origin measurements stay exact. */
+:where(button, summary, [role="button"]):not(:disabled, [aria-disabled="true"]):active {
+  box-shadow: inset 0 1px 3px rgb(var(--ui-depth-shade) / 22%);
+}
+.canvas-toolbar button:not(:disabled):active,
+.canvas-tool-menu > summary:active {
+  background: color-mix(in srgb, var(--app-accent) 18%, var(--app-accent-soft));
+}
+
+/* Docked glass chrome: translucent tint, top highlight and one fine edge. Blur sits on a
+   pseudo-element so these surfaces do not isolate the backdrop of glass menus inside them. */
+.section-rail,
+.page-sidebar,
+.canvas-toolbar {
+  box-shadow: var(--app-glass-edge);
+}
+.section-rail {
+  border-right-color: var(--app-glass-border-color);
+  background: var(--app-glass-chrome-surface), color-mix(in srgb, var(--app-rail) 55%, transparent);
+}
+.page-sidebar {
+  border-right-color: var(--app-glass-border-color);
+  background:
+    var(--app-glass-chrome-surface), color-mix(in srgb, var(--app-surface-muted) 40%, transparent);
+}
+.canvas-toolbar {
+  border-bottom-color: var(--app-glass-border-color);
+  background:
+    var(--app-glass-chrome-surface), color-mix(in srgb, var(--app-surface) 50%, transparent);
+}
+.section-rail::before,
+.page-sidebar::before,
+.canvas-toolbar::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  -webkit-backdrop-filter: var(--app-glass-chrome-backdrop);
+  backdrop-filter: var(--app-glass-chrome-backdrop);
+}
+
 .section-list li:hover,
 .page-list li:hover {
   background: var(--app-accent-soft);

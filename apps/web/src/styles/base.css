@@ -44,6 +44,8 @@ button:disabled {
   padding: var(--ui-space-5) var(--ui-space-11);
   color: var(--app-topbar-text);
   background: var(--app-topbar);
+  background: var(--app-topbar-surface);
+  box-shadow: var(--app-topbar-edge);
 }
 .topbar h1 {
   min-width: 0;
