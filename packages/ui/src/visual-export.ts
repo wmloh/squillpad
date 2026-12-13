@@ -367,12 +367,12 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
           quoteBorder: "#c7b9dc",
         };
   return [
-    `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:${numberValue(markdownFontSize)}px/1.45 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden}`,
+    `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,
     ".markdown-export-content{overflow:hidden;overflow-wrap:anywhere}",
     ".markdown-export-content>:first-child{margin-top:0}.markdown-export-content>:last-child{margin-bottom:0}",
-    `.markdown-export-content pre,.markdown-export-content code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:${colors.codeBackground};border-radius:3px}.markdown-export-content pre{padding:10px;overflow:hidden}.markdown-export-content code{padding:1px 3px}`,
+    `.markdown-export-content pre,.markdown-export-content code{font-family:var(--markdown-export-mono);background:${colors.codeBackground};border-radius:3px}.markdown-export-content pre{padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}.markdown-export-content code{padding:1px 3px}.markdown-export-content pre code{padding:0}`,
     `.markdown-export-content blockquote{margin-left:0;padding-left:10px;border-left:3px solid ${colors.quoteBorder};color:${colors.muted}}.markdown-export-content a{color:${colors.link}}.markdown-export-content table{width:100%;border-collapse:collapse}.markdown-export-content th,.markdown-export-content td{padding:4px 7px;border:1px solid ${colors.tableBorder};text-align:left}`,
-    ".markdown-export-source{box-sizing:border-box;width:100%;height:100%;margin:0;white-space:pre-wrap;overflow:hidden;font:15px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}",
+    ".markdown-export-source{box-sizing:border-box;width:100%;height:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;font:16px/1.5 var(--markdown-export-mono)}",
     ".katex{font-size:1em;line-height:1.2}.katex-display{display:block;margin:1em 0;overflow:hidden;text-align:center}.katex-display>.katex{display:inline-block}.katex-error{color:#a3203e}",
   ].join("");
 }

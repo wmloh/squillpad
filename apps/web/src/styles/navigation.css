@@ -159,7 +159,7 @@
   flex: 1;
   margin: 0;
   padding: 0 var(--ui-space-5);
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
+  font-size: calc(var(--app-font-size-supporting) * var(--app-text-scale));
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -172,6 +172,10 @@
 }
 .sidebar-heading > .rail-heading {
   padding-inline: var(--ui-space-5);
+}
+.sidebar-heading .editable-title {
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-weight: 500;
 }
 .section-list,
 .page-list {
@@ -345,6 +349,8 @@
   overflow: hidden;
   border: 0;
   color: inherit;
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-weight: 400;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -549,7 +555,7 @@
 }
 .hierarchy-context-menu__heading span {
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-tiny) * var(--app-text-scale));
+  font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
   font-weight: 750;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -579,7 +585,7 @@
 .hierarchy-context-menu__color-heading span {
   overflow: hidden;
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -606,6 +612,7 @@
   border: 1px solid transparent;
   border-radius: var(--ui-radius-action);
   color: var(--app-text);
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
   text-align: left;
   background: transparent;
 }
@@ -676,11 +683,17 @@
 .page-heading {
   position: relative;
   z-index: 6;
+  container-type: inline-size;
 }
 .page-heading > .editable-title {
   font-size: calc(var(--app-font-size-heading) * var(--app-text-scale));
   font-weight: var(--app-font-weight-strong);
   letter-spacing: var(--app-letter-spacing-heading);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+}
+.page-heading > .editable-title:focus {
+  text-overflow: clip;
 }
 .page-heading select {
   max-width: 13rem;

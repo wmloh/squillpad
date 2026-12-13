@@ -440,13 +440,16 @@ export function EditableTitle({
   ariaLabel,
   disabled,
   onCommit,
+  showFullTitle = false,
   value,
 }: {
   readonly ariaLabel: string;
   readonly disabled: boolean;
   readonly onCommit: (value: string) => void;
+  readonly showFullTitle?: boolean;
   readonly value: string;
 }) {
+  const editHint = "Press Enter to save or Escape to cancel";
   return (
     <input
       key={value}
@@ -454,7 +457,7 @@ export function EditableTitle({
       aria-label={ariaLabel}
       defaultValue={value}
       disabled={disabled}
-      title="Press Enter to save or Escape to cancel"
+      title={showFullTitle ? (disabled ? value : `${value}\n${editHint}`) : editHint}
       onFocus={(event) => event.currentTarget.select()}
       onBlur={(event) => {
         const next = event.currentTarget.value.trim();

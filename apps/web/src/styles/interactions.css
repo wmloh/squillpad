@@ -65,7 +65,7 @@ a,
 }
 .section-list li.is-active .section-select,
 .page-list li.is-active .page-select {
-  font-weight: 650;
+  font-weight: 500;
 }
 .new-navigation-button:not(:disabled):hover {
   color: var(--app-accent);

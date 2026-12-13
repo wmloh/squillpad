@@ -127,7 +127,7 @@ describe("visual export", () => {
       markdownFontSize: 22,
     });
 
-    expect(exported.svg).toContain("font:22px/1.45");
+    expect(exported.svg).toContain("font:400 22px/1.5 Inter,");
   });
 
   it("exports the subtle text-box group frame behind grouped Markdown", () => {

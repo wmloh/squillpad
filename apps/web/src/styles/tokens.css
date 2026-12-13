@@ -125,23 +125,23 @@
      Roles: page title, label (14px controls), supporting (13px), caption (12px). */
   --app-text-scale: 1;
   --app-font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  --app-font-family-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --app-font-size-body: 1rem;
+  --app-reading-line-height: 1.5;
   --app-font-size-compact: 0.9rem;
   --app-font-size-display: clamp(1.65rem, 4vw, 2.4rem);
-  --app-font-size-control: 0.8rem;
+  --app-font-size-control: 0.875rem;
   --app-font-size-small: 0.78rem;
-  --app-font-size-caption: 0.72rem;
+  --app-font-size-caption: 0.75rem;
   --app-font-size-fine: 0.7rem;
   --app-font-size-micro: 0.68rem;
-  --app-font-size-tiny: 0.66rem;
   --app-font-size-mini: 0.62rem;
   --app-font-size-icon: 1.25rem;
   --app-font-size-emphasis: 1.35rem;
   --app-font-size-subheading: 1.18rem;
-  --app-font-size-heading: 1.625rem;
-  --app-font-size-label: 0.875rem;
+  --app-font-size-heading: clamp(1.75rem, 1.6rem + 0.65cqi, 2rem);
   --app-font-size-supporting: 0.8125rem;
-  --app-font-weight-strong: 650;
+  --app-font-weight-strong: 600;
   --app-letter-spacing-heading: -0.03em;
   --app-topbar-height: 2.75rem;
 
@@ -214,7 +214,7 @@
   --ui-motion-layout: 220ms;
   font-family: var(--app-font-family);
   font-size: 16px;
-  line-height: 1.5;
+  line-height: var(--app-reading-line-height);
   -webkit-font-smoothing: antialiased;
   color: var(--app-text);
   background: var(--app-background);

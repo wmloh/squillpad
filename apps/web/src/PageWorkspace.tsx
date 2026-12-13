@@ -157,6 +157,7 @@ export function PageWorkspace({
           <div className="page-heading">
             <EditableTitle
               ariaLabel="Page title"
+              showFullTitle
               value={selectedPage.title}
               disabled={mutationDisabled}
               onCommit={onPageTitleCommit}

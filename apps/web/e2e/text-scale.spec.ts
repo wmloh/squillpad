@@ -1,5 +1,7 @@
 import { expect, openNewPage, test } from "./support";
 
+test.use({ viewport: { width: 1920, height: 1080 } });
+
 test("scales app text while preserving world-space Markdown sizing", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
@@ -49,7 +51,7 @@ test("scales app text while preserving world-space Markdown sizing", async ({ pa
 
   const initial = await measure();
   expect(initial.body).toBeCloseTo(16, 1);
-  expect(initial.toolbar).toBeCloseTo(12.8, 1);
+  expect(initial.toolbar).toBeCloseTo(14, 1);
   expect(initial.markdown).toBeCloseTo(16, 1);
   expect(initial.statuses.map(({ fontSize }) => fontSize)).toEqual(
     initial.statuses.map(() => 12.48),
@@ -65,7 +67,7 @@ test("scales app text while preserving world-space Markdown sizing", async ({ pa
   await expect.poll(measure).toMatchObject({ scale: "1.2" });
   const scaled = await measure();
   expect(scaled.body).toBeCloseTo(19.2, 1);
-  expect(scaled.toolbar).toBeCloseTo(15.36, 1);
+  expect(scaled.toolbar).toBeCloseTo(16.8, 1);
   expect(scaled.markdown).toBeCloseTo(16, 1);
   expect(scaled.statuses.map(({ fontSize }) => fontSize)).toEqual(
     scaled.statuses.map(() => 14.976),

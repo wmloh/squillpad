@@ -685,7 +685,10 @@
 .markdown-content {
   display: flow-root;
   min-height: 2.2rem;
-  font-size: var(--markdown-font-size, 1rem);
+  font-family: var(--app-font-family);
+  font-size: var(--markdown-font-size, var(--app-font-size-body));
+  font-weight: 400;
+  line-height: var(--app-reading-line-height);
   overflow-wrap: anywhere;
   cursor: text;
   -webkit-user-select: text;
@@ -783,7 +786,7 @@
 .markdown-content pre,
 .markdown-content code {
   border-radius: 0.2rem;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--app-font-family-mono);
   background: var(--markdown-color-codeBackground, #f2eff6);
 }
 .markdown-content code {
@@ -886,7 +889,7 @@
 }
 .markdown-content .katex-error {
   color: #a3203e;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--app-font-family-mono);
   white-space: pre-wrap;
 }
 .markdown-empty {
@@ -1154,6 +1157,7 @@
   border: 1px solid rgb(var(--markdown-editor-border) / 48%);
   border-radius: 0.35rem;
   color: var(--app-text);
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
   background: rgb(var(--markdown-editor-input) / 68%);
 }
 .markdown-editor-group-bar button {
@@ -1164,7 +1168,7 @@
   border: 1px solid rgb(var(--markdown-editor-border) / 48%);
   border-radius: 0.35rem;
   color: var(--app-text);
-  font-size: var(--app-font-size-caption);
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
   background: rgb(var(--markdown-editor-input) / 68%);
 }
 .markdown-editor-group-bar button:hover,
@@ -1220,7 +1224,8 @@
 }
 .markdown-source-editor .cm-scroller {
   overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--app-font-family-mono);
+  line-height: var(--app-reading-line-height);
 }
 .markdown-source-editor .cm-content {
   caret-color: var(--app-accent);

@@ -330,6 +330,7 @@
 .page-heading .canvas-export-menu {
   --canvas-control-height: 1.9rem;
   flex: 0 0 auto;
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
 }
 .canvas-export-menu > summary,
 .canvas-tool-menu > summary {
@@ -503,6 +504,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   min-width: 0;
   padding-right: 0;
   border-right: 0;
+  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
 }
 .page-markdown-search button {
   height: var(--canvas-control-height);
@@ -521,7 +523,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .page-markdown-search output {
   min-width: 3.25rem;
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
