@@ -1,0 +1,265 @@
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  redo,
+  redoDepth,
+  undo,
+  undoDepth,
+} from "@codemirror/commands";
+import { markdown } from "@codemirror/lang-markdown";
+import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
+import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { insertMarkdownLink, toggleMarkdownInlineFormatting } from "./markdown-formatting";
+
+const MARKDOWN_EDITOR_SETUP = [
+  highlightSpecialChars(),
+  history(),
+  drawSelection(),
+  syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+  syntaxHighlighting(
+    HighlightStyle.define([{ tag: tags.meta, color: "var(--markdown-editor-markup-color)" }]),
+  ),
+  keymap.of([
+    { key: "Shift-Enter", run: insertMarkdownHardBreak },
+    { key: "Mod-b", run: (view) => toggleMarkdownInlineFormatting(view, "**") },
+    { key: "Mod-i", run: (view) => toggleMarkdownInlineFormatting(view, "*") },
+    { key: "Mod-Shift-x", run: (view) => toggleMarkdownInlineFormatting(view, "~~") },
+    { key: "Mod-`", run: (view) => toggleMarkdownInlineFormatting(view, "`") },
+    { key: "Mod-k", run: insertMarkdownLink },
+    ...defaultKeymap,
+    ...historyKeymap,
+  ]),
+];
+const MARKDOWN_HARD_BREAK = "\\" + "\n";
+
+function insertMarkdownHardBreak(view: EditorView): boolean {
+  const selection = view.state.selection.main;
+  view.dispatch({
+    changes: {
+      from: selection.from,
+      to: selection.to,
+      insert: MARKDOWN_HARD_BREAK,
+    },
+    selection: { anchor: selection.from + MARKDOWN_HARD_BREAK.length },
+    userEvent: "input",
+  });
+  return true;
+}
+
+export type MarkdownEditorPhase = "closed" | "opening" | "open" | "closing";
+
+interface MarkdownEditorOptions {
+  readonly initialCaretOffset: number | undefined;
+  readonly editorPhase: MarkdownEditorPhase;
+  readonly onChange: (source: string) => void;
+  readonly onCommit: (source: string) => void;
+  readonly onFinishEditing: () => void;
+  readonly source: string;
+}
+
+export function useMarkdownEditor({
+  initialCaretOffset,
+  editorPhase,
+  onChange,
+  onCommit,
+  onFinishEditing,
+  source,
+}: MarkdownEditorOptions) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const initialSourceRef = useRef(source);
+  const initialCaretOffsetRef = useRef(initialCaretOffset);
+  const viewRef = useRef<EditorView | undefined>(undefined);
+  const destroyingRef = useRef(false);
+  const footerPointerDownRef = useRef(false);
+  const callbacksRef = useRef({ onChange, onCommit, onFinishEditing });
+  const [historyAvailability, setHistoryAvailability] = useState({
+    canRedo: false,
+    canUndo: false,
+  });
+  callbacksRef.current = { onChange, onCommit, onFinishEditing };
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view === undefined || view.state.doc.toString() === source) return;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+  }, [source]);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (host === null) return;
+    const initialCaretOffset = initialCaretOffsetRef.current;
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: initialSourceRef.current,
+        ...(initialCaretOffset === undefined
+          ? {}
+          : {
+              selection: {
+                anchor: Math.max(0, Math.min(initialCaretOffset, initialSourceRef.current.length)),
+              },
+            }),
+        extensions: [
+          MARKDOWN_EDITOR_SETUP,
+          markdown(),
+          EditorView.lineWrapping,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              callbacksRef.current.onChange(update.state.doc.toString());
+              const historyCommand = update.transactions.some(
+                (transaction) => transaction.isUserEvent("undo") || transaction.isUserEvent("redo"),
+              );
+              if (historyCommand) {
+                setHistoryAvailability({
+                  canRedo: redoDepth(update.state) > 0,
+                  canUndo: undoDepth(update.state) > 0,
+                });
+                return;
+              }
+              setHistoryAvailability({ canRedo: false, canUndo: true });
+              return;
+            }
+            setHistoryAvailability({
+              canRedo: redoDepth(update.state) > 0,
+              canUndo: undoDepth(update.state) > 0,
+            });
+          }),
+          EditorView.domEventHandlers({
+            blur: (event, currentView) => {
+              if (destroyingRef.current) return false;
+              const editor = currentView.dom.closest(".markdown-editor-popover");
+              if (
+                footerPointerDownRef.current ||
+                (event.relatedTarget instanceof Node && editor?.contains(event.relatedTarget))
+              ) {
+                return false;
+              }
+              if (currentView.state.doc.toString().trim().length === 0) {
+                callbacksRef.current.onCommit(currentView.state.doc.toString());
+                callbacksRef.current.onFinishEditing();
+              }
+              return false;
+            },
+            keydown: (event, currentView) => {
+              if (
+                event.key === "Escape" ||
+                (event.key === "Enter" && (event.metaKey || event.ctrlKey))
+              ) {
+                event.preventDefault();
+                callbacksRef.current.onCommit(currentView.state.doc.toString());
+                callbacksRef.current.onFinishEditing();
+                return true;
+              }
+              return false;
+            },
+          }),
+        ],
+      }),
+    });
+    viewRef.current = view;
+    setHistoryAvailability({
+      canRedo: redoDepth(view.state) > 0,
+      canUndo: undoDepth(view.state) > 0,
+    });
+    view.focus();
+    return () => {
+      destroyingRef.current = true;
+      viewRef.current = undefined;
+      view.destroy();
+      destroyingRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view === undefined || initialCaretOffset === undefined) return;
+    const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
+    view.dispatch({
+      selection: { anchor },
+      effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+      scrollIntoView: true,
+    });
+    view.focus();
+  }, [initialCaretOffset]);
+
+  useEffect(() => {
+    if (editorPhase !== "open" || initialCaretOffset === undefined) return;
+    const view = viewRef.current;
+    if (view === undefined) return;
+    const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
+    let frame: number;
+    let attempts = 0;
+    // Wrapped lines in a long document can change CodeMirror's height estimate after the first scroll.
+    const revealCaret = () => {
+      if (viewRef.current !== view) return;
+      if (view.state.selection.main.head !== anchor) return;
+      const caret = view.coordsAtPos(anchor);
+      const viewport = view.scrollDOM.getBoundingClientRect();
+      if (caret !== null) {
+        const offsetFromCenter =
+          (caret.top + caret.bottom) / 2 - viewport.top - viewport.height / 2;
+        const atStart = view.scrollDOM.scrollTop <= 1;
+        const atEnd =
+          view.scrollDOM.scrollTop >= view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight - 1;
+        if (
+          caret.top >= viewport.top + 8 &&
+          caret.bottom <= viewport.bottom - 8 &&
+          (Math.abs(offsetFromCenter) <= viewport.height * 0.2 ||
+            (offsetFromCenter < 0 && atStart) ||
+            (offsetFromCenter > 0 && atEnd))
+        ) {
+          return;
+        }
+        if (attempts++ >= 16) return;
+        view.scrollDOM.scrollTop += offsetFromCenter;
+      } else {
+        if (attempts++ >= 16) return;
+        view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
+      }
+      frame = window.requestAnimationFrame(revealCaret);
+    };
+    frame = window.requestAnimationFrame(revealCaret);
+    return () => window.cancelAnimationFrame(frame);
+  }, [editorPhase, initialCaretOffset]);
+
+  const finishEditing = () => {
+    onCommit(viewRef.current?.state.doc.toString() ?? source);
+    onFinishEditing();
+  };
+  const runTextGroupAction = (action: (() => void) | undefined) => {
+    if (action === undefined) return;
+    const currentSource = viewRef.current?.state.doc.toString() ?? source;
+    if (currentSource.trim().length > 0) onCommit(currentSource);
+    action();
+  };
+  const keepEditorOpenForFooterInteraction = () => {
+    footerPointerDownRef.current = true;
+    window.setTimeout(() => {
+      footerPointerDownRef.current = false;
+    }, 0);
+  };
+  const runHistoryCommand = (command: typeof undo) => {
+    const view = viewRef.current;
+    if (view === undefined || !command(view)) return;
+    view.focus();
+    setHistoryAvailability({
+      canRedo: redoDepth(view.state) > 0,
+      canUndo: undoDepth(view.state) > 0,
+    });
+  };
+
+  return {
+    hostRef,
+    historyAvailability,
+    finishEditing,
+    runTextGroupAction,
+    keepEditorOpenForFooterInteraction,
+    undo: () => runHistoryCommand(undo),
+    redo: () => runHistoryCommand(redo),
+  };
+}

@@ -35,13 +35,12 @@ export {
   prepareAnimatedMenuFromSummary,
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
+export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
 export {
-  MarkdownBlock,
   MarkdownPreview,
   renderMarkdownPreviewHtml,
-  type MarkdownBlockProps,
   type MarkdownPreviewProps,
-} from "./MarkdownBlock";
+} from "./MarkdownPreview";
 export {
   acceptsDrawingPointer,
   createShapeRecord,

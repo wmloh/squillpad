@@ -3,6 +3,8 @@ import type { CSSProperties, Dispatch, SetStateAction } from "react";
 import { INK_PALETTE, type DrawingTool } from "./drawing-preferences";
 import type { Point } from "./canvas-camera";
 
+import { canvasToolAction } from "./canvas-tool-actions";
+
 export interface RadialMenuState {
   readonly anchor: Point;
   readonly pointerId: number;
@@ -15,8 +17,7 @@ export interface RadialSectorGlow {
 
 export type RadialTool = Extract<DrawingTool, "text" | "pen" | "highlighter" | "eraser" | "laser">;
 
-export const RADIAL_LONG_PRESS_MS = 500;
-export const RADIAL_HOLD_CANCEL_DISTANCE_SCREEN_PX = 8;
+export { RADIAL_LONG_PRESS_MS, RADIAL_HOLD_CANCEL_DISTANCE_SCREEN_PX } from "./canvas-radial-hold";
 export const RADIAL_MENU_DIAMETER_SCREEN_PX = 220;
 export const RADIAL_MENU_EXTENT_SCREEN_PX = RADIAL_MENU_DIAMETER_SCREEN_PX / 2;
 
@@ -117,18 +118,19 @@ export function CanvasRadialToolbar({
               angle,
               360 / RADIAL_TOOLS.length,
             );
+            const action = canvasToolAction(radialTool, tool, readOnly, false, onToolChange);
             const selectTool = () => {
-              onToolChange(radialTool);
+              action.select();
               onClose();
             };
             return (
               <g
                 key={radialTool}
-                className={`canvas-radial-menu__sector canvas-radial-menu__tool${tool === radialTool ? " is-active" : ""}`}
+                className={`canvas-radial-menu__sector canvas-radial-menu__tool${action.active ? " is-active" : ""}`}
                 role="button"
                 tabIndex={0}
                 aria-label={`Choose ${label.toLowerCase()} tool in radial toolbar`}
-                aria-pressed={tool === radialTool}
+                aria-pressed={action.active}
                 data-radial-angle={angle}
                 onPointerEnter={() => onSectorGlowChange({ id: sectorId, path: sectorPath })}
                 onPointerLeave={() =>

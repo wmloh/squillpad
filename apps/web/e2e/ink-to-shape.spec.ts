@@ -289,6 +289,23 @@ test("tool and page changes clear the preview and cannot commit the old stroke",
   await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
 });
 
+test("tool changes discard an unfinished shape and leave no history entry", async ({ page }) => {
+  const canvas = await freshPage(page);
+  await page.getByText("Shapes", { exact: true }).click();
+  await page.getByTitle("Rectangle tool", { exact: true }).click();
+  const bounds = (await canvas.boundingBox())!;
+  await page.mouse.move(bounds.x + 140, bounds.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 250, bounds.y + 220);
+  await expect(page.locator(".canvas-shape-preview")).toBeVisible();
+
+  await page.keyboard.press("s");
+  await expect(page.locator(".canvas-shape-preview")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+});
+
 test("pointer cancellation and lost capture discard recognized shapes", async ({
   page,
 }) => {

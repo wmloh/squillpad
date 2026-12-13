@@ -1,89 +1,27 @@
 import {
-  defaultKeymap,
-  history,
-  historyKeymap,
-  redo,
-  redoDepth,
-  undo,
-  undoDepth,
-} from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
-import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
-import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
-import "katex/dist/katex.min.css";
-import {
   DEFAULT_MARKDOWN_FONT_SIZE,
   type MarkdownColorStyle,
 } from "@squillpad/core-model";
 import {
   useEffect,
   useLayoutEffect,
-  memo,
   useRef,
   useState,
-  type ComponentProps,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from "react";
-import { createPortal, flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
-import ReactMarkdown from "react-markdown";
+import { createPortal } from "react-dom";
 
 import { markdownBlockHeightFromContent } from "./markdown-layout";
-import {
-  MARKDOWN_PREVIEW_REHYPE_PLUGINS,
-  MARKDOWN_PREVIEW_REMARK_PLUGINS,
-  type MarkdownAstNode,
-} from "./markdown-preview-pipeline";
-import { highlightMarkdownSearchMatches } from "./markdown-search";
-import { insertMarkdownLink, toggleMarkdownInlineFormatting } from "./markdown-formatting";
+import { MarkdownPreview } from "./MarkdownPreview";
+import { useMarkdownEditor, type MarkdownEditorPhase } from "./useMarkdownEditor";
 import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
 
-const MARKDOWN_EDITOR_SETUP = [
-  highlightSpecialChars(),
-  history(),
-  drawSelection(),
-  syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-  syntaxHighlighting(
-    HighlightStyle.define([{ tag: tags.meta, color: "var(--markdown-editor-markup-color)" }]),
-  ),
-  keymap.of([
-    { key: "Shift-Enter", run: insertMarkdownHardBreak },
-    { key: "Mod-b", run: (view) => toggleMarkdownInlineFormatting(view, "**") },
-    { key: "Mod-i", run: (view) => toggleMarkdownInlineFormatting(view, "*") },
-    { key: "Mod-Shift-x", run: (view) => toggleMarkdownInlineFormatting(view, "~~") },
-    { key: "Mod-`", run: (view) => toggleMarkdownInlineFormatting(view, "`") },
-    { key: "Mod-k", run: insertMarkdownLink },
-    ...defaultKeymap,
-    ...historyKeymap,
-  ]),
-];
 const MARKDOWN_EDITOR_ENTER_DURATION_MS = 420;
 const MARKDOWN_EDITOR_EXIT_DURATION_MS = 360;
-const MARKDOWN_HARD_BREAK = "\\" + "\n";
 const MARKDOWN_EDITOR_KEYBOARD_OFFSET_PROPERTY = "--markdown-editor-keyboard-offset-y";
 const MARKDOWN_EDITOR_KEYBOARD_MAX_HEIGHT_PROPERTY = "--markdown-editor-keyboard-max-height";
 
-function insertMarkdownHardBreak(view: EditorView): boolean {
-  const selection = view.state.selection.main;
-  view.dispatch({
-    changes: {
-      from: selection.from,
-      to: selection.to,
-      insert: MARKDOWN_HARD_BREAK,
-    },
-    selection: { anchor: selection.from + MARKDOWN_HARD_BREAK.length },
-    userEvent: "input",
-  });
-  return true;
-}
-
-type MarkdownEditorPhase = "closed" | "opening" | "open" | "closing";
-
-const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:"]);
 const MARKDOWN_EDITOR_LAYOUT_PREFIX = "squillpad:markdown-editor-layout:";
 
 interface MarkdownEditorLayout {
@@ -161,114 +99,6 @@ export interface MarkdownBlockProps {
   readonly colorStyles?: readonly MarkdownColorStyle[];
   readonly markdownStyleId?: string;
   readonly onMarkdownStyleChange?: (styleId: string | undefined) => void;
-}
-
-/** Renders portable Markdown, GFM, and non-throwing KaTeX math. */
-export interface MarkdownPreviewProps {
-  readonly activeSearchMatch?: number;
-  readonly contentRef?: RefObject<HTMLDivElement | null>;
-  readonly searchMatchOffset?: number;
-  readonly searchQuery?: string;
-  readonly source: string;
-}
-
-export const MarkdownPreview = memo(function MarkdownPreview({
-  activeSearchMatch,
-  contentRef,
-  searchMatchOffset = 0,
-  searchQuery = "",
-  source,
-}: MarkdownPreviewProps) {
-  const searchPlugin =
-    searchQuery.trim().length === 0
-      ? undefined
-      : createMarkdownSearchPlugin(searchQuery, searchMatchOffset, activeSearchMatch);
-  return (
-    <div ref={contentRef} className="markdown-content">
-      {source.length === 0 ? (
-        <p className="markdown-empty">Double-click to edit Markdown</p>
-      ) : (
-        <ReactMarkdown
-          remarkPlugins={MARKDOWN_PREVIEW_REMARK_PLUGINS}
-          rehypePlugins={
-            searchPlugin === undefined
-              ? MARKDOWN_PREVIEW_REHYPE_PLUGINS
-              : [...MARKDOWN_PREVIEW_REHYPE_PLUGINS, searchPlugin]
-          }
-          skipHtml
-          components={{ a: SafeMarkdownLink }}
-        >
-          {source}
-        </ReactMarkdown>
-      )}
-    </div>
-  );
-});
-
-/**
- * Renders Markdown through the preview pipeline into detached HTML for export, independent of
- * whether its block is mounted and without search marks or editor decorations. Returns undefined
- * outside a browser document.
- */
-export function renderMarkdownPreviewHtml(source: string): string | undefined {
-  if (source.length === 0) return "";
-  if (typeof document === "undefined") return undefined;
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  try {
-    flushSync(() => root.render(<MarkdownPreview source={source} />));
-    return container.querySelector(".markdown-content")?.innerHTML;
-  } finally {
-    root.unmount();
-  }
-}
-
-function createMarkdownSearchPlugin(
-  query: string,
-  matchOffset: number,
-  activeMatch: number | undefined,
-) {
-  return () =>
-    (tree: MarkdownAstNode): void => {
-      highlightMarkdownSearchMatches(tree, query, matchOffset, activeMatch);
-    };
-}
-
-/** Keeps Markdown links in the unprivileged renderer and rejects active URL schemes. */
-function SafeMarkdownLink({
-  href,
-  children,
-  node,
-  ...props
-}: ComponentProps<"a"> & { node?: unknown }) {
-  void node;
-  const safeHref = href === undefined ? undefined : sanitizeMarkdownHref(href);
-  if (href !== undefined && safeHref === undefined) return <span {...props}>{children}</span>;
-
-  const external = safeHref !== undefined && isExternalHttpUrl(safeHref);
-  return (
-    <a
-      {...props}
-      {...(safeHref === undefined ? {} : { href: safeHref })}
-      {...(external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
-    >
-      {children}
-    </a>
-  );
-}
-
-function sanitizeMarkdownHref(value: string): string | undefined {
-  try {
-    const parsed = new URL(value, "https://squillpad.invalid");
-    if (parsed.origin === "https://squillpad.invalid") return value;
-    return SAFE_LINK_PROTOCOLS.has(parsed.protocol) ? parsed.href : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function isExternalHttpUrl(value: string): boolean {
-  return /^https?:\/\//iu.test(value);
 }
 
 /** Source editor and rendered view for one spatial Markdown object. */
@@ -828,184 +658,22 @@ function CodeMirrorEditor({
   readonly markdownStyleId?: string;
   readonly onMarkdownStyleChange?: (styleId: string | undefined) => void;
 }) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const initialSourceRef = useRef(source);
-  const viewRef = useRef<EditorView | undefined>(undefined);
-  const destroyingRef = useRef(false);
-  const footerPointerDownRef = useRef(false);
-  const callbacksRef = useRef({ onChange, onCommit, onFinishEditing });
-  const [historyAvailability, setHistoryAvailability] = useState({
-    canRedo: false,
-    canUndo: false,
+  const {
+    hostRef,
+    historyAvailability,
+    finishEditing,
+    runTextGroupAction,
+    keepEditorOpenForFooterInteraction,
+    undo,
+    redo,
+  } = useMarkdownEditor({
+    initialCaretOffset,
+    editorPhase,
+    onChange,
+    onCommit,
+    onFinishEditing,
+    source,
   });
-  callbacksRef.current = { onChange, onCommit, onFinishEditing };
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (view === undefined || view.state.doc.toString() === source) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
-  }, [source]);
-
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (host === null) return;
-    const view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: initialSourceRef.current,
-        ...(initialCaretOffset === undefined
-          ? {}
-          : {
-              selection: {
-                anchor: Math.max(0, Math.min(initialCaretOffset, initialSourceRef.current.length)),
-              },
-            }),
-        extensions: [
-          MARKDOWN_EDITOR_SETUP,
-          markdown(),
-          EditorView.lineWrapping,
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
-              callbacksRef.current.onChange(update.state.doc.toString());
-              const historyCommand = update.transactions.some(
-                (transaction) => transaction.isUserEvent("undo") || transaction.isUserEvent("redo"),
-              );
-              if (historyCommand) {
-                setHistoryAvailability({
-                  canRedo: redoDepth(update.state) > 0,
-                  canUndo: undoDepth(update.state) > 0,
-                });
-                return;
-              }
-              setHistoryAvailability({ canRedo: false, canUndo: true });
-              return;
-            }
-            setHistoryAvailability({
-              canRedo: redoDepth(update.state) > 0,
-              canUndo: undoDepth(update.state) > 0,
-            });
-          }),
-          EditorView.domEventHandlers({
-            blur: (event, currentView) => {
-              if (destroyingRef.current) return false;
-              const editor = currentView.dom.closest(".markdown-editor-popover");
-              if (
-                footerPointerDownRef.current ||
-                (event.relatedTarget instanceof Node && editor?.contains(event.relatedTarget))
-              ) {
-                return false;
-              }
-              if (currentView.state.doc.toString().trim().length === 0) {
-                callbacksRef.current.onCommit(currentView.state.doc.toString());
-                callbacksRef.current.onFinishEditing();
-              }
-              return false;
-            },
-            keydown: (event, currentView) => {
-              if (
-                event.key === "Escape" ||
-                (event.key === "Enter" && (event.metaKey || event.ctrlKey))
-              ) {
-                event.preventDefault();
-                callbacksRef.current.onCommit(currentView.state.doc.toString());
-                callbacksRef.current.onFinishEditing();
-                return true;
-              }
-              return false;
-            },
-          }),
-        ],
-      }),
-    });
-    viewRef.current = view;
-    setHistoryAvailability({
-      canRedo: redoDepth(view.state) > 0,
-      canUndo: undoDepth(view.state) > 0,
-    });
-    view.focus();
-    return () => {
-      destroyingRef.current = true;
-      viewRef.current = undefined;
-      view.destroy();
-      destroyingRef.current = false;
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const view = viewRef.current;
-    if (view === undefined || initialCaretOffset === undefined) return;
-    const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
-    view.dispatch({
-      selection: { anchor },
-      effects: EditorView.scrollIntoView(anchor, { y: "center" }),
-      scrollIntoView: true,
-    });
-    view.focus();
-  }, [initialCaretOffset]);
-
-  useEffect(() => {
-    if (editorPhase !== "open" || initialCaretOffset === undefined) return;
-    const view = viewRef.current;
-    if (view === undefined) return;
-    const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
-    let frame: number;
-    let attempts = 0;
-    // Wrapped lines in a long document can change CodeMirror's height estimate after the first scroll.
-    const revealCaret = () => {
-      if (viewRef.current !== view) return;
-      if (view.state.selection.main.head !== anchor) return;
-      const caret = view.coordsAtPos(anchor);
-      const viewport = view.scrollDOM.getBoundingClientRect();
-      if (caret !== null) {
-        const offsetFromCenter = (caret.top + caret.bottom) / 2 - viewport.top - viewport.height / 2;
-        const atStart = view.scrollDOM.scrollTop <= 1;
-        const atEnd = view.scrollDOM.scrollTop >= view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight - 1;
-        if (
-          caret.top >= viewport.top + 8 &&
-          caret.bottom <= viewport.bottom - 8 &&
-          (Math.abs(offsetFromCenter) <= viewport.height * 0.2 ||
-            (offsetFromCenter < 0 && atStart) ||
-            (offsetFromCenter > 0 && atEnd))
-        ) {
-          return;
-        }
-        if (attempts++ >= 16) return;
-        view.scrollDOM.scrollTop += offsetFromCenter;
-      } else {
-        if (attempts++ >= 16) return;
-        view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
-      }
-      frame = window.requestAnimationFrame(revealCaret);
-    };
-    frame = window.requestAnimationFrame(revealCaret);
-    return () => window.cancelAnimationFrame(frame);
-  }, [editorPhase, initialCaretOffset]);
-
-  const finishEditing = () => {
-    onCommit(viewRef.current?.state.doc.toString() ?? source);
-    onFinishEditing();
-  };
-  const runTextGroupAction = (action: (() => void) | undefined) => {
-    if (action === undefined) return;
-    const currentSource = viewRef.current?.state.doc.toString() ?? source;
-    if (currentSource.trim().length > 0) onCommit(currentSource);
-    action();
-  };
-  const keepEditorOpenForFooterInteraction = () => {
-    footerPointerDownRef.current = true;
-    window.setTimeout(() => {
-      footerPointerDownRef.current = false;
-    }, 0);
-  };
-  const runHistoryCommand = (command: typeof undo) => {
-    const view = viewRef.current;
-    if (view === undefined || !command(view)) return;
-    view.focus();
-    setHistoryAvailability({
-      canRedo: redoDepth(view.state) > 0,
-      canUndo: undoDepth(view.state) > 0,
-    });
-  };
 
   return (
     <>
@@ -1031,7 +699,7 @@ function CodeMirrorEditor({
             title="Undo Markdown changes (Ctrl/Cmd+Z)"
             disabled={!historyAvailability.canUndo}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => runHistoryCommand(undo)}
+            onClick={undo}
           >
             <MarkdownUndoIcon />
           </button>
@@ -1043,7 +711,7 @@ function CodeMirrorEditor({
             title="Redo Markdown changes (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
             disabled={!historyAvailability.canRedo}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => runHistoryCommand(redo)}
+            onClick={redo}
           >
             <MarkdownRedoIcon />
           </button>

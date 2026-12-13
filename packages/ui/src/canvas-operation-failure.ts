@@ -140,3 +140,9 @@ function explain(operation: CanvasOperation, kind: CanvasFailureKind): string {
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : typeof error === "string" ? error : "";
 }
+
+export type ReportCanvasFailure = (
+  operation: CanvasOperation,
+  error: unknown,
+  retry?: () => void,
+) => void;

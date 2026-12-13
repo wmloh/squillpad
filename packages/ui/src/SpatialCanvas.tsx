@@ -35,7 +35,6 @@ import {
   insertElement,
   insertTextBoxGroupBlock,
   resizeElement,
-  readKeyboardPanSpeedMultiplier,
   sendBackward,
   sendToBack,
   setMarkdownColorStyle,
@@ -55,10 +54,8 @@ import {
   type ShapeCanvasRecord,
   type ShapeStyle,
 } from "@squillpad/core-model";
-import { linearizeMarkdownBlocks } from "@squillpad/core-model";
 
 import {
-  DEFAULT_CAMERA,
   fitCamera,
   panCamera,
   viewportToWorld,
@@ -68,22 +65,16 @@ import {
   type Camera,
   type Point,
 } from "./canvas-camera";
+import { CanvasRadialHold } from "./canvas-radial-hold";
+import { CanvasNavigationGesture } from "./canvas-navigation-gesture";
+import { keyboardPanDelta, useCanvasCamera } from "./useCanvasCamera";
+import { selectCanvasElement, selectCanvasLasso } from "./canvas-selection-gesture";
 import { randomId } from "./random-id";
 import type { CanvasExportRegionMode } from "./CanvasFileMenu";
-import {
-  applyClipboardBatch,
-  decodeClipboard,
-  encodeClipboard,
-  isSupportedClipboardImageType,
-  prepareClipboardBatch,
-  readClipboardImage,
-  type ClipboardImage,
-} from "./canvas-clipboard";
-import {
-  CanvasSession,
-  type CanvasHistorySnapshot,
-  type PageSnapshot,
-} from "./canvas-history";
+import { createCanvasClipboardCommands } from "./canvas-clipboard-commands";
+import { applyClipboardBatch } from "./canvas-clipboard";
+import { createCanvasFileCommands } from "./canvas-file-commands";
+import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
 import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   closeAnimatedMenu,
@@ -97,7 +88,6 @@ import {
   createShapeRecord,
   elementContainsSelectionPoint,
   eraseElements,
-  lassoSelectElements,
   updateSelectedInkStyle,
   updateSelectedShapeStyle,
   type ShapeTool,
@@ -133,32 +123,18 @@ import {
 } from "./CanvasElementLayer";
 import {
   CanvasRadialToolbar,
-  RADIAL_HOLD_CANCEL_DISTANCE_SCREEN_PX,
-  RADIAL_LONG_PRESS_MS,
   RADIAL_MENU_EXTENT_SCREEN_PX,
   type RadialMenuState,
   type RadialSectorGlow,
 } from "./CanvasRadialToolbar";
+import { canUseCanvasTool, toolForShortcut, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { CanvasToolbar } from "./CanvasToolbar";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
-  CanvasOperationError,
   describeCanvasOperationFailure,
-  failAs,
   type CanvasOperation,
   type CanvasOperationFailure,
 } from "./canvas-operation-failure";
-import { renderMarkdownPreviewHtml } from "./MarkdownBlock";
-import {
-  downloadExport,
-  exportImageAssets,
-  exportPageToSvg,
-  exportSceneElements,
-  readMarkdownFile,
-  rasterizeSvgToPng,
-  type SvgExportResult,
-} from "./visual-export";
-
 export interface SpatialCanvasProps {
   readonly pageBackground?: CanvasBackground;
   readonly session?: CanvasSession;
@@ -235,7 +211,6 @@ export interface PictureInPictureCapture {
 }
 
 export type CanvasBackground = "blank" | "ruled" | "grid";
-type Tool = DrawingTool | "picture-in-picture";
 
 export const DEFAULT_CANVAS_TOOLBAR_HEIGHT = 44;
 export const CANVAS_TOOLBAR_HEIGHT_MIN = 24;
@@ -257,10 +232,6 @@ export function clampCanvasToolbarHeight(value: number): number {
 }
 
 export type { LaserPointer, RestorableImageAsset } from "./canvas-types";
-
-interface PointerSample extends Point {
-  readonly pointerType: string;
-}
 
 interface ElementDrag {
   readonly ids: ReadonlySet<string>;
@@ -317,15 +288,8 @@ interface ActivePictureInPicture {
   readonly viewportEnd: Point;
 }
 
-interface PendingRadialHold {
-  readonly pointerId: number;
-  readonly point: Point;
-  readonly timer: number;
-}
-
 const CULLING_MARGIN_SCREEN_PX = 320;
 const MAX_LASER_TRACE_POINTS = 4096;
-const KEYBOARD_PAN_SPEED_PX_PER_SECOND = 960;
 const ELEMENT_DRAG_THRESHOLD_SCREEN_PX = 4;
 
 /** World-space canvas with editing controls or a read-only pan and zoom surface. */
@@ -402,14 +366,9 @@ function SpatialCanvasImpl(
   const activeInkPreviewRef = useRef<HTMLDivElement>(null);
   const activeInkPreviewSvgRef = useRef<SVGSVGElement>(null);
   const activeInkPreviewPathRef = useRef<SVGPathElement>(null);
-  const cameraRef = useRef<Camera>(DEFAULT_CAMERA);
-  const pointersRef = useRef(new Map<number, PointerSample>());
+  const [navigationGesture] = useState(() => new CanvasNavigationGesture());
   const touchOverridePointerIdRef = useRef<number | undefined>(undefined);
   const touchOverrideHeldRef = useRef(false);
-  const gestureRef = useRef<{ camera: Camera; center: Point; distance: number } | undefined>(
-    undefined,
-  );
-  const dragRef = useRef<{ pointerId: number; point: Point } | undefined>(undefined);
   const pendingElementDragRef = useRef<ElementDrag | undefined>(undefined);
   const elementDragRef = useRef<ElementDrag | undefined>(undefined);
   const resizeDragRef = useRef<ResizeDrag | undefined>(undefined);
@@ -423,24 +382,13 @@ function SpatialCanvasImpl(
   const activeLaserPointerIdRef = useRef<number | undefined>(undefined);
   const laserClearTimersRef = useRef(new Map<string, number>());
   const activePenPointerRef = useRef<number | undefined>(undefined);
-  const keyboardPanKeysRef = useRef(new Set<string>());
-  const keyboardPanSpeedMultiplierRef = useRef(
-    readKeyboardPanSpeedMultiplier(keyboardPanSpeedMultiplier),
-  );
-  keyboardPanSpeedMultiplierRef.current = readKeyboardPanSpeedMultiplier(
-    keyboardPanSpeedMultiplier,
-  );
-  const keyboardPanFrameRef = useRef<number | undefined>(undefined);
-  const keyboardPanLastTimestampRef = useRef<number | undefined>(undefined);
   const pendingTextTapRef = useRef<{ pointerId: number; point: Point; world: Point } | undefined>(
     undefined,
   );
-  const radialHoldRef = useRef<PendingRadialHold | undefined>(undefined);
+  const [radialHold] = useState(() => new CanvasRadialHold());
   const radialMenuRef = useRef<RadialMenuState | undefined>(undefined);
   const radialMenuPointerReleasedRef = useRef<number | undefined>(undefined);
   const closeRadialMenuRef = useRef<() => void>(() => undefined);
-  const cameraFrameRef = useRef<number | undefined>(undefined);
-  const cameraFrameStartedAtRef = useRef<number | undefined>(undefined);
   const performanceRef = useRef<CanvasPerformanceInstrumentation | undefined>(undefined);
   if (performanceRef.current === undefined) {
     performanceRef.current = performanceInstrumentation ?? new CanvasPerformanceInstrumentation();
@@ -511,13 +459,17 @@ function SpatialCanvasImpl(
   }, [controlledMarkdownColorStyles]);
   const markdownColorStylesRef = useRef<MarkdownColorStyleLibrary>(markdownColorStyles);
   markdownColorStylesRef.current = markdownColorStyles;
-  const [localCamera, setCameraState] = useState<Camera>(DEFAULT_CAMERA);
-  const camera = controlledCamera ?? localCamera;
-  cameraRef.current = camera;
-  useEffect(() => {
-    if (controlledCamera === undefined) return;
-    setCameraState((current) => (current === controlledCamera ? current : controlledCamera));
-  }, [controlledCamera]);
+  const reportPerformance = useCallback(() => {
+    onPerformanceMetrics?.(performanceRef.current!.snapshot());
+  }, [onPerformanceMetrics]);
+  const { camera, cameraRef, setCamera, startKeyboardPan, stopKeyboardPan, releaseKeyboardPanKey } =
+    useCanvasCamera(
+      controlledCamera,
+      onCameraChange,
+      keyboardPanSpeedMultiplier,
+      performanceRef.current,
+      reportPerformance,
+    );
   const [tool, setToolState] = useState<Tool>(() => preferences.lastTool);
   const previousDrawingToolRef = useRef<DrawingTool>(preferences.lastTool);
   useEffect(() => {
@@ -557,7 +509,6 @@ function SpatialCanvasImpl(
   const localGeometryPreviewRef = useRef<GeometryPreview | undefined>(undefined);
   const textGroupDropTargetRef = useRef<string | undefined>(undefined);
   const [, setClipboardRevision] = useState(0);
-  const pendingClipboardCopyRef = useRef<Promise<void> | undefined>(undefined);
   const [localExportRegionMode, setLocalExportRegionMode] =
     useState<CanvasExportRegionMode>("content");
   const exportRegionMode = controlledExportRegionMode ?? localExportRegionMode;
@@ -709,9 +660,6 @@ function SpatialCanvasImpl(
       mountedRef.current = false;
     };
   }, []);
-  const reportPerformance = useCallback(() => {
-    onPerformanceMetrics?.(performanceRef.current!.snapshot());
-  }, [onPerformanceMetrics]);
   const renderActiveInkPreview = useCallback((stroke: ActiveInkStroke | undefined) => {
     const container = activeInkPreviewRef.current;
     const svg = activeInkPreviewSvgRef.current;
@@ -746,17 +694,11 @@ function SpatialCanvasImpl(
     );
     path.setAttribute("fill", record.style.color);
     path.setAttribute("opacity", String(record.style.opacity));
-  }, []);
-  const clearRadialHold = useCallback((pointerId?: number) => {
-    const pending = radialHoldRef.current;
-    if (
-      pending === undefined ||
-      (pointerId !== undefined && pending.pointerId !== pointerId)
-    )
-      return;
-    window.clearTimeout(pending.timer);
-    radialHoldRef.current = undefined;
-  }, []);
+  }, [cameraRef]);
+  const clearRadialHold = useCallback(
+    (pointerId?: number) => radialHold.cancel(pointerId),
+    [radialHold],
+  );
   const inkShapeGesture = useMemo(
     () =>
       new InkShapeGesture((shape) => {
@@ -801,6 +743,21 @@ function SpatialCanvasImpl(
     camera.zoom,
     fullscreen,
   ]);
+  const cancelActiveShape = useCallback(
+    (pointerId?: number) => {
+      const shape = activeShapeRef.current;
+      if (shape === undefined || (pointerId !== undefined && shape.pointerId !== pointerId)) return;
+      clearRadialHold(shape.pointerId);
+      activeShapeRef.current = undefined;
+      if (activePenPointerRef.current === shape.pointerId) activePenPointerRef.current = undefined;
+      setActiveShape(undefined);
+    },
+    [clearRadialHold],
+  );
+  useLayoutEffect(() => {
+    cancelActiveShape();
+  }, [cancelActiveShape, pageId, readOnly, tool]);
+
   const canvasHistory = canvasSession.history;
   const gestureHistoryRef = useRef<string | undefined>(undefined);
   const snapshot = (): CanvasHistorySnapshot => ({
@@ -981,24 +938,13 @@ function SpatialCanvasImpl(
     setEditingMarkdownId(id);
     setTool("select");
   };
-  const importMarkdownFile = async (file: File) => {
-    if (readOnlyRef.current) return;
-    const originPageId = pageId;
-    try {
-      const source = await readMarkdownFile(file);
-      if (readOnlyRef.current || !mountedRef.current || pageIdRef.current !== originPageId) return;
-      addMarkdownSource(source, cursorWorld);
-    } catch (error) {
-      reportOperationFailure("markdown-import", error, () => void importMarkdownFile(file));
-    }
-  };
   const handleMarkdownImport = (event: ChangeEvent<HTMLInputElement>) => {
     if (readOnlyRef.current) return;
     const file = event.target.files?.[0];
     event.target.value = "";
     // Closing the file picker without a choice is a cancellation and stays quiet.
     if (file === undefined) return;
-    void importMarkdownFile(file);
+    void fileCommands.importMarkdown(file);
   };
   const finishGesture = () => {
     gestureHistoryRef.current = undefined;
@@ -1074,25 +1020,6 @@ function SpatialCanvasImpl(
     [contentBounds, elements],
   );
 
-  const setCamera = useCallback(
-    (next: Camera | ((camera: Camera) => Camera)) => {
-      const value = typeof next === "function" ? next(cameraRef.current) : next;
-      cameraRef.current = value;
-      setCameraState(value);
-      onCameraChange?.(value);
-      cameraFrameStartedAtRef.current ??= performanceRef.current!.now();
-      if (cameraFrameRef.current !== undefined) return;
-      cameraFrameRef.current = requestAnimationFrame(() => {
-        cameraFrameRef.current = undefined;
-        const startedAt = cameraFrameStartedAtRef.current;
-        cameraFrameStartedAtRef.current = undefined;
-        if (startedAt === undefined) return;
-        performanceRef.current!.recordPanZoomFrame(startedAt);
-        reportPerformance();
-      });
-    },
-    [onCameraChange, reportPerformance],
-  );
   const centerCanvasElement = useCallback(
     (element: CanvasElement | undefined, centerVertically = true) => {
       const surface = surfaceRef.current;
@@ -1108,75 +1035,6 @@ function SpatialCanvasImpl(
     },
     [setCamera],
   );
-  const animateKeyboardPan = useCallback(
-    (timestamp: number) => {
-      const keys = keyboardPanKeysRef.current;
-      if (keys.size === 0) {
-        keyboardPanFrameRef.current = undefined;
-        keyboardPanLastTimestampRef.current = undefined;
-        return;
-      }
-
-      const previousTimestamp = keyboardPanLastTimestampRef.current ?? timestamp;
-      const elapsed = Math.min(50, Math.max(0, timestamp - previousTimestamp));
-      keyboardPanLastTimestampRef.current = timestamp;
-      let x = 0;
-      let y = 0;
-      for (const key of keys) {
-        const direction = keyboardPanDelta(key);
-        if (direction === undefined) continue;
-        x += direction.x;
-        y += direction.y;
-      }
-      if (x !== 0 || y !== 0) {
-        const distance =
-          (KEYBOARD_PAN_SPEED_PX_PER_SECOND * keyboardPanSpeedMultiplierRef.current * elapsed) /
-          1000;
-        setCamera((current) => panCamera(current, { x: x * distance, y: y * distance }));
-      }
-      keyboardPanFrameRef.current = requestAnimationFrame(animateKeyboardPan);
-    },
-    [setCamera],
-  );
-  const stopKeyboardPan = useCallback(() => {
-    keyboardPanKeysRef.current.clear();
-    const frame = keyboardPanFrameRef.current;
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    keyboardPanFrameRef.current = undefined;
-    keyboardPanLastTimestampRef.current = undefined;
-  }, []);
-  const startKeyboardPan = useCallback(
-    (key: string) => {
-      const direction = keyboardPanDelta(key);
-      if (direction === undefined) return;
-      const keys = keyboardPanKeysRef.current;
-      const wasIdle = keys.size === 0;
-      keys.add(key);
-      if (wasIdle) {
-        keyboardPanLastTimestampRef.current = performanceRef.current!.now();
-        const initialDistance =
-          (KEYBOARD_PAN_SPEED_PX_PER_SECOND * keyboardPanSpeedMultiplierRef.current) / 60;
-        setCamera((current) =>
-          panCamera(current, {
-            x: direction.x * initialDistance,
-            y: direction.y * initialDistance,
-          }),
-        );
-      }
-      if (keyboardPanFrameRef.current === undefined) {
-        keyboardPanFrameRef.current = requestAnimationFrame(animateKeyboardPan);
-      }
-    },
-    [animateKeyboardPan, setCamera],
-  );
-  const releaseKeyboardPanKey = useCallback(
-    (key: string) => {
-      if (!keyboardPanKeysRef.current.delete(key)) return;
-      if (keyboardPanKeysRef.current.size === 0) stopKeyboardPan();
-    },
-    [stopKeyboardPan],
-  );
-
   const home = useCallback(() => {
     const surface = surfaceRef.current;
     if (surface === null) return;
@@ -1252,8 +1110,7 @@ function SpatialCanvasImpl(
     stopKeyboardPan();
     gestureHistoryRef.current = undefined;
     performanceRef.current?.beginPage();
-    pointersRef.current.clear();
-    dragRef.current = undefined;
+    navigationGesture.reset();
     pendingElementDragRef.current = undefined;
     elementDragRef.current = undefined;
     resizeDragRef.current = undefined;
@@ -1269,7 +1126,6 @@ function SpatialCanvasImpl(
     }
     laserClearTimers.clear();
     activePenPointerRef.current = undefined;
-    gestureRef.current = undefined;
     releaseTouchOverride();
     setHoveredId(undefined);
     setSelectedIds(new Set());
@@ -1295,6 +1151,7 @@ function SpatialCanvasImpl(
       laserClearTimers.clear();
     };
   }, [
+    navigationGesture,
     pageId,
     publishLocalLaserPointers,
     releaseTouchOverride,
@@ -1306,8 +1163,7 @@ function SpatialCanvasImpl(
   useEffect(() => {
     if (!readOnly) return;
     stopKeyboardPan();
-    pointersRef.current.clear();
-    dragRef.current = undefined;
+    navigationGesture.reset();
     pendingElementDragRef.current = undefined;
     elementDragRef.current = undefined;
     resizeDragRef.current = undefined;
@@ -1329,6 +1185,7 @@ function SpatialCanvasImpl(
     releaseTouchOverride();
     setIsPanning(false);
   }, [
+    navigationGesture,
     readOnly,
     releaseTouchOverride,
     renderActiveInkPreview,
@@ -1341,7 +1198,7 @@ function SpatialCanvasImpl(
   }, [effectiveEditingMarkdownId, stopKeyboardPan]);
 
   useEffect(() => {
-    if (readOnly && tool !== "pan" && !(allowLaserPointer && tool === "laser")) {
+    if (readOnly && (tool === "picture-in-picture" || !canUseCanvasTool(tool, readOnly, allowLaserPointer))) {
       setTool("pan");
     }
   }, [allowLaserPointer, readOnly, setTool, tool]);
@@ -1358,12 +1215,10 @@ function SpatialCanvasImpl(
 
   useEffect(
     () => () => {
-      const pending = radialHoldRef.current;
-      if (pending !== undefined) window.clearTimeout(pending.timer);
-      radialHoldRef.current = undefined;
+      radialHold.cancel();
       radialMenuRef.current = undefined;
     },
-    [],
+    [radialHold],
   );
 
   useEffect(() => {
@@ -1463,7 +1318,7 @@ function SpatialCanvasImpl(
       }
       if (readOnlyRef.current) {
         const nextTool = toolForShortcut(key);
-        if (nextTool !== "pan" && !(allowLaserPointer && nextTool === "laser")) return;
+        if (nextTool === undefined || !canUseCanvasTool(nextTool, true, allowLaserPointer)) return;
         event.preventDefault();
         setTool(nextTool);
         surfaceRef.current?.focus({ preventScroll: true });
@@ -1534,7 +1389,7 @@ function SpatialCanvasImpl(
     setCursorViewport(point);
     setCursorWorld(viewportToWorld(point, cameraRef.current));
     setCursorVisible(true);
-  }, []);
+  }, [cameraRef]);
 
   const handleReadOnlyPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (allowLaserPointer && tool === "laser" && !spaceHeldRef.current) {
@@ -1559,17 +1414,11 @@ function SpatialCanvasImpl(
     if (isEditableTarget(event.target) || (event.button !== 0 && event.button !== 1)) return;
     event.preventDefault();
     const point = localPoint(event.clientX, event.clientY);
-    pointersRef.current.set(event.pointerId, { ...point, pointerType: event.pointerType });
+    navigationGesture.track(event.pointerId, point, event.pointerType);
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
-    const touchPointers = [...pointersRef.current.values()].filter(
-      (pointer) => pointer.pointerType === "touch",
-    );
-    if (touchPointers.length === 2) {
-      gestureRef.current = gestureStart(touchPointers, cameraRef.current);
-      dragRef.current = undefined;
-    } else {
-      dragRef.current = { pointerId: event.pointerId, point };
+    if (!navigationGesture.startPinch(cameraRef.current)) {
+      navigationGesture.startPan(event.pointerId, point);
     }
     setIsPanning(true);
   };
@@ -1595,33 +1444,15 @@ function SpatialCanvasImpl(
       }
       return;
     }
-    if (!pointersRef.current.has(event.pointerId)) return;
-    pointersRef.current.set(event.pointerId, { ...point, pointerType: event.pointerType });
-    const touchPointers = [...pointersRef.current.values()].filter(
-      (pointer) => pointer.pointerType === "touch",
+    const nextCamera = navigationGesture.move(
+      event.pointerId,
+      point,
+      event.pointerType,
+      cameraRef.current,
     );
-    if (touchPointers.length === 2 && gestureRef.current !== undefined) {
+    if (nextCamera !== undefined) {
       event.preventDefault();
-      const nextCenter = midpoint(touchPointers[0] as Point, touchPointers[1] as Point);
-      const nextDistance = distance(touchPointers[0] as Point, touchPointers[1] as Point);
-      const start = gestureRef.current;
-      const zoomed = zoomCameraAt(
-        start.camera,
-        start.center,
-        start.camera.zoom * (nextDistance / Math.max(1, start.distance)),
-      );
-      setCamera(
-        panCamera(zoomed, { x: nextCenter.x - start.center.x, y: nextCenter.y - start.center.y }),
-      );
-      return;
-    }
-    const drag = dragRef.current;
-    if (drag?.pointerId === event.pointerId) {
-      event.preventDefault();
-      setCamera((current) =>
-        panCamera(current, { x: point.x - drag.point.x, y: point.y - drag.point.y }),
-      );
-      dragRef.current = { pointerId: event.pointerId, point };
+      setCamera(nextCamera);
     }
   };
 
@@ -1710,34 +1541,6 @@ function SpatialCanvasImpl(
     setSelectedIds(new Set([markdownId]));
   };
 
-  const addImageFromClipboard = async (file: Blob) => {
-    if (readOnlyRef.current) return;
-    const position = cursorWorld;
-    const originPageId = pageId;
-    const originSession = canvasSession;
-    const isCurrent = () =>
-      mountedRef.current &&
-      !readOnlyRef.current &&
-      pageIdRef.current === originPageId &&
-      canvasSessionRef.current === originSession;
-    try {
-      const image = await failAs("unsupported", readClipboardImage(file));
-      if (!isCurrent()) return;
-      if (saveImageAsset === undefined) {
-        throw new CanvasOperationError("upload", "Image asset storage is unavailable");
-      }
-      const asset = await failAs("upload", saveImageAsset(image.blob));
-      if (!isCurrent()) return;
-      const id = randomId();
-      const element = createImageElement(id, position, image, asset);
-      onElementsChange?.(insertElement(elementsRef.current, element));
-      setSelectedIds(new Set([id]));
-      setTool("select");
-    } catch (error) {
-      reportOperationFailure("image-paste", error, () => void addImageFromClipboard(file));
-    }
-  };
-
   const eventInkSamples = useCallback(
     (event: React.PointerEvent<HTMLDivElement>): readonly InkPoint[] => {
       const native = event.nativeEvent;
@@ -1751,7 +1554,7 @@ function SpatialCanvasImpl(
         pointerSampleToWorld(sample, viewportOrigin, cameraRef.current, scale),
       );
     },
-    [],
+    [cameraRef],
   );
 
   const inkShapeScreenScale = () => {
@@ -1914,10 +1717,7 @@ function SpatialCanvasImpl(
       activePathRef.current = undefined;
       setActivePath(undefined);
     }
-    if (activeShapeRef.current?.pointerId === pointerId) {
-      activeShapeRef.current = undefined;
-      setActiveShape(undefined);
-    }
+    cancelActiveShape(pointerId);
     if (activeSpaceRef.current?.pointerId === pointerId) {
       activeSpaceRef.current = undefined;
       setActiveSpace(undefined);
@@ -1931,9 +1731,7 @@ function SpatialCanvasImpl(
     }
     if (elementDragRef.current?.pointerId === pointerId) elementDragRef.current = undefined;
     if (resizeDragRef.current?.pointerId === pointerId) resizeDragRef.current = undefined;
-    if (dragRef.current?.pointerId === pointerId) dragRef.current = undefined;
-    pointersRef.current.delete(pointerId);
-    gestureRef.current = undefined;
+    navigationGesture.cancel(pointerId);
     finishGesture();
     setTextGroupDropTarget(undefined);
     updateGeometryPreview(undefined);
@@ -1959,12 +1757,8 @@ function SpatialCanvasImpl(
     };
   };
 
-  const openRadialMenu = (pending: PendingRadialHold) => {
-    if (!fullscreen || readOnlyRef.current || !preferences.radialToolbarEnabled) {
-      clearRadialHold(pending.pointerId);
-      return;
-    }
-    clearRadialHold(pending.pointerId);
+  const openRadialMenu = (pending: { readonly pointerId: number; readonly point: Point }) => {
+    if (!fullscreen || readOnlyRef.current || !preferences.radialToolbarEnabled) return;
     cancelPointerGestureForRadial(pending.pointerId);
     const next = { anchor: radialAnchorForPoint(pending.point), pointerId: pending.pointerId };
     radialMenuPointerReleasedRef.current = undefined;
@@ -1983,13 +1777,7 @@ function SpatialCanvasImpl(
     ) {
       return;
     }
-    clearRadialHold();
-    const pointerId = event.pointerId;
-    const timer = window.setTimeout(() => {
-      const pending = radialHoldRef.current;
-      if (pending?.pointerId === pointerId) openRadialMenu(pending);
-    }, RADIAL_LONG_PRESS_MS);
-    radialHoldRef.current = { pointerId, point, timer };
+    radialHold.start(event.pointerId, point, openRadialMenu);
   };
 
   const handleRadialPointerMove = (event: React.PointerEvent<HTMLDivElement>, point: Point) => {
@@ -1998,11 +1786,7 @@ function SpatialCanvasImpl(
       event.preventDefault();
       return true;
     }
-    const pending = radialHoldRef.current;
-    if (pending?.pointerId === event.pointerId) {
-      const distance = Math.hypot(point.x - pending.point.x, point.y - pending.point.y);
-      if (distance > RADIAL_HOLD_CANCEL_DISTANCE_SCREEN_PX) clearRadialHold(event.pointerId);
-    }
+    radialHold.move(event.pointerId, point);
     return false;
   };
 
@@ -2012,7 +1796,7 @@ function SpatialCanvasImpl(
       closeRadialMenu();
       return;
     }
-    if (radialHoldRef.current?.pointerId !== event.pointerId) clearRadialHold();
+    radialHold.interrupt(event.pointerId);
     if (
       tool === "picture-in-picture" &&
       event.button === 0 &&
@@ -2089,11 +1873,8 @@ function SpatialCanvasImpl(
       (event.isPrimary || event.pointerType === "touch") &&
       !spaceHeldRef.current
     ) {
-      pointersRef.current.set(event.pointerId, { ...point, pointerType: event.pointerType });
-      const touchPointers = [...pointersRef.current.values()].filter(
-        (pointer) => pointer.pointerType === "touch",
-      );
-      if (touchPointers.length === 2) {
+      navigationGesture.track(event.pointerId, point, event.pointerType);
+      if (navigationGesture.startPinch(cameraRef.current)) {
         beginCapturedPointer(event);
         if (activePathRef.current?.kind === "lasso") {
           activePathRef.current = undefined;
@@ -2102,8 +1883,6 @@ function SpatialCanvasImpl(
         pendingElementDragRef.current = undefined;
         commitGeometryPreview();
         elementDragRef.current = undefined;
-        gestureRef.current = gestureStart(touchPointers, cameraRef.current);
-        dragRef.current = undefined;
         setIsPanning(true);
         return;
       }
@@ -2113,34 +1892,13 @@ function SpatialCanvasImpl(
         const wasTextGroupSelected = selectedTextGroupId !== undefined;
         setSelectedTextGroupId(undefined);
         const additive = event.shiftKey || event.ctrlKey || event.metaKey;
-        const next = new Set(effectiveSelectedIds);
-        const groupMemberIds = new Set(
-          elementsRef.current
-            .filter(
-              (candidate) =>
-                candidate.id === element.id ||
-                (element.groupId !== undefined && candidate.groupId === element.groupId),
-            )
-            .map((candidate) => candidate.id),
+        const nextSelection = selectCanvasElement(
+          elementsRef.current,
+          effectiveSelectedIds,
+          element,
+          additive,
+          wasTextGroupSelected,
         );
-        if (additive) {
-          const removeGroup = [...groupMemberIds].every((id) => next.has(id));
-          for (const id of groupMemberIds) {
-            if (removeGroup) next.delete(id);
-            else next.add(id);
-          }
-        } else if (wasTextGroupSelected || !next.has(element.id)) {
-          next.clear();
-          next.add(element.id);
-        }
-        // Text boxes can only move vertically relative to their text-box group.
-        const nextSelection =
-          element.kind === "markdown" && element.textGroupId !== undefined
-            ? expandGroupedSelection(elementsRef.current, next)
-            : withoutGroupedTextBoxes(
-                elementsRef.current,
-                expandGroupedSelection(elementsRef.current, next),
-              );
         setSelectedIds(nextSelection);
         if (nextSelection.has(element.id)) {
           const nextDrag = {
@@ -2261,17 +2019,12 @@ function SpatialCanvasImpl(
       pendingTextTapRef.current = { pointerId: event.pointerId, point, world };
       return;
     }
-    pointersRef.current.set(event.pointerId, { ...point, pointerType: event.pointerType });
+    navigationGesture.track(event.pointerId, point, event.pointerType);
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
 
-    const touchPointers = [...pointersRef.current.values()].filter(
-      (pointer) => pointer.pointerType === "touch",
-    );
-    if (touchPointers.length === 2) {
+    if (navigationGesture.startPinch(cameraRef.current)) {
       event.preventDefault();
-      gestureRef.current = gestureStart(touchPointers, cameraRef.current);
-      dragRef.current = undefined;
       setIsPanning(true);
     } else if (
       (event.pointerType === "touch" && tool !== "select") ||
@@ -2279,7 +2032,7 @@ function SpatialCanvasImpl(
       (event.button === 0 && (tool === "pan" || spaceHeldRef.current))
     ) {
       event.preventDefault();
-      dragRef.current = { pointerId: event.pointerId, point };
+      navigationGesture.startPan(event.pointerId, point);
       setIsPanning(true);
     }
   };
@@ -2453,53 +2206,25 @@ function SpatialCanvasImpl(
       updateTextGroupDropTarget(elementDrag.attachableMarkdownId, world);
       return;
     }
-    if (!pointersRef.current.has(event.pointerId)) return;
-    pointersRef.current.set(event.pointerId, { ...point, pointerType: event.pointerType });
-
-    const touchPointers = [...pointersRef.current.values()].filter(
-      (pointer) => pointer.pointerType === "touch",
+    const nextCamera = navigationGesture.move(
+      event.pointerId,
+      point,
+      event.pointerType,
+      cameraRef.current,
     );
-    if (touchPointers.length === 2 && gestureRef.current !== undefined) {
-      const nextCenter = midpoint(touchPointers[0] as Point, touchPointers[1] as Point);
-      const nextDistance = distance(touchPointers[0] as Point, touchPointers[1] as Point);
-      const start = gestureRef.current;
-      const zoomed = zoomCameraAt(
-        start.camera,
-        start.center,
-        start.camera.zoom * (nextDistance / Math.max(1, start.distance)),
-      );
-      setCamera(
-        panCamera(zoomed, { x: nextCenter.x - start.center.x, y: nextCenter.y - start.center.y }),
-      );
-      return;
-    }
-
-    const drag = dragRef.current;
-    if (drag?.pointerId === event.pointerId) {
-      setCamera((current) =>
-        panCamera(current, { x: point.x - drag.point.x, y: point.y - drag.point.y }),
-      );
-      dragRef.current = { pointerId: event.pointerId, point };
-    }
+    if (nextCamera !== undefined) setCamera(nextCamera);
   };
 
   const endNavigationPointer = (event: React.PointerEvent<HTMLDivElement>) => {
     finishGesture();
     setTextGroupDropTarget(undefined);
-    pointersRef.current.delete(event.pointerId);
     if (pendingElementDragRef.current?.pointerId === event.pointerId) {
       pendingElementDragRef.current = undefined;
     }
-    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = undefined;
     if (elementDragRef.current?.pointerId === event.pointerId) elementDragRef.current = undefined;
     if (resizeDragRef.current?.pointerId === event.pointerId) resizeDragRef.current = undefined;
-    gestureRef.current = undefined;
-    const remaining = [...pointersRef.current.entries()];
-    if (tool !== "select" && remaining.length === 1 && remaining[0]?.[1].pointerType === "touch") {
-      const [pointerId, point] = remaining[0];
-      dragRef.current = { pointerId, point };
-    }
-    setIsPanning((readOnly || tool !== "select") && remaining.length > 0);
+    const hasPointers = navigationGesture.end(event.pointerId, tool !== "select");
+    setIsPanning((readOnly || tool !== "select") && hasPointers);
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -2507,7 +2232,7 @@ function SpatialCanvasImpl(
       event.preventDefault();
       clearRadialHold(event.pointerId);
       radialMenuPointerReleasedRef.current = event.pointerId;
-      pointersRef.current.delete(event.pointerId);
+      navigationGesture.forget(event.pointerId);
       return;
     }
     clearRadialHold(event.pointerId);
@@ -2655,15 +2380,9 @@ function SpatialCanvasImpl(
         setSelectedIds(new Set());
         endNavigationPointer(event);
       } else {
-        const lassoSelection = lassoSelectElements(elementsRef.current, points);
-        const lassoIds = expandLassoSelection(elementsRef.current, lassoSelection);
-        const nextSelection = path.additive
-          ? filterMixedTextBoxSelection(
-              elementsRef.current,
-              new Set([...effectiveSelectedIds, ...lassoIds]),
-            )
-          : lassoIds;
-        setSelectedIds(nextSelection);
+        setSelectedIds(
+          selectCanvasLasso(elementsRef.current, points, effectiveSelectedIds, path.additive),
+        );
         endNavigationPointer(event);
       }
       return;
@@ -2750,10 +2469,7 @@ function SpatialCanvasImpl(
       activePathRef.current = undefined;
       setActivePath(undefined);
     }
-    if (activeShapeRef.current?.pointerId === event.pointerId) {
-      activeShapeRef.current = undefined;
-      setActiveShape(undefined);
-    }
+    cancelActiveShape(event.pointerId);
     if (activePenPointerRef.current === event.pointerId) activePenPointerRef.current = undefined;
     endNavigationPointer(event);
   };
@@ -2986,94 +2702,6 @@ function SpatialCanvasImpl(
   const inkDimensionLabel = inkHighlighterForControls ? "Height" : "Thickness";
   const inkDimensionAriaLabel = inkHighlighterForControls ? "Ink height" : "Ink thickness";
   const hasGroupedSelection = selectedElements.some((element) => element.groupId !== undefined);
-
-  const createVisualExport = async (): Promise<SvgExportResult> => {
-    // Capture one snapshot before any asynchronous work so edits, panning and theme changes made
-    // while images load cannot mix into the exported scene.
-    const elements = elementsRef.current;
-    const sources = sourcesRef.current;
-    const selected = exportRegionMode === "selection" ? new Set(effectiveSelectedIds) : undefined;
-    const region =
-      exportRegionMode === "visible"
-        ? viewportWorldBounds(cameraRef.current, effectiveViewportSize)
-        : undefined;
-    const exportTheme = theme;
-    const markdownFontSize = effectiveMarkdownBoxAppearance.fontSize;
-    const scene = exportSceneElements(elements, selected, region);
-    const imageSources =
-      loadImageAsset === undefined
-        ? {}
-        : Object.fromEntries(
-            await Promise.all(
-              exportImageAssets(scene).map(
-                async (asset) =>
-                  [
-                    asset,
-                    await failAs("storage", loadImageForCanvas(asset).then(blobDataUrl)),
-                  ] as const,
-              ),
-            ),
-          );
-    const markdownHtml: Record<string, string> = {};
-    for (const element of scene) {
-      if (element.kind !== "markdown") continue;
-      const html = renderMarkdownPreviewHtml(sources[element.id] ?? "");
-      if (html !== undefined) markdownHtml[element.id] = html;
-    }
-    return exportPageToSvg({
-      elements,
-      imageSources,
-      markdownSources: sources,
-      markdownHtml,
-      markdownFontSize,
-      theme: exportTheme,
-      ...(selected === undefined ? {} : { selectedIds: selected }),
-      ...(region === undefined ? {} : { region }),
-    });
-  };
-  const exportMarkdownPage = () => {
-    try {
-      downloadExport(
-        `page-${pageId}.md`,
-        linearizeMarkdownBlocks(elementsRef.current, sourcesRef.current),
-        "text/markdown;charset=utf-8",
-      );
-    } catch (error) {
-      reportOperationFailure("markdown-export", error, exportMarkdownPage);
-    }
-  };
-  const exportSvg = async () => {
-    try {
-      const exported = await createVisualExport();
-      downloadExport(`page-${pageId}.svg`, exported.svg, "image/svg+xml;charset=utf-8");
-    } catch (error) {
-      reportOperationFailure("svg-export", error, () => void exportSvg());
-    }
-  };
-  const exportPng = async () => {
-    try {
-      const exported = await failAs(
-        "rendering",
-        createVisualExport().then((scene) => rasterizeSvgToPng(scene)),
-      );
-      downloadExport(`page-${pageId}.png`, exported.blob, "image/png");
-    } catch (error) {
-      reportOperationFailure("png-export", error, () => void exportPng());
-    }
-  };
-  const effectiveToolbarHeight = clampCanvasToolbarHeight(toolbarHeight);
-  useImperativeHandle(
-    ref,
-    () => ({
-      exportMarkdownPage,
-      exportPng,
-      exportSvg,
-      openMarkdownImport: () => {
-        if (!readOnlyRef.current) markdownImportRef.current?.click();
-      },
-    }),
-    [exportMarkdownPage, exportPng, exportSvg, readOnly],
-  );
 
   const updateLayers = (operation: typeof bringForward) => {
     if (readOnlyRef.current) return;
@@ -3443,171 +3071,95 @@ function SpatialCanvasImpl(
     }
   }, [canvasSession, elements, loadImageAsset, loadImageForCanvas, pageId]);
 
-  const captureSelection = async (): Promise<PageSnapshot> => {
-    const copyIds = expandGroupedSelection(elementsRef.current, selectedIds);
-    const copiedElements = elementsByZ(elementsRef.current).filter((element) =>
-      copyIds.has(element.id),
-    );
-    const imageData = Object.fromEntries(
-      await Promise.all(
-        copiedElements
-          .filter((element) => element.kind === "image")
-          .map(
-            async (element) =>
-              [
-                element.id,
-                await failAs("storage", loadImageForCanvas(element.asset).then(blobDataUrl)),
-              ] as const,
-          ),
-      ),
-    );
-    return structuredClone({
-      elements: copiedElements,
-      sources: Object.fromEntries(
-        elementsRef.current
-          .filter((element) => element.kind === "markdown" && copyIds.has(element.id))
-          .map((element) => [element.id, sourcesRef.current[element.id] ?? ""]),
-      ),
-      ...(Object.keys(imageData).length === 0 ? {} : { imageData }),
-    });
-  };
-  const copySelection = async (): Promise<string> => {
-    const copied = await captureSelection();
-    canvasSession.clipboard = copied;
-    setClipboardRevision((current) => current + 1);
-    return encodeClipboard(copied);
-  };
-  const pasteSnapshot = async (
-    copied: PageSnapshot | undefined,
-    operation: CanvasOperation = "paste",
-  ) => {
-    if (readOnlyRef.current || !copied || copied.elements.length === 0) return;
-    // This closure belongs to the render that started the paste, so pageId is its origin.
-    const originPageId = pageId;
-    const originSession = canvasSession;
-    const isCurrent = () =>
-      mountedRef.current &&
-      !readOnlyRef.current &&
-      pageIdRef.current === originPageId &&
-      canvasSessionRef.current === originSession;
-    if (!isCurrent()) return;
-    let batch: Awaited<ReturnType<typeof prepareClipboardBatch>>;
-    try {
-      batch = await prepareClipboardBatch(copied, {
-        createId: randomId,
-        saveImageAsset,
-        isCurrent,
-      });
-    } catch (error) {
-      // The batch is private until it is applied, so a retry starts from an unchanged page.
-      if (isCurrent()) {
-        reportOperationFailure(operation, error, () => void pasteSnapshot(copied, operation));
-      }
-      return;
-    }
-    if (batch === undefined || !isCurrent()) return;
-    const before = snapshot();
-    const next = applyClipboardBatch(
-      { elements: elementsRef.current, sources: sourcesRef.current },
-      batch,
-    );
-    sourcesRef.current = next.sources;
-    for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
-    elementsRef.current = next.elements;
-    originSession.history.record(originPageId, before, snapshot());
-    emitElements?.(next.elements);
-    setSelectedIds(new Set(batch.elements.map((element) => element.id)));
-  };
-  const pasteSelection = () => pasteSnapshot(canvasSession.clipboard);
-  const handlePaste = (event: ClipboardEvent) => {
-    if (readOnlyRef.current || isEditableTarget(event.target)) return;
-    const pendingCopy = pendingClipboardCopyRef.current;
-    const clipboardData = event.clipboardData;
-    if (clipboardData === null) {
-      if (pendingCopy !== undefined || canvasSession.clipboard !== undefined) {
-        event.preventDefault();
-        void (pendingCopy ?? Promise.resolve()).then(() => pasteSelection()).catch(() => undefined);
-      }
-      return;
-    }
-    const clipboardText = clipboardData.getData("text/plain");
-    if (pendingCopy !== undefined) {
-      event.preventDefault();
-      void pendingCopy.then(() => pasteSelection()).catch(() => undefined);
-      return;
-    }
-    const copied = decodeClipboard(clipboardText);
-    if (copied !== undefined) {
-      event.preventDefault();
-      canvasSession.clipboard = copied;
-      void pasteSnapshot(copied).catch(() => undefined);
-      return;
-    }
-    const item = [...clipboardData.items].find(
-      (candidate) => candidate.kind === "file" && isSupportedClipboardImageType(candidate.type),
-    );
-    const file =
-      item?.getAsFile() ??
-      [...clipboardData.files].find((candidate) => isSupportedClipboardImageType(candidate.type));
-    if (file !== undefined) {
-      event.preventDefault();
-      void addImageFromClipboard(file);
-      return;
-    }
-    const unsupportedFile = [...clipboardData.files][0];
-    if (unsupportedFile !== undefined && clipboardText === "") {
-      event.preventDefault();
-      reportOperationFailure(
-        "image-paste",
-        new CanvasOperationError(
-          "unsupported",
-          `Unsupported clipboard file type: ${unsupportedFile.type || "unknown"}`,
-        ),
+  const isCurrentCommandPage = () =>
+    mountedRef.current &&
+    !readOnlyRef.current &&
+    pageIdRef.current === pageId &&
+    canvasSessionRef.current === canvasSession;
+  const clipboardContext = useRef<Parameters<typeof createCanvasClipboardCommands>[0]>(null!);
+  clipboardContext.current = () => ({
+    session: canvasSession,
+    isCurrent: isCurrentCommandPage,
+    elements: elementsRef.current,
+    sources: sourcesRef.current,
+    selectedIds,
+    effectiveSelectedIds,
+    position: cursorWorld,
+    loadImage: loadImageForCanvas,
+    saveImage: saveImageAsset,
+    reportFailure: reportOperationFailure,
+    onCopy: () => setClipboardRevision((current) => current + 1),
+    insertImage: (element) => {
+      onElementsChange(insertElement(elementsRef.current, element));
+      setSelectedIds(new Set([element.id]));
+      setTool("select");
+    },
+    applyBatch: (batch) => {
+      const before = snapshot();
+      const next = applyClipboardBatch(
+        { elements: elementsRef.current, sources: sourcesRef.current },
+        batch,
       );
-      return;
-    }
-    if (
-      pendingCopy !== undefined ||
-      (clipboardText === "" && canvasSession.clipboard !== undefined)
-    ) {
-      event.preventDefault();
-      void (pendingCopy ?? Promise.resolve()).then(() => pasteSelection()).catch(() => undefined);
-    }
-  };
+      sourcesRef.current = next.sources;
+      for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
+      elementsRef.current = next.elements;
+      canvasSession.history.record(pageId, before, snapshot());
+      emitElements?.(next.elements);
+      setSelectedIds(new Set(batch.elements.map((element) => element.id)));
+    },
+    deleteSelection: (ids) => {
+      onElementsChange(deleteElements(elementsRef.current, ids));
+      setSelectedIds(new Set());
+    },
+  });
+  const [clipboardCommands] = useState(() =>
+    createCanvasClipboardCommands(() => clipboardContext.current()),
+  );
+  const fileContext = useRef<Parameters<typeof createCanvasFileCommands>[0]>(null!);
+  fileContext.current = () => ({
+    pageId,
+    elements: elementsRef.current,
+    sources: sourcesRef.current,
+    selectedIds: exportRegionMode === "selection" ? new Set(effectiveSelectedIds) : undefined,
+    region:
+      exportRegionMode === "visible"
+        ? viewportWorldBounds(cameraRef.current, effectiveViewportSize)
+        : undefined,
+    theme,
+    markdownFontSize: effectiveMarkdownBoxAppearance.fontSize,
+    loadImage: loadImageAsset === undefined ? undefined : loadImageForCanvas,
+    position: cursorWorld,
+    canImport: isCurrentCommandPage,
+    addMarkdown: addMarkdownSource,
+    reportFailure: reportOperationFailure,
+  });
+  const [fileCommands] = useState(() => createCanvasFileCommands(() => fileContext.current()));
+  const effectiveToolbarHeight = clampCanvasToolbarHeight(toolbarHeight);
+  useImperativeHandle(
+    ref,
+    () => ({
+      exportMarkdownPage: fileCommands.exportMarkdownPage,
+      exportPng: fileCommands.exportPng,
+      exportSvg: fileCommands.exportSvg,
+      openMarkdownImport: () => {
+        if (!readOnlyRef.current) markdownImportRef.current?.click();
+      },
+    }),
+    [fileCommands],
+  );
   useEffect(() => {
     const handleWindowPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || isBehindModalDialog(surfaceRef.current)) return;
-      handlePaste(event);
+      if (
+        event.defaultPrevented ||
+        isBehindModalDialog(surfaceRef.current) ||
+        isEditableTarget(event.target)
+      ) return;
+      clipboardCommands.handlePaste(event);
     };
     window.addEventListener("paste", handleWindowPaste);
     return () => window.removeEventListener("paste", handleWindowPaste);
-  });
-  const duplicateSelection = () => {
-    if (readOnlyRef.current) return;
-    // Duplication pastes its own capture and leaves the session clipboard untouched.
-    void captureSelection().then(
-      (copied) => pasteSnapshot(copied, "duplicate"),
-      (error: unknown) => reportOperationFailure("duplicate", error, duplicateSelection),
-    );
-  };
-  const copyToSystemClipboard = () => {
-    const copy = copySelection()
-      .then((text) => navigator.clipboard.writeText(text))
-      .catch((error: unknown) => reportOperationFailure("copy", error, copyToSystemClipboard));
-    pendingClipboardCopyRef.current = copy;
-    void copy.finally(() => {
-      if (pendingClipboardCopyRef.current === copy) {
-        pendingClipboardCopyRef.current = undefined;
-      }
-    });
-  };
-  const cutSelection = async (): Promise<string | undefined> => {
-    if (readOnlyRef.current) return;
-    const text = await copySelection();
-    onElementsChange(deleteElements(elementsRef.current, effectiveSelectedIds));
-    setSelectedIds(new Set());
-    return text;
-  };
+  }, [clipboardCommands]);
+
   const deleteSelection = () => {
     if (readOnlyRef.current || effectiveSelectedIds.size === 0) return;
     onElementsChange(deleteElements(elementsRef.current, effectiveSelectedIds));
@@ -3800,8 +3352,8 @@ function SpatialCanvasImpl(
           onBringToFront={() => updateLayers(bringToFront)}
           onGroupSelection={groupSelection}
           onUngroupSelection={ungroupSelection}
-          onCopySelection={copySelection}
-          onPasteSelection={pasteSelection}
+          onCopySelection={clipboardCommands.copySelection}
+          onPasteSelection={clipboardCommands.pasteSelection}
           onDeleteSelection={deleteSelection}
           onTravelHistory={travelHistory}
           onFullscreenChange={(next) => onFullscreenChange?.(next)}
@@ -3849,13 +3401,13 @@ function SpatialCanvasImpl(
             deleteSelection();
           } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
             event.preventDefault();
-            duplicateSelection();
+            clipboardCommands.duplicateSelection();
           }
         }}
         onCopy={(event) => {
           if (isEditableTarget(event.target) || effectiveSelectedIds.size === 0) return;
           event.preventDefault();
-          copyToSystemClipboard();
+          clipboardCommands.copyToSystemClipboard();
         }}
         onCut={(event) => {
           if (
@@ -3865,18 +3417,10 @@ function SpatialCanvasImpl(
           )
             return;
           event.preventDefault();
-          void cutSelection().then(
-            (text) =>
-              text === undefined
-                ? undefined
-                : navigator.clipboard
-                    .writeText(text)
-                    .catch((error: unknown) => reportOperationFailure("cut", error)),
-            (error: unknown) => reportOperationFailure("cut", error),
-          );
+          void clipboardCommands.cutToSystemClipboard();
         }}
         onPaste={(event) => {
-          handlePaste(event.nativeEvent);
+          if (!isEditableTarget(event.target)) clipboardCommands.handlePaste(event.nativeEvent);
         }}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -4165,20 +3709,6 @@ function surfacePointScale(surface: HTMLDivElement | null, rect: DOMRect | undef
   };
 }
 
-function gestureStart(pointers: readonly PointerSample[], camera: Camera) {
-  const first = pointers[0] as Point;
-  const second = pointers[1] as Point;
-  return { camera, center: midpoint(first, second), distance: distance(first, second) };
-}
-
-function midpoint(first: Point, second: Point): Point {
-  return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
-}
-
-function distance(first: Point, second: Point): number {
-  return Math.hypot(second.x - first.x, second.y - first.y);
-}
-
 function combinedBounds(elements: readonly CanvasElement[]): Bounds | undefined {
   if (elements.length === 0) return undefined;
   const bounds = elements.map(elementBounds);
@@ -4214,53 +3744,6 @@ function textBoxGroupAtPoint(
   point: Point,
 ): string | undefined {
   return groups.find((group) => boundsContainPoint(group.bounds, point))?.id;
-}
-
-function withoutGroupedTextBoxes(
-  elements: readonly CanvasElement[],
-  ids: ReadonlySet<string>,
-): ReadonlySet<string> {
-  return new Set(
-    elements
-      .filter((element) => ids.has(element.id))
-      .filter((element) => !(element.kind === "markdown" && element.textGroupId !== undefined))
-      .map((element) => element.id),
-  );
-}
-
-function expandLassoSelection(
-  elements: readonly CanvasElement[],
-  ids: ReadonlySet<string>,
-): ReadonlySet<string> {
-  const selected = elements.find((element) => ids.has(element.id));
-  if (ids.size === 1 && selected?.kind === "markdown" && selected.textGroupId !== undefined) {
-    return new Set(ids);
-  }
-  const expanded = expandGroupedSelection(elements, ids);
-  return new Set(
-    [...expanded].filter((id) => {
-      const element = elements.find((candidate) => candidate.id === id);
-      return (
-        element === undefined ||
-        element.kind !== "markdown" ||
-        element.textGroupId === undefined ||
-        ids.has(id)
-      );
-    }),
-  );
-}
-
-function filterMixedTextBoxSelection(
-  elements: readonly CanvasElement[],
-  ids: ReadonlySet<string>,
-): ReadonlySet<string> {
-  const selected = elements.filter((element) => ids.has(element.id));
-  if (selected.length <= 1) return new Set(ids);
-  return new Set(
-    selected
-      .filter((element) => !(element.kind === "markdown" && element.textGroupId !== undefined))
-      .map((element) => element.id),
-  );
 }
 
 function resizeBoundsForHandle(
@@ -4314,23 +3797,6 @@ function createElement(
   };
 }
 
-function createImageElement(
-  id: string,
-  position: Point,
-  image: ClipboardImage,
-  asset: string,
-): CanvasElement {
-  return {
-    id,
-    kind: "image",
-    position: [canonicalCoordinate(position.x), canonicalCoordinate(position.y)],
-    z: 0,
-    width: canonicalCoordinate(image.width),
-    height: canonicalCoordinate(image.height),
-    asset,
-  };
-}
-
 function appendDistinctSamples(
   current: readonly InkPoint[],
   additions: readonly InkPoint[],
@@ -4377,58 +3843,10 @@ function imageAssetsOf(elements: readonly CanvasElement[]): ReadonlySet<string> 
   return assets;
 }
 
-function blobDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read image asset"));
-    reader.onload = () =>
-      typeof reader.result === "string"
-        ? resolve(reader.result)
-        : reject(new Error("Image asset did not produce a data URL"));
-    reader.readAsDataURL(blob);
-  });
-}
-
 function appendLaserPoint(current: readonly Point[], point: Point): readonly Point[] {
   const next = [...current, point];
   if (next.length <= MAX_LASER_TRACE_POINTS) return next;
   const compacted = next.filter((_, index) => index % 2 === 0);
   if (compacted[compacted.length - 1] !== point) compacted.push(point);
   return compacted;
-}
-
-function toolForShortcut(key: string): Tool | undefined {
-  switch (key) {
-    case "s":
-      return "select";
-    case "t":
-      return "text";
-    case "p":
-      return "pen";
-    case "h":
-      return "highlighter";
-    case "e":
-      return "eraser";
-    case "l":
-      return "laser";
-    case "m":
-      return "pan";
-    default:
-      return undefined;
-  }
-}
-
-function keyboardPanDelta(key: string): Point | undefined {
-  switch (key) {
-    case "ArrowLeft":
-      return { x: 1, y: 0 };
-    case "ArrowRight":
-      return { x: -1, y: 0 };
-    case "ArrowUp":
-      return { x: 0, y: 1 };
-    case "ArrowDown":
-      return { x: 0, y: -1 };
-    default:
-      return undefined;
-  }
 }

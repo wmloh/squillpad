@@ -184,3 +184,15 @@ export function applyClipboardBatch(
   for (const copy of batch.elements) elements = insertElement(elements, copy);
   return { elements, sources: { ...current.sources, ...batch.sources } };
 }
+
+export function blobDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read image asset"));
+    reader.onload = () =>
+      typeof reader.result === "string"
+        ? resolve(reader.result)
+        : reject(new Error("Image asset did not produce a data URL"));
+    reader.readAsDataURL(blob);
+  });
+}

@@ -58,6 +58,8 @@ const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
   ellipse: "Ellipse",
 };
 
+import { canvasToolAction, type CanvasTool } from "./canvas-tool-actions";
+
 export interface CanvasToolbarProps {
   readonly fullscreen: boolean;
   readonly readOnly: boolean;
@@ -254,19 +256,33 @@ export function CanvasToolbar({
       ? fillableShapes.length > 0
       : tool === "rectangle" || tool === "ellipse";
   const fillStyle = fillableShapes[0]?.style ?? activeShapeStyle;
-  const shapeToolButtons = (["line", "arrow", "rectangle", "ellipse"] as const).map((shapeTool) => (
-    <button
-      key={shapeTool}
-      disabled={readOnly}
-      className={tool === shapeTool ? "is-active" : ""}
-      aria-pressed={tool === shapeTool}
-      title={`${SHAPE_TOOL_LABELS[shapeTool]} tool`}
-      onClick={() => onToolChange(shapeTool)}
-    >
-      <ShapeToolIcon shapeTool={shapeTool} />
-      <span>{SHAPE_TOOL_LABELS[shapeTool]}</span>
-    </button>
-  ));
+  const getToolAction = (candidate: CanvasTool) =>
+    canvasToolAction(candidate, tool, readOnly, allowLaserPointer, onToolChange);
+  const select = getToolAction("select");
+  const pan = getToolAction("pan");
+  const text = getToolAction("text");
+  const pen = getToolAction("pen");
+  const highlighter = getToolAction("highlighter");
+  const eraser = getToolAction("eraser");
+  const laser = getToolAction("laser");
+  const insertSpace = getToolAction("insert-space");
+  const pictureInPicture = getToolAction("picture-in-picture");
+  const shapeToolButtons = (["line", "arrow", "rectangle", "ellipse"] as const).map((shapeTool) => {
+    const action = getToolAction(shapeTool);
+    return (
+      <button
+        key={shapeTool}
+        disabled={action.disabled}
+        className={action.active ? "is-active" : ""}
+        aria-pressed={action.active}
+        title={`${SHAPE_TOOL_LABELS[shapeTool]} tool`}
+        onClick={action.select}
+      >
+        <ShapeToolIcon shapeTool={shapeTool} />
+        <span>{SHAPE_TOOL_LABELS[shapeTool]}</span>
+      </button>
+    );
+  });
   const arrangementButtons = (
     <>
       <button
@@ -382,73 +398,74 @@ export function CanvasToolbar({
     >
       <div className="tool-group" role="group" aria-label="Canvas tool">
         <button
-          className={`tool-icon-button ${tool === "select" ? "is-active" : ""}`}
-          disabled={readOnly}
-          aria-pressed={tool === "select"}
-          aria-keyshortcuts="S"
+          className={`tool-icon-button ${select.active ? "is-active" : ""}`}
+          disabled={select.disabled}
+          aria-pressed={select.active}
+          aria-keyshortcuts={select.shortcut}
           aria-label="Select"
           title="Select or lasso (S)"
-          onClick={() => onToolChange("select")}
+          onClick={select.select}
         >
           <SelectToolIcon />
         </button>
         <button
-          className={`tool-icon-button ${tool === "pan" ? "is-active" : ""}`}
-          aria-pressed={tool === "pan"}
-          aria-keyshortcuts="M"
+          className={`tool-icon-button ${pan.active ? "is-active" : ""}`}
+          disabled={pan.disabled}
+          aria-pressed={pan.active}
+          aria-keyshortcuts={pan.shortcut}
           aria-label="Hand"
           title="Hand (M; hold Space to drag or scroll; add Shift to scroll sideways)"
-          onClick={() => onToolChange("pan")}
+          onClick={pan.select}
         >
           <HandToolIcon />
         </button>
         <button
-          className={tool === "text" ? "is-active" : ""}
-          disabled={readOnly}
-          aria-pressed={tool === "text"}
-          aria-keyshortcuts="T"
+          className={text.active ? "is-active" : ""}
+          disabled={text.disabled}
+          aria-pressed={text.active}
+          aria-keyshortcuts={text.shortcut}
           title="Text (T)"
-          onClick={() => onToolChange("text")}
+          onClick={text.select}
         >
           Text
         </button>
         <button
-          className={tool === "pen" ? "is-active" : ""}
-          disabled={readOnly}
-          aria-pressed={tool === "pen"}
-          aria-keyshortcuts="P"
+          className={pen.active ? "is-active" : ""}
+          disabled={pen.disabled}
+          aria-pressed={pen.active}
+          aria-keyshortcuts={pen.shortcut}
           title="Pen (P)"
-          onClick={() => onToolChange("pen")}
+          onClick={pen.select}
         >
           Pen
         </button>
         <button
-          className={tool === "highlighter" ? "is-active" : ""}
-          disabled={readOnly}
-          aria-pressed={tool === "highlighter"}
-          aria-keyshortcuts="H"
+          className={highlighter.active ? "is-active" : ""}
+          disabled={highlighter.disabled}
+          aria-pressed={highlighter.active}
+          aria-keyshortcuts={highlighter.shortcut}
           title="Highlighter (H)"
-          onClick={() => onToolChange("highlighter")}
+          onClick={highlighter.select}
         >
           Highlight
         </button>
         <button
-          className={tool === "eraser" ? "is-active" : ""}
-          disabled={readOnly}
-          aria-pressed={tool === "eraser"}
-          aria-keyshortcuts="E"
+          className={eraser.active ? "is-active" : ""}
+          disabled={eraser.disabled}
+          aria-pressed={eraser.active}
+          aria-keyshortcuts={eraser.shortcut}
           title="Erase (E)"
-          onClick={() => onToolChange("eraser")}
+          onClick={eraser.select}
         >
           Erase
         </button>
         <button
-          className={tool === "laser" ? "is-active" : ""}
-          disabled={readOnly && !allowLaserPointer}
-          aria-pressed={tool === "laser"}
-          aria-keyshortcuts="L"
+          className={laser.active ? "is-active" : ""}
+          disabled={laser.disabled}
+          aria-pressed={laser.active}
+          aria-keyshortcuts={laser.shortcut}
           title="Laser pointer (L)"
-          onClick={() => onToolChange("laser")}
+          onClick={laser.select}
         >
           Laser
         </button>
@@ -547,20 +564,21 @@ export function CanvasToolbar({
           aria-label="Miscellaneous canvas tools"
         >
           <button
-            className={tool === "insert-space" ? "is-active" : ""}
-            disabled={readOnly}
-            aria-pressed={tool === "insert-space"}
+            className={insertSpace.active ? "is-active" : ""}
+            disabled={insertSpace.disabled}
+            aria-pressed={insertSpace.active}
             title="Insert or remove vertical space"
-            onClick={() => onToolChange("insert-space")}
+            onClick={insertSpace.select}
           >
             <InsertSpaceIcon />
             <span>Insert space</span>
           </button>
           <button
-            className={tool === "picture-in-picture" ? "is-active" : ""}
-            aria-pressed={tool === "picture-in-picture"}
+            className={pictureInPicture.active ? "is-active" : ""}
+            disabled={pictureInPicture.disabled}
+            aria-pressed={pictureInPicture.active}
             title="Picture in picture: draw a region to keep a live, read-only reference view"
-            onClick={() => onToolChange("picture-in-picture")}
+            onClick={pictureInPicture.select}
           >
             <PictureInPictureIcon />
             <span>Picture in picture</span>

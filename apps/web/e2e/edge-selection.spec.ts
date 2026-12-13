@@ -26,6 +26,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "New page", exact: true }).click();
     await page.locator(".page-list > li > .page-select").last().click();
     await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
+    await expect(canvas).toBeVisible();
     const b = (await canvas.boundingBox())!;
     let x = b.x + 180;
     let y = b.y + 180;
