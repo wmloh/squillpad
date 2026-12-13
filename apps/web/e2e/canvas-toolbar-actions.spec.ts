@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, openNewPage, test } from "./support";
 
 test.use({ hasTouch: true });
 
@@ -18,8 +18,7 @@ for (const theme of ["light", "dark"] as const) {
         .getByRole("button", { name: `Switch to ${theme} mode` })
         .click();
     }
-    await page.getByRole("button", { name: "New page", exact: true }).click();
-    await page.locator(".page-list > li > .page-select").last().click();
+    await openNewPage(page);
     await page.getByRole("button", { name: "Pen", exact: true }).click();
     const pen = page.getByRole("slider", {
       name: "Ink thickness",
@@ -206,8 +205,7 @@ for (const theme of ["light", "dark"] as const) {
         .getByRole("button", { name: `Switch to ${theme} mode` })
         .click();
     }
-    await page.getByRole("button", { name: "New page", exact: true }).click();
-    await page.locator(".page-list > li > .page-select").last().click();
+    await openNewPage(page);
     const objects = page.locator("[data-canvas-element-id]");
     await expect(objects).toHaveCount(0);
     const deleteButton = page.getByRole("button", {

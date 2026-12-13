@@ -1,11 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
-
-async function stroke(page: Page, points: readonly (readonly [number, number])[]) {
-  await page.mouse.move(...points[0]!);
-  await page.mouse.down();
-  for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 8 });
-  await page.mouse.up();
-}
+import { expect, openNewPage, stroke, test } from "./support";
 
 for (const theme of ["light", "dark"] as const) {
   test(`selects nested ink through filled and selected shape interiors in ${theme} mode`, async ({
@@ -23,8 +16,7 @@ for (const theme of ["light", "dark"] as const) {
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) {
       await page.getByRole("button", { name: `Switch to ${theme} mode` }).click();
     }
-    await page.getByRole("button", { name: "New page", exact: true }).click();
-    await page.locator(".page-list > li > .page-select").last().click();
+    await openNewPage(page);
     await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
     await expect(canvas).toBeVisible();
     const b = (await canvas.boundingBox())!;

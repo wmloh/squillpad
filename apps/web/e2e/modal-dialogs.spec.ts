@@ -1,15 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, openNewPage, test, type Locator, type Page } from "./support";
 
 const pageItems = (page: Page) => page.locator(".page-list > li[data-reorder-id]");
-
-async function newPage(page: Page) {
-  await expect(pageItems(page).first()).toBeVisible();
-  const count = await pageItems(page).count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pageItems(page)).toHaveCount(count + 1);
-  await pageItems(page).last().locator(".page-select").click();
-  await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
-}
 
 /** Tabs both ways and asserts focus never leaves the dialog for the inert page behind it. */
 async function expectTabContainment(page: Page, dialog: Locator, presses = 8) {
@@ -33,7 +24,7 @@ test("keeps destructive confirmation modal and returns focus to a surviving cont
 }) => {
   await page.goto("/");
   await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
-  await newPage(page);
+  await openNewPage(page);
   const target = pageItems(page).last();
   const targetId = await target.getAttribute("data-reorder-id");
   const canvas = page.locator(".page-workspace .spatial-canvas");

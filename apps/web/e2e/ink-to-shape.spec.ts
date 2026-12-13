@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, openNewPage, pageApiPath, test, type Page } from "./support";
 
 const HOLD_WAIT_MS = 850;
 const rectangle = [
@@ -17,9 +17,7 @@ async function freshPage(page: Page) {
   await page.goto("/");
   const canvas = page.getByLabel("Infinite page canvas", { exact: true });
   await expect(canvas).toBeVisible();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await page.locator(".page-list > li > .page-select").last().click();
-  await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
+  await openNewPage(page);
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   return canvas;
 }
@@ -41,10 +39,7 @@ async function drawHeld(page: Page, points = rectangle) {
 }
 
 async function records(page: Page) {
-  const route = new URL(page.url()).hash.split("/");
-  return (
-    await (await page.request.get(`/api/pages/${route[4]}/${route[6]}`)).json()
-  ).canvas;
+  return (await (await page.request.get(pageApiPath(page))).json()).canvas;
 }
 
 for (const theme of ["light", "dark"] as const) {

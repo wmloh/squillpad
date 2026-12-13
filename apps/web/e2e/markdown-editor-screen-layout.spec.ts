@@ -1,13 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, openNewPage, test } from "./support";
 
 test("keeps a customized Markdown editor fixed to the visible canvas after pan and zoom", async ({ page }) => {
   await page.goto("/");
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(pages.first()).toBeVisible();
-  const initialCount = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(initialCount + 1);
-  await pages.last().click();
+  await openNewPage(page);
 
   const canvas = page.getByLabel("Infinite page canvas");
   const surface = await canvas.boundingBox();

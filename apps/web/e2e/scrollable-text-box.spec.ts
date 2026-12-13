@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, openNewPage, test } from "./support";
 
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
@@ -8,12 +8,7 @@ for (const theme of ["light", "dark"] as const) {
   }, testInfo) => {
     if (theme === "dark") await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
-    const pages = page.locator(".page-list > li > .page-select");
-    await expect(pages.first()).toBeVisible();
-    const pageCount = await pages.count();
-    await page.getByRole("button", { name: "New page", exact: true }).click();
-    await expect(pages).toHaveCount(pageCount + 1);
-    await pages.last().click();
+    await openNewPage(page);
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) {
       await page
         .getByRole("button", { name: `Switch to ${theme} mode` })

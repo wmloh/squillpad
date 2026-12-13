@@ -1,16 +1,23 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test";
-import {
-  DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  readAutosaveIntervalSeconds,
-} from "@squillpad/core-model";
+import type { WebSocketRoute } from "@playwright/test";
 import {
   PAGE_PERSISTENCE_MESSAGE,
   type PagePersistenceRequest,
   type PagePersistenceResponse,
 } from "@squillpad/synchronization";
+import {
+  canonicalPage,
+  drag,
+  expect,
+  expectSaved,
+  HOST,
+  openFreshClient,
+  openNewPage,
+  pageElements,
+  reopenHost,
+  test,
+} from "./support";
 
-const host = "http://127.0.0.1:4273";
-const gate = `${host}/e2e/save-gate`;
+const gate = `${HOST}/e2e/save-gate`;
 
 function persistenceFrame<T>(frame: Buffer | string): T | undefined {
   if (typeof frame === "string" || frame[0] !== PAGE_PERSISTENCE_MESSAGE) return undefined;
@@ -18,11 +25,6 @@ function persistenceFrame<T>(frame: Buffer | string): T | undefined {
 }
 
 test("manual save confirms the submitted Markdown with autosave off", async ({ browser, page }) => {
-  const project = await (await page.request.get("/api/hierarchy")).json();
-  const originalAutosave =
-    readAutosaveIntervalSeconds(project.notebook.settings.metadata) ??
-    DEFAULT_AUTOSAVE_INTERVAL_SECONDS;
-  const originalSharing = await (await page.request.get("/api/sharing")).json();
   const setSharing = async (enabled: boolean) => {
     expect(await page.request.post("/api/sharing", { data: { enabled } })).toBeOK();
   };
@@ -69,130 +71,145 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
     });
   });
 
+  await setAutosave(0);
+  await setSharing(false);
+  await page.goto("/");
+  const canvas = page.getByLabel("Infinite page canvas");
+  const saveNow = page.getByRole("button", {
+    name: "Save status: Save now",
+    exact: true,
+  });
+  const saving = page.getByRole("button", {
+    name: "Save status: Saving…",
+    exact: true,
+  });
+  const saved = page.getByRole("button", {
+    name: "Save status: Saved",
+    exact: true,
+  });
+  const retry = page.getByRole("button", {
+    name: "Save status: Retry save",
+    exact: true,
+  });
+  await expect(saved).toBeDisabled();
+
+  holdStatus = true;
+  await expect.poll(() => releaseStatus !== undefined).toBe(true);
+  holdDelivery = true;
+  const { x, y } = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(x + 110, y + 115);
+  const editor = page.locator(".cm-content");
+  await expect(editor).toBeVisible();
+  await page.keyboard.insertText("Submitted Markdown");
+  await page.keyboard.press("Escape");
+  const [, , projectId, , sectionId, , pageId] = new URL(page.url()).hash.split("/");
+  const canonicalUrl = `/api/pages/${sectionId}/${pageId}`;
+  const canonical = async () => (await page.request.get(canonicalUrl)).json();
+  const hostRevision = async () => {
+    const status = await (await page.request.get("/api/sync/status")).json();
+    return status.canonical[`${projectId}:${pageId}`].revision;
+  };
+  const before = await canonical();
+
+  expect(await page.request.post(gate)).toBeOK();
+  await saveNow.click();
+  await expect(saving).toBeDisabled();
+  await expect
+    .poll(() =>
+      queued.some((frame) => persistenceFrame<PagePersistenceRequest>(frame)?.action === "save"),
+    )
+    .toBe(true);
+  expect(await (await page.request.get(gate)).text()).toBe("false");
+  expect(await canonical()).toEqual(before);
+
+  holdDelivery = false;
+  sendQueued?.();
+  await expect.poll(async () => (await page.request.get(gate)).text()).toBe("true");
+  await expect(saving).toBeDisabled();
+  expect(await canonical()).toEqual(before);
+  const submittedRevision = await hostRevision();
+  const block = page.locator(".kind-markdown").filter({ hasText: "Submitted Markdown" });
+  await block.dblclick();
+  await expect(editor).toBeVisible();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" with a newer edit");
+  await page.keyboard.press("Escape");
+  await expect.poll(hostRevision).toBeGreaterThan(submittedRevision);
+
+  expect(await page.request.delete(gate)).toBeOK();
+  await expect(saveNow).toBeEnabled();
+  expect(Object.values((await canonical()).markdown)).toContain("Submitted Markdown");
+  expect(Object.values((await canonical()).markdown)).not.toContain(
+    "Submitted Markdown with a newer edit",
+  );
+  const saveButton = page.locator("button.save-status");
+  await saveButton.evaluate((button) => {
+    new MutationObserver(() => {
+      if (button.getAttribute("aria-label") === "Save status: Saved") {
+        button.setAttribute("data-stale-saved-status", "true");
+      }
+    }).observe(button, { attributes: true, attributeFilter: ["aria-label"] });
+  });
+  const repliesBeforeRelease = statusReplies;
+  holdStatus = false;
+  releaseStatus?.();
+  await expect.poll(() => statusReplies).toBeGreaterThan(repliesBeforeRelease);
+  await expect(saveNow).toBeEnabled();
+  await expect(saveButton).not.toHaveAttribute("data-stale-saved-status", "true");
+
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
+  await saveNow.focus();
+  await expect(saveNow).toBeFocused();
+  holdDelivery = true;
+  await saveNow.press("Enter");
+  await expect(saving).toBeDisabled();
+  holdDelivery = false;
+  queued.length = 0;
+  const interrupted = activeRoute;
+  await interrupted?.close();
+  await expect(retry).toBeEnabled();
+  await expect(retry).toHaveAccessibleDescription(/interrupted|connection changed/i);
+  await expect
+    .poll(() => routeWithStatus !== interrupted && routeWithStatus !== undefined)
+    .toBe(true);
+  await retry.click();
+  await expect(saved).toBeDisabled();
+  const persisted = await canonical();
+  expect(Object.values(persisted.markdown)).toContain("Submitted Markdown with a newer edit");
+
+  await reopenHost(page.request);
+  const { context: fresh, page: reopened } = await openFreshClient(browser, page.url());
   try {
-    await setAutosave(0);
-    await setSharing(false);
-    await page.goto("/");
-    const canvas = page.getByLabel("Infinite page canvas");
-    const saveNow = page.getByRole("button", {
-      name: "Save status: Save now",
-      exact: true,
-    });
-    const saving = page.getByRole("button", {
-      name: "Save status: Saving…",
-      exact: true,
-    });
-    const saved = page.getByRole("button", {
-      name: "Save status: Saved",
-      exact: true,
-    });
-    const retry = page.getByRole("button", {
-      name: "Save status: Retry save",
-      exact: true,
-    });
-    await expect(saved).toBeDisabled();
-
-    holdStatus = true;
-    await expect.poll(() => releaseStatus !== undefined).toBe(true);
-    holdDelivery = true;
-    const { x, y } = (await canvas.boundingBox())!;
-    await page.getByRole("button", { name: "Text", exact: true }).click();
-    await page.mouse.click(x + 110, y + 115);
-    const editor = page.locator(".cm-content");
-    await expect(editor).toBeVisible();
-    await page.keyboard.insertText("Submitted Markdown");
-    await page.keyboard.press("Escape");
-    const [, , projectId, , sectionId, , pageId] = new URL(page.url()).hash.split("/");
-    const canonicalUrl = `/api/pages/${sectionId}/${pageId}`;
-    const canonical = async () => (await page.request.get(canonicalUrl)).json();
-    const hostRevision = async () => {
-      const status = await (await page.request.get("/api/sync/status")).json();
-      return status.canonical[`${projectId}:${pageId}`].revision;
-    };
-    const before = await canonical();
-
-    expect(await page.request.post(gate)).toBeOK();
-    await saveNow.click();
-    await expect(saving).toBeDisabled();
-    await expect
-      .poll(() =>
-        queued.some((frame) => persistenceFrame<PagePersistenceRequest>(frame)?.action === "save"),
-      )
-      .toBe(true);
-    expect(await (await page.request.get(gate)).text()).toBe("false");
-    expect(await canonical()).toEqual(before);
-
-    holdDelivery = false;
-    sendQueued?.();
-    await expect.poll(async () => (await page.request.get(gate)).text()).toBe("true");
-    await expect(saving).toBeDisabled();
-    expect(await canonical()).toEqual(before);
-    const submittedRevision = await hostRevision();
-    const block = page.locator(".kind-markdown").filter({ hasText: "Submitted Markdown" });
-    await block.dblclick();
-    await expect(editor).toBeVisible();
-    await page.keyboard.press("End");
-    await page.keyboard.insertText(" with a newer edit");
-    await page.keyboard.press("Escape");
-    await expect.poll(hostRevision).toBeGreaterThan(submittedRevision);
-
-    expect(await page.request.delete(gate)).toBeOK();
-    await expect(saveNow).toBeEnabled();
-    expect(Object.values((await canonical()).markdown)).toContain("Submitted Markdown");
-    expect(Object.values((await canonical()).markdown)).not.toContain(
+    await expect(reopened.locator(".kind-markdown")).toContainText(
       "Submitted Markdown with a newer edit",
     );
-    const saveButton = page.locator("button.save-status");
-    await saveButton.evaluate((button) => {
-      new MutationObserver(() => {
-        if (button.getAttribute("aria-label") === "Save status: Saved") {
-          button.setAttribute("data-stale-saved-status", "true");
-        }
-      }).observe(button, { attributes: true, attributeFilter: ["aria-label"] });
-    });
-    const repliesBeforeRelease = statusReplies;
-    holdStatus = false;
-    releaseStatus?.();
-    await expect.poll(() => statusReplies).toBeGreaterThan(repliesBeforeRelease);
-    await expect(saveNow).toBeEnabled();
-    await expect(saveButton).not.toHaveAttribute("data-stale-saved-status", "true");
-
-    await page.getByRole("button", { name: "Switch to dark mode" }).click();
-    await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
-    await saveNow.focus();
-    await expect(saveNow).toBeFocused();
-    holdDelivery = true;
-    await saveNow.press("Enter");
-    await expect(saving).toBeDisabled();
-    holdDelivery = false;
-    queued.length = 0;
-    const interrupted = activeRoute;
-    await interrupted?.close();
-    await expect(retry).toBeEnabled();
-    await expect(retry).toHaveAccessibleDescription(/interrupted|connection changed/i);
-    await expect
-      .poll(() => routeWithStatus !== interrupted && routeWithStatus !== undefined)
-      .toBe(true);
-    await retry.click();
-    await expect(saved).toBeDisabled();
-    const persisted = await canonical();
-    expect(Object.values(persisted.markdown)).toContain("Submitted Markdown with a newer edit");
-
-    expect(await page.request.get(`${host}/e2e/reopen`)).toBeOK();
-    const fresh = await browser.newContext();
-    try {
-      const reopened = await fresh.newPage();
-      await reopened.goto(page.url());
-      await expect(reopened.locator(".kind-markdown")).toContainText(
-        "Submitted Markdown with a newer edit",
-      );
-      expect(await (await reopened.request.get(canonicalUrl)).json()).toEqual(persisted);
-    } finally {
-      await fresh.close();
-    }
+    expect(await (await reopened.request.get(canonicalUrl)).json()).toEqual(persisted);
   } finally {
-    await page.request.delete(gate);
-    await setSharing(originalSharing.enabled);
-    await setAutosave(originalAutosave);
+    await fresh.close();
   }
+});
+
+test("a failed save never satisfies the saved-page check", async ({ page }) => {
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Pen", exact: true }).click();
+  expect(await page.request.post(gate)).toBeOK();
+  await drag(page, bounds.x + 140, bounds.y + 140, 180, 30);
+  await expect(pageElements(page)).toHaveCount(1);
+  await expect.poll(async () => (await page.request.get(gate)).text()).toBe("true");
+  expect(await page.request.post(`${gate}/fail`)).toBeOK();
+  await expect(
+    page.getByRole("button", { name: "Save status: Save error", exact: true }),
+  ).toBeVisible();
+  await expect(expectSaved(page, undefined, { timeout: 2_000 })).rejects.toThrow();
+  expect((await canonicalPage(page)).canvas).toHaveLength(0);
+
+  expect(await page.request.delete(gate)).toBeOK();
+  await drag(page, bounds.x + 140, bounds.y + 220, 180, 30);
+  await expect(pageElements(page)).toHaveCount(2);
+  await expectSaved(page);
+  expect((await canonicalPage(page)).canvas).toHaveLength(2);
 });

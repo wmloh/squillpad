@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, openNewPage, test, type Page } from "./support";
 
 test.setTimeout(60_000);
 
@@ -9,21 +9,11 @@ async function drag(page: Page, start: { x: number; y: number }, end: { x: numbe
   await page.mouse.up();
 }
 
-async function createPage(page: Page): Promise<Locator> {
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(pages.first()).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  return page.getByLabel("Infinite page canvas");
-}
-
 test("keeps a live, movable, proportional reference view across page navigation", async ({
   page,
 }) => {
   await page.goto("/");
-  const sourceCanvas = await createPage(page);
+  const sourceCanvas = await openNewPage(page);
   const sourceCanvasBounds = await sourceCanvas.boundingBox();
   if (sourceCanvasBounds === null) throw new Error("Source canvas bounds are unavailable");
 
@@ -77,7 +67,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await page.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
   await expect(pip).toContainText("PiP live reference updated");
 
-  await createPage(page);
+  await openNewPage(page);
   await expect(pip).toContainText("PiP live reference updated");
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
@@ -137,6 +127,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   if (moved === null) throw new Error("Moved PiP bounds are unavailable");
   await page.mouse.move(moved.x + moved.width / 2, moved.y + moved.height / 2);
   await page.mouse.down();
+  // Held past the 500 ms long-press threshold that reveals the close control.
   await page.waitForTimeout(550);
   await page.mouse.up();
   const close = pip.getByRole("button", { name: /Close picture-in-picture reference/u });
@@ -154,7 +145,7 @@ test("a peer releases a deleted page and its reference while the surviving page 
   await page.goto("/");
   await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
   const survivorUrl = page.url();
-  await createPage(page);
+  await openNewPage(page);
   await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
   const peerContext = await browser.newContext();
   try {

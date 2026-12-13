@@ -1,16 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, openNewPage, test, type Page } from "./support";
 
 const LONG_TITLE = "Quarterly planning notes with an unusually long page title for narrow screens";
 
 async function openFreshPage(page: Page) {
   await page.goto("/");
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(page.getByRole("button", { name: "New page", exact: true })).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
+  await openNewPage(page);
 }
 
 async function setTextScale(page: Page, value: string) {

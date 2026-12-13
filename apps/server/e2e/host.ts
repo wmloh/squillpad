@@ -14,21 +14,52 @@ import { HostSynchronizationService } from "../src/host-synchronization.js";
 
 const directory = resolve("../../.squillpad-runtime/e2e");
 await mkdir(directory, { recursive: true });
-const root = join(await mkdtemp(join(directory, "phase6-")), "project");
+let root = await temporaryProjectRoot("phase6-");
 let session = await createProject(root);
 let synchronization!: HostSynchronizationService;
 let sharingEnabled = true;
-let saveGate: { reached: boolean; release: () => void; wait: Promise<void> } | undefined;
+let saveGate:
+  | { reached: boolean; release: () => void; fail: () => void; wait: Promise<void> }
+  | undefined;
 let host = await createE2eHost();
 const server = createServer((request, response) => {
+  if (request.url === "/e2e/reset" && request.method === "POST") {
+    // Gives the next browser case its own notebook, secured project and default host settings.
+    void (async () => {
+      saveGate?.release();
+      saveGate = undefined;
+      await synchronization.close();
+      await session.close();
+      await secured.close();
+      root = await temporaryProjectRoot("phase6-");
+      session = await createProject(root);
+      sharingEnabled = true;
+      host = await createE2eHost();
+      secured = await createSecuredHost();
+      response.end("Reset notebook");
+    })().catch((error: unknown) => {
+      response.statusCode = 500;
+      response.end(String(error));
+    });
+    return;
+  }
+  if (request.url === "/e2e/save-gate/fail" && request.method === "POST") {
+    // Fails the held save and every later one until the gate is removed.
+    saveGate?.fail();
+    response.end(String(saveGate?.reached ?? false));
+    return;
+  }
   if (request.url === "/e2e/save-gate") {
     if (request.method === "POST") {
       saveGate?.release();
       let release: () => void = () => undefined;
-      const wait = new Promise<void>((resolve) => {
+      let fail: () => void = () => undefined;
+      const wait = new Promise<void>((resolve, reject) => {
         release = resolve;
+        fail = () => reject(new Error("Injected save failure"));
       });
-      saveGate = { reached: false, release, wait };
+      wait.catch(() => undefined);
+      saveGate = { reached: false, release, fail, wait };
     } else if (request.method === "DELETE") {
       saveGate?.release();
       saveGate = undefined;
@@ -73,38 +104,57 @@ const server = createServer((request, response) => {
   });
 });
 server.on("upgrade", (request, socket, head) => host.emit("upgrade", request, socket, head));
-const testToken = "e".repeat(43);
-const securedSession = await createProject(
-  join(await mkdtemp(join(directory, "security-")), "project"),
+let secured = await createSecuredHost();
+const securedServer = createServer((request, response) =>
+  secured.host.emit("request", request, response),
 );
-const securedHierarchy = new ProjectHierarchyService(securedSession);
-const securedSynchronization = new HostSynchronizationService({
-  hierarchy: securedHierarchy,
-  projectId: (await securedSession.loadNotebook()).projectId,
-  projectRoot: securedSession.projectRoot,
-});
-const securedAuthentication = await AuthenticationService.open(
-  securedSession.projectRoot,
-  testToken,
+securedServer.on("upgrade", (request, socket, head) =>
+  secured.host.emit("upgrade", request, socket, head),
 );
-const connectionUrl = `http://127.0.0.1:4274/#access_token=${securedAuthentication.invitationToken}`;
-const qr = await QRCode.toDataURL(connectionUrl);
-const securedHost = createHostServer({
-  authentication: securedAuthentication,
-  authenticate: (credential) => securedAuthentication.acceptsCredential(credential),
-  hierarchy: securedHierarchy,
-  synchronization: securedSynchronization,
-  token: testToken,
-  webRoot: resolve("../web/dist"),
-  sharing: () => ({ enabled: true, connections: [{ url: connectionUrl, qr }] }),
-});
-securedHost.listen(4274, "127.0.0.1", () => server.listen(4273, "127.0.0.1"));
+securedServer.listen(4274, "127.0.0.1", () => server.listen(4273, "127.0.0.1"));
 process.on("SIGTERM", () => {
   server.close();
-  securedHost.close();
+  securedServer.close();
   void synchronization.close().then(() => session.close());
-  void securedSynchronization.close().then(() => securedSession.close());
+  void secured.close();
 });
+
+async function temporaryProjectRoot(prefix: string): Promise<string> {
+  return join(await mkdtemp(join(directory, prefix)), "project");
+}
+
+async function createSecuredHost() {
+  const testToken = "e".repeat(43);
+  const securedSession = await createProject(await temporaryProjectRoot("security-"));
+  const securedHierarchy = new ProjectHierarchyService(securedSession);
+  const securedSynchronization = new HostSynchronizationService({
+    hierarchy: securedHierarchy,
+    projectId: (await securedSession.loadNotebook()).projectId,
+    projectRoot: securedSession.projectRoot,
+  });
+  const securedAuthentication = await AuthenticationService.open(
+    securedSession.projectRoot,
+    testToken,
+  );
+  const connectionUrl = `http://127.0.0.1:4274/#access_token=${securedAuthentication.invitationToken}`;
+  const qr = await QRCode.toDataURL(connectionUrl);
+  const securedHost = createHostServer({
+    authentication: securedAuthentication,
+    authenticate: (credential) => securedAuthentication.acceptsCredential(credential),
+    hierarchy: securedHierarchy,
+    synchronization: securedSynchronization,
+    token: testToken,
+    webRoot: resolve("../web/dist"),
+    sharing: () => ({ enabled: true, connections: [{ url: connectionUrl, qr }] }),
+  });
+  return {
+    host: securedHost,
+    close: async () => {
+      await securedSynchronization.close();
+      await securedSession.close();
+    },
+  };
+}
 
 async function createE2eHost() {
   const hierarchy = new ProjectHierarchyService(session);

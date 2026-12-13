@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support";
 
 test("configures the host-only client limit from the Sharing panel", async ({ page }) => {
   await page.goto("/");

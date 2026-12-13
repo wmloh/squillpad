@@ -1,27 +1,14 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-
-async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + dx, y + dy, { steps: 8 });
-  await page.mouse.up();
-}
-
-async function openFreshPage(page: Page): Promise<Locator> {
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(page.getByRole("button", { name: "New page", exact: true })).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
-  return page.getByLabel("Infinite page canvas");
-}
-
-async function chooseRectangle(page: Page) {
-  await page.getByText("Shapes", { exact: true }).click();
-  await page.getByTitle("Rectangle tool", { exact: true }).click();
-}
+import {
+  chooseRectangle,
+  drag,
+  expect,
+  expectSaved,
+  openFreshClient,
+  openNewPage,
+  reopenHost,
+  test,
+  type Locator,
+} from "./support";
 
 async function cameraPosition(canvas: Locator): Promise<{ x: number; y: number }> {
   return canvas.evaluate((surface) => {
@@ -32,7 +19,7 @@ async function cameraPosition(canvas: Locator): Promise<{ x: number; y: number }
 
 test("renders a near-stationary pen stroke with complete round caps", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -51,7 +38,7 @@ test("renders a near-stationary pen stroke with complete round caps", async ({ p
 
 test("temporarily pans with Space from another canvas tool", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -77,7 +64,7 @@ test("temporarily pans with Space from another canvas tool", async ({ page }) =>
 
 test("pans both axes with the wheel while Space is held", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -118,7 +105,7 @@ test("pans with arrow keys but leaves the camera still while editing Markdown", 
   page,
 }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   await canvas.focus();
 
   const directions = [
@@ -127,6 +114,7 @@ test("pans with arrow keys but leaves the camera still while editing Markdown", 
     { key: "ArrowUp", axis: "y", sign: 1 },
     { key: "ArrowDown", axis: "y", sign: -1 },
   ] as const;
+  // Key-hold durations are deliberate: panning continues for as long as the key is held.
   for (const { key, axis, sign } of directions) {
     const before = await cameraPosition(canvas);
     await page.keyboard.down(key);
@@ -156,7 +144,7 @@ test("pans with arrow keys but leaves the camera still while editing Markdown", 
 
 test("opens an existing Markdown box with one click from the Text tool", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -183,7 +171,7 @@ test("opens an existing Markdown box with one click from the Text tool", async (
 
 test("centers fullscreen Markdown editing horizontally without vertical panning", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const initialBounds = await canvas.boundingBox();
   if (initialBounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -237,7 +225,7 @@ test("centers fullscreen Markdown editing horizontally without vertical panning"
 
 test("keeps only customized Markdown editor layouts for the browser session", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const canvasBounds = await canvas.boundingBox();
   if (canvasBounds === null) throw new Error("Canvas bounds are unavailable");
   await page.getByRole("button", { name: "Text", exact: true }).click();
@@ -309,7 +297,7 @@ test("keeps only customized Markdown editor layouts for the browser session", as
 
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
   await expect(editor).toHaveCount(0);
-  const secondCanvas = await openFreshPage(page);
+  const secondCanvas = await openNewPage(page);
   const secondCanvasBounds = await secondCanvas.boundingBox();
   if (secondCanvasBounds === null) throw new Error("Second canvas bounds are unavailable");
   await page.getByRole("button", { name: "Text", exact: true }).click();
@@ -335,7 +323,7 @@ test("keeps empty Markdown editor footer controls usable in windowed and fullscr
   page,
 }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
 
   const exerciseEmptyEditorFooter = async () => {
     const bounds = await canvas.boundingBox();
@@ -422,14 +410,14 @@ test("keeps a LAN client editable in fullscreen", async ({ page }) => {
     0,
   );
   expect(storageDiagnosticsRequests).toBe(0);
-  await openFreshPage(page);
+  await openNewPage(page);
 
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
   await expect(page.locator(".canvas-toolbar.is-fullscreen")).not.toHaveClass(/is-read-only/);
 });
 
-test("creates and reopens a complete mixed page workflow", async ({ page }) => {
+test("creates and reopens a complete mixed page workflow", async ({ browser, page }) => {
   await page.goto("/");
   await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
 
@@ -440,7 +428,7 @@ test("creates and reopens a complete mixed page workflow", async ({ page }) => {
   await newSection.locator(".section-select").click();
   await expect(newSection).toHaveClass(/is-active/);
   await expect(page.getByRole("button", { name: "New page", exact: true })).toBeVisible();
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const canvasBounds = await canvas.boundingBox();
   if (canvasBounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -537,16 +525,19 @@ test("creates and reopens a complete mixed page workflow", async ({ page }) => {
   await page.keyboard.press("Control+z");
   await expect(page.locator(".kind-ink")).toHaveCount(1);
 
-  await page.waitForTimeout(700);
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expectSaved(page);
   const route = new URL(page.url()).hash;
-  await page.request.get("http://127.0.0.1:4273/e2e/reopen");
-  await page.reload();
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
-  expect(new URL(page.url()).hash).toBe(route);
-  await expect(page.locator(".kind-markdown .katex")).toHaveCount(2);
-  await expect(page.locator(".kind-ink")).toHaveCount(1);
-  await expect(page.locator(".kind-shape")).toHaveCount(0);
+  await reopenHost(page.request);
+  const { context: fresh, page: reopened } = await openFreshClient(browser, page.url());
+  try {
+    await expect(reopened.getByText("Synchronized", { exact: true })).toBeVisible();
+    expect(new URL(reopened.url()).hash).toBe(route);
+    await expect(reopened.locator(".kind-markdown .katex")).toHaveCount(2);
+    await expect(reopened.locator(".kind-ink")).toHaveCount(1);
+    await expect(reopened.locator(".kind-shape")).toHaveCount(0);
+  } finally {
+    await fresh.close();
+  }
 });
 
 test("selects a different page with a normal click", async ({ page }) => {
@@ -573,7 +564,7 @@ test("selects a different page with a normal click", async ({ page }) => {
 
 test("fits loose Markdown checklist content without vertical overflow", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -591,7 +582,7 @@ test("fits loose Markdown checklist content without vertical overflow", async ({
 
 test("navigates Markdown footnotes without scrolling the canvas surface", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -655,7 +646,7 @@ test("navigates Markdown footnotes without scrolling the canvas surface", async 
 
 test("attaches an ungrouped text box to a group with drop feedback", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -718,7 +709,7 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
   page,
 }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -1082,7 +1073,7 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
 
 test("keeps canvas tool icons and code highlighting theme-aware", async ({ page }) => {
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -1130,7 +1121,7 @@ test("keeps canvas tool icons and code highlighting theme-aware", async ({ page 
 
 test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await page.goto("/");
-  await openFreshPage(page);
+  await openNewPage(page);
 
   const trigger = page.locator(".page-heading .canvas-export-menu > summary");
   const menu = page.locator(".canvas-export-menu__content");
@@ -1173,7 +1164,7 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
 
 test("exposes the profile-level arrow-key pan speed setting", async ({ page }) => {
   await page.goto("/");
-  await openFreshPage(page);
+  await openNewPage(page);
 
   await page.locator(".section-settings > summary").click();
   const speed = page.getByRole("slider", { name: "Arrow key panning speed", exact: true });

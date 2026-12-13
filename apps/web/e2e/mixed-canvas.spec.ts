@@ -1,17 +1,26 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import type { WebSocketRoute } from "@playwright/test";
+import {
+  canonicalPage,
+  chooseRectangle,
+  drag,
+  expect,
+  expectSaved,
+  openFreshClient,
+  openNewPage,
+  pasteImage,
+  reopenHost,
+  settleFrames,
+  test,
+  type Page,
+} from "./support";
 
-async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + dx, y + dy, { steps: 8 });
-  await page.mouse.up();
-}
-async function saved(page: Page) {
-  await page.waitForTimeout(600);
-  await expect(page.getByText("Saving…", { exact: true })).toHaveCount(0);
-}
+/** Held past the 500 ms radial toolbar long-press threshold; the duration is the behavior. */
+const LONG_PRESS_MS = 550;
 
-test("mixed content shares layers, gestures, history and canonical reopening", async ({ page }) => {
+test("mixed content shares layers, gestures, history and canonical reopening", async ({
+  browser,
+  page,
+}) => {
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
   await page.goto("/");
@@ -99,50 +108,40 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
       ),
   ).toEqual(before);
   await page.keyboard.press("Control+Shift+z");
-  await saved(page);
-  const route = new URL(page.url()).hash.split("/");
-  const api = `/api/pages/${route[4]}/${route[6]}`;
-  const canonical = await (await page.request.get(api)).json();
-  expect((await page.request.get("http://127.0.0.1:4273/e2e/reopen")).ok()).toBe(true);
-  await page.reload();
-  await expect(ink).toHaveCount(1);
-  await expect(markdown).toContainText("Mixed canvas");
-  expect(await (await page.request.get(api)).json()).toEqual(canonical);
-  expect(
-    await page
-      .locator("[data-canvas-element-id]")
-      .evaluateAll((items) =>
-        items.map((item) => ({
-          id: item.getAttribute("data-canvas-element-id"),
-          left: (item as HTMLElement).style.left,
-          top: (item as HTMLElement).style.top,
-        })),
-      ),
-  ).toEqual(moved);
+  const geometry = (target: Page) =>
+    target.locator("[data-canvas-element-id]").evaluateAll((items) =>
+      items.map((item) => ({
+        id: item.getAttribute("data-canvas-element-id"),
+        left: (item as HTMLElement).style.left,
+        top: (item as HTMLElement).style.top,
+      })),
+    );
+  await expect.poll(() => geometry(page)).toEqual(moved);
+  await expectSaved(page, ({ markdown }) =>
+    Object.values(markdown).some((source) => source.includes("Ink belongs over this text.")),
+  );
+  const canonical = await canonicalPage(page);
+  await reopenHost(page.request);
+  const { context: fresh, page: reader } = await openFreshClient(browser, page.url());
+  try {
+    await expect(reader.locator("[data-canvas-element-id].kind-ink")).toHaveCount(1);
+    await expect(reader.locator("[data-canvas-element-id].kind-markdown")).toContainText(
+      "Mixed canvas",
+    );
+    expect(await canonicalPage(reader)).toEqual(canonical);
+    await expect.poll(() => geometry(reader)).toEqual(moved);
+  } finally {
+    await fresh.close();
+  }
   expect(errors).toEqual([]);
 });
-
-async function newPage(page: Page) {
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(pages.first()).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
-}
-
-async function chooseRectangle(page: Page) {
-  await page.getByText("Shapes", { exact: true }).click();
-  await page.getByTitle("Rectangle tool", { exact: true }).click();
-}
 
 test("clipboard and page history preserve sources, IDs, and independent geometry", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
-  await newPage(page);
+  await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   await expect(canvas).toBeVisible();
   const b = (await canvas.boundingBox())!;
@@ -183,7 +182,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   await page.keyboard.press("Control+a");
   await page.keyboard.press("Control+c");
   const originalRoute = new URL(page.url()).hash;
-  await newPage(page);
+  await openNewPage(page);
   await expect(objects).toHaveCount(0);
   await page.keyboard.press("Control+v");
   await expect(objects).toHaveCount(4);
@@ -217,7 +216,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
 test("undoes and redoes custom palette and Markdown style edits", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
-  await newPage(page);
+  await openNewPage(page);
   await page.getByRole("button", { name: "Pen", exact: true }).click();
 
   const undo = page.getByRole("button", { name: "Undo", exact: true });
@@ -275,7 +274,7 @@ test("undoes and redoes custom palette and Markdown style edits", async ({ page 
 test("pastes, copies, moves, and groups embedded clipboard images", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
-  await newPage(page);
+  await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   const bounds = (await canvas.boundingBox())!;
   await page.mouse.move(bounds.x + 180, bounds.y + 140);
@@ -743,7 +742,7 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   await expect(ink).toHaveCount(inkCount + 1);
   await page.mouse.move(radialX, radialY);
   await page.mouse.down();
-  await page.waitForTimeout(550);
+  await page.waitForTimeout(LONG_PRESS_MS);
   const radialMenu = page.getByRole("dialog", {
     name: "Long-press radial toolbar",
     exact: true,
@@ -831,60 +830,57 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   await expect(radialMenu).toHaveCount(0);
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(550);
+  await page.waitForTimeout(LONG_PRESS_MS);
   await page.mouse.up();
   await expect(radialMenu).toHaveCount(0);
 });
 
-async function pasteImageFile(page: Page) {
-  await page.evaluate(async () => {
-    const source = document.createElement("canvas");
-    source.width = 4;
-    source.height = 3;
-    const context = source.getContext("2d");
-    if (context === null) throw new Error("Canvas context is unavailable");
-    context.fillStyle = "#2f7d6d";
-    context.fillRect(0, 0, source.width, source.height);
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      source.toBlob(
-        (value) => (value === null ? reject(new Error("PNG encoding failed")) : resolve(value)),
-        "image/png",
-      ),
-    );
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([blob], "clipboard.png", { type: "image/png" }));
-    document
-      .querySelector<HTMLElement>(".spatial-canvas")
-      ?.dispatchEvent(
-        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }),
-      );
-  });
-}
-
-/** Routes image uploads once; each hold catches the next upload until released or failed. */
+/**
+ * Routes image uploads once; each hold catches the next upload until released or failed. Releasing
+ * resolves once the page has received the upload's response.
+ */
 async function controlUploads(page: Page) {
-  let hold: { readonly caught: () => void; readonly outcome: Promise<boolean> } | undefined;
+  let hold:
+    | {
+        readonly caught: () => void;
+        readonly outcome: Promise<boolean>;
+        readonly answered: () => void;
+      }
+    | undefined;
   await page.route("**/api/pages/*/*/assets", async (route) => {
     const current = hold;
     if (route.request().method() !== "PUT" || current === undefined) return route.fallback();
     hold = undefined;
     current.caught();
     if (await current.outcome) {
-      return route.fulfill({ status: 500, json: { error: "Could not store image asset" } });
+      await route.fulfill({ status: 500, json: { error: "Could not store image asset" } });
+    } else {
+      await route.continue();
     }
-    return route.continue();
+    await route.request().response();
+    current.answered();
   });
   return () => {
     let caught: () => void = () => undefined;
     let release: (fail: boolean) => void = () => undefined;
+    let answered: () => void = () => undefined;
     const started = new Promise<void>((resolve) => {
       caught = resolve;
     });
     const outcome = new Promise<boolean>((resolve) => {
       release = resolve;
     });
-    hold = { caught, outcome };
-    return { started, release: (fail = false) => release(fail) };
+    const response = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    hold = { caught, outcome, answered };
+    return {
+      started,
+      release: async (fail = false) => {
+        release(fail);
+        await response;
+      },
+    };
   };
 }
 
@@ -898,7 +894,7 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
   try {
     await left.goto("/");
     await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
-    await newPage(left);
+    await openNewPage(left);
     await expect(left.getByText("Synchronized", { exact: true })).toBeVisible();
     await right.goto(left.url());
     await expect(right.getByText("Synchronized", { exact: true })).toBeVisible();
@@ -917,7 +913,7 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
     await left.keyboard.press("Escape");
     await left.getByRole("button", { name: "Select", exact: true }).click();
     await left.mouse.move(bounds.x + 180, bounds.y + 140);
-    await pasteImageFile(left);
+    await pasteImage(left, { name: "clipboard.png", width: 4, height: 3, color: "#2f7d6d" });
     await expect(leftImages).toHaveCount(1);
     await expect(rightImages).toHaveCount(1);
 
@@ -941,7 +937,7 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
     await left.keyboard.press("Control+c");
     await expect(leftImages).toHaveCount(1);
     await expect(leftMarkdown).toHaveCount(1);
-    delayed.release();
+    await delayed.release();
 
     await expect(leftImages).toHaveCount(2);
     await expect(leftMarkdown.filter({ hasText: "Pasted note" })).toHaveCount(2);
@@ -964,8 +960,9 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
     const failing = holdUploads();
     await left.keyboard.press("Control+d");
     await failing.started;
-    failing.release(true);
-    await left.waitForTimeout(300);
+    await failing.release(true);
+    await expect(left.locator(".operation-failure-notification")).toBeVisible();
+    await settleFrames(left);
     await expect(leftImages).toHaveCount(1);
     await expect(leftMarkdown).toHaveCount(1);
     await expect(leftInk).toHaveCount(3);
@@ -985,8 +982,8 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
     await expect(left.locator(`[data-canvas-element-id="${sourceId}"]`)).toHaveCount(0);
     await expect(left.getByLabel("Infinite page canvas")).toBeVisible();
     const otherImages = await leftImages.count();
-    navigating.release();
-    await left.waitForTimeout(300);
+    await navigating.release();
+    await settleFrames(left);
     await expect(leftImages).toHaveCount(otherImages);
     await pages.nth(pasteTarget).click();
     await expect(leftInk).toHaveCount(3);
@@ -1026,12 +1023,12 @@ test("abandons a delayed paste when the client becomes read-only", async ({ page
   const holdUploads = await controlUploads(page);
   await page.goto("/");
   await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
-  await newPage(page);
+  await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   const bounds = (await canvas.boundingBox())!;
   const images = page.locator("[data-canvas-element-id].kind-image");
   await page.mouse.move(bounds.x + 180, bounds.y + 140);
-  await pasteImageFile(page);
+  await pasteImage(page, { name: "clipboard.png", width: 4, height: 3, color: "#2f7d6d" });
   await expect(images).toHaveCount(1);
 
   await canvas.focus();
@@ -1042,7 +1039,7 @@ test("abandons a delayed paste when the client becomes read-only", async ({ page
   await upload.started;
   for (const socket of sockets) await socket.close({ code: 4401, reason: "Host stopped" });
   await expect(page.getByLabel("Read-only page canvas")).toBeVisible();
-  upload.release();
-  await page.waitForTimeout(300);
+  await upload.release();
+  await settleFrames(page);
   await expect(images).toHaveCount(1);
 });

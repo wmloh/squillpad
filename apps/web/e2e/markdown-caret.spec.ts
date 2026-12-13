@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, openNewPage, test, type Page } from "./support";
 
 async function selectedEditorLine(page: Page): Promise<{ text: string; column: number } | null> {
   return page.locator(".markdown-editor-popover .cm-content").evaluate((content) => {
@@ -46,13 +46,7 @@ async function editorCaretVerticalFraction(page: Page): Promise<number | null> {
 
 test("opens Markdown at the end of the double clicked heading, paragraph, or math", async ({ page }) => {
   await page.goto("/");
-  const newPage = page.getByRole("button", { name: "New page", exact: true });
-  await expect(newPage).toBeEnabled();
-  const pages = page.locator(".page-list > li > .page-select");
-  const pageCount = await pages.count();
-  await newPage.click();
-  await expect(pages).toHaveCount(pageCount + 1);
-  await pages.last().click();
+  await openNewPage(page);
 
   const canvas = page.getByLabel("Infinite page canvas");
   const canvasBounds = await canvas.boundingBox();
@@ -149,13 +143,7 @@ test("opens Markdown at the end of the double clicked heading, paragraph, or mat
 test("keeps the source caret in view across distant clicks in a long formatted document", async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto("/");
-  const newPage = page.getByRole("button", { name: "New page", exact: true });
-  await expect(newPage).toBeEnabled();
-  const pages = page.locator(".page-list > li > .page-select");
-  const pageCount = await pages.count();
-  await newPage.click();
-  await expect(pages).toHaveCount(pageCount + 1);
-  await pages.last().click();
+  await openNewPage(page);
 
   const canvas = page.getByLabel("Infinite page canvas");
   const bounds = await canvas.boundingBox();
@@ -229,7 +217,8 @@ test("keeps the source caret in view across distant clicks in a long formatted d
     await expect(page.locator(".markdown-editor-popover.is-open")).toBeVisible();
     await expect.poll(() => selectedEditorLine(page)).toEqual({ text: expectedLine, column: expectedLine.length });
     await expect.poll(() => editorCaretIsVisible(page), { message: `Caret for section ${section} should be visible` }).toBe(true);
-    // A later CodeMirror measurement must not move the source away from the selected line.
+    // A deliberate window: a later CodeMirror measurement must not move the source away from the
+    // selected line.
     await page.waitForTimeout(500);
     const caretFraction = await editorCaretVerticalFraction(page);
     expect(caretFraction, `Source caret should stay visible for section ${section}`).not.toBeNull();

@@ -1,6 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
-
-const HOST = "http://127.0.0.1:4273";
+import { expect, expectSaved, HOST, test, type Page } from "./support";
 
 interface SyncStatus {
   readonly activeRooms: number;
@@ -85,7 +83,8 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
       await expect(items.nth(firstNew + index)).toHaveClass(/is-active/);
       await expect(left.getByLabel("Infinite page canvas")).toBeVisible();
     }
-    // Allow the navigation-triggered release pass to run while the edit is still undelivered.
+    // A deliberate window, well past the 250 ms navigation release delay, in which an unpinned
+    // page would be released while the edit is still undelivered.
     await left.waitForTimeout(2_500);
     const edit = (page: Page) =>
       page.locator(".kind-markdown").filter({ hasText: "Pinned offline edit" });
@@ -95,7 +94,12 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
     await expect(edit(peer)).toHaveCount(1);
     await visit(0);
     await expect(edit(left)).toHaveCount(1);
-    await peer.waitForTimeout(500);
+    await expectSaved(
+      left,
+      ({ markdown }) =>
+        Object.values(markdown).filter((source) => source.includes("Pinned offline edit"))
+          .length === 1,
+    );
     await expect(edit(peer)).toHaveCount(1);
   } finally {
     await leftContext.close();
@@ -104,26 +108,17 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
 });
 
 test("retries after releasing the warm page that holds the only host slot", async ({ page }) => {
-  const sharing = `${HOST}/api/sharing`;
-  const { clientLimit } = (await (await page.request.get(sharing)).json()) as {
-    readonly clientLimit: number;
-  };
-  const setLimit = async (limit: number) => {
-    expect((await page.request.post(sharing, { data: { clientLimit: limit } })).ok()).toBe(true);
-  };
-  await setLimit(1);
-  try {
-    await page.goto("/");
-    const synchronized = page.getByText("Synchronized", { exact: true });
-    await expect(synchronized).toBeVisible();
-    const firstPage = page.url();
+  expect((await page.request.post(`${HOST}/api/sharing`, { data: { clientLimit: 1 } })).ok()).toBe(
+    true,
+  );
+  await page.goto("/");
+  const synchronized = page.getByText("Synchronized", { exact: true });
+  await expect(synchronized).toBeVisible();
+  const firstPage = page.url();
 
-    await page.getByRole("button", { name: "New page", exact: true }).click();
-    await expect(page).not.toHaveURL(firstPage);
-    await expect(page.getByText("Waiting for a connection slot…", { exact: true })).toBeVisible();
-    await expect(synchronized).toBeVisible();
-    await expect.poll(async () => (await hostStatus(page)).connectedClients).toBe(1);
-  } finally {
-    await setLimit(clientLimit);
-  }
+  await page.getByRole("button", { name: "New page", exact: true }).click();
+  await expect(page).not.toHaveURL(firstPage);
+  await expect(page.getByText("Waiting for a connection slot…", { exact: true })).toBeVisible();
+  await expect(synchronized).toBeVisible();
+  await expect.poll(async () => (await hostStatus(page)).connectedClients).toBe(1);
 });

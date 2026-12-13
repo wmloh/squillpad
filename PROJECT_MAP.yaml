@@ -19,7 +19,7 @@ apps/:
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
     public/: Built-in help, service worker, and browser assets
-    e2e/: Playwright browser coverage
+    e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
     src/:
       main.ts: Node host entry point
@@ -32,7 +32,7 @@ apps/:
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
       "repository-{synchronization,merge}.ts": Snapshot policy and canonical merge
       "{git-repository,repository-snapshot-content}.ts": Git operations and snapshot validation
-    e2e/: Browser test host
+    e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
 packages/:
   core-model/:
     src/:

@@ -1,17 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, openNewPage, test, type Page } from "./support";
 
 const DRAWING_PREFERENCES_KEY = "squillpad:drawing-preferences:v1";
-
-async function openFreshPage(page: Page) {
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(page.getByRole("button", { name: "New page", exact: true })).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
-  return page.getByLabel("Infinite page canvas");
-}
 
 async function touchStroke(page: Page, x: number, y: number, dx: number, dy: number) {
   const client = await page.context().newCDPSession(page);
@@ -38,7 +27,7 @@ test("draws with touch in fullscreen when touch navigation is disabled", async (
     window.localStorage.setItem(key, JSON.stringify({ penDrawsTouchNavigates: false }));
   }, DRAWING_PREFERENCES_KEY);
   await page.goto("/");
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   await page.getByRole("button", { name: "Pen", exact: true }).click();
 
   const bounds = await canvas.boundingBox();

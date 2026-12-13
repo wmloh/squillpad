@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support";
 
 for (const mode of ["host", "invitation"] as const) {
   test(`${mode} links register a persistent collaborator login`, async ({ page, request }) => {

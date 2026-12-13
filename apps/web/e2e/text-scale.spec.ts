@@ -1,14 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, openNewPage, test } from "./support";
 
 test("scales app text while preserving world-space Markdown sizing", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
 
-  const pages = page.locator(".page-list > li > .page-select");
-  const pageCount = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(pageCount + 1);
-  await pages.last().click();
+  await openNewPage(page);
 
   const canvas = page.getByLabel("Infinite page canvas");
   const bounds = await canvas.boundingBox();
