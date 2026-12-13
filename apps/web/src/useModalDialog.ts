@@ -10,6 +10,8 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from "react";
+import { MOTION_LAYOUT_MS } from "@squillpad/ui";
+import { useMotionSettle } from "./useMotionSettle";
 
 export type ModalDialogPhase = "opening" | "open" | "closing" | "closed";
 
@@ -24,6 +26,7 @@ export interface ModalDialogOptions {
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
   /** Logical control to focus when the trigger no longer exists or cannot take focus. */
   readonly fallbackFocus?: () => HTMLElement | null | undefined;
+  readonly openDurationMs?: number;
   readonly closeDurationMs?: number;
 }
 
@@ -52,14 +55,16 @@ export function useModalDialog({
   dismissOnBackdrop = false,
   initialFocusRef,
   fallbackFocus,
-  closeDurationMs = 180,
+  openDurationMs = MOTION_LAYOUT_MS,
+  closeDurationMs = MOTION_LAYOUT_MS,
 }: ModalDialogOptions): ModalDialogController {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLElement | undefined>(undefined);
-  const closeTimerRef = useRef<number | undefined>(undefined);
   const closingRef = useRef(false);
   const [visible, setVisible] = useState(open);
   const [phase, setPhase] = useState<ModalDialogPhase>(open ? "opening" : "closed");
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const [origin, setOrigin] = useState({ x: "50%", y: "50%" });
   const latest = useRef({ open, busy, onDismiss, fallbackFocus, initialFocusRef });
   latest.current = { open, busy, onDismiss, fallbackFocus, initialFocusRef };
@@ -81,7 +86,6 @@ export function useModalDialog({
   }, []);
 
   const finishClosing = useCallback(() => {
-    closeTimerRef.current = undefined;
     const dialog = dialogRef.current;
     const active = document.activeElement;
     const focusWasInside =
@@ -101,6 +105,13 @@ export function useModalDialog({
     setPhase("closed");
   }, []);
 
+  const captureReversal = useMotionSettle(
+    dialogRef,
+    phase,
+    (settled) => (settled === "opening" ? setPhase("open") : finishClosing()),
+    { openDurationMs, closeDurationMs },
+  );
+
   // Capture the trigger before the dialog mounts and takes focus.
   useLayoutEffect(() => {
     if (!open) return;
@@ -112,13 +123,10 @@ export function useModalDialog({
     ) {
       triggerRef.current = active;
     }
-    if (closeTimerRef.current !== undefined) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = undefined;
-    }
+    captureReversal();
     setVisible(true);
     setPhase("opening");
-  }, [open]);
+  }, [captureReversal, open]);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -128,24 +136,13 @@ export function useModalDialog({
     const preferred = latest.current.initialFocusRef?.current;
     // Native showModal focuses the first control; prefer a non-destructive one or the dialog.
     (isFocusable(preferred) ? preferred : dialog).focus({ preventScroll: true });
-    const frame = window.requestAnimationFrame(() => setPhase("open"));
-    return () => window.cancelAnimationFrame(frame);
   }, [measureOrigin, open, visible]);
 
   useEffect(() => {
     if (open || !visible) return;
+    captureReversal();
     setPhase("closing");
-    const duration = prefersReducedMotion() ? 0 : closeDurationMs;
-    if (duration <= 0) {
-      finishClosing();
-      return;
-    }
-    closeTimerRef.current = window.setTimeout(finishClosing, duration);
-    return () => {
-      if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = undefined;
-    };
-  }, [closeDurationMs, finishClosing, open, visible]);
+  }, [captureReversal, open, visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -185,7 +182,7 @@ export function useModalDialog({
       // Browsers may force-close a dialog after repeated cancel requests; keep it modal while
       // the owner still wants it open.
       requestDismiss();
-      if (latest.current.open || closeTimerRef.current !== undefined) showDialog(dialog);
+      if (latest.current.open || phaseRef.current === "closing") showDialog(dialog);
     },
     onPointerDown: (event: ReactPointerEvent<HTMLDialogElement>) => {
       if (!dismissOnBackdrop || event.target !== event.currentTarget) return;
@@ -230,10 +227,4 @@ function isFocusable(element: HTMLElement | null | undefined): element is HTMLEl
   if (element.matches(":disabled") || element.closest("[inert]") !== null) return false;
   const dialog = element.closest("dialog");
   return dialog === null || dialog.open;
-}
-
-/** Without a media query API (as in tests), close immediately instead of waiting for motion. */
-function prefersReducedMotion(): boolean {
-  if (typeof window.matchMedia !== "function") return true;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

@@ -494,6 +494,7 @@ function SpatialCanvasImpl(
     }
   }, [controlledDrawingPreferences]);
   const [isPanning, setIsPanning] = useState(false);
+  const capturedPointersRef = useRef(new Set<number>());
   const [touchOverrideHeld, setTouchOverrideHeld] = useState(false);
   const [cursorViewport, setCursorViewport] = useState<Point>({ x: 0, y: 0 });
   const [cursorVisible, setCursorVisible] = useState(false);
@@ -2457,6 +2458,14 @@ function SpatialCanvasImpl(
     endNavigationPointer(event);
   };
 
+  // Marks the surface while any pointer is captured on it, so the host can hold layout still.
+  const markCanvasGesture = (event: React.PointerEvent<HTMLDivElement>, captured: boolean) => {
+    const pointers = capturedPointersRef.current;
+    if (captured) pointers.add(event.pointerId);
+    else pointers.delete(event.pointerId);
+    event.currentTarget.toggleAttribute("data-canvas-gesture", pointers.size > 0);
+  };
+
   const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
     inkShapeGesture.cancel(event.pointerId);
     if (radialMenuRef.current?.pointerId === event.pointerId) {
@@ -3483,7 +3492,11 @@ function SpatialCanvasImpl(
         onDragStart={(event) => {
           if (!isEditableTarget(event.target)) event.preventDefault();
         }}
-        onLostPointerCapture={handlePointerCancel}
+        onGotPointerCapture={(event) => markCanvasGesture(event, true)}
+        onLostPointerCapture={(event) => {
+          markCanvasGesture(event, false);
+          handlePointerCancel(event);
+        }}
         onPointerCancel={handlePointerCancel}
         onPointerDownCapture={handleBlockedTouchCapture}
         onPointerDown={handlePointerDown}

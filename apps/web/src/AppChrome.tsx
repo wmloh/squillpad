@@ -9,7 +9,9 @@ import {
 import type { SynchronizationStatus } from "@squillpad/synchronization";
 
 import {
+  MOTION_MENU_EXIT_MS,
   finishAnimatedMenu,
+  prefersReducedMotion,
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
   type CanvasOperationFailure,
@@ -326,10 +328,10 @@ export function OperationFailureNotification({
       else document.querySelector<HTMLElement>(".page-workspace .spatial-canvas")?.focus();
     }
     setPhase("closing");
-    const reduced =
-      typeof window.matchMedia !== "function" ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(() => setShown(undefined), reduced ? 0 : 180);
+    const timer = window.setTimeout(
+      () => setShown(undefined),
+      prefersReducedMotion() ? 0 : MOTION_MENU_EXIT_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [notice]);
 

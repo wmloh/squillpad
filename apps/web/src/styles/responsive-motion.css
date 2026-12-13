@@ -44,16 +44,23 @@
     transform: scale(0.94);
   }
 }
+/* A pointer held on the page canvas finishes any layout motion at once, so the canvas never
+   slides or scales under an ink, pan, selection or resize gesture. */
+.notebook-app:has(.page-workspace .spatial-canvas[data-canvas-gesture])
+  :is(.notebook-layout, .navigation-sidebar, .navigation-lists, .spatial-canvas-frame) {
+  transition: none !important;
+  animation: none !important;
+}
 .notebook-app:fullscreen {
   background: var(--canvas-background);
 }
 .notebook-app[data-fullscreen-phase="opening"] .spatial-canvas-frame {
-  animation: canvas-fullscreen-open 420ms var(--ui-motion-snappy) both;
+  animation: canvas-fullscreen-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
   transform-origin: center;
   will-change: opacity, transform;
 }
 .notebook-app[data-fullscreen-phase="closing"] .spatial-canvas-frame {
-  animation: canvas-fullscreen-close 420ms var(--ui-motion-exit) both;
+  animation: canvas-fullscreen-close var(--ui-motion-layout) var(--ui-motion-exit) both;
   transform-origin: center;
   will-change: opacity, transform;
 }

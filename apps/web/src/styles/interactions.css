@@ -5,9 +5,9 @@ summary,
 a,
 .editable-title {
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    box-shadow var(--ui-motion-feedback) ease;
 }
 :where(button, select, input, textarea, summary, a):focus-visible {
   outline: 2px solid var(--app-accent);

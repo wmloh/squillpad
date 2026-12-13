@@ -53,8 +53,9 @@ for (const theme of ["light", "dark"] as const) {
       name: "Shape opacity options",
       exact: true,
     });
+    // Toolbar density settles a couple of frames after a resize, so wait for the settled origin.
     const assertOrigin = async () => {
-      const error = await menu.evaluate((details) => {
+      const originError = () => menu.evaluate((details) => {
         const summary = details
           .querySelector("summary")!
           .getBoundingClientRect();
@@ -80,7 +81,7 @@ for (const theme of ["light", "dark"] as const) {
           ),
         );
       });
-      expect(error).toBeLessThan(1);
+      await expect.poll(originError).toBeLessThan(1);
     };
     for (const percentage of [10, 25, 50, 100, 75]) {
       await trigger.click();

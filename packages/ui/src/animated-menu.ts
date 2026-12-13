@@ -1,3 +1,5 @@
+import { captureMotionProgress, resumeReversedMotion } from "./motion";
+
 export const ANIMATED_MENU_OPEN = "floating-menu-open";
 export const ANIMATED_MENU_CLOSE = "floating-menu-close";
 export type AnimatedMenuPhase = "opening" | "closing";
@@ -69,8 +71,13 @@ export function prepareAnimatedMenu(details: HTMLDetailsElement, phase?: Animate
     return;
   }
 
+  // A reversal continues from where the running animation is instead of restarting it.
+  const reversing =
+    details.dataset.menuPhase === "opening" || details.dataset.menuPhase === "closing";
+  const progress = reversing ? captureMotionProgress(parts.menu) : undefined;
   updateAnimatedMenuOrigin(parts);
   details.dataset.menuPhase = nextPhase;
+  resumeReversedMotion(parts.menu, progress);
 }
 
 export function prepareAnimatedMenuFromSummary(

@@ -163,9 +163,9 @@
   border-radius: var(--ui-radius-pill);
   background: var(--app-surface-muted);
   transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease;
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    box-shadow var(--ui-motion-feedback) ease;
 }
 .toggle-switch__thumb {
   position: absolute;
@@ -177,8 +177,8 @@
   background: var(--app-muted);
   box-shadow: var(--app-shadow-thumb);
   transition:
-    background-color 160ms ease,
-    transform 160ms ease;
+    background-color var(--ui-motion-feedback) ease,
+    transform var(--ui-motion-feedback) ease;
 }
 .toggle-switch__input:checked + .toggle-switch__track {
   border-color: var(--app-accent);
@@ -318,9 +318,9 @@
   backdrop-filter: var(--app-frosted-backdrop);
   transform: translateY(-0.2rem);
   transition:
-    opacity 180ms ease,
-    transform 180ms ease,
-    visibility 180ms ease;
+    opacity var(--ui-motion-menu-in) ease,
+    transform var(--ui-motion-menu-in) ease,
+    visibility var(--ui-motion-menu-in) ease;
 }
 .status-control:hover .status-tooltip,
 .status-control:focus-within .status-tooltip {
@@ -424,8 +424,8 @@ button.topbar-status-control:not(:disabled):focus-visible,
   -webkit-user-select: none;
   user-select: none;
   transition:
-    transform 140ms ease,
-    box-shadow 140ms ease;
+    transform var(--ui-motion-feedback) ease,
+    box-shadow var(--ui-motion-feedback) ease;
 }
 .project-presence-avatar:hover,
 .project-presence-avatar:focus-visible {
@@ -521,7 +521,7 @@ button.topbar-status-control:not(:disabled):focus-visible,
   flex: 1;
   grid-template-columns: var(--navigation-sidebar-width, 16.5rem) minmax(0, 1fr);
   min-height: calc(100dvh - 3.25rem);
-  transition: grid-template-columns 220ms var(--ui-motion-snappy);
+  transition: grid-template-columns var(--ui-motion-layout) var(--ui-motion-snappy);
 }
 .notebook-layout.navigation-collapsed {
   grid-template-columns: 0 minmax(0, 1fr);

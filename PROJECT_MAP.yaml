@@ -11,7 +11,7 @@ apps/:
       PageWorkspace.tsx: Selected page and shared canvas integration
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
-      "{ConfirmationDialog.tsx,useModalDialog.ts}": Confirmations and shared native modal dialog lifecycle
+      "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Confirmations, shared native modal dialog lifecycle, and reversible popover motion phases
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
       "{host-access,host-api,latest-value-publisher}.ts": Browser access, host requests, and update delivery
@@ -67,7 +67,7 @@ packages/:
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       "markdown-*.ts": Markdown formatting, layout, keyboard, preview transforms, and search indexing
-      "{visual-export,animated-menu,performance-*,random-id}.ts": Export and shared UI helpers
+      "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
   project-manager.mjs: Local project discovery, creation with access settings, and launching

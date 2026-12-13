@@ -23,11 +23,11 @@ import { EditableTitle, MoonIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import type { Selection } from "./app-types";
 import { navigateToPage } from "./page-routing";
+import { useMotionSettle } from "./useMotionSettle";
 
 export { navigateToPage } from "./page-routing";
 export { moveItem } from "./useNotebookHierarchy";
 
-const CONTEXT_MENU_ANIMATION_MS = 180;
 const PAGE_MOVE_MENU_CLOSE_DELAY_MS = 120;
 const DRAG_START_DISTANCE = 6;
 const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 264;
@@ -209,8 +209,6 @@ export function AppNavigation({
   const contextMenuElementRef = useRef<HTMLDivElement>(null);
   const contextMenuStateRef = useRef<ContextMenuState | undefined>(undefined);
   const contextMenuTriggerRef = useRef<HTMLElement | undefined>(undefined);
-  const contextMenuCloseTimerRef = useRef<number | undefined>(undefined);
-  const contextMenuOpenFrameRef = useRef<number | undefined>(undefined);
   const pendingReorderFocusRef = useRef<
     { readonly kind: ReorderKind; readonly id: string } | undefined
   >(undefined);
@@ -226,35 +224,37 @@ export function AppNavigation({
   const [contextMenu, setContextMenu] = useState<ContextMenuState>();
   contextMenuStateRef.current = contextMenu;
 
-  const clearContextMenuTimers = useCallback(() => {
-    if (contextMenuCloseTimerRef.current !== undefined) {
-      window.clearTimeout(contextMenuCloseTimerRef.current);
-      contextMenuCloseTimerRef.current = undefined;
-    }
-    if (contextMenuOpenFrameRef.current !== undefined) {
-      window.cancelAnimationFrame(contextMenuOpenFrameRef.current);
-      contextMenuOpenFrameRef.current = undefined;
-    }
-  }, []);
-
-  const closeContextMenu = useCallback(() => {
-    const current = contextMenuStateRef.current;
-    if (current === undefined || current.phase === "closing") return;
-    clearContextMenuTimers();
-    setContextMenu({ ...current, phase: "closing" });
-    contextMenuCloseTimerRef.current = window.setTimeout(() => {
-      contextMenuCloseTimerRef.current = undefined;
+  const captureContextMenuReversal = useMotionSettle(
+    contextMenuElementRef,
+    contextMenu?.phase,
+    (settled) => {
+      if (settled === "opening") {
+        setContextMenu((current) =>
+          current?.phase === "opening" ? { ...current, phase: "open" } : current,
+        );
+        return;
+      }
       setContextMenu(undefined);
       const trigger = contextMenuTriggerRef.current;
       if (trigger?.isConnected === true) trigger.focus({ preventScroll: true });
       contextMenuTriggerRef.current = undefined;
-    }, CONTEXT_MENU_ANIMATION_MS);
-  }, [clearContextMenuTimers]);
+    },
+    { identity: contextMenu?.key },
+  );
+
+  const closeContextMenu = useCallback(() => {
+    const current = contextMenuStateRef.current;
+    if (current === undefined || current.phase === "closing") return;
+    captureContextMenuReversal();
+    setContextMenu({ ...current, phase: "closing" });
+  }, [captureContextMenuReversal]);
 
   const openContextMenu = useCallback(
     (next: ContextMenuInput, event: ReactMouseEvent<HTMLElement>) => {
-      clearContextMenuTimers();
       const key = next.key;
+      // Reopening the same item while it closes turns the motion around instead of restarting.
+      const current = contextMenuStateRef.current;
+      if (current?.key === key && current.phase === "closing") captureContextMenuReversal();
       contextMenuTriggerRef.current =
         (event.target instanceof HTMLElement
           ? event.target.closest<HTMLElement>(
@@ -271,14 +271,8 @@ export function AppNavigation({
         originY: 0,
         phase: "opening",
       });
-      contextMenuOpenFrameRef.current = window.requestAnimationFrame(() => {
-        contextMenuOpenFrameRef.current = undefined;
-        setContextMenu((current) =>
-          current?.key === key ? { ...current, phase: "open" } : current,
-        );
-      });
     },
-    [clearContextMenuTimers],
+    [captureContextMenuReversal],
   );
 
   const repositionContextMenu = useCallback(() => {
@@ -382,11 +376,10 @@ export function AppNavigation({
 
   useEffect(
     () => () => {
-      clearContextMenuTimers();
       reorderRef.current = undefined;
       resizeRef.current = undefined;
     },
-    [clearContextMenuTimers],
+    [],
   );
 
   useLayoutEffect(() => {
@@ -1346,7 +1339,7 @@ const NavigationContextMenu = (props: {
   const moveMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const moveMenuElementRef = useRef<HTMLDivElement>(null);
   const moveMenuCloseTimerRef = useRef<number | undefined>(undefined);
-  const moveMenuOpenFrameRef = useRef<number | undefined>(undefined);
+  const moveMenuRestoreFocusRef = useRef(false);
   const moveMenuFocusFrameRef = useRef<number | undefined>(undefined);
   const [moveMenuPhase, setMoveMenuPhase] = useState<PageMoveMenuPhase>("closed");
   const moveMenuPhaseRef = useRef<PageMoveMenuPhase>("closed");
@@ -1369,40 +1362,42 @@ const NavigationContextMenu = (props: {
       window.clearTimeout(moveMenuCloseTimerRef.current);
       moveMenuCloseTimerRef.current = undefined;
     }
-    if (moveMenuOpenFrameRef.current !== undefined) {
-      window.cancelAnimationFrame(moveMenuOpenFrameRef.current);
-      moveMenuOpenFrameRef.current = undefined;
-    }
     if (moveMenuFocusFrameRef.current !== undefined) {
       window.cancelAnimationFrame(moveMenuFocusFrameRef.current);
       moveMenuFocusFrameRef.current = undefined;
     }
   }, []);
 
+  const captureMoveMenuReversal = useMotionSettle(moveMenuElementRef, moveMenuPhase, (settled) => {
+    if (settled === "opening") {
+      setMoveMenuPhase((current) => (current === "opening" ? "open" : current));
+      return;
+    }
+    setMoveMenuPhase("closed");
+    if (moveMenuRestoreFocusRef.current) {
+      moveMenuTriggerRef.current?.focus({ preventScroll: true });
+    }
+    moveMenuRestoreFocusRef.current = false;
+  });
+
   const closeMoveMenu = useCallback(
     (restoreFocus = false) => {
       const current = moveMenuPhaseRef.current;
       if (current === "closed" || current === "closing") return;
       clearMoveMenuTimers();
+      moveMenuRestoreFocusRef.current = restoreFocus;
+      captureMoveMenuReversal();
       setMoveMenuPhase("closing");
-      moveMenuCloseTimerRef.current = window.setTimeout(() => {
-        moveMenuCloseTimerRef.current = undefined;
-        setMoveMenuPhase("closed");
-        if (restoreFocus) moveMenuTriggerRef.current?.focus({ preventScroll: true });
-      }, CONTEXT_MENU_ANIMATION_MS);
     },
-    [clearMoveMenuTimers],
+    [captureMoveMenuReversal, clearMoveMenuTimers],
   );
 
   const openMoveMenu = useCallback(
     (focusFirst = false) => {
       if (!canMovePage) return;
       clearMoveMenuTimers();
+      if (moveMenuPhaseRef.current === "closing") captureMoveMenuReversal();
       setMoveMenuPhase((current) => (current === "open" ? current : "opening"));
-      moveMenuOpenFrameRef.current = window.requestAnimationFrame(() => {
-        moveMenuOpenFrameRef.current = undefined;
-        setMoveMenuPhase((current) => (current === "opening" ? "open" : current));
-      });
       if (focusFirst) {
         moveMenuFocusFrameRef.current = window.requestAnimationFrame(() => {
           moveMenuFocusFrameRef.current = window.requestAnimationFrame(() => {
@@ -1414,7 +1409,7 @@ const NavigationContextMenu = (props: {
         });
       }
     },
-    [canMovePage, clearMoveMenuTimers],
+    [canMovePage, captureMoveMenuReversal, clearMoveMenuTimers],
   );
 
   const cancelMoveMenuClose = useCallback(() => {

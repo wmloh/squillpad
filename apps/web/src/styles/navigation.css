@@ -10,7 +10,7 @@
      It does not create a containing block, so the collapsed footer can still float. */
   contain: size;
   border-right: 1px solid var(--app-glass-border-color);
-  transition: border-color 220ms ease;
+  transition: border-color var(--ui-motion-layout) ease;
 }
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-sidebar {
   border-right-color: transparent;
@@ -22,8 +22,8 @@
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   transition:
-    opacity 220ms ease,
-    transform 220ms var(--ui-motion-snappy),
+    opacity var(--ui-motion-layout) ease,
+    transform var(--ui-motion-layout) var(--ui-motion-snappy),
     visibility 0s;
   /* Only transform: will-change opacity would isolate the backdrop of nested glass menus. */
   will-change: transform;
@@ -34,9 +34,9 @@
   transform: translateX(-0.8rem);
   visibility: hidden;
   transition:
-    opacity 220ms ease,
-    transform 220ms var(--ui-motion-exit),
-    visibility 0s 220ms;
+    opacity var(--ui-motion-layout) ease,
+    transform var(--ui-motion-layout) var(--ui-motion-exit),
+    visibility 0s var(--ui-motion-layout);
 }
 .section-rail,
 .page-sidebar {
@@ -93,9 +93,9 @@
   content: "";
   opacity: 0.35;
   transition:
-    background-color 150ms ease,
-    opacity 150ms ease,
-    transform 150ms ease;
+    background-color var(--ui-motion-feedback) ease,
+    opacity var(--ui-motion-feedback) ease,
+    transform var(--ui-motion-feedback) ease;
 }
 /* Keep in step with NAVIGATION_SPLIT_HANDLE_HEIGHT in AppNavigation.tsx. */
 .navigation-split-handle {
@@ -123,8 +123,8 @@
   background: var(--app-border);
   content: "";
   transition:
-    background-color 150ms ease,
-    transform 150ms ease;
+    background-color var(--ui-motion-feedback) ease,
+    transform var(--ui-motion-feedback) ease;
 }
 .navigation-resize-handle:hover::after,
 .navigation-resize-handle:focus-visible::after,
@@ -270,7 +270,7 @@
   background: var(--app-glass-surface);
   box-shadow: var(--app-glass-shadow);
   transition:
-    transform 220ms var(--ui-motion-snappy),
+    transform var(--ui-motion-layout) var(--ui-motion-snappy),
     visibility 0s;
 }
 .is-navigation-overlay .navigation-sidebar::before {
@@ -287,9 +287,9 @@
   transform: translateX(calc(-100% - 1.5rem));
   visibility: hidden;
   transition:
-    transform 220ms var(--ui-motion-exit),
-    box-shadow 220ms ease,
-    visibility 0s 220ms;
+    transform var(--ui-motion-layout) var(--ui-motion-exit),
+    box-shadow var(--ui-motion-layout) ease,
+    visibility 0s var(--ui-motion-layout);
 }
 .is-navigation-overlay .section-rail,
 .is-navigation-overlay .page-sidebar,
@@ -306,7 +306,7 @@
   z-index: 35;
   inset: 0;
   background: rgb(var(--ui-depth-shade) / 16%);
-  animation: navigation-scrim-in 220ms ease both;
+  animation: navigation-scrim-in var(--ui-motion-layout) ease both;
   touch-action: none;
 }
 @keyframes navigation-scrim-in {
@@ -357,7 +357,7 @@
   margin-right: var(--ui-space-7);
   overflow: visible;
   color: var(--app-muted);
-  transition: color 180ms ease;
+  transition: color var(--ui-motion-feedback) ease;
 }
 .section-list li:hover .section-bookmark,
 .section-list li.is-active .section-bookmark {
@@ -511,7 +511,7 @@
 }
 .hierarchy-context-menu__move-page-submenu[data-page-move-menu-phase="opening"] {
   pointer-events: none;
-  animation: hierarchy-context-menu-open 180ms var(--ui-motion-snappy) both;
+  animation: hierarchy-context-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
 }
 .hierarchy-context-menu__move-page-submenu[data-page-move-menu-phase="open"] {
   opacity: 1;
@@ -520,7 +520,7 @@
 }
 .hierarchy-context-menu__move-page-submenu[data-page-move-menu-phase="closing"] {
   pointer-events: none;
-  animation: hierarchy-context-menu-close 180ms var(--ui-motion-exit) both;
+  animation: hierarchy-context-menu-close var(--ui-motion-menu-out) var(--ui-motion-exit) both;
 }
 .hierarchy-context-menu .hierarchy-context-menu__submenu-arrow {
   width: auto;
@@ -530,7 +530,7 @@
 }
 .hierarchy-context-menu[data-context-menu-phase="opening"] {
   pointer-events: none;
-  animation: hierarchy-context-menu-open 180ms var(--ui-motion-snappy) both;
+  animation: hierarchy-context-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
 }
 .hierarchy-context-menu[data-context-menu-phase="open"] {
   opacity: 1;
@@ -539,7 +539,7 @@
 }
 .hierarchy-context-menu[data-context-menu-phase="closing"] {
   pointer-events: none;
-  animation: hierarchy-context-menu-close 180ms var(--ui-motion-exit) both;
+  animation: hierarchy-context-menu-close var(--ui-motion-menu-out) var(--ui-motion-exit) both;
 }
 .hierarchy-context-menu__heading {
   display: grid;

@@ -221,11 +221,11 @@
 }
 .confirmation-dialog[data-confirmation-phase="opening"]::backdrop,
 .repository-sync-dialog[data-dialog-phase="opening"]::backdrop {
-  animation: dialog-backdrop-open 220ms var(--ui-motion-snappy) both;
+  animation: dialog-backdrop-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
 }
 .confirmation-dialog[data-confirmation-phase="closing"]::backdrop,
 .repository-sync-dialog[data-dialog-phase="closing"]::backdrop {
-  animation: dialog-backdrop-close 180ms var(--ui-motion-exit) both;
+  animation: dialog-backdrop-close var(--ui-motion-layout) var(--ui-motion-exit) both;
 }
 .confirmation-dialog {
   --dialog-origin-x: 50%;
@@ -251,14 +251,14 @@
   outline-offset: 2px;
 }
 .confirmation-dialog[data-confirmation-phase="opening"] {
-  animation: confirmation-dialog-open 220ms var(--ui-motion-snappy) both;
+  animation: confirmation-dialog-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
 }
 .confirmation-dialog[data-confirmation-phase="open"] {
   opacity: 1;
   transform: scale(1);
 }
 .confirmation-dialog[data-confirmation-phase="closing"] {
-  animation: confirmation-dialog-close 180ms var(--ui-motion-exit) both;
+  animation: confirmation-dialog-close var(--ui-motion-layout) var(--ui-motion-exit) both;
   pointer-events: none;
 }
 .confirmation-dialog__icon {
@@ -476,10 +476,10 @@
   backdrop-filter: var(--app-glass-backdrop);
   transform: translateX(-50%);
   transform-origin: 50% 100%;
-  animation: operation-failure-open 220ms var(--ui-motion-snappy) both;
+  animation: operation-failure-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
 }
 .operation-failure-notification[data-notification-phase="closing"] {
-  animation: operation-failure-close 180ms var(--ui-motion-exit) both;
+  animation: operation-failure-close var(--ui-motion-menu-out) var(--ui-motion-exit) both;
   pointer-events: none;
 }
 .operation-failure-notification__icon {
@@ -581,10 +581,10 @@
   transform-origin: var(--dialog-origin-x) var(--dialog-origin-y);
 }
 .repository-sync-dialog[data-dialog-phase="opening"] {
-  animation: confirmation-dialog-open 220ms var(--ui-motion-snappy) both;
+  animation: confirmation-dialog-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
 }
 .repository-sync-dialog[data-dialog-phase="closing"] {
-  animation: confirmation-dialog-close 180ms var(--ui-motion-exit) both;
+  animation: confirmation-dialog-close var(--ui-motion-layout) var(--ui-motion-exit) both;
   pointer-events: none;
 }
 .repository-sync-dialog:focus-visible {
@@ -724,9 +724,9 @@
   backdrop-filter: var(--app-frosted-backdrop);
   transform: translateY(-0.2rem);
   transition:
-    opacity 180ms ease,
-    transform 180ms ease,
-    visibility 180ms ease;
+    opacity var(--ui-motion-menu-in) ease,
+    transform var(--ui-motion-menu-in) ease,
+    visibility var(--ui-motion-menu-in) ease;
 }
 .repository-sync-help-control:hover .repository-sync-tooltip,
 .repository-sync-help-control:focus-within .repository-sync-tooltip {

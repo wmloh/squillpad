@@ -84,9 +84,9 @@
   pointer-events: none;
   transform: scale(0.72);
   transition:
-    opacity 180ms var(--ui-motion-snappy),
-    transform 180ms var(--ui-motion-snappy),
-    background-color 180ms ease;
+    opacity var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    transform var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    background-color var(--ui-motion-feedback) ease;
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
 }
@@ -121,7 +121,7 @@
   opacity: 0;
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
-  transition: opacity 160ms ease;
+  transition: opacity var(--ui-motion-feedback) ease;
 }
 @media (hover: hover) {
   .picture-in-picture-window:hover .picture-in-picture-window__resize::after {
@@ -173,7 +173,7 @@
   background: transparent;
   box-shadow: var(--app-glass-shadow);
   transform-origin: center;
-  animation: canvas-radial-menu-open 180ms var(--ui-motion-snappy);
+  animation: canvas-radial-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy);
 }
 .canvas-radial-menu__glass-layer {
   position: absolute;
@@ -184,7 +184,7 @@
   border-radius: 50%;
   pointer-events: none;
   transform-origin: center;
-  animation: canvas-radial-menu-glass-open 180ms var(--ui-motion-snappy);
+  animation: canvas-radial-menu-glass-open var(--ui-motion-menu-in) var(--ui-motion-snappy);
 }
 .canvas-radial-menu__disc {
   position: absolute;
@@ -194,7 +194,7 @@
   height: var(--canvas-radial-menu-diameter);
   overflow: visible;
   transform-origin: center;
-  animation: canvas-radial-menu-open 180ms var(--ui-motion-snappy);
+  animation: canvas-radial-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy);
 }
 .canvas-radial-menu__disc[aria-hidden="true"] {
   pointer-events: none;
@@ -314,9 +314,9 @@
   -webkit-user-select: none;
   user-select: none;
   transition:
-    opacity 140ms ease,
-    transform 140ms ease,
-    box-shadow 140ms ease;
+    opacity var(--ui-motion-feedback) ease,
+    transform var(--ui-motion-feedback) ease,
+    box-shadow var(--ui-motion-feedback) ease;
 }
 .canvas-touch-override.is-held,
 .canvas-touch-override:active {
@@ -503,9 +503,9 @@
   -webkit-backdrop-filter: blur(2px) saturate(1.35);
   backdrop-filter: blur(2px) saturate(1.35);
   transition:
-    opacity 150ms ease,
-    transform 180ms var(--ui-motion-snappy),
-    visibility 0s linear 180ms;
+    opacity var(--ui-motion-menu-in) ease,
+    transform var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    visibility 0s linear var(--ui-motion-menu-in);
 }
 .canvas-text-box-group-handle::before {
   position: absolute;
@@ -989,13 +989,13 @@
   -webkit-backdrop-filter: blur(18px) saturate(1.2);
   backdrop-filter: blur(18px) saturate(1.2);
   transition:
-    opacity 360ms var(--ui-motion-exit),
-    transform 360ms var(--ui-motion-exit),
-    filter 360ms ease,
-    visibility 0s linear 360ms;
+    opacity var(--ui-motion-layout) var(--ui-motion-exit),
+    transform var(--ui-motion-layout) var(--ui-motion-exit),
+    filter var(--ui-motion-layout) ease,
+    visibility 0s linear var(--ui-motion-layout);
 }
 .markdown-editor-popover.is-opening {
-  animation: markdown-editor-open 420ms var(--ui-motion-snappy) both;
+  animation: markdown-editor-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
 }
 .markdown-editor-popover.is-opening,
 .markdown-editor-popover.is-open,
@@ -1015,7 +1015,7 @@
   pointer-events: auto;
 }
 .markdown-editor-popover.is-closing {
-  animation: markdown-editor-close 360ms var(--ui-motion-exit) both;
+  animation: markdown-editor-close var(--ui-motion-layout) var(--ui-motion-exit) both;
   pointer-events: none;
 }
 .canvas-screen-overlay.is-fullscreen .markdown-editor-popover {

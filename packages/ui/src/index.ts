@@ -35,6 +35,15 @@ export {
   prepareAnimatedMenuFromSummary,
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
+export {
+  MOTION_FEEDBACK_MS,
+  MOTION_LAYOUT_MS,
+  MOTION_MENU_ENTER_MS,
+  MOTION_MENU_EXIT_MS,
+  captureMotionProgress,
+  prefersReducedMotion,
+  resumeReversedMotion,
+} from "./motion";
 export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
 export {
   MarkdownPreview,
@@ -123,11 +132,7 @@ export {
   type PerformanceMetricSummary,
 } from "./performance-instrumentation";
 
-export {
-  CanvasHistory,
-  CanvasSession,
-  type CanvasHistorySnapshot,
-} from "./canvas-history";
+export { CanvasHistory, CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
 export {
   applyGeometryPreviews,
   parseGeometryPreview,

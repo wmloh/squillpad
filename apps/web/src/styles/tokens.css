@@ -207,6 +207,11 @@
   --canvas-origin: #9e91ad;
   --ui-motion-snappy: cubic-bezier(0.22, 1, 0.36, 1);
   --ui-motion-exit: cubic-bezier(0.4, 0, 1, 1);
+  /* Durations mirror the MOTION_*_MS constants in packages/ui/src/motion.ts. */
+  --ui-motion-feedback: 100ms;
+  --ui-motion-menu-in: 150ms;
+  --ui-motion-menu-out: 120ms;
+  --ui-motion-layout: 220ms;
   font-family: var(--app-font-family);
   font-size: 16px;
   line-height: 1.5;

@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import {
   isProjectSettingsExport,
@@ -17,6 +19,7 @@ import {
 import type { SynchronizationStatus } from "@squillpad/synchronization";
 import {
   CanvasSession,
+  MOTION_LAYOUT_MS,
   dismissAnimatedMenuFromInteraction,
   downloadExport,
   searchMarkdown,
@@ -27,6 +30,7 @@ import {
 } from "@squillpad/ui";
 
 import { accessHeaders } from "./host-access";
+import { useMotionSettle } from "./useMotionSettle";
 import { ConnectionScreen } from "./ConnectionScreen";
 import { PageWorkspace } from "./PageWorkspace";
 import {
@@ -119,7 +123,19 @@ function isLoopbackHostname(hostname: string | undefined): boolean {
   );
 }
 
-const CANVAS_FULLSCREEN_TRANSITION_MS = 420;
+/** The canvas frame animates fullscreen changes; read it lazily because SpatialCanvas owns it. */
+function canvasFrameRef(app: RefObject<HTMLElement | null>): RefObject<Element | null> {
+  return {
+    get current() {
+      return app.current?.querySelector(".page-workspace .spatial-canvas-frame") ?? null;
+    },
+  } as RefObject<Element | null>;
+}
+
+/** A pointer held on the page canvas (ink, pan, selection or resize) blocks layout changes. */
+function canvasGestureActive(app: HTMLElement | null): boolean {
+  return app?.querySelector(".page-workspace .spatial-canvas[data-canvas-gesture]") != null;
+}
 // Matches the narrow breakpoint in responsive.css, where navigation becomes an overlay.
 const NAVIGATION_OVERLAY_QUERY = "(max-width: 900px)";
 
@@ -262,7 +278,8 @@ export function App() {
   const projectPresenceClientIdRef = useRef<string | undefined>(undefined);
   const canvasFullscreenRef = useRef(false);
   const canvasFullscreenPhaseRef = useRef<CanvasFullscreenPhase>("closed");
-  const canvasFullscreenTimerRef = useRef<number | undefined>(undefined);
+  // Set once the closing animation has settled and native fullscreen is being exited.
+  const canvasFullscreenExitingRef = useRef(false);
   if (projectPresenceClientIdRef.current === undefined) {
     projectPresenceClientIdRef.current = createProjectPresenceClientId();
   }
@@ -366,7 +383,13 @@ export function App() {
     if (navigationOverlay) setOverlayNavigationOpen(false);
   }, [navigationOverlay]);
   const toggleNavigation = useCallback(() => {
-    (navigationOverlay ? setOverlayNavigationOpen : setDockedNavigationOpen)((open) => !open);
+    if (navigationOverlay) {
+      setOverlayNavigationOpen((open) => !open);
+      return;
+    }
+    // The docked sidebar resizes the canvas, so it must not move under a held pointer.
+    if (canvasGestureActive(notebookAppRef.current)) return;
+    setDockedNavigationOpen((open) => !open);
   }, [navigationOverlay]);
   const closeNavigation = useCallback(
     ({ restoreFocus }: { readonly restoreFocus: boolean }) => {
@@ -380,37 +403,24 @@ export function App() {
     [navigationOverlay],
   );
   const completeCanvasFullscreen = useCallback(() => {
-    if (canvasFullscreenTimerRef.current !== undefined) {
-      window.clearTimeout(canvasFullscreenTimerRef.current);
-      canvasFullscreenTimerRef.current = undefined;
-    }
+    canvasFullscreenExitingRef.current = false;
     canvasFullscreenRef.current = false;
     canvasFullscreenPhaseRef.current = "closed";
     setCanvasFullscreen(false);
     setCanvasFullscreenPhase("closed");
   }, []);
-  const beginCanvasFullscreenOpen = useCallback(() => {
-    if (canvasFullscreenTimerRef.current !== undefined) {
-      window.clearTimeout(canvasFullscreenTimerRef.current);
-    }
-    canvasFullscreenPhaseRef.current = "opening";
-    setCanvasFullscreenPhase("opening");
-    canvasFullscreenTimerRef.current = window.setTimeout(() => {
-      canvasFullscreenTimerRef.current = undefined;
-      if (!canvasFullscreenRef.current) return;
-      canvasFullscreenPhaseRef.current = "open";
-      setCanvasFullscreenPhase("open");
-    }, CANVAS_FULLSCREEN_TRANSITION_MS);
-  }, []);
-  const beginCanvasFullscreenClose = useCallback(() => {
-    if (!canvasFullscreenRef.current || canvasFullscreenPhaseRef.current === "closing") return;
-    if (canvasFullscreenTimerRef.current !== undefined) {
-      window.clearTimeout(canvasFullscreenTimerRef.current);
-    }
-    canvasFullscreenPhaseRef.current = "closing";
-    setCanvasFullscreenPhase("closing");
-    canvasFullscreenTimerRef.current = window.setTimeout(() => {
-      canvasFullscreenTimerRef.current = undefined;
+  const fullscreenFrameRef = useMemo(() => canvasFrameRef(notebookAppRef), []);
+  const captureFullscreenReversal = useMotionSettle(
+    fullscreenFrameRef,
+    canvasFullscreenPhase,
+    (settled) => {
+      if (settled === "opening") {
+        if (!canvasFullscreenRef.current) return;
+        canvasFullscreenPhaseRef.current = "open";
+        setCanvasFullscreenPhase("open");
+        return;
+      }
+      canvasFullscreenExitingRef.current = true;
       const app = notebookAppRef.current;
       if (
         typeof document !== "undefined" &&
@@ -421,10 +431,25 @@ export function App() {
         return;
       }
       completeCanvasFullscreen();
-    }, CANVAS_FULLSCREEN_TRANSITION_MS);
-  }, [completeCanvasFullscreen]);
+    },
+    { openDurationMs: MOTION_LAYOUT_MS, closeDurationMs: MOTION_LAYOUT_MS },
+  );
+  const beginCanvasFullscreenOpen = useCallback(() => {
+    if (canvasFullscreenPhaseRef.current === "closing") captureFullscreenReversal();
+    canvasFullscreenExitingRef.current = false;
+    canvasFullscreenPhaseRef.current = "opening";
+    setCanvasFullscreenPhase("opening");
+  }, [captureFullscreenReversal]);
+  const beginCanvasFullscreenClose = useCallback(() => {
+    if (!canvasFullscreenRef.current || canvasFullscreenPhaseRef.current === "closing") return;
+    if (canvasFullscreenPhaseRef.current === "opening") captureFullscreenReversal();
+    canvasFullscreenPhaseRef.current = "closing";
+    setCanvasFullscreenPhase("closing");
+  }, [captureFullscreenReversal]);
   const toggleCanvasFullscreen = useCallback(
     (next: boolean) => {
+      // Fullscreen rescales the canvas, so it must not change under a held pointer.
+      if (canvasGestureActive(notebookAppRef.current)) return;
       if (!next) {
         beginCanvasFullscreenClose();
         return;
@@ -461,7 +486,7 @@ export function App() {
         return;
       }
       if (canvasFullscreenPhaseRef.current === "closing") {
-        if (canvasFullscreenTimerRef.current === undefined) completeCanvasFullscreen();
+        if (canvasFullscreenExitingRef.current) completeCanvasFullscreen();
         return;
       }
       beginCanvasFullscreenClose();
@@ -471,9 +496,6 @@ export function App() {
   }, [beginCanvasFullscreenClose, beginCanvasFullscreenOpen, completeCanvasFullscreen]);
   useEffect(
     () => () => {
-      if (canvasFullscreenTimerRef.current !== undefined) {
-        window.clearTimeout(canvasFullscreenTimerRef.current);
-      }
       if (
         typeof document !== "undefined" &&
         document.fullscreenElement === notebookAppRef.current &&

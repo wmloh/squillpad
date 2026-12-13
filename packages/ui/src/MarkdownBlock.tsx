@@ -1,7 +1,4 @@
-import {
-  DEFAULT_MARKDOWN_FONT_SIZE,
-  type MarkdownColorStyle,
-} from "@squillpad/core-model";
+import { DEFAULT_MARKDOWN_FONT_SIZE, type MarkdownColorStyle } from "@squillpad/core-model";
 import {
   useEffect,
   useLayoutEffect,
@@ -16,9 +13,10 @@ import { markdownBlockHeightFromContent } from "./markdown-layout";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { useMarkdownEditor, type MarkdownEditorPhase } from "./useMarkdownEditor";
 import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
+import { MOTION_LAYOUT_MS } from "./motion";
 
-const MARKDOWN_EDITOR_ENTER_DURATION_MS = 420;
-const MARKDOWN_EDITOR_EXIT_DURATION_MS = 360;
+const MARKDOWN_EDITOR_ENTER_DURATION_MS = MOTION_LAYOUT_MS;
+const MARKDOWN_EDITOR_EXIT_DURATION_MS = MOTION_LAYOUT_MS;
 const MARKDOWN_EDITOR_KEYBOARD_OFFSET_PROPERTY = "--markdown-editor-keyboard-offset-y";
 const MARKDOWN_EDITOR_KEYBOARD_MAX_HEIGHT_PROPERTY = "--markdown-editor-keyboard-max-height";
 
@@ -38,7 +36,11 @@ function readMarkdownEditorLayout(key: string): MarkdownEditorLayout | undefined
     const value: unknown = JSON.parse(raw);
     if (value === null || typeof value !== "object") return undefined;
     const layout = value as Record<string, unknown>;
-    if ([layout.left, layout.top, layout.width, layout.height].some((part) => typeof part !== "number" || !Number.isFinite(part)))
+    if (
+      [layout.left, layout.top, layout.width, layout.height].some(
+        (part) => typeof part !== "number" || !Number.isFinite(part),
+      )
+    )
       return undefined;
     return layout as unknown as MarkdownEditorLayout;
   } catch {
@@ -54,7 +56,11 @@ function writeMarkdownEditorLayout(key: string, layout: MarkdownEditorLayout): v
   }
 }
 
-function clampMarkdownEditorLayout(layout: MarkdownEditorLayout, surfaceWidth: number, surfaceHeight: number): MarkdownEditorLayout {
+function clampMarkdownEditorLayout(
+  layout: MarkdownEditorLayout,
+  surfaceWidth: number,
+  surfaceHeight: number,
+): MarkdownEditorLayout {
   const width = Math.min(Math.max(layout.width, Math.min(280, surfaceWidth)), surfaceWidth);
   const height = Math.min(Math.max(layout.height, Math.min(180, surfaceHeight)), surfaceHeight);
   return {
@@ -73,7 +79,6 @@ function markdownEditorLayoutsDiffer(a: MarkdownEditorLayout, b: MarkdownEditorL
     Math.abs(a.height - b.height) > 0.5
   );
 }
-
 
 export interface MarkdownBlockProps {
   readonly editorLayoutKey?: string;
@@ -134,7 +139,9 @@ export function MarkdownBlock({
   const onHeightChangeRef = useRef(onHeightChange);
   onHeightChangeRef.current = onHeightChange;
   const [editorLayout, setEditorLayout] = useState<MarkdownEditorLayout | undefined>(() =>
-    editing && editorLayoutKey !== undefined ? readMarkdownEditorLayout(editorLayoutKey) : undefined,
+    editing && editorLayoutKey !== undefined
+      ? readMarkdownEditorLayout(editorLayoutKey)
+      : undefined,
   );
   const editorDragRef = useRef<
     | {
@@ -147,10 +154,15 @@ export function MarkdownBlock({
       }
     | undefined
   >(undefined);
-  const [editorPhase, setEditorPhase] = useState<MarkdownEditorPhase>(editing ? "opening" : "closed");
+  const [editorPhase, setEditorPhase] = useState<MarkdownEditorPhase>(
+    editing ? "opening" : "closed",
+  );
 
   useLayoutEffect(() => {
-    if (editing) setEditorLayout(editorLayoutKey === undefined ? undefined : readMarkdownEditorLayout(editorLayoutKey));
+    if (editing)
+      setEditorLayout(
+        editorLayoutKey === undefined ? undefined : readMarkdownEditorLayout(editorLayoutKey),
+      );
   }, [editing, editorLayoutKey]);
 
   useEffect(() => {
@@ -159,7 +171,12 @@ export function MarkdownBlock({
 
   const editorSurface = () => {
     const editor = editorRef.current;
-    return editorPortalTarget ?? (editor?.offsetParent instanceof HTMLElement ? editor.offsetParent : blockRef.current?.parentElement);
+    return (
+      editorPortalTarget ??
+      (editor?.offsetParent instanceof HTMLElement
+        ? editor.offsetParent
+        : blockRef.current?.parentElement)
+    );
   };
   const editorBounds = (): MarkdownEditorLayout | undefined => {
     const editor = editorRef.current;
@@ -210,10 +227,17 @@ export function MarkdownBlock({
     const next = clampMarkdownEditorLayout(
       {
         ...drag.layout,
-        left: drag.mode === "move" ? drag.layout.left + event.clientX - drag.startX : drag.layout.left,
+        left:
+          drag.mode === "move" ? drag.layout.left + event.clientX - drag.startX : drag.layout.left,
         top: drag.mode === "move" ? drag.layout.top + event.clientY - drag.startY : drag.layout.top,
-        width: drag.mode === "resize" ? drag.layout.width + event.clientX - drag.startX : drag.layout.width,
-        height: drag.mode === "resize" ? drag.layout.height + event.clientY - drag.startY : drag.layout.height,
+        width:
+          drag.mode === "resize"
+            ? drag.layout.width + event.clientX - drag.startX
+            : drag.layout.width,
+        height:
+          drag.mode === "resize"
+            ? drag.layout.height + event.clientY - drag.startY
+            : drag.layout.height,
       },
       surface.clientWidth,
       surface.clientHeight,
@@ -320,10 +344,16 @@ export function MarkdownBlock({
   useLayoutEffect(() => {
     if (editorPhase === "closed" || editorLayout === undefined) return;
     const editor = editorRef.current;
-    const surface = editorPortalTarget ??
-      (editor?.offsetParent instanceof HTMLElement ? editor.offsetParent : blockRef.current?.parentElement);
+    const surface =
+      editorPortalTarget ??
+      (editor?.offsetParent instanceof HTMLElement
+        ? editor.offsetParent
+        : blockRef.current?.parentElement);
     if (surface === null || surface === undefined) return;
-    const update = () => applyEditorLayout(clampMarkdownEditorLayout(editorLayout, surface.clientWidth, surface.clientHeight));
+    const update = () =>
+      applyEditorLayout(
+        clampMarkdownEditorLayout(editorLayout, surface.clientWidth, surface.clientHeight),
+      );
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
@@ -742,7 +772,9 @@ function CodeMirrorEditor({
           >
             <option value="">Original</option>
             {colorStyles.map((style) => (
-              <option key={style.id} value={style.id}>{style.name}</option>
+              <option key={style.id} value={style.id}>
+                {style.name}
+              </option>
             ))}
           </select>
         </label>
