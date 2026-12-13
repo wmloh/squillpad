@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { shapeOutline } from "@squillpad/core-model";
+
 import {
   InkShapeGesture,
   INK_SHAPE_HOLD_MS,
+  inkShapeRecord,
   type InkShapeStroke,
 } from "./ink-shape-gesture";
 
@@ -34,8 +37,10 @@ describe("hold-to-shape gesture", () => {
       expect.objectContaining({
         id: stroke.id,
         kind: "rectangle",
-        start: { x: 100, y: 80 },
-        end: { x: 0, y: 0 },
+        center: { x: 50, y: 40 },
+        width: 100,
+        height: 80,
+        rotation: 0,
         style: {
           strokeColor: stroke.style.color,
           strokeWidth: 6,
@@ -77,19 +82,90 @@ describe("hold-to-shape gesture", () => {
     const gesture = new InkShapeGesture(preview);
     gesture.begin(stroke, { x: 0, y: 0 }, { x: 30, y: 0 }, 1);
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
-    expect(preview.mock.lastCall?.[0].end).toEqual({ x: 0, y: 0 });
+    expect(preview.mock.lastCall?.[0]).toMatchObject({ width: 100, height: 80 });
     gesture.move(stroke, { x: 10, y: 20 }, { x: 40, y: 20 }, 1);
     expect(preview.mock.lastCall?.[0]).toMatchObject({
-      start: { x: 100, y: 80 },
-      end: { x: 10, y: 20 },
+      center: { x: 55, y: 50 },
+      width: 90,
+      height: 60,
       kind: "rectangle",
     });
     expect(gesture.finish(7, { x: 45, y: 25 })).toMatchObject({
-      start: { x: 100, y: 80 },
-      end: { x: 15, y: 25 },
+      center: { x: 57.5, y: 52.5 },
+      width: 85,
+      height: 55,
       kind: "rectangle",
     });
     expect(preview).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("resizes a rotated box along its own axes while keeping the opposite corner", () => {
+    const angle = (30 * Math.PI) / 180;
+    const turn = ([x, y]: readonly number[]) =>
+      [x! * Math.cos(angle) - y! * Math.sin(angle), x! * Math.sin(angle) + y! * Math.cos(angle)] as [
+        number,
+        number,
+      ];
+    const tilted = {
+      ...stroke,
+      samples: Array.from({ length: 121 }, (_, index) => {
+        const along = (index / 120) * 520;
+        const point =
+          along < 160
+            ? [along, 0]
+            : along < 260
+              ? [160, along - 160]
+              : along < 420
+                ? [420 - along, 100]
+                : [0, 520 - along];
+        return turn(point);
+      }),
+    };
+    const gesture = new InkShapeGesture(vi.fn());
+    const corner = turn([160, 100]);
+    gesture.begin(tilted, { x: 0, y: 0 }, { x: corner[0], y: corner[1] }, 1);
+    vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
+    const along = turn([40, 0]);
+    const shape = gesture.finish(7, { x: corner[0] + along[0], y: corner[1] + along[1] })!;
+    expect(shape).toMatchObject({ kind: "rectangle" });
+    const record = inkShapeRecord(shape, 0);
+    const geometry = record.geometry as { kind: string; width: number; rotation?: number };
+    expect(geometry.kind).toBe("rectangle");
+    expect(geometry.rotation).toBeCloseTo(30, 0);
+    expect(geometry.width).toBeCloseTo(200, 0);
+    const [fixed] = shapeOutline(record);
+    expect(fixed!.x).toBeCloseTo(0, 0);
+    expect(fixed!.y).toBeCloseTo(0, 0);
+  });
+
+  it("moves only the triangle vertex nearest the hold point", () => {
+    const gesture = new InkShapeGesture(vi.fn());
+    const triangle: [number, number][] = [];
+    const vertices = [
+      [0, 120],
+      [70, 0],
+      [140, 120],
+    ] as const;
+    for (let index = 0; index <= 90; index++) {
+      const side = Math.floor(index / 30) % 3;
+      const ratio = (index % 30) / 30;
+      const [x0, y0] = vertices[side]!;
+      const [x1, y1] = vertices[(side + 1) % 3]!;
+      triangle.push([x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio]);
+    }
+    gesture.begin({ ...stroke, samples: triangle }, { x: 0, y: 0 }, { x: 2, y: 118 }, 1);
+    vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
+    const shape = gesture.finish(7, { x: -18, y: 128 });
+    expect(shape?.kind).toBe("triangle");
+    const record = inkShapeRecord(shape!, 0);
+    const outline = shapeOutline(record);
+    for (const [x, y] of [
+      [-20, 130],
+      [70, 0],
+      [140, 120],
+    ] as const) {
+      expect(outline.some((point) => Math.hypot(point.x - x, point.y - y) < 2)).toBe(true);
+    }
   });
 
   it("adjusts a line endpoint while fixing its start", () => {
@@ -109,10 +185,11 @@ describe("hold-to-shape gesture", () => {
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
     const shape = gesture.finish(7, { x: 120, y: 70 });
     expect(shape?.kind).toBe("line");
-    expect(shape?.start.x).toBeCloseTo(0);
-    expect(shape?.start.y).toBeCloseTo(0);
-    expect(shape?.end.x).toBeCloseTo(120);
-    expect(shape?.end.y).toBeCloseTo(70);
+    if (shape?.kind !== "line") return;
+    expect(shape.start.x).toBeCloseTo(0);
+    expect(shape.start.y).toBeCloseTo(0);
+    expect(shape.end.x).toBeCloseTo(120);
+    expect(shape.end.y).toBeCloseTo(70);
   });
 
   it.each(["finish", "cancel", "dispose"] as const)(

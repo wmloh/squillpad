@@ -1,7 +1,17 @@
-import type { InkPoint, InkStyle, ShapeStyle } from "@squillpad/core-model";
+import {
+  canonicalCoordinate,
+  normalizeShapeRotation,
+  rotatePoint,
+  triangleFromVertices,
+  type InkPoint,
+  type InkStyle,
+  type ShapeCanvasRecord,
+  type ShapeStyle,
+} from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
 import { clampShapeWidth } from "./drawing-limits";
+import { createShapeRecord } from "./drawing-tools";
 import {
   recognizeInkShape,
   type RecognizedInkShape,
@@ -17,9 +27,34 @@ export interface InkShapeStroke {
   readonly style: InkStyle;
 }
 
-export interface InkShapePreview extends RecognizedInkShape {
+export type InkShapePreview = RecognizedInkShape & {
   readonly id: string;
   readonly style: ShapeStyle;
+};
+
+/** Builds the canonical shape record for a recognized or adjusted stroke. */
+export function inkShapeRecord(shape: InkShapePreview, z: number): ShapeCanvasRecord {
+  if (shape.kind === "line") {
+    return createShapeRecord(shape.id, z, "line", shape.start, shape.end, shape.style);
+  }
+  const base = { id: shape.id, kind: "shape" as const, z, style: shape.style };
+  if (shape.kind === "triangle") return { ...base, ...triangleFromVertices(shape.vertices) };
+  const width = canonicalCoordinate(Math.max(1, shape.width));
+  const height = canonicalCoordinate(Math.max(1, shape.height));
+  const rotation = normalizeShapeRotation(shape.rotation);
+  return {
+    ...base,
+    position: [
+      canonicalCoordinate(shape.center.x - width / 2),
+      canonicalCoordinate(shape.center.y - height / 2),
+    ],
+    geometry: {
+      kind: shape.kind,
+      width,
+      height,
+      ...(rotation === undefined ? {} : { rotation }),
+    },
+  };
 }
 
 interface PendingStroke {
@@ -126,35 +161,9 @@ export class InkShapeGesture {
       );
       if (recognized === undefined) return;
       const { stroke, world } = pending;
-      let start = recognized.start;
-      let end = recognized.end;
-      if (recognized.kind !== "line") {
-        end = {
-          x:
-            Math.abs(world.x - start.x) <= Math.abs(world.x - end.x)
-              ? start.x
-              : end.x,
-          y:
-            Math.abs(world.y - start.y) <= Math.abs(world.y - end.y)
-              ? start.y
-              : end.y,
-        };
-        start = {
-          x:
-            end.x === recognized.start.x
-              ? recognized.end.x
-              : recognized.start.x,
-          y:
-            end.y === recognized.start.y
-              ? recognized.end.y
-              : recognized.start.y,
-        };
-      }
       const shape: InkShapePreview = {
-        kind: recognized.kind,
+        ...recognized,
         id: stroke.id,
-        start,
-        end,
         style: {
           strokeColor: stroke.style.color,
           strokeWidth: clampShapeWidth(stroke.style.width),
@@ -167,15 +176,48 @@ export class InkShapeGesture {
     }, INK_SHAPE_HOLD_MS);
   }
 
+  /** Moves the line end, the box corner or the triangle vertex nearest the hold point. */
   private adjustedShape(world: Point): InkShapePreview | undefined {
     if (this.adjustment === undefined) return;
     const { shape, holdPoint } = this.adjustment;
+    const delta = { x: world.x - holdPoint.x, y: world.y - holdPoint.y };
+    if (shape.kind === "line") {
+      return { ...shape, end: { x: shape.end.x + delta.x, y: shape.end.y + delta.y } };
+    }
+    if (shape.kind === "triangle") {
+      const distances = shape.vertices.map((vertex) =>
+        Math.hypot(vertex.x - holdPoint.x, vertex.y - holdPoint.y),
+      );
+      const nearest = distances.indexOf(Math.min(...distances));
+      const vertices = shape.vertices.map((vertex, index) =>
+        index === nearest ? { x: vertex.x + delta.x, y: vertex.y + delta.y } : vertex,
+      ) as unknown as typeof shape.vertices;
+      return { ...shape, vertices };
+    }
+    const origin = { x: 0, y: 0 };
+    const hold = rotatePoint(
+      { x: holdPoint.x - shape.center.x, y: holdPoint.y - shape.center.y },
+      origin,
+      -shape.rotation,
+    );
+    const local = rotatePoint(delta, origin, -shape.rotation);
+    const signX = hold.x < 0 ? -1 : 1;
+    const signY = hold.y < 0 ? -1 : 1;
+    const corner = {
+      x: (signX * shape.width) / 2 + local.x,
+      y: (signY * shape.height) / 2 + local.y,
+    };
+    const opposite = { x: (-signX * shape.width) / 2, y: (-signY * shape.height) / 2 };
+    const offset = rotatePoint(
+      { x: (corner.x + opposite.x) / 2, y: (corner.y + opposite.y) / 2 },
+      origin,
+      shape.rotation,
+    );
     return {
       ...shape,
-      end: {
-        x: shape.end.x + world.x - holdPoint.x,
-        y: shape.end.y + world.y - holdPoint.y,
-      },
+      center: { x: shape.center.x + offset.x, y: shape.center.y + offset.y },
+      width: Math.abs(corner.x - opposite.x),
+      height: Math.abs(corner.y - opposite.y),
     };
   }
 }

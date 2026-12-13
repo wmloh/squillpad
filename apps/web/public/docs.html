@@ -1098,17 +1098,27 @@
             settings can follow a signed-in profile across devices.
           </li>
           <li>
-            <strong>Hold ink to make a shape:</strong> draw a line, rectangle, or ellipse in one
-            Pen stroke, then hold the pen still for about 650 ms without releasing. Recognized
-            strokes snap to an editable shape. Keep holding and move the pen to resize, then release
-            to confirm. Rectangles and ellipses align with the canvas and keep the opposite corner
-            fixed during adjustment. Ambiguous strokes stay as ink; arrows and highlighter strokes
-            are not converted. Press <kbd>Escape</kbd> to cancel an unfinished stroke.
+            <strong>Hold ink to make a shape:</strong> draw a line, rectangle, ellipse, or
+            triangle in one Pen stroke with a stylus, mouse, or finger, then hold still for about
+            650 ms without releasing. Recognized strokes snap to an editable shape. A loop may
+            overlap its start or leave a small gap, and tilted rectangles and ellipses keep their
+            angle. Shapes within a few degrees of level snap level, and nearly equal sides snap to
+            squares and circles. Keep holding and move to resize from the nearest corner, or to move
+            the nearest triangle corner, then release to confirm. Ambiguous strokes and handwriting
+            stay as ink; arrows and highlighter strokes are not converted. Press
+            <kbd>Escape</kbd> to cancel an unfinished stroke.
           </li>
           <li>
             <strong>Make diagrams:</strong> choose <strong>Shapes</strong>, then Line, Arrow,
             Rectangle, or Ellipse. Turn on Fill when a shape needs a colored interior. Select
             objects to change their color, thickness, opacity, order, or grouping.
+          </li>
+          <li>
+            <strong>Edit shapes:</strong> select a shape to show its handles. Drag an edge or corner
+            to resize along the shape's own sides; hold <kbd>Shift</kbd> to keep its proportions.
+            Drag the round handle above a rectangle, ellipse, or triangle to rotate it; hold
+            <kbd>Shift</kbd> to snap to 15° steps. Drag a triangle's corner rings to reshape it. Each
+            drag is one undo step.
           </li>
           <li>
             <strong>Use images:</strong> paste supported PNG, JPEG, GIF, or WebP images onto the

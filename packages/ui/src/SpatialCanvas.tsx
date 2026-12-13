@@ -34,13 +34,20 @@ import {
   groupElements,
   insertElement,
   insertTextBoxGroupBlock,
+  moveTriangleVertex,
+  resizeBoxShapeInFrame,
   resizeElement,
+  rotatePoint,
+  rotateShape,
   sendBackward,
+  shapeOutline,
+  shapeRotation,
   sendToBack,
   setMarkdownColorStyle,
   assignTextBoxGroup,
   textBoxGroupBounds,
   ungroupElements,
+  type BoxShapeRecord,
   type CanvasBounds,
   type CanvasElement,
   type InkCanvasRecord,
@@ -111,13 +118,14 @@ import {
 import { searchMarkdown, type MarkdownSearchResult } from "./markdown-search";
 import { applyGeometryPreviews, type GeometryPreview } from "./geometry-preview";
 import { createInkRecord, pointerSampleToWorld, renderInkPath } from "./ink-engine";
-import { InkShapeGesture } from "./ink-shape-gesture";
+import { InkShapeGesture, inkShapeRecord } from "./ink-shape-gesture";
 import {
   CanvasPerformanceInstrumentation,
   type CanvasPerformanceSnapshot,
 } from "./performance-instrumentation";
 import {
   CanvasElementLayer,
+  type ShapeEditDrag,
   InkToolCursor as CanvasInkToolCursor,
   pointsToSvgPath as canvasPointsToSvgPath,
 } from "./CanvasElementLayer";
@@ -249,6 +257,7 @@ interface ResizeDrag {
   readonly handle: ResizeHandle;
   readonly pointerId: number;
   readonly point: Point;
+  readonly rotatedShape?: BoxShapeRecord;
 }
 
 interface ActiveInkStroke {
@@ -291,6 +300,7 @@ interface ActivePictureInPicture {
 const CULLING_MARGIN_SCREEN_PX = 320;
 const MAX_LASER_TRACE_POINTS = 4096;
 const ELEMENT_DRAG_THRESHOLD_SCREEN_PX = 4;
+const ROTATION_SNAP_DEGREES = 15;
 
 /** World-space canvas with editing controls or a read-only pan and zoom surface. */
 export const SpatialCanvas = forwardRef<SpatialCanvasHandle, SpatialCanvasProps>(SpatialCanvasImpl);
@@ -372,6 +382,7 @@ function SpatialCanvasImpl(
   const pendingElementDragRef = useRef<ElementDrag | undefined>(undefined);
   const elementDragRef = useRef<ElementDrag | undefined>(undefined);
   const resizeDragRef = useRef<ResizeDrag | undefined>(undefined);
+  const shapeEditDragRef = useRef<ShapeEditDrag | undefined>(undefined);
   const manualMarkdownHeightRef = useRef(new Set<string>());
   const activeInkRef = useRef<ActiveInkStroke | undefined>(undefined);
   const activePathRef = useRef<ActivePath | undefined>(undefined);
@@ -706,14 +717,7 @@ function SpatialCanvasImpl(
         setActiveShape(
           shape === undefined
             ? undefined
-            : createShapeRecord(
-                shape.id,
-                elementsRef.current.length,
-                shape.kind,
-                shape.start,
-                shape.end,
-                shape.style,
-              ),
+            : inkShapeRecord(shape, elementsRef.current.length),
         );
       }),
     [renderActiveInkPreview],
@@ -873,6 +877,13 @@ function SpatialCanvasImpl(
     }
     setTextGroupDropTarget(textBoxGroupAtPoint(textBoxGroups, point));
   };
+  const updateShapePreview = (shape: ShapeCanvasRecord) =>
+    updateGeometryPreview({
+      kind: "shape",
+      elementId: shape.id,
+      position: shape.position,
+      geometry: shape.geometry,
+    });
   const commitGeometryPreview = () => {
     const preview = localGeometryPreviewRef.current;
     if (preview === undefined) return;
@@ -1114,6 +1125,7 @@ function SpatialCanvasImpl(
     pendingElementDragRef.current = undefined;
     elementDragRef.current = undefined;
     resizeDragRef.current = undefined;
+    shapeEditDragRef.current = undefined;
     manualMarkdownHeightRef.current.clear();
     activeInkRef.current = undefined;
     activePathRef.current = undefined;
@@ -1167,6 +1179,7 @@ function SpatialCanvasImpl(
     pendingElementDragRef.current = undefined;
     elementDragRef.current = undefined;
     resizeDragRef.current = undefined;
+    shapeEditDragRef.current = undefined;
     gestureHistoryRef.current = undefined;
     activeInkRef.current = undefined;
     activePathRef.current = undefined;
@@ -1731,6 +1744,7 @@ function SpatialCanvasImpl(
     }
     if (elementDragRef.current?.pointerId === pointerId) elementDragRef.current = undefined;
     if (resizeDragRef.current?.pointerId === pointerId) resizeDragRef.current = undefined;
+    if (shapeEditDragRef.current?.pointerId === pointerId) shapeEditDragRef.current = undefined;
     navigationGesture.cancel(pointerId);
     finishGesture();
     setTextGroupDropTarget(undefined);
@@ -2144,17 +2158,62 @@ function SpatialCanvasImpl(
       if (resizedElement?.kind === "markdown" && Math.abs(delta.y) > 1) {
         manualMarkdownHeightRef.current.add(resizeDrag.elementId);
       }
+      const keepAspect = event.shiftKey && resizedElement?.kind === "shape";
+      const rotated = resizeDrag.rotatedShape;
+      if (rotated !== undefined) {
+        // Rotated boxes resize along their own axes so the opposite handle stays still.
+        const { width, height, rotation = 0 } = rotated.geometry as {
+          width: number;
+          height: number;
+          rotation?: number;
+        };
+        const local = rotatePoint(delta, { x: 0, y: 0 }, -rotation);
+        const frame = resizeBoundsForHandle(
+          { x: 0, y: 0, width, height },
+          resizeDrag.handle,
+          local,
+          24,
+          keepAspect,
+        );
+        updateShapePreview(resizeBoxShapeInFrame(rotated, frame));
+        return;
+      }
       const resizedBounds = resizeBoundsForHandle(
         resizeDrag.bounds,
         resizeDrag.handle,
         delta,
         resizedElement?.kind === "markdown" ? 72 : 24,
+        keepAspect,
       );
       updateGeometryPreview({
         kind: "resize",
         elementId: resizeDrag.elementId,
         bounds: resizedBounds,
       });
+      return;
+    }
+    const shapeEdit = shapeEditDragRef.current;
+    if (shapeEdit?.pointerId === event.pointerId) {
+      event.preventDefault();
+      if (shapeEdit.kind === "vertex") {
+        const start = shapeOutline(shapeEdit.element)[shapeEdit.index];
+        if (start === undefined) return;
+        updateShapePreview(
+          moveTriangleVertex(shapeEdit.element, shapeEdit.index, {
+            x: start.x + world.x - shapeEdit.point.x,
+            y: start.y + world.y - shapeEdit.point.y,
+          }),
+        );
+        return;
+      }
+      const angle = Math.atan2(world.y - shapeEdit.center.y, world.x - shapeEdit.center.x);
+      let delta = ((angle - shapeEdit.startAngle) * 180) / Math.PI;
+      if (event.shiftKey) {
+        // Box shapes snap their absolute angle; triangles snap the turn applied to them.
+        const current = shapeRotation(shapeEdit.element.geometry);
+        delta = Math.round((current + delta) / ROTATION_SNAP_DEGREES) * ROTATION_SNAP_DEGREES - current;
+      }
+      updateShapePreview(rotateShape(shapeEdit.element, delta));
       return;
     }
     const pendingElementDrag = pendingElementDragRef.current;
@@ -2223,6 +2282,9 @@ function SpatialCanvasImpl(
     }
     if (elementDragRef.current?.pointerId === event.pointerId) elementDragRef.current = undefined;
     if (resizeDragRef.current?.pointerId === event.pointerId) resizeDragRef.current = undefined;
+    if (shapeEditDragRef.current?.pointerId === event.pointerId) {
+      shapeEditDragRef.current = undefined;
+    }
     const hasPointers = navigationGesture.end(event.pointerId, tool !== "select");
     setIsPanning((readOnly || tool !== "select") && hasPointers);
   };
@@ -2320,7 +2382,10 @@ function SpatialCanvasImpl(
       endNavigationPointer(event);
       return;
     }
-    if (resizeDragRef.current?.pointerId === event.pointerId) {
+    if (
+      resizeDragRef.current?.pointerId === event.pointerId ||
+      shapeEditDragRef.current?.pointerId === event.pointerId
+    ) {
       commitGeometryPreview();
       endNavigationPointer(event);
       return;
@@ -2345,14 +2410,7 @@ function SpatialCanvasImpl(
               appendMovedSamples(activeStroke.samples, eventInkSamples(event)),
               activeStroke.style,
             )
-          : createShapeRecord(
-              shape.id,
-              elementsRef.current.length,
-              shape.kind,
-              shape.start,
-              shape.end,
-              shape.style,
-            );
+          : inkShapeRecord(shape, elementsRef.current.length);
       activeInkRef.current = undefined;
       activePenPointerRef.current = undefined;
       renderActiveInkPreview(undefined);
@@ -2444,7 +2502,8 @@ function SpatialCanvasImpl(
     }
     if (
       elementDragRef.current?.pointerId === event.pointerId ||
-      resizeDragRef.current?.pointerId === event.pointerId
+      resizeDragRef.current?.pointerId === event.pointerId ||
+      shapeEditDragRef.current?.pointerId === event.pointerId
     ) {
       commitGeometryPreview();
     }
@@ -3519,6 +3578,7 @@ function SpatialCanvasImpl(
           cameraRef={cameraRef}
           gestureHistoryRef={gestureHistoryRef}
           resizeDragRef={resizeDragRef}
+          shapeEditDragRef={shapeEditDragRef}
           elementDragRef={elementDragRef}
           localPoint={localPoint}
           setSelectedTextGroupId={setSelectedTextGroupId}
@@ -3751,8 +3811,12 @@ function resizeBoundsForHandle(
   handle: ResizeHandle,
   delta: Point,
   minimumHeight: number,
+  keepAspect = false,
 ): CanvasBounds {
   const minimumWidth = 24;
+  if (keepAspect && bounds.width > 0 && bounds.height > 0) {
+    return proportionalBoundsForHandle(bounds, handle, delta, Math.max(minimumWidth, minimumHeight));
+  }
   let x = bounds.x;
   let y = bounds.y;
   let width = bounds.width;
@@ -3773,6 +3837,36 @@ function resizeBoundsForHandle(
     height = Math.max(minimumHeight, bounds.height + delta.y);
   }
 
+  return { x, y, width, height };
+}
+
+/** Scales from the opposite corner, or symmetrically about the far edge's midpoint. */
+function proportionalBoundsForHandle(
+  bounds: CanvasBounds,
+  handle: ResizeHandle,
+  delta: Point,
+  minimumSize: number,
+): CanvasBounds {
+  const horizontal = handle.includes("e") ? 1 : handle.includes("w") ? -1 : 0;
+  const vertical = handle.includes("s") ? 1 : handle.includes("n") ? -1 : 0;
+  const scaleX = horizontal === 0 ? 0 : (bounds.width + horizontal * delta.x) / bounds.width;
+  const scaleY = vertical === 0 ? 0 : (bounds.height + vertical * delta.y) / bounds.height;
+  const minimumScale = minimumSize / Math.min(bounds.width, bounds.height);
+  const scale = Math.max(minimumScale, horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY);
+  const width = bounds.width * scale;
+  const height = bounds.height * scale;
+  const x =
+    horizontal === 1
+      ? bounds.x
+      : horizontal === -1
+        ? bounds.x + bounds.width - width
+        : bounds.x + (bounds.width - width) / 2;
+  const y =
+    vertical === 1
+      ? bounds.y
+      : vertical === -1
+        ? bounds.y + bounds.height - height
+        : bounds.y + (bounds.height - height) / 2;
   return { x, y, width, height };
 }
 

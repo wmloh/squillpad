@@ -5,6 +5,14 @@ import {
   type MarkdownCanvasRecord,
   type ShapeCanvasRecord,
 } from "./canonical-format.js";
+import {
+  boxShapeFromCenter,
+  isBoxShape,
+  shapeBounds,
+  shapeRotation,
+  triangleFromVertices,
+  triangleVertices,
+} from "./shape-geometry.js";
 
 /** A heterogeneous object that participates in the shared page canvas model. */
 export type CanvasElement = CanvasRecord;
@@ -153,19 +161,7 @@ function calculateElementBounds(element: CanvasElement): CanvasBounds {
   if (element.kind === "ink") {
     return pointBounds(element.position, element.points, element.style.width / 2);
   }
-  if (element.geometry.kind === "rectangle" || element.geometry.kind === "ellipse") {
-    return {
-      x: element.position[0],
-      y: element.position[1],
-      width: element.geometry.width,
-      height: element.geometry.height,
-    };
-  }
-  return pointBounds(
-    element.position,
-    [element.geometry.start, element.geometry.end],
-    element.style.strokeWidth / 2,
-  );
+  return shapeBounds(element);
 }
 
 function pointBounds(
@@ -303,10 +299,21 @@ export function resizeElement(
     if (element.kind === "markdown" || element.kind === "image") {
       return { ...element, position, width, height };
     }
-    if (element.geometry.kind === "rectangle" || element.geometry.kind === "ellipse") {
-      return { ...element, position, geometry: { ...element.geometry, width, height } };
-    }
     const current = elementBounds(element);
+    if (isBoxShape(element)) {
+      const rotation = shapeRotation(element.geometry);
+      if (rotation === 0) {
+        return { ...element, position, geometry: { ...element.geometry, width, height } };
+      }
+      // Rotated boxes scale their own frame by the change in their axis-aligned bounds.
+      return boxShapeFromCenter(
+        element,
+        { x: bounds.x + width / 2, y: bounds.y + height / 2 },
+        element.geometry.width * (width / Math.max(current.width, 0.001)),
+        element.geometry.height * (height / Math.max(current.height, 0.001)),
+        rotation,
+      );
+    }
     const scaleX = width / Math.max(current.width, 0.001);
     const scaleY = height / Math.max(current.height, 0.001);
     const resizePoint = (point: readonly [number, number]) =>
@@ -314,13 +321,31 @@ export function resizeElement(
         canonicalCoordinate((element.position[0] + point[0] - current.x) * scaleX),
         canonicalCoordinate((element.position[1] + point[1] - current.y) * scaleY),
       ] as const;
+    const geometry = element.geometry;
+    if (geometry.kind === "rectangle" || geometry.kind === "ellipse") return element;
+    if (geometry.kind === "triangle") {
+      const padding = element.style.strokeWidth / 2;
+      const innerScaleX =
+        Math.max(width - 2 * padding, 0.001) / Math.max(current.width - 2 * padding, 0.001);
+      const innerScaleY =
+        Math.max(height - 2 * padding, 0.001) / Math.max(current.height - 2 * padding, 0.001);
+      return {
+        ...element,
+        ...triangleFromVertices(
+          triangleVertices({ ...element, geometry }).map((vertex) => ({
+            x: bounds.x + padding + (vertex.x - current.x - padding) * innerScaleX,
+            y: bounds.y + padding + (vertex.y - current.y - padding) * innerScaleY,
+          })),
+        ),
+      };
+    }
     return {
       ...element,
       position,
       geometry: {
         ...element.geometry,
-        start: resizePoint(element.geometry.start),
-        end: resizePoint(element.geometry.end),
+        start: resizePoint(geometry.start),
+        end: resizePoint(geometry.end),
       },
     };
   });

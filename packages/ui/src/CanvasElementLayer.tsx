@@ -5,6 +5,7 @@ import {
   type CSSProperties,
   type Dispatch,
   type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
   type SetStateAction,
@@ -22,9 +23,14 @@ import type {
 } from "@squillpad/core-model";
 import {
   boundsContainPoint,
+  boxShapeCenter,
   elementBounds,
+  isBoxShape,
+  shapeRotation,
+  type BoxShapeRecord,
   expandGroupedSelection,
   isResizableElement,
+  shapeOutline,
   textBoxGroupInsertionY,
   textBoxGroupMemberIds,
 } from "@squillpad/core-model";
@@ -46,7 +52,26 @@ export interface ResizeDragShape {
   readonly handle: ResizeHandle;
   readonly pointerId: number;
   readonly point: Point;
+  /** A rotated box resizes in its own frame from this starting record. */
+  readonly rotatedShape?: BoxShapeRecord;
 }
+
+/** A select-tool rotation or triangle-vertex drag, measured from the starting record. */
+export type ShapeEditDrag =
+  | {
+      readonly kind: "rotate";
+      readonly element: ShapeCanvasRecord;
+      readonly center: Point;
+      readonly startAngle: number;
+      readonly pointerId: number;
+    }
+  | {
+      readonly kind: "vertex";
+      readonly element: ShapeCanvasRecord;
+      readonly index: number;
+      readonly point: Point;
+      readonly pointerId: number;
+    };
 
 export const RESIZE_HANDLES: readonly ResizeHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -83,6 +108,7 @@ export interface CanvasElementLayerProps {
   readonly cameraRef: MutableRefObject<Camera>;
   readonly gestureHistoryRef: MutableRefObject<string | undefined>;
   readonly resizeDragRef: MutableRefObject<ResizeDragShape | undefined>;
+  readonly shapeEditDragRef: MutableRefObject<ShapeEditDrag | undefined>;
   readonly elementDragRef: MutableRefObject<
     | {
         readonly ids: ReadonlySet<string>;
@@ -131,6 +157,7 @@ export interface CanvasElementLayerProps {
 }
 
 const LASER_POINTER_TIP_RADIUS = 5;
+const TRIANGLE_FRAME_PADDING = 14;
 
 export function CanvasElementLayer({
   pageId,
@@ -165,6 +192,7 @@ export function CanvasElementLayer({
   cameraRef,
   gestureHistoryRef,
   resizeDragRef,
+  shapeEditDragRef,
   elementDragRef,
   localPoint,
   setSelectedTextGroupId,
@@ -268,7 +296,7 @@ export function CanvasElementLayer({
           <div
             key={element.id}
             data-canvas-element-id={element.id}
-            className={`canvas-element kind-${element.kind} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
+            className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && element.geometry.kind === "triangle" ? "is-triangle" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
             style={{
               left: bounds.x,
               top: bounds.y,
@@ -381,44 +409,149 @@ export function CanvasElementLayer({
               showElementSelection &&
               selectedElements.length === 1 &&
               isResizableElement(element) &&
-              RESIZE_HANDLES.map((handle) => (
-                <button
-                  key={handle}
-                  type="button"
-                  className={`canvas-resize-handle is-${handle}`}
-                  aria-label={`Resize ${element.kind} element${handle === "se" ? "" : ` from ${resizeHandleLabel(handle)}`}`}
-                  title={`Resize from ${resizeHandleLabel(handle)}`}
-                  onPointerDown={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const point = localPoint(event.clientX, event.clientY);
-                    gestureHistoryRef.current = randomId();
-                    resizeDragRef.current = {
-                      bounds,
-                      elementId: element.id,
-                      handle,
-                      pointerId: event.pointerId,
-                      point: viewportToWorld(point, cameraRef.current),
-                    };
-                    surfaceRef.current?.setPointerCapture(event.pointerId);
-                  }}
-                />
-              ))}
+              (() => {
+                const worldPoint = (event: ReactPointerEvent) =>
+                  viewportToWorld(localPoint(event.clientX, event.clientY), cameraRef.current);
+                const beginHandleDrag = (event: ReactPointerEvent) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  gestureHistoryRef.current = randomId();
+                  surfaceRef.current?.setPointerCapture(event.pointerId);
+                };
+                const rotatedShape =
+                  element.kind === "shape" &&
+                  isBoxShape(element) &&
+                  shapeRotation(element.geometry) !== 0
+                    ? element
+                    : undefined;
+                const resizeHandles = RESIZE_HANDLES.map((handle) => (
+                  <button
+                    key={handle}
+                    type="button"
+                    className={`canvas-resize-handle is-${handle}`}
+                    aria-label={`Resize ${element.kind} element${handle === "se" ? "" : ` from ${resizeHandleLabel(handle)}`}`}
+                    title={`Resize from ${resizeHandleLabel(handle)}${element.kind === "shape" ? "; Shift keeps proportions" : ""}`}
+                    onPointerDown={(event) => {
+                      beginHandleDrag(event);
+                      resizeDragRef.current = {
+                        bounds,
+                        elementId: element.id,
+                        handle,
+                        pointerId: event.pointerId,
+                        point: worldPoint(event),
+                        ...(rotatedShape === undefined ? {} : { rotatedShape }),
+                      };
+                    }}
+                  />
+                ));
+                if (element.kind !== "shape") return resizeHandles;
+                const geometry = element.geometry;
+                const frame = isBoxShape(element)
+                  ? {
+                      left: element.position[0] - bounds.x,
+                      top: element.position[1] - bounds.y,
+                      width: (geometry as { width: number }).width,
+                      height: (geometry as { height: number }).height,
+                      transform:
+                        rotatedShape === undefined
+                          ? undefined
+                          : `rotate(${shapeRotation(geometry)}deg)`,
+                    }
+                  : geometry.kind === "triangle"
+                    ? // Keep frame handles clear of the vertex handles at its edges.
+                      {
+                        left: -TRIANGLE_FRAME_PADDING,
+                        top: -TRIANGLE_FRAME_PADDING,
+                        width: bounds.width + 2 * TRIANGLE_FRAME_PADDING,
+                        height: bounds.height + 2 * TRIANGLE_FRAME_PADDING,
+                      }
+                    : { left: 0, top: 0, width: bounds.width, height: bounds.height };
+                const rotatable = geometry.kind !== "line" && geometry.kind !== "arrow";
+                return (
+                  <>
+                    <div className="canvas-shape-frame" style={frame}>
+                      {resizeHandles}
+                      {rotatable && (
+                        <button
+                          type="button"
+                          className="canvas-rotate-handle"
+                          aria-label={`Rotate ${geometry.kind}`}
+                          title="Rotate; Shift snaps to 15°"
+                          onPointerDown={(event) => {
+                            beginHandleDrag(event);
+                            const point = worldPoint(event);
+                            const center = isBoxShape(element)
+                              ? boxShapeCenter(element)
+                              : { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+                            shapeEditDragRef.current = {
+                              kind: "rotate",
+                              element,
+                              center,
+                              startAngle: Math.atan2(point.y - center.y, point.x - center.x),
+                              pointerId: event.pointerId,
+                            };
+                          }}
+                        />
+                      )}
+                    </div>
+                    {geometry.kind === "triangle" &&
+                      shapeOutline(element).map((vertex, index) => (
+                        <button
+                          key={`vertex-${index}`}
+                          type="button"
+                          className="canvas-vertex-handle"
+                          style={{ left: vertex.x - bounds.x, top: vertex.y - bounds.y }}
+                          aria-label={`Move triangle corner ${index + 1}`}
+                          title="Move corner"
+                          onPointerDown={(event) => {
+                            beginHandleDrag(event);
+                            shapeEditDragRef.current = {
+                              kind: "vertex",
+                              element,
+                              index,
+                              point: worldPoint(event),
+                              pointerId: event.pointerId,
+                            };
+                          }}
+                        />
+                      ))}
+                  </>
+                );
+              })()}
           </div>
         );
       })}
       {(selectedTextGroupId === undefined ? visibleSelectedElements : []).map((element) => {
         const bounds = elementBounds(element);
+        const rotation =
+          element.kind === "shape" && isBoxShape(element) ? shapeRotation(element.geometry) : 0;
+        const frame =
+          element.kind === "shape" && element.geometry.kind === "triangle"
+            ? {
+                x: bounds.x - TRIANGLE_FRAME_PADDING,
+                y: bounds.y - TRIANGLE_FRAME_PADDING,
+                width: bounds.width + 2 * TRIANGLE_FRAME_PADDING,
+                height: bounds.height + 2 * TRIANGLE_FRAME_PADDING,
+              }
+            : rotation === 0 || element.kind !== "shape"
+            ? bounds
+            : {
+                x: element.position[0],
+                y: element.position[1],
+                width: (element.geometry as { width: number }).width,
+                height: (element.geometry as { height: number }).height,
+              };
         return (
           <div
             key={`selection-${element.id}`}
             className={`canvas-selection-overlay kind-${element.kind}`}
             aria-hidden="true"
             style={{
-              left: bounds.x,
-              top: bounds.y,
-              width: bounds.width,
-              height: bounds.height,
+              left: frame.x,
+              top: frame.y,
+              width: frame.width,
+              height: frame.height,
+              transform: rotation === 0 ? undefined : `rotate(${rotation}deg)`,
               zIndex: selectionZIndex,
             }}
           >
@@ -668,6 +801,37 @@ export function CanvasElementView({
       </svg>
     );
   }
+  const paint = {
+    fill: style.fillColor ?? "none",
+    stroke: style.strokeColor,
+    strokeWidth: style.strokeWidth,
+    opacity: style.opacity,
+  };
+  if (geometry.kind === "triangle") {
+    return (
+      <svg
+        className="canvas-vector"
+        viewBox={`0 0 ${bounds.width} ${bounds.height}`}
+        preserveAspectRatio="none"
+      >
+        <polygon
+          points={shapeOutline(element)
+            .map((point) => `${point.x - bounds.x},${point.y - bounds.y}`)
+            .join(" ")}
+          strokeLinejoin="round"
+          {...paint}
+        />
+      </svg>
+    );
+  }
+  // Box shapes draw in their unrotated frame, offset inside the rotated bounds.
+  const left = element.position[0] - bounds.x;
+  const top = element.position[1] - bounds.y;
+  const rotation = geometry.rotation ?? 0;
+  const transform =
+    rotation === 0
+      ? undefined
+      : `rotate(${rotation} ${left + geometry.width / 2} ${top + geometry.height / 2})`;
   return (
     <svg
       className="canvas-vector"
@@ -676,25 +840,21 @@ export function CanvasElementView({
     >
       {geometry.kind === "rectangle" ? (
         <rect
-          x={style.strokeWidth / 2}
-          y={style.strokeWidth / 2}
-          width={Math.max(0, bounds.width - style.strokeWidth)}
-          height={Math.max(0, bounds.height - style.strokeWidth)}
-          fill={style.fillColor ?? "none"}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          opacity={style.opacity}
+          x={left + style.strokeWidth / 2}
+          y={top + style.strokeWidth / 2}
+          width={Math.max(0, geometry.width - style.strokeWidth)}
+          height={Math.max(0, geometry.height - style.strokeWidth)}
+          transform={transform}
+          {...paint}
         />
       ) : (
         <ellipse
-          cx={bounds.width / 2}
-          cy={bounds.height / 2}
-          rx={Math.max(0, (bounds.width - style.strokeWidth) / 2)}
-          ry={Math.max(0, (bounds.height - style.strokeWidth) / 2)}
-          fill={style.fillColor ?? "none"}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          opacity={style.opacity}
+          cx={left + geometry.width / 2}
+          cy={top + geometry.height / 2}
+          rx={Math.max(0, (geometry.width - style.strokeWidth) / 2)}
+          ry={Math.max(0, (geometry.height - style.strokeWidth) / 2)}
+          transform={transform}
+          {...paint}
         />
       )}
     </svg>

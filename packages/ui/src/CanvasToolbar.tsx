@@ -249,7 +249,7 @@ export function CanvasToolbar({
     };
   }, [fullscreen, toolbarHeight, shapeOpacityMenuRef, onPositionShapeMenu]);
   const fillableShapes = selectedShapes.filter(
-    (shape) => shape.geometry.kind === "rectangle" || shape.geometry.kind === "ellipse",
+    (shape) => shape.geometry.kind !== "line" && shape.geometry.kind !== "arrow",
   );
   const showFill =
     selectedShapes.length > 0

@@ -1301,6 +1301,67 @@
   transform: translateY(-50%);
   cursor: ew-resize;
 }
+/* Shape handles follow a rotated box's own frame; the frame itself ignores pointers. */
+.canvas-shape-frame {
+  position: absolute;
+  pointer-events: none;
+}
+.canvas-shape-frame > button {
+  pointer-events: auto;
+}
+.canvas-rotate-handle,
+.canvas-vertex-handle {
+  position: absolute;
+  z-index: 5;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 2px solid var(--app-accent-contrast);
+  border-radius: 50%;
+  background: var(--app-accent-strong);
+  touch-action: none;
+}
+.canvas-rotate-handle {
+  top: -32px;
+  left: 50%;
+  transform: translateX(-50%);
+  cursor: grab;
+}
+.canvas-rotate-handle::after {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 2px;
+  height: 18px;
+  content: "";
+  background: var(--app-accent-strong);
+  transform: translateX(-50%);
+  /* The connector is decorative so clicks just above a shape still reach the canvas. */
+  pointer-events: none;
+}
+.canvas-rotate-handle:active {
+  cursor: grabbing;
+}
+.canvas-vertex-handle {
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--app-accent-strong);
+  background: var(--app-surface);
+  transform: translate(-50%, -50%);
+  cursor: move;
+}
+.canvas-resize-handle:focus-visible,
+.canvas-rotate-handle:focus-visible,
+.canvas-vertex-handle:focus-visible {
+  outline: 2px solid var(--app-accent-strong);
+  outline-offset: 2px;
+}
+/* Their selection overlay already outlines the rotated or padded shape frame. */
+.canvas-element.is-rotated.is-hovered,
+.canvas-element.is-rotated.is-selected,
+.canvas-element.is-triangle.is-selected {
+  outline: none;
+}
 .canvas-origin::before,
 .canvas-origin::after {
   position: absolute;

@@ -1,4 +1,15 @@
-import { expect, openNewPage, pageApiPath, test, type Page } from "./support";
+import { readFile } from "node:fs/promises";
+
+import {
+  expect,
+  expectSaved,
+  openFreshClient,
+  openNewPage,
+  pageApiPath,
+  reopenHost,
+  test,
+  type Page,
+} from "./support";
 
 const HOLD_WAIT_MS = 850;
 const rectangle = [
@@ -22,11 +33,11 @@ async function freshPage(page: Page) {
   return canvas;
 }
 
-async function drawHeld(page: Page, points = rectangle) {
+async function drawHeld(page: Page, points = rectangle, offset = { x: 140, y: 100 }) {
   const bounds = (await page
     .getByLabel("Infinite page canvas", { exact: true })
     .boundingBox())!;
-  const origin = { x: bounds.x + 140, y: bounds.y + 100 };
+  const origin = { x: bounds.x + offset.x, y: bounds.y + offset.y };
   await page.mouse.move(origin.x + points[0]![0]!, origin.y + points[0]![1]!);
   await page.mouse.down();
   for (const point of points.slice(1)) {
@@ -36,6 +47,38 @@ async function drawHeld(page: Page, points = rectangle) {
   }
   const last = points[points.length - 1]!;
   return { x: origin.x + last[0]!, y: origin.y + last[1]! };
+}
+
+/** Returns the screen point midway along a rotated box record's top edge. */
+async function outlinePoint(
+  page: Page,
+  record: { id: string; position: number[]; geometry: { width: number; height: number; rotation?: number } },
+): Promise<[number, number]> {
+  const element = page.locator(`[data-canvas-element-id="${record.id}"]`);
+  const box = (await element.boundingBox())!;
+  const { width, height, rotation = 0 } = record.geometry;
+  const angle = (rotation * Math.PI) / 180;
+  // The element box is the rotated outline's bounds, so its center is the shape center.
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const local = { x: width / 4, y: -height / 2 + 1 };
+  return [
+    center.x + local.x * Math.cos(angle) - local.y * Math.sin(angle),
+    center.y + local.x * Math.sin(angle) + local.y * Math.cos(angle),
+  ];
+}
+
+/** Returns the screen point of a triangle record's first edge midpoint. */
+async function trianglePoint(
+  page: Page,
+  record: { id: string; geometry: { vertices: number[][] }; style: { strokeWidth: number } },
+): Promise<[number, number]> {
+  const box = (await page.locator(`[data-canvas-element-id="${record.id}"]`).boundingBox())!;
+  const vertices = record.geometry.vertices;
+  // Relative vertices start at the record position; bounds add half a stroke around them.
+  const left = Math.min(...vertices.map((vertex) => vertex[0]!)) - record.style.strokeWidth / 2;
+  const top = Math.min(...vertices.map((vertex) => vertex[1]!)) - record.style.strokeWidth / 2;
+  const [a, b] = vertices as [number[], number[]];
+  return [box.x + (a[0]! + b[0]!) / 2 - left, box.y + (a[1]! + b[1]!) / 2 - top];
 }
 
 async function records(page: Page) {
@@ -212,6 +255,266 @@ test("recognizes a stylus line and adjusts its endpoint before release", async (
     page.locator("[data-canvas-element-id].kind-shape line"),
   ).toBeVisible();
   await client.detach();
+});
+
+function rotated(points: number[][], degrees: number) {
+  const angle = (degrees * Math.PI) / 180;
+  return points.map(([x, y]) => [
+    x! * Math.cos(angle) - y! * Math.sin(angle),
+    x! * Math.sin(angle) + y! * Math.cos(angle),
+  ]);
+}
+
+function loop(turns: number, wobble = 0) {
+  const count = Math.round(56 * turns);
+  return Array.from({ length: count + 1 }, (_, index) => {
+    const angle = (index / 56) * 2 * Math.PI;
+    const radius = 70 + Math.sin(index * 1.9) * wobble;
+    return [80 + radius * Math.cos(angle), 70 + radius * Math.sin(angle)];
+  });
+}
+
+const imperfectMouseShapes = [
+  {
+    name: "tilted rectangle",
+    element: "rect",
+    points: rotated(
+      [
+        [0, 0],
+        [80, 1],
+        [160, -1],
+        [161, 50],
+        [159, 100],
+        [80, 102],
+        [1, 100],
+        [-1, 50],
+        [0, 0],
+      ],
+      20,
+    ).map(([x, y]) => [x! + 40, y!]),
+  },
+  {
+    name: "rectangle overshooting its start",
+    element: "rect",
+    points: [...rectangle, [30, 1]],
+  },
+  { name: "circle drawn past its start", element: "ellipse", points: loop(1.15, 1.5) },
+  { name: "circle left open", element: "ellipse", points: loop(0.9, 1.5) },
+  {
+    name: "triangle",
+    element: "polygon",
+    points: [
+      [0, 120],
+      [45, 60],
+      [90, 1],
+      [135, 60],
+      [180, 119],
+      [90, 121],
+      [2, 120],
+    ],
+  },
+] as const;
+
+for (const shape of imperfectMouseShapes) {
+  test(`recognizes a mouse-drawn ${shape.name}`, async ({ page }) => {
+    await freshPage(page);
+    await drawHeld(page, shape.points.map((point) => [...point]));
+    await expect(
+      page.locator(`.canvas-shape-preview ${shape.element}`),
+    ).toBeVisible();
+    await page.mouse.up();
+    await expect(
+      page.locator(`[data-canvas-element-id].kind-shape ${shape.element}`),
+    ).toBeVisible();
+    await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(0);
+  });
+}
+
+test("recognizes a tilted stylus rectangle and leaves held handwriting as ink", async ({ page }) => {
+  const canvas = await freshPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  const client = await page.context().newCDPSession(page);
+  const tilted = imperfectMouseShapes[0].points;
+  const at = ([x, y]: readonly number[]) => ({ x: bounds.x + 140 + x!, y: bounds.y + 100 + y! });
+  await client.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    ...at(tilted[0]!),
+    button: "left",
+    buttons: 1,
+    pointerType: "pen",
+  });
+  for (const point of tilted.slice(1)) {
+    for (let step = 1; step <= 3; step++) {
+      await client.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        ...at(point),
+        buttons: 1,
+        pointerType: "pen",
+      });
+    }
+  }
+  await expect(page.locator(".canvas-shape-preview rect")).toHaveAttribute(
+    "transform",
+    /rotate\(/,
+  );
+  await client.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    ...at(tilted[tilted.length - 1]!),
+    button: "left",
+    buttons: 0,
+    pointerType: "pen",
+  });
+  await client.detach();
+  await expect.poll(async () => (await records(page))[0]?.geometry.rotation).toBeCloseTo(20, -0.5);
+
+  // A held cursive word ends far from its start and never forms a single loop.
+  const word = Array.from({ length: 60 }, (_, index) => {
+    const t = index / 10;
+    return [t * 30 + 14 * Math.sin(t * Math.PI * 2), 260 - 26 * Math.cos(t * Math.PI * 2)];
+  });
+  await drawHeld(page, word);
+  await page.waitForTimeout(HOLD_WAIT_MS);
+  await expect(page.locator(".canvas-shape-preview")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(1);
+});
+
+test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen and export", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  await freshPage(page);
+  const peer = await openFreshClient(browser, page.url());
+  try {
+    const preview = page.locator(".canvas-shape-preview");
+    await drawHeld(page, imperfectMouseShapes[0].points.map((point) => [...point]));
+    await expect(preview.locator("rect")).toBeVisible();
+    await page.mouse.up();
+    const triangle = imperfectMouseShapes[4].points.map((point) => [...point]);
+    await drawHeld(page, triangle, { x: 520, y: 140 });
+    await expect(preview.locator("polygon")).toBeVisible();
+    await page.mouse.up();
+    await expectSaved(page, ({ canvas }) => canvas.length === 2);
+    const shapes = async () => {
+      const canvas = await records(page);
+      return {
+        box: canvas.find((record: { geometry: { kind: string } }) => record.geometry.kind === "rectangle"),
+        triangle: canvas.find((record: { geometry: { kind: string } }) => record.geometry.kind === "triangle"),
+      };
+    };
+    const initial = await shapes();
+    expect(initial.box.geometry.rotation).toBeCloseTo(20, -0.5);
+    await expect(peer.page.locator(".kind-shape rect")).toHaveAttribute("transform", /rotate\(/);
+    await expect(peer.page.locator(".kind-shape polygon")).toBeVisible();
+
+    const canvas = page.getByLabel("Infinite page canvas", { exact: true });
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+    await page.mouse.click(...(await outlinePoint(page, initial.box)));
+    const rotate = page.getByRole("button", { name: "Rotate rectangle", exact: true });
+    await expect(rotate).toBeVisible();
+    await page.screenshot({ path: "../../.squillpad-runtime/rotated-shape-handles.png" });
+
+    // Turning the handle about the shape center with Shift snaps to a 15 degree step.
+    const box = (await page.locator("[data-canvas-element-id].kind-shape.is-rotated").boundingBox())!;
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const handle = (await rotate.boundingBox())!;
+    const start = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    const radius = Math.hypot(start.x - center.x, start.y - center.y);
+    const startAngle = Math.atan2(start.y - center.y, start.x - center.x);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.keyboard.down("Shift");
+    for (const step of [1, 2, 3]) {
+      const angle = startAngle + (step * 27 * Math.PI) / 180 / 3;
+      await page.mouse.move(center.x + radius * Math.cos(angle), center.y + radius * Math.sin(angle));
+    }
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(async () => (await shapes()).box.geometry.rotation).toBe(45);
+    await expect(peer.page.locator(".kind-shape rect")).toHaveAttribute("transform", /rotate\(45 /);
+
+    // Shift-resizing a rotated corner keeps both its proportions and its angle.
+    const rotated = (await shapes()).box;
+    const corner = (await page
+      .getByRole("button", { name: "Resize shape element", exact: true })
+      .boundingBox())!;
+    const along = { x: Math.cos(Math.PI / 4) * 40, y: Math.sin(Math.PI / 4) * 40 };
+    await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+    await page.mouse.down();
+    await page.keyboard.down("Shift");
+    await page.mouse.move(corner.x + corner.width / 2 + along.x, corner.y + corner.height / 2 + along.y, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(async () => (await shapes()).box.geometry.width).toBeGreaterThan(
+      rotated.geometry.width + 20,
+    );
+    const resized = (await shapes()).box;
+    expect(resized.geometry.rotation).toBe(45);
+    expect(resized.geometry.width / resized.geometry.height).toBeCloseTo(
+      rotated.geometry.width / rotated.geometry.height,
+      1,
+    );
+
+    // A triangle corner moves on its own as one undoable edit.
+    await page.mouse.click(...(await trianglePoint(page, initial.triangle)));
+    const vertex = page.getByRole("button", { name: /^Move triangle corner/ }).first();
+    await expect(page.getByRole("button", { name: /^Move triangle corner/ })).toHaveCount(3);
+    await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    await vertex.focus();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.waitForTimeout(600);
+    const triangleBox = (await page
+      .locator(`[data-canvas-element-id="${initial.triangle.id}"]`)
+      .boundingBox())!;
+    await page.screenshot({
+      path: "../../.squillpad-runtime/triangle-handles-dark.png",
+      clip: {
+        x: triangleBox.x - 40,
+        y: triangleBox.y - 60,
+        width: triangleBox.width + 80,
+        height: triangleBox.height + 100,
+      },
+    });
+    const vertexBox = (await vertex.boundingBox())!;
+    await page.mouse.move(vertexBox.x + 7, vertexBox.y + 7);
+    await page.mouse.down();
+    await page.mouse.move(vertexBox.x + 37, vertexBox.y + 27, { steps: 4 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => JSON.stringify((await shapes()).triangle))
+      .not.toBe(JSON.stringify(initial.triangle));
+    const reshaped = await records(page);
+    await canvas.focus();
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await shapes()).triangle).toEqual(initial.triangle);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await shapes()).box).toEqual(rotated);
+    await page.keyboard.press("Control+Shift+z");
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(() => records(page)).toEqual(reshaped);
+    await expect(peer.page.locator(".kind-shape polygon")).toBeVisible();
+
+    await expectSaved(page);
+    await reopenHost(page.request);
+    await page.reload();
+    await expect(page.locator("[data-canvas-element-id].kind-shape rect")).toHaveAttribute(
+      "transform",
+      /rotate\(45 /,
+    );
+    expect(await records(page)).toEqual(reshaped);
+
+    await page.getByTitle("Import and export Markdown and images", { exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export SVG", exact: true }).click();
+    const svg = (await readFile(await (await download).path())).toString("utf8");
+    expect(svg).toMatch(/<rect [^>]*transform="rotate\(45 /);
+    expect(svg).toContain("<polygon");
+  } finally {
+    await peer.context.close();
+  }
 });
 
 for (const scenario of ["release early", "arrow", "highlighter"] as const) {

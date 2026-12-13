@@ -37,7 +37,7 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
-      "canvas-{elements,spatial-index}.ts": Canvas operations and spatial queries
+      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, and rotated or triangle shape geometry
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences
       markdown-interoperability.ts: Canvas Markdown ordering and export
       repository-snapshots.ts: Snapshot API response types shared by host and browser

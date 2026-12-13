@@ -1,9 +1,12 @@
 import {
+  isShapeGeometry,
   moveElements,
   moveTextBoxGroupBlock,
   resizeElement,
   type CanvasBounds,
   type CanvasElement,
+  type CanonicalPoint,
+  type ShapeGeometry,
 } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
@@ -19,6 +22,13 @@ export type GeometryPreview =
       readonly kind: "resize";
       readonly elementId: string;
       readonly bounds: CanvasBounds;
+    }
+  | {
+      /** Replaces one shape's position and geometry, as rotation and vertex edits do. */
+      readonly kind: "shape";
+      readonly elementId: string;
+      readonly position: CanonicalPoint;
+      readonly geometry: ShapeGeometry;
     }
   | {
       readonly kind: "text-group-move";
@@ -42,6 +52,13 @@ export function applyGeometryPreviews(
     }
     if (preview.kind === "resize") {
       return resizeElement(current, preview.elementId, preview.bounds);
+    }
+    if (preview.kind === "shape") {
+      return current.map((element) =>
+        element.id === preview.elementId && element.kind === "shape"
+          ? { ...element, position: preview.position, geometry: preview.geometry }
+          : element,
+      );
     }
     if (preview.kind === "text-group-move") {
       return moveTextBoxGroupBlock(current, preview.elementId, preview.deltaY);
@@ -67,6 +84,24 @@ export function parseGeometryPreview(value: unknown): GeometryPreview | undefine
   if (value.kind === "resize") {
     if (typeof value.elementId !== "string" || !isBounds(value.bounds)) return undefined;
     return { kind: "resize", elementId: value.elementId, bounds: value.bounds };
+  }
+  if (value.kind === "shape") {
+    const position = value.position;
+    if (
+      typeof value.elementId !== "string" ||
+      !Array.isArray(position) ||
+      position.length !== 2 ||
+      !position.every(isFiniteNumber) ||
+      !isShapeGeometry(value.geometry)
+    ) {
+      return undefined;
+    }
+    return {
+      kind: "shape",
+      elementId: value.elementId,
+      position: [position[0] as number, position[1] as number],
+      geometry: value.geometry,
+    };
   }
   if (value.kind === "text-group-move") {
     if (typeof value.elementId !== "string" || !isFiniteNumber(value.deltaY)) return undefined;

@@ -1,6 +1,7 @@
 import {
   canonicalCoordinate,
   elementBounds,
+  shapeOutline,
   type CanvasElement,
   type InkCanvasRecord,
   type InkPoint,
@@ -346,7 +347,7 @@ function closePath(points: readonly Point[]): readonly Point[] {
 }
 
 function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Point[])[] {
-  const { geometry, position, style } = element;
+  const { geometry, style } = element;
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const shaft = shapePath(element);
     if (geometry.kind === "line") return [shaft];
@@ -367,28 +368,8 @@ function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Poi
     }));
     return [shaft, closePath(head)];
   }
-  // Match the inset stroke centerline used by CanvasElementView.
-  const inset = style.strokeWidth / 2;
-  const width = Math.max(0, geometry.width - style.strokeWidth);
-  const height = Math.max(0, geometry.height - style.strokeWidth);
-  const x = position[0] + geometry.width / 2;
-  const y = position[1] + geometry.height / 2;
-  const points =
-    geometry.kind === "rectangle"
-      ? [
-          { x: position[0] + inset, y: position[1] + inset },
-          { x: position[0] + inset + width, y: position[1] + inset },
-          { x: position[0] + inset + width, y: position[1] + inset + height },
-          { x: position[0] + inset, y: position[1] + inset + height },
-        ]
-      : Array.from({ length: 64 }, (_, index) => {
-          const angle = (index / 64) * Math.PI * 2;
-          return {
-            x: x + (width / 2) * Math.cos(angle),
-            y: y + (height / 2) * Math.sin(angle),
-          };
-        });
-  return [closePath(points)];
+  // Match the inset stroke centerline used by CanvasElementView; triangles stroke their vertices.
+  return [closePath(shapeOutline(element, geometry.kind === "triangle" ? 0 : style.strokeWidth / 2))];
 }
 
 function shapeIntersectsPath(
@@ -409,47 +390,12 @@ function shapeIntersectsPath(
 }
 
 function shapePath(element: ShapeCanvasRecord): readonly Point[] {
-  const { geometry, position } = element;
-  if (geometry.kind === "line" || geometry.kind === "arrow") {
-    return [
-      { x: position[0] + geometry.start[0], y: position[1] + geometry.start[1] },
-      { x: position[0] + geometry.end[0], y: position[1] + geometry.end[1] },
-    ];
-  }
-  if (geometry.kind === "rectangle") {
-    return [
-      { x: position[0], y: position[1] },
-      { x: position[0] + geometry.width, y: position[1] },
-      { x: position[0] + geometry.width, y: position[1] + geometry.height },
-      { x: position[0], y: position[1] + geometry.height },
-    ];
-  }
-  const center = {
-    x: position[0] + geometry.width / 2,
-    y: position[1] + geometry.height / 2,
-  };
-  return Array.from({ length: 64 }, (_, index) => {
-    const angle = (index / 64) * Math.PI * 2;
-    return {
-      x: center.x + (geometry.width / 2) * Math.cos(angle),
-      y: center.y + (geometry.height / 2) * Math.sin(angle),
-    };
-  });
+  return shapeOutline(element);
 }
 
 function shapeContainsPoint(element: ShapeCanvasRecord, point: Point): boolean {
-  const { geometry, position } = element;
-  const x = point.x - position[0];
-  const y = point.y - position[1];
-  if (geometry.kind === "rectangle") {
-    return x >= 0 && x <= geometry.width && y >= 0 && y <= geometry.height;
-  }
-  if (geometry.kind === "ellipse") {
-    const normalizedX = (x - geometry.width / 2) / Math.max(geometry.width / 2, 0.001);
-    const normalizedY = (y - geometry.height / 2) / Math.max(geometry.height / 2, 0.001);
-    return normalizedX * normalizedX + normalizedY * normalizedY <= 1;
-  }
-  return false;
+  const kind = element.geometry.kind;
+  return kind !== "line" && kind !== "arrow" && pointInPolygon(point, shapeOutline(element));
 }
 
 function survivingFragments(

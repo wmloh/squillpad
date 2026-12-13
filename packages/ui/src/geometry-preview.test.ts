@@ -62,6 +62,19 @@ describe("geometry previews", () => {
     expect(
       parseGeometryPreview({ kind: "text-group-move", elementId: MARKDOWN_ID, deltaY: "18" }),
     ).toBe(undefined);
+    const rotated = {
+      kind: "shape",
+      elementId: MARKDOWN_ID,
+      position: [4, 5],
+      geometry: { kind: "rectangle", width: 40, height: 20, rotation: 30 },
+    };
+    expect(parseGeometryPreview(rotated)).toEqual(rotated);
+    expect(
+      parseGeometryPreview({ ...rotated, geometry: { kind: "triangle", vertices: [[0, 0]] } }),
+    ).toBe(undefined);
+    expect(
+      applyGeometryPreviews([markdown], [parseGeometryPreview(rotated)!]),
+    ).toEqual([markdown]);
     expect(parseGeometryPreview({ kind: "vertical-space", cutY: 120, distance: -24 })).toEqual({
       kind: "vertical-space",
       cutY: 120,

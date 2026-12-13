@@ -66,6 +66,35 @@ describe("visual export", () => {
     expect(exported.svg).toContain("#d9cff0");
   });
 
+  it("exports rotated boxes about their centers and triangles as polygons", () => {
+    const style = { strokeColor: "#176b45", strokeWidth: 2, fillColor: null, opacity: 1 };
+    const exported = exportPageToSvg({
+      elements: [
+        {
+          kind: "shape",
+          id: SHAPE_ID,
+          position: [0, 0],
+          z: 0,
+          geometry: { kind: "ellipse", width: 100, height: 40, rotation: 90 },
+          style,
+        },
+        {
+          kind: "shape",
+          id: INK_ID,
+          position: [100, 0],
+          z: 1,
+          geometry: { kind: "triangle", vertices: [[0, 60], [30, 0], [60, 60]] },
+          style,
+        },
+      ],
+      markdownSources: {},
+    });
+    expect(exported.bounds.y).toBeCloseTo(20 - 50 - 16);
+    expect(exported.svg).toMatch(/<ellipse [^>]*transform="rotate\(90 /);
+    expect(exported.svg).toContain("<polygon");
+    expect(exported.svg).toContain('stroke-linejoin="round"');
+  });
+
   it("uses rendered Markdown HTML when available and respects an explicit region", () => {
     const before = structuredClone(page);
     const exported = exportPageToSvg({

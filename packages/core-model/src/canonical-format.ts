@@ -101,16 +101,30 @@ export interface RectangleGeometry {
   readonly kind: "rectangle";
   readonly width: number;
   readonly height: number;
+  /** Clockwise degrees about the box center in (-180, 180]; omitted when zero. */
+  readonly rotation?: number;
 }
 
 export interface EllipseGeometry {
   readonly kind: "ellipse";
   readonly width: number;
   readonly height: number;
+  /** Clockwise degrees about the box center in (-180, 180]; omitted when zero. */
+  readonly rotation?: number;
+}
+
+/** Three vertices relative to the record position. */
+export interface TriangleGeometry {
+  readonly kind: "triangle";
+  readonly vertices: readonly [CanonicalPoint, CanonicalPoint, CanonicalPoint];
 }
 
 export type BoundedShapeGeometry = RectangleGeometry | EllipseGeometry;
-export type ShapeGeometry = LineGeometry | ArrowGeometry | BoundedShapeGeometry;
+export type ShapeGeometry =
+  | LineGeometry
+  | ArrowGeometry
+  | BoundedShapeGeometry
+  | TriangleGeometry;
 
 export interface ShapeStyle {
   readonly strokeColor: string;
@@ -249,6 +263,13 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     issues.push({ path: "$.kind", message: "must be markdown, image, ink, or shape" });
   }
   return result<CanvasRecord>(value, issues);
+}
+
+/** Reports whether an untrusted value is canonical shape geometry. */
+export function isShapeGeometry(value: unknown): value is ShapeGeometry {
+  const issues: ValidationIssue[] = [];
+  shapeGeometry(value, "$", issues);
+  return issues.length === 0;
 }
 
 /** Validates a complete canvas collection, including permanent ID uniqueness. */
@@ -434,11 +455,33 @@ function shapeGeometry(value: unknown, path: string, issues: ValidationIssue[]):
     point(value.start, `${path}.start`, issues);
     point(value.end, `${path}.end`, issues);
   } else if (value.kind === "rectangle" || value.kind === "ellipse") {
-    exactKeys(value, ["height", "kind", "width"], path, issues);
+    exactKeys(value, ["height", "kind", "width"], path, issues, ["rotation"]);
     positiveCoordinate(value.width, `${path}.width`, issues);
     positiveCoordinate(value.height, `${path}.height`, issues);
+    if (value.rotation !== undefined) rotation(value.rotation, `${path}.rotation`, issues);
+  } else if (value.kind === "triangle") {
+    exactKeys(value, ["kind", "vertices"], path, issues);
+    if (!Array.isArray(value.vertices) || value.vertices.length !== 3) {
+      issues.push({ path: `${path}.vertices`, message: "must contain exactly three points" });
+    } else {
+      value.vertices.forEach((vertex, index) =>
+        point(vertex, `${path}.vertices[${index}]`, issues),
+      );
+    }
   } else {
-    issues.push({ path: `${path}.kind`, message: "must be line, arrow, rectangle, or ellipse" });
+    issues.push({
+      path: `${path}.kind`,
+      message: "must be line, arrow, rectangle, ellipse, or triangle",
+    });
+  }
+}
+
+function rotation(value: unknown, path: string, issues: ValidationIssue[]): void {
+  coordinate(value, path, issues);
+  if (typeof value !== "number") return;
+  if (value === 0) issues.push({ path, message: "must be omitted when zero" });
+  else if (value <= -180 || value > 180) {
+    issues.push({ path, message: "must be greater than -180 and at most 180" });
   }
 }
 

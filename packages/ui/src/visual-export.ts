@@ -2,6 +2,7 @@ import {
   boundsOverlap,
   DEFAULT_MARKDOWN_FONT_SIZE,
   elementBounds,
+  shapeOutline,
   elementsByZ,
   textBoxGroupBounds,
   type CanvasBounds,
@@ -303,10 +304,24 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
     return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
   }
   const fill = style.fillColor === null ? "none" : xmlAttribute(style.fillColor);
-  if (geometry.kind === "rectangle") {
-    return `<rect x="${numberValue(x + style.strokeWidth / 2)}" y="${numberValue(y + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}" fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"/>`;
+  const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"`;
+  if (geometry.kind === "triangle") {
+    const points = shapeOutline(element)
+      .map((point) => `${numberValue(point.x - region.x)},${numberValue(point.y - region.y)}`)
+      .join(" ");
+    return `<polygon points="${points}" stroke-linejoin="round" ${paint}/>`;
   }
-  return `<ellipse cx="${numberValue(x + bounds.width / 2)}" cy="${numberValue(y + bounds.height / 2)}" rx="${numberValue(Math.max(0, geometry.width - style.strokeWidth) / 2)}" ry="${numberValue(Math.max(0, geometry.height - style.strokeWidth) / 2)}" fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"/>`;
+  const left = element.position[0] - region.x;
+  const top = element.position[1] - region.y;
+  const rotation = geometry.rotation ?? 0;
+  const transform =
+    rotation === 0
+      ? ""
+      : ` transform="rotate(${numberValue(rotation)} ${numberValue(left + geometry.width / 2)} ${numberValue(top + geometry.height / 2)})"`;
+  if (geometry.kind === "rectangle") {
+    return `<rect x="${numberValue(left + style.strokeWidth / 2)}" y="${numberValue(top + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}"${transform} ${paint}/>`;
+  }
+  return `<ellipse cx="${numberValue(left + geometry.width / 2)}" cy="${numberValue(top + geometry.height / 2)}" rx="${numberValue(Math.max(0, geometry.width - style.strokeWidth) / 2)}" ry="${numberValue(Math.max(0, geometry.height - style.strokeWidth) / 2)}"${transform} ${paint}/>`;
 }
 
 function unionBounds(bounds: readonly CanvasBounds[]): CanvasBounds | undefined {

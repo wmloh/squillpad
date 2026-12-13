@@ -294,6 +294,38 @@ describe("drawing tools", () => {
     },
   );
 
+  it("hits rotated boxes and triangles by their outlines rather than their bounds", () => {
+    const rotated: CanvasElement = {
+      id: ID,
+      kind: "shape",
+      position: [0, 0],
+      z: 0,
+      geometry: { kind: "rectangle", width: 100, height: 100, rotation: 45 },
+      style: SHAPE_STYLE,
+    };
+    const top = { x: 50, y: 50 - 50 * Math.SQRT2 + 1 };
+    expect(elementContainsSelectionPoint(rotated, top, 1)).toBe(true);
+    expect(elementContainsSelectionPoint(rotated, { x: 0, y: 0 }, 1)).toBe(false);
+    expect(lassoSelectElements([rotated], [
+      { x: -30, y: -30 },
+      { x: 10, y: -30 },
+      { x: 10, y: 10 },
+      { x: -30, y: 10 },
+    ]).size).toBe(0);
+    const triangle: CanvasElement = {
+      id: ID,
+      kind: "shape",
+      position: [0, 0],
+      z: 0,
+      geometry: { kind: "triangle", vertices: [[0, 100], [50, 0], [100, 100]] },
+      style: { ...SHAPE_STYLE, fillColor: "#ffffff" },
+    };
+    expect(elementContainsSelectionPoint(triangle, { x: 75, y: 50 }, 1)).toBe(true);
+    expect(elementContainsSelectionPoint(triangle, { x: 5, y: 5 }, 1)).toBe(false);
+    expect(eraseElements([triangle], [{ x: 50, y: 70 }], 2, "stroke")).toEqual([]);
+    expect(eraseElements([rotated], [{ x: 2, y: 2 }], 1, "stroke")).toHaveLength(1);
+  });
+
   it("keeps Markdown interior selection intact", () => {
     expect(elementContainsSelectionPoint(markdown, { x: 50, y: 40 })).toBe(true);
     expect(elementContainsSelectionPoint(markdown, { x: 10, y: 40 }, 4)).toBe(false);

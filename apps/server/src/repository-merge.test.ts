@@ -47,6 +47,55 @@ describe("canonical repository merge", () => {
     );
   });
 
+  it("merges independent rotated-shape and triangle edits and conflicts on shared ones", () => {
+    const style = { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 };
+    const box: CanvasRecord = {
+      id: LINE_ID,
+      kind: "shape",
+      position: [20, 30],
+      z: 0,
+      geometry: { kind: "rectangle", width: 100, height: 60, rotation: 15 },
+      style,
+    };
+    const triangle: CanvasRecord = {
+      id: MARKDOWN_ID,
+      kind: "shape",
+      position: [200, 30],
+      z: 1,
+      geometry: { kind: "triangle", vertices: [[0, 60], [40, 0], [80, 60]] },
+      style,
+    };
+    const rotated: CanvasRecord = {
+      ...box,
+      geometry: { kind: "rectangle", width: 100, height: 60, rotation: -30 },
+    };
+    const moved: CanvasRecord = {
+      ...triangle,
+      geometry: { kind: "triangle", vertices: [[0, 60], [50, 0], [80, 60]] },
+    };
+    const files = (...records: CanvasRecord[]) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines(records))]]);
+
+    const merged = mergeCanonicalFiles(
+      files(box, triangle),
+      files(rotated, triangle),
+      files(box, moved),
+    );
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.files.get(CANVAS_PATH)?.toString()).toBe(
+      serializeCanvasJsonLines([rotated, moved]),
+    );
+
+    const conflicting = mergeCanonicalFiles(
+      files(box, triangle),
+      files(rotated, triangle),
+      files({ ...box, geometry: { kind: "rectangle", width: 100, height: 60 } }, triangle),
+    );
+    expect(conflicting.conflicts).toMatchObject([
+      { kind: "canvas-record", path: `${CANVAS_PATH}#${LINE_ID}` },
+    ]);
+  });
+
   it("reports a same-field change instead of silently selecting a winner", () => {
     const base = Buffer.from(JSON.stringify({ schemaVersion: 1, title: "Base", metadata: {} }));
     const local = Buffer.from(JSON.stringify({ schemaVersion: 1, title: "Local", metadata: {} }));

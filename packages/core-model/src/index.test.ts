@@ -171,6 +171,22 @@ describe("canvas records", () => {
     ).toBe(true);
   });
 
+  it("accepts optional box rotation and three-vertex triangles in canonical form only", () => {
+    const valid = (geometry: unknown) =>
+      validateCanvasRecord({ ...shape, geometry }).success;
+    expect(valid({ kind: "ellipse", width: 120, height: 80, rotation: -32.5 })).toBe(true);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: 180 })).toBe(true);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: 0 })).toBe(false);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: -180 })).toBe(false);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: 12.0001 })).toBe(false);
+    expect(valid({ kind: "triangle", vertices: [[0, 40], [30, 0], [60, 40]] })).toBe(true);
+    expect(valid({ kind: "triangle", vertices: [[0, 40], [30, 0]] })).toBe(false);
+    expect(valid({ kind: "triangle", vertices: [[0, 40], [30, 0], [60, 40]], rotation: 5 })).toBe(
+      false,
+    );
+    expect(valid({ kind: "line", start: [0, 0], end: [5, 5], rotation: 5 })).toBe(false);
+  });
+
   it("requires the Markdown filename to match the permanent object ID", () => {
     expect(validateCanvasRecord({ ...markdown, source: "markdown/renamed.md" }).success).toBe(
       false,

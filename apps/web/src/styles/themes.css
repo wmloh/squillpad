@@ -310,9 +310,17 @@
 [data-theme="dark"] .markdown-source-editor .cm-focused {
   outline-color: color-mix(in srgb, var(--app-accent-strong) 22%, transparent);
 }
-[data-theme="dark"] .canvas-resize-handle {
+[data-theme="dark"] .canvas-resize-handle,
+[data-theme="dark"] .canvas-rotate-handle {
   border-color: var(--canvas-background);
   background: var(--app-accent);
+}
+[data-theme="dark"] .canvas-rotate-handle::after {
+  background: var(--app-accent);
+}
+[data-theme="dark"] .canvas-vertex-handle {
+  border-color: var(--app-accent);
+  background: var(--canvas-background);
 }
 [data-theme="dark"] .canvas-origin::before,
 [data-theme="dark"] .canvas-origin::after {

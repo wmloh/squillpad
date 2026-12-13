@@ -2,13 +2,33 @@ import type { InkPoint } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
 
-export interface RecognizedInkShape {
-  readonly kind: "line" | "rectangle" | "ellipse";
-  readonly start: Point;
-  readonly end: Point;
-}
+export type RecognizedInkShape =
+  | { readonly kind: "line"; readonly start: Point; readonly end: Point }
+  | {
+      readonly kind: "rectangle" | "ellipse";
+      readonly center: Point;
+      readonly width: number;
+      readonly height: number;
+      /** Clockwise degrees in (-45, 45]. */
+      readonly rotation: number;
+    }
+  | { readonly kind: "triangle"; readonly vertices: readonly [Point, Point, Point] };
 
 const RESAMPLE_COUNT = 96;
+const FULL_TURN = Math.PI * 2;
+/** Loops may stop short of or run past their start by this share of a turn. */
+const MIN_WINDING = FULL_TURN * 0.8;
+const MAX_WINDING = FULL_TURN * 1.35;
+/** The largest gap a loop may leave, as a share of its drawn length. */
+const MAX_GAP_SHARE = 0.16;
+const AXIS_SNAP_DEGREES = 5;
+const EQUAL_SIDES_SNAP = 0.08;
+const MIN_TRIANGLE_ANGLE_DEGREES = 15;
+
+interface Fit {
+  readonly shape: RecognizedInkShape;
+  readonly rms: number;
+}
 
 /** Fits one complete stroke conservatively, without changing its original samples. */
 export function recognizeInkShape(
@@ -37,53 +57,41 @@ export function recognizeInkShape(
     if (index > 0) length += distance(points[index - 1]!, point);
   });
   if (length * screenScale < 24) return;
-  const sampled = resample(points, length);
-  const first = points[0]!;
-  const last = points[points.length - 1]!;
+  const sampled = resample(points, RESAMPLE_COUNT, false);
   const width = right - left;
   const height = bottom - top;
-  const diagonal = Math.hypot(width, height);
-  if (distance(first, last) > diagonal * 0.3) {
-    return fitLine(sampled, length, screenScale);
+  // A wide gap is usually a line, but an overshooting loop also ends far from its start.
+  if (
+    distance(points[0]!, points[points.length - 1]!) >
+    Math.hypot(width, height) * 0.3
+  ) {
+    const line = fitLine(sampled, length, screenScale);
+    if (line !== undefined) return line;
   }
   if (width * screenScale < 12 || height * screenScale < 12) return;
-  if (distance(first, last) > Math.min(width, height) * 0.18 + 3 / screenScale)
+  const loop = singleLoop(sampled);
+  if (loop === undefined) return;
+  const gap = distance(loop[0]!, loop[loop.length - 1]!);
+  if (gap > perimeter(loop, false) * MAX_GAP_SHARE) return;
+  const outline = resample(loop, RESAMPLE_COUNT, true);
+  const hull = convexHull(outline);
+  const hullArea = polygonArea(hull);
+  // Convex shapes trace close to their hull; detours and scribbles do not.
+  if (hullArea <= 0 || perimeter(outline, true) > perimeter(hull, true) * 1.2)
     return;
-  const normalized = sampled.map((point) => ({
-    x: (2 * (point.x - left)) / width - 1,
-    y: (2 * (point.y - top)) / height - 1,
-  }));
-  if (!coversSingleLoop(normalized)) return;
-
-  const rectangleErrors = normalized.map((point) =>
-    Math.min(Math.abs(Math.abs(point.x) - 1), Math.abs(Math.abs(point.y) - 1)),
-  );
-  const ellipseErrors = normalized.map((point) =>
-    Math.abs(Math.hypot(point.x, point.y) - 1),
-  );
-  const rectangleScore = rms(rectangleErrors);
-  const ellipseScore = rms(ellipseErrors);
-  const cornersCovered = [-1, 1].every((x) =>
-    [-1, 1].every((y) =>
-      normalized.some((point) => distance(point, { x, y }) < 0.38),
-    ),
-  );
-  const rectangle =
-    cornersCovered &&
-    rectangleScore <= 0.12 &&
-    Math.max(...rectangleErrors) <= 0.3;
-  const ellipse = ellipseScore <= 0.1 && Math.max(...ellipseErrors) <= 0.28;
-  if (!rectangle && !ellipse) return;
-  if (rectangle && ellipse && Math.abs(rectangleScore - ellipseScore) < 0.025)
-    return;
-  return {
-    kind:
-      rectangle && (!ellipse || rectangleScore < ellipseScore)
-        ? "rectangle"
-        : "ellipse",
-    start: { x: left, y: top },
-    end: { x: right, y: bottom },
-  };
+  const scale = Math.sqrt(hullArea);
+  const fits = [
+    fitBox("rectangle", outline, hull, scale),
+    fitBox("ellipse", outline, hull, scale),
+    fitTriangle(outline, hull, scale),
+  ]
+    .filter((fit): fit is Fit => fit !== undefined)
+    .sort((a, b) => a.rms - b.rms);
+  const best = fits[0];
+  if (best === undefined) return;
+  const runnerUp = fits[1];
+  if (runnerUp !== undefined && best.rms > runnerUp.rms * 0.7) return;
+  return best.shape;
 }
 
 function fitLine(
@@ -91,13 +99,7 @@ function fitLine(
   length: number,
   scale: number,
 ): RecognizedInkShape | undefined {
-  const center = points.reduce(
-    (sum, point) => ({
-      x: sum.x + point.x / points.length,
-      y: sum.y + point.y / points.length,
-    }),
-    { x: 0, y: 0 },
-  );
+  const center = centroid(points);
   let xx = 0;
   let yy = 0;
   let xy = 0;
@@ -145,13 +147,253 @@ function fitLine(
   };
 }
 
+/**
+ * Returns the stroke as one loop around its centroid: an overshoot past a full turn is trimmed
+ * and a small gap is left for the caller to close. Multiple laps and partial arcs are rejected.
+ */
+function singleLoop(points: readonly Point[]): readonly Point[] | undefined {
+  const center = centroid(points);
+  const sectors = new Set<number>();
+  let winding = 0;
+  let travel = 0;
+  let end = points.length;
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index]!;
+    const angle = Math.atan2(point.y - center.y, point.x - center.x);
+    sectors.add(Math.floor(((angle + Math.PI) / FULL_TURN) * 16) % 16);
+    if (index === 0) continue;
+    const previous = points[index - 1]!;
+    const delta =
+      angle - Math.atan2(previous.y - center.y, previous.x - center.x);
+    const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+    winding += turn;
+    travel += Math.abs(turn);
+    if (end === points.length && Math.abs(winding) >= FULL_TURN)
+      end = index + 1;
+  }
+  const total = Math.abs(winding);
+  if (
+    total < MIN_WINDING ||
+    total > MAX_WINDING ||
+    travel > total + 1.2 ||
+    sectors.size < 13
+  )
+    return;
+  return points.slice(0, end);
+}
+
+function fitBox(
+  kind: "rectangle" | "ellipse",
+  outline: readonly Point[],
+  hull: readonly Point[],
+  scale: number,
+): Fit | undefined {
+  const box = minimumAreaBox(hull);
+  if (box === undefined) return;
+  const cos = Math.cos(box.angle);
+  const sin = Math.sin(box.angle);
+  const a = box.width / 2;
+  const b = box.height / 2;
+  const local = outline.map((point) => {
+    const dx = point.x - box.center.x;
+    const dy = point.y - box.center.y;
+    return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+  });
+  const errors = local.map((point) => {
+    if (kind === "ellipse") {
+      const radius = Math.hypot(point.x / a, point.y / b);
+      return radius === 0 ? Math.min(a, b) : Math.abs(1 - 1 / radius) * Math.hypot(point.x, point.y);
+    }
+    const dx = Math.abs(point.x) - a;
+    const dy = Math.abs(point.y) - b;
+    return dx < 0 && dy < 0
+      ? Math.min(-dx, -dy)
+      : Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
+  });
+  const error = rms(errors);
+  if (kind === "rectangle") {
+    const cornersCovered = [-1, 1].every((x) =>
+      [-1, 1].every((y) =>
+        local.some(
+          (point) => Math.hypot(point.x / a - x, point.y / b - y) < 0.38,
+        ),
+      ),
+    );
+    if (!cornersCovered || error > scale * 0.05 || Math.max(...errors) > scale * 0.14)
+      return;
+  } else if (error > scale * 0.045 || Math.max(...errors) > scale * 0.13) {
+    return;
+  }
+  return { shape: snapBox(kind, box), rms: error };
+}
+
+/** Snaps near-axis boxes level and near-equal sides to squares or circles. */
+function snapBox(
+  kind: "rectangle" | "ellipse",
+  box: { center: Point; width: number; height: number; angle: number },
+): RecognizedInkShape {
+  let rotation = (box.angle * 180) / Math.PI;
+  let width = box.width;
+  let height = box.height;
+  // Both shapes repeat every half turn and swap sides every quarter turn.
+  rotation = ((rotation % 180) + 180) % 180;
+  if (rotation > 135) rotation -= 180;
+  else if (rotation > 45) {
+    rotation -= 90;
+    [width, height] = [height, width];
+  }
+  if (Math.abs(rotation) <= AXIS_SNAP_DEGREES) rotation = 0;
+  if (Math.abs(width - height) <= Math.max(width, height) * EQUAL_SIDES_SNAP) {
+    width = height = (width + height) / 2;
+    if (kind === "ellipse") rotation = 0;
+  }
+  if (rotation === -45) rotation = 45;
+  return { kind, center: box.center, width, height, rotation };
+}
+
+function fitTriangle(
+  outline: readonly Point[],
+  hull: readonly Point[],
+  scale: number,
+): Fit | undefined {
+  const candidates =
+    hull.length <= 48
+      ? hull
+      : Array.from({ length: 48 }, (_, index) => hull[Math.floor((index * hull.length) / 48)]!);
+  let best: [Point, Point, Point] | undefined;
+  let bestArea = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      for (let k = j + 1; k < candidates.length; k++) {
+        const triangle: [Point, Point, Point] = [candidates[i]!, candidates[j]!, candidates[k]!];
+        const area = polygonArea(triangle);
+        if (area > bestArea) {
+          bestArea = area;
+          best = triangle;
+        }
+      }
+    }
+  }
+  if (best === undefined) return;
+  const vertices = best;
+  for (let index = 0; index < 3; index++) {
+    const vertex = vertices[index]!;
+    const previous = vertices[(index + 2) % 3]!;
+    const next = vertices[(index + 1) % 3]!;
+    const angle = Math.abs(
+      Math.atan2(
+        (previous.x - vertex.x) * (next.y - vertex.y) - (previous.y - vertex.y) * (next.x - vertex.x),
+        (previous.x - vertex.x) * (next.x - vertex.x) + (previous.y - vertex.y) * (next.y - vertex.y),
+      ),
+    );
+    if ((angle * 180) / Math.PI < MIN_TRIANGLE_ANGLE_DEGREES) return;
+  }
+  const errors = outline.map((point) =>
+    Math.min(
+      ...vertices.map((vertex, index) =>
+        pointSegmentDistance(point, vertex, vertices[(index + 1) % 3]!),
+      ),
+    ),
+  );
+  const error = rms(errors);
+  if (error > scale * 0.045 || Math.max(...errors) > scale * 0.14) return;
+  return { shape: { kind: "triangle", vertices }, rms: error };
+}
+
+/** Rotating-calipers search over hull edge directions. */
+function minimumAreaBox(
+  hull: readonly Point[],
+): { center: Point; width: number; height: number; angle: number } | undefined {
+  let best: { center: Point; width: number; height: number; angle: number } | undefined;
+  let bestArea = Infinity;
+  for (let index = 0; index < hull.length; index++) {
+    const start = hull[index]!;
+    const end = hull[(index + 1) % hull.length]!;
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (const point of hull) {
+      const u = point.x * cos + point.y * sin;
+      const v = -point.x * sin + point.y * cos;
+      minU = Math.min(minU, u);
+      maxU = Math.max(maxU, u);
+      minV = Math.min(minV, v);
+      maxV = Math.max(maxV, v);
+    }
+    const area = (maxU - minU) * (maxV - minV);
+    if (area < bestArea) {
+      bestArea = area;
+      const u = (minU + maxU) / 2;
+      const v = (minV + maxV) / 2;
+      best = {
+        center: { x: u * cos - v * sin, y: u * sin + v * cos },
+        width: maxU - minU,
+        height: maxV - minV,
+        angle,
+      };
+    }
+  }
+  return best !== undefined && best.width > 0 && best.height > 0 ? best : undefined;
+}
+
+/** Andrew's monotone chain, counter-clockwise without collinear points. */
+function convexHull(points: readonly Point[]): readonly Point[] {
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o: Point, a: Point, b: Point) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const build = (ordered: readonly Point[]) => {
+    const chain: Point[] = [];
+    for (const point of ordered) {
+      while (
+        chain.length >= 2 &&
+        cross(chain[chain.length - 2]!, chain[chain.length - 1]!, point) <= 0
+      )
+        chain.pop();
+      chain.push(point);
+    }
+    chain.pop();
+    return chain;
+  };
+  return [...build(sorted), ...build([...sorted].reverse())];
+}
+
+function polygonArea(points: readonly Point[]): number {
+  let area = 0;
+  for (let index = 0; index < points.length; index++) {
+    const a = points[index]!;
+    const b = points[(index + 1) % points.length]!;
+    area += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(area) / 2;
+}
+
+function perimeter(points: readonly Point[], closed: boolean): number {
+  let total = 0;
+  for (let index = 1; index < points.length; index++)
+    total += distance(points[index - 1]!, points[index]!);
+  if (closed && points.length > 1)
+    total += distance(points[points.length - 1]!, points[0]!);
+  return total;
+}
+
 /** Equal arc-length sampling prevents drawing speed and stationary jitter from biasing a fit. */
-function resample(points: readonly Point[], length: number): Point[] {
+function resample(
+  input: readonly Point[],
+  count: number,
+  closed: boolean,
+): Point[] {
+  const points = closed ? [...input, input[0]!] : input;
+  const length = perimeter(points, false);
   const result: Point[] = [points[0]!];
+  const last = closed ? count : count - 1;
   let index = 1;
   let traversed = 0;
-  for (let sample = 1; sample < RESAMPLE_COUNT - 1; sample++) {
-    const target = (length * sample) / (RESAMPLE_COUNT - 1);
+  for (let sample = 1; sample < last; sample++) {
+    const target = (length * sample) / (closed ? count : count - 1);
     while (
       index < points.length - 1 &&
       traversed + distance(points[index - 1]!, points[index]!) < target
@@ -161,40 +403,39 @@ function resample(points: readonly Point[], length: number): Point[] {
     }
     const start = points[index - 1]!;
     const end = points[index]!;
-    const fraction = Math.min(1, (target - traversed) / distance(start, end));
+    const segment = distance(start, end);
+    const fraction = segment === 0 ? 0 : Math.min(1, (target - traversed) / segment);
     result.push({
       x: start.x + (end.x - start.x) * fraction,
       y: start.y + (end.y - start.y) * fraction,
     });
   }
-  result.push(points[points.length - 1]!);
+  if (!closed) result.push(points[points.length - 1]!);
   return result;
 }
 
-function coversSingleLoop(points: readonly Point[]): boolean {
-  const sectors = new Set<number>();
-  let winding = 0;
-  let travel = 0;
-  let perimeter = 0;
-  for (let index = 0; index < points.length; index++) {
-    const point = points[index]!;
-    const angle = Math.atan2(point.y, point.x);
-    sectors.add(Math.floor(((angle + Math.PI) / (2 * Math.PI)) * 16) % 16);
-    if (index === 0) continue;
-    const previous = points[index - 1]!;
-    const delta = angle - Math.atan2(previous.y, previous.x);
-    const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
-    winding += turn;
-    travel += Math.abs(turn);
-    perimeter += distance(previous, point);
-  }
-  return (
-    sectors.size >= 15 &&
-    Math.abs(winding) >= 5.2 &&
-    Math.abs(winding) <= 7.1 &&
-    travel <= 8 &&
-    perimeter <= 10
+function centroid(points: readonly Point[]): Point {
+  return points.reduce(
+    (sum, point) => ({
+      x: sum.x + point.x / points.length,
+      y: sum.y + point.y / points.length,
+    }),
+    { x: 0, y: 0 },
   );
+}
+
+function pointSegmentDistance(point: Point, start: Point, end: Point): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const denominator = dx * dx + dy * dy;
+  const ratio =
+    denominator === 0
+      ? 0
+      : Math.min(
+          1,
+          Math.max(0, ((point.x - start.x) * dx + (point.y - start.y) * dy) / denominator),
+        );
+  return distance(point, { x: start.x + dx * ratio, y: start.y + dy * ratio });
 }
 
 function distance(a: Point, b: Point): number {
