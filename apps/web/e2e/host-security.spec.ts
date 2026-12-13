@@ -1,4 +1,4 @@
-import { expect, test } from "./support";
+import { expect, openNavigation, test } from "./support";
 
 for (const mode of ["host", "invitation"] as const) {
   test(`${mode} links register a persistent collaborator login`, async ({ page, request }) => {
@@ -120,6 +120,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(guest.getByLabel("Password", { exact: true })).toBeHidden();
     await name.press("Enter");
     await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
+    await openNavigation(guest);
     await guest.locator(".section-settings > summary").click();
     await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
     await expect(guest.getByRole("checkbox", { name: "Allow LAN hosting" })).toHaveCount(0);

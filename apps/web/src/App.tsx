@@ -120,6 +120,28 @@ function isLoopbackHostname(hostname: string | undefined): boolean {
 }
 
 const CANVAS_FULLSCREEN_TRANSITION_MS = 420;
+// Matches the narrow breakpoint in responsive.css, where navigation becomes an overlay.
+const NAVIGATION_OVERLAY_QUERY = "(max-width: 900px)";
+
+function matchesNavigationOverlay(): boolean {
+  return typeof window.matchMedia === "function"
+    ? window.matchMedia(NAVIGATION_OVERLAY_QUERY).matches
+    : false;
+}
+
+/** Tracks whether navigation is shown as an overlay; phones and narrow tablets start on the canvas. */
+function useNavigationOverlay(): boolean {
+  const [overlay, setOverlay] = useState(matchesNavigationOverlay);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(NAVIGATION_OVERLAY_QUERY);
+    const update = () => setOverlay(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return overlay;
+}
 
 export { HostStoppedNotification, ProjectPresenceAvatars } from "./AppChrome";
 export { HelpGuides } from "./AppSettings";
@@ -132,14 +154,19 @@ export function App() {
   const canvasRef = useRef<SpatialCanvasHandle>(null);
   const notebookAppRef = useRef<HTMLElement>(null);
   const markdownSearchInputRef = useRef<HTMLInputElement>(null);
-  const navigationFloatingToggleRef = useRef<HTMLButtonElement>(null);
+  const navigationToggleRef = useRef<HTMLButtonElement>(null);
   const fileMenuRef = useRef<HTMLDetailsElement>(null);
   const sectionSettingsRef = useRef<HTMLDetailsElement>(null);
   const lanSharingRef = useRef<HTMLDetailsElement>(null);
   const storageDiagnosticsRef = useRef<HTMLDetailsElement>(null);
   const hostStopRef = useRef<HTMLDetailsElement>(null);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
-  const [navigationOpen, setNavigationOpen] = useState(true);
+  const navigationOverlay = useNavigationOverlay();
+  // Docked and overlay navigation keep separate open states, so a phone session never inherits
+  // an open overlay and returning to a wide screen restores the docked choice.
+  const [dockedNavigationOpen, setDockedNavigationOpen] = useState(true);
+  const [overlayNavigationOpen, setOverlayNavigationOpen] = useState(false);
+  const navigationOpen = navigationOverlay ? overlayNavigationOpen : dockedNavigationOpen;
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [canvasFullscreenPhase, setCanvasFullscreenPhase] =
     useState<CanvasFullscreenPhase>("closed");
@@ -335,10 +362,23 @@ export function App() {
     updateAutosaveFrequency,
   } = useProjectPreferences(hierarchy, command, clientReadOnlyRef, hostSessionRef);
 
-  const closeNavigation = useCallback(() => {
-    setNavigationOpen(false);
-    window.requestAnimationFrame(() => navigationFloatingToggleRef.current?.focus());
-  }, []);
+  useEffect(() => {
+    if (navigationOverlay) setOverlayNavigationOpen(false);
+  }, [navigationOverlay]);
+  const toggleNavigation = useCallback(() => {
+    (navigationOverlay ? setOverlayNavigationOpen : setDockedNavigationOpen)((open) => !open);
+  }, [navigationOverlay]);
+  const closeNavigation = useCallback(
+    ({ restoreFocus }: { readonly restoreFocus: boolean }) => {
+      (navigationOverlay ? setOverlayNavigationOpen : setDockedNavigationOpen)(false);
+      if (restoreFocus) {
+        window.requestAnimationFrame(() =>
+          navigationToggleRef.current?.focus({ preventScroll: true }),
+        );
+      }
+    },
+    [navigationOverlay],
+  );
   const completeCanvasFullscreen = useCallback(() => {
     if (canvasFullscreenTimerRef.current !== undefined) {
       window.clearTimeout(canvasFullscreenTimerRef.current);
@@ -925,6 +965,9 @@ export function App() {
     >
       <AppChrome
         theme={applicationPreferences.theme}
+        navigationOpen={navigationOpen}
+        navigationToggleRef={navigationToggleRef}
+        onToggleNavigation={toggleNavigation}
         projectTitle={hierarchy.notebook.title}
         projectTitleDisabled={mutationDisabled}
         onProjectTitleCommit={(title) => void command({ action: "rename-project", title })}
@@ -1053,9 +1096,8 @@ export function App() {
         }
         onDeletePage={requestDeletePage}
         onSelectionChange={setSelection}
+        navigationOverlay={navigationOverlay}
         onCloseNavigation={closeNavigation}
-        onOpenNavigation={() => setNavigationOpen(true)}
-        navigationFloatingToggleRef={navigationFloatingToggleRef}
         nextTheme={nextTheme}
         onToggleTheme={toggleTheme}
       >

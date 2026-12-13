@@ -4,6 +4,7 @@ import {
   expect,
   expectSaved,
   openFreshClient,
+  openNavigation,
   openNewPage,
   reopenHost,
   test,
@@ -80,19 +81,23 @@ test("pans both axes with the wheel while Space is held", async ({ page }) => {
 
   await page.keyboard.down("Space");
   await page.mouse.wheel(80, 120);
-  await expect.poll(() => cameraPosition(canvas)).toEqual({
-    x: before.x - 80,
-    y: before.y - 120,
-  });
+  await expect
+    .poll(() => cameraPosition(canvas))
+    .toEqual({
+      x: before.x - 80,
+      y: before.y - 120,
+    });
   await expect(zoom).toHaveText(initialZoom ?? "");
 
   const beforeSideScroll = await cameraPosition(canvas);
   await page.keyboard.down("Shift");
   await page.mouse.wheel(0, 100);
-  await expect.poll(() => cameraPosition(canvas)).toEqual({
-    x: beforeSideScroll.x - 100,
-    y: beforeSideScroll.y,
-  });
+  await expect
+    .poll(() => cameraPosition(canvas))
+    .toEqual({
+      x: beforeSideScroll.x - 100,
+      y: beforeSideScroll.y,
+    });
   await expect(zoom).toHaveText(initialZoom ?? "");
   await page.keyboard.up("Shift");
 
@@ -169,7 +174,9 @@ test("opens an existing Markdown box with one click from the Text tool", async (
   await expect(markdown).toContainText("Existing text updated");
 });
 
-test("centers fullscreen Markdown editing horizontally without vertical panning", async ({ page }) => {
+test("centers fullscreen Markdown editing horizontally without vertical panning", async ({
+  page,
+}) => {
   await page.goto("/");
   const canvas = await openNewPage(page);
   const initialBounds = await canvas.boundingBox();
@@ -198,7 +205,8 @@ test("centers fullscreen Markdown editing horizontally without vertical panning"
   }
   expect(
     Math.abs(
-      beforeMarkdownBounds.y + beforeMarkdownBounds.height / 2 -
+      beforeMarkdownBounds.y +
+        beforeMarkdownBounds.height / 2 -
         (beforeCanvasBounds.y + beforeCanvasBounds.height / 2),
     ),
   ).toBeGreaterThan(50);
@@ -235,7 +243,12 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   const editor = page.locator(".markdown-editor-popover.is-open");
   await expect(editor).toBeVisible();
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(0);
   const initial = await editor.boundingBox();
   if (initial === null) throw new Error("Markdown editor bounds are unavailable");
@@ -243,7 +256,12 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   const move = page.getByRole("button", { name: "Move Markdown editor" });
   await move.click();
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(0);
   const moveBounds = await move.boundingBox();
   if (moveBounds === null) throw new Error("Move handle bounds are unavailable");
@@ -257,13 +275,24 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   const resize = page.getByRole("button", { name: "Resize Markdown editor" });
   const resizeBounds = await resize.boundingBox();
   if (resizeBounds === null) throw new Error("Resize handle bounds are unavailable");
-  await drag(page, resizeBounds.x + resizeBounds.width / 2, resizeBounds.y + resizeBounds.height / 2, 110, 65);
+  await drag(
+    page,
+    resizeBounds.x + resizeBounds.width / 2,
+    resizeBounds.y + resizeBounds.height / 2,
+    110,
+    65,
+  );
   const customized = await editor.boundingBox();
   if (customized === null) throw new Error("Resized editor bounds are unavailable");
   expect(customized.width).toBeGreaterThan(moved.width + 80);
   expect(customized.height).toBeGreaterThan(moved.height + 45);
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(1);
 
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
@@ -275,16 +304,25 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   expect(fullscreen.width).toBeCloseTo(customized.width, 0);
   expect(fullscreen.height).toBeCloseTo(customized.height, 0);
   const fullscreenMoveBounds = await move.boundingBox();
-  if (fullscreenMoveBounds === null) throw new Error("Fullscreen move handle bounds are unavailable");
-  await drag(page, fullscreenMoveBounds.x + 45, fullscreenMoveBounds.y + fullscreenMoveBounds.height / 2, 35, 30);
+  if (fullscreenMoveBounds === null)
+    throw new Error("Fullscreen move handle bounds are unavailable");
+  await drag(
+    page,
+    fullscreenMoveBounds.x + 45,
+    fullscreenMoveBounds.y + fullscreenMoveBounds.height / 2,
+    35,
+    30,
+  );
   const fullscreenMoved = await editor.boundingBox();
   if (fullscreenMoved === null) throw new Error("Moved fullscreen editor bounds are unavailable");
   expect(fullscreenMoved.x).toBeGreaterThan(fullscreen.x + 20);
   const fullscreenResizeBounds = await resize.boundingBox();
-  if (fullscreenResizeBounds === null) throw new Error("Fullscreen resize handle bounds are unavailable");
+  if (fullscreenResizeBounds === null)
+    throw new Error("Fullscreen resize handle bounds are unavailable");
   await drag(page, fullscreenResizeBounds.x + 8, fullscreenResizeBounds.y + 8, 40, 25);
   const fullscreenResized = await editor.boundingBox();
-  if (fullscreenResized === null) throw new Error("Resized fullscreen editor bounds are unavailable");
+  if (fullscreenResized === null)
+    throw new Error("Resized fullscreen editor bounds are unavailable");
   expect(fullscreenResized.width).toBeGreaterThan(fullscreenMoved.width + 25);
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
   await page.reload();
@@ -304,7 +342,12 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   await page.mouse.click(secondCanvasBounds.x + 800, secondCanvasBounds.y + 600);
   await expect(editor).not.toHaveClass(/is-custom-layout/u);
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(1);
   await page.keyboard.insertText("Default editor");
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
@@ -316,7 +359,14 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   await page.getByRole("button", { name: "Resize Markdown editor" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(editor).not.toHaveClass(/is-custom-layout/u);
-  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length)).toBe(1);
+  expect(
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
+  ).toBe(1);
 });
 
 test("keeps empty Markdown editor footer controls usable in windowed and fullscreen modes", async ({
@@ -500,10 +550,7 @@ test("creates and reopens a complete mixed page workflow", async ({ browser, pag
   await page.getByRole("button", { name: "Erase", exact: true }).click();
   const eraserInkBounds = await ink.boundingBox();
   if (eraserInkBounds === null) throw new Error("Ink bounds are unavailable after selecting Erase");
-  await page.mouse.move(
-    eraserInkBounds.x + eraserInkBounds.width / 2,
-    eraserInkBounds.y - 12,
-  );
+  await page.mouse.move(eraserInkBounds.x + eraserInkBounds.width / 2, eraserInkBounds.y - 12);
   await page.mouse.down();
   await page.mouse.move(
     eraserInkBounds.x + eraserInkBounds.width / 2,
@@ -772,8 +819,8 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
 
 test("keeps footer control edges highlighted on hover", async ({ page }) => {
   await page.goto("/");
-  for (const selector of [".theme-toggle", ".navigation-toggle"]) {
-    const control = page.locator(`.section-rail__footer ${selector}`);
+  for (const selector of [".navigation-footer .theme-toggle", ".topbar .navigation-toggle"]) {
+    const control = page.locator(selector);
     expect(await control.evaluate((element) => getComputedStyle(element).borderLeftWidth)).toBe(
       "1px",
     );
@@ -988,9 +1035,12 @@ test("shows host project-settings controls and imports a portable setting", asyn
     .toBe(1.75);
 });
 
-test("keeps the Settings menu below its trigger and inside a narrow viewport", async ({ page }) => {
+test("keeps the Settings menu beside its trigger and inside a narrow viewport", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 240, height: 700 });
   await page.goto("/");
+  await openNavigation(page);
 
   const trigger = page.locator(".section-settings > summary");
   const menu = page.locator(".section-settings__menu");
@@ -1007,6 +1057,7 @@ test("keeps the Settings menu below its trigger and inside a narrow viewport", a
     const summaryBounds = summary.getBoundingClientRect();
     const menuBounds = menu.getBoundingClientRect();
     return {
+      summaryTop: summaryBounds.top,
       summaryBottom: summaryBounds.bottom,
       menuTop: menuBounds.top,
       menuLeft: menuBounds.left,
@@ -1017,7 +1068,11 @@ test("keeps the Settings menu below its trigger and inside a narrow viewport", a
     };
   });
 
-  expect(geometry.menuTop).toBeGreaterThanOrEqual(geometry.summaryBottom);
+  // The footer trigger opens upward when there is more room above it.
+  expect(
+    geometry.menuTop >= geometry.summaryBottom || geometry.menuBottom <= geometry.summaryTop,
+  ).toBe(true);
+  expect(geometry.menuTop).toBeGreaterThanOrEqual(8);
   expect(geometry.menuLeft).toBeGreaterThanOrEqual(8);
   expect(geometry.menuRight).toBeLessThanOrEqual(geometry.viewportWidth - 8);
   expect(geometry.menuBottom).toBeLessThanOrEqual(geometry.viewportHeight - 8);
@@ -1300,7 +1355,12 @@ test("reorders navigation and uses hierarchy context actions", async ({ page }) 
   await expect(sectionColor).toHaveValue("#7656b3");
   await sectionColor.fill("#ef4444");
   await expect
-    .poll(async () => sectionItems.first().locator(".section-bookmark").evaluate((icon) => getComputedStyle(icon).color))
+    .poll(async () =>
+      sectionItems
+        .first()
+        .locator(".section-bookmark")
+        .evaluate((icon) => getComputedStyle(icon).color),
+    )
     .toBe("rgb(239, 68, 68)");
   await expect
     .poll(async () =>
@@ -1432,6 +1492,7 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
   await page.keyboard.press("Escape");
   await expect(darkPageMenu).toHaveCount(0);
   await page.setViewportSize({ width: 800, height: 900 });
+  await openNavigation(page);
   await draggedPage.locator(".hierarchy-context-trigger").click();
   const narrowPageMenu = page.getByRole("menu", { name: /page actions$/u });
   await narrowPageMenu.getByRole("menuitem", { name: "Move page to section", exact: true }).hover();
@@ -1465,86 +1526,161 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
   );
 });
 
-test("standardizes navigation creation controls and resizes both panels", async ({ page }) => {
+test("stacks sections and pages in one resizable sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
 
+  const sidebar = page.locator(".navigation-sidebar");
   const sections = page.getByRole("navigation", { name: "Sections" });
-  const pages = page.locator(".page-sidebar");
-  await expect(sections.getByRole("button", { name: "New section", exact: true })).toBeVisible();
-  await expect(pages.getByRole("button", { name: "New page", exact: true })).toBeVisible();
+  const pages = page.getByRole("complementary", { name: "Pages" });
+  const newSection = sections.getByRole("button", { name: "New section", exact: true });
+  const newPage = pages.getByRole("button", { name: "New page", exact: true });
+  await expect(newSection).toBeVisible();
+  await expect(newPage).toBeVisible();
   await expect(pages.getByRole("button", { name: "Delete section", exact: true })).toHaveCount(0);
 
-  const sectionPanel = sections;
-  const pagePanel = pages;
-  const sectionHandle = page.getByRole("separator", { name: "Resize sections panel" });
-  const pageHandle = page.getByRole("separator", { name: "Resize pages panel" });
-  const sectionBefore = await sectionPanel.boundingBox();
-  const pageBefore = await pagePanel.boundingBox();
-  const sectionHandleBounds = await sectionHandle.boundingBox();
-  if (sectionBefore === null || pageBefore === null || sectionHandleBounds === null) {
-    throw new Error("Navigation resize geometry is unavailable");
-  }
-
-  await page.mouse.move(
-    sectionHandleBounds.x + sectionHandleBounds.width / 2,
-    sectionHandleBounds.y + sectionHandleBounds.height / 2,
+  // Creation actions share the heading row; the lists stack in one sidebar column.
+  const box = async (locator: Locator) => {
+    const bounds = await locator.boundingBox();
+    if (bounds === null) throw new Error("Navigation geometry is unavailable");
+    return bounds;
+  };
+  const sectionHeading = await box(sections.locator(".rail-heading"));
+  const sectionCreate = await box(newSection);
+  expect(
+    Math.abs(
+      sectionCreate.y + sectionCreate.height / 2 - (sectionHeading.y + sectionHeading.height / 2),
+    ),
+  ).toBeLessThan(4);
+  const sectionsBounds = await box(sections);
+  const pagesBounds = await box(pages);
+  expect(pagesBounds.y).toBeGreaterThanOrEqual(sectionsBounds.y + sectionsBounds.height - 1);
+  expect(Math.abs(pagesBounds.x - sectionsBounds.x)).toBeLessThan(1);
+  expect((await box(sidebar)).width).toBeCloseTo(264, 0);
+  expect(sectionsBounds.height / (sectionsBounds.height + pagesBounds.height)).toBeCloseTo(
+    1 / 3,
+    1,
   );
+
+  const widthHandle = page.getByRole("separator", { name: "Resize navigation sidebar" });
+  const splitHandle = page.getByRole("separator", { name: "Resize sections and pages lists" });
+  await expect(page.getByRole("separator")).toHaveCount(2);
+  await expect(widthHandle).toHaveAttribute("aria-orientation", "vertical");
+  await expect(splitHandle).toHaveAttribute("aria-orientation", "horizontal");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "264");
+  await expect(widthHandle).toHaveAttribute("aria-valuemin", "208");
+  await expect(widthHandle).toHaveAttribute("aria-valuemax", "440");
+  await expect(splitHandle).toHaveAttribute("aria-valuenow", "33");
+
+  // Pointer resizing on both axes.
+  const widthBounds = await box(widthHandle);
+  await page.mouse.move(widthBounds.x + widthBounds.width / 2, widthBounds.y + 200);
   await page.mouse.down();
   await expect
-    .poll(async () =>
-      page.evaluate(() => ({
-        section: getComputedStyle(document.querySelector(".is-section-resize")!, "::after").opacity,
-        page: getComputedStyle(document.querySelector(".is-page-resize")!, "::after").opacity,
-      })),
+    .poll(() =>
+      page.evaluate(
+        () =>
+          getComputedStyle(document.querySelector(".navigation-resize-handle")!, "::after").opacity,
+      ),
     )
-    .toEqual({ section: "1", page: "0.35" });
-  await page.mouse.move(
-    sectionHandleBounds.x + sectionHandleBounds.width / 2 + 80,
-    sectionHandleBounds.y + sectionHandleBounds.height / 2,
-    { steps: 8 },
-  );
+    .toBe("1");
+  await page.mouse.move(widthBounds.x + widthBounds.width / 2 + 80, widthBounds.y + 200, {
+    steps: 8,
+  });
   await page.mouse.up();
-  await expect
-    .poll(async () => (await sectionPanel.boundingBox())?.width ?? 0)
-    .toBeGreaterThan(sectionBefore.width + 70);
-  await expect
-    .poll(async () => (await pagePanel.boundingBox())?.x ?? 0)
-    .toBeGreaterThan(pageBefore.x + 70);
+  await expect.poll(async () => (await box(sidebar)).width).toBeCloseTo(344, 0);
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "344");
 
-  const pageHandleBounds = await pageHandle.boundingBox();
-  if (pageHandleBounds === null) throw new Error("Pages resize geometry is unavailable");
-  const pageWidthBeforeResize = (await pagePanel.boundingBox())?.width ?? 0;
+  const splitBounds = await box(splitHandle);
+  const sectionsBeforeSplit = (await box(sections)).height;
   await page.mouse.move(
-    pageHandleBounds.x + pageHandleBounds.width / 2,
-    pageHandleBounds.y + pageHandleBounds.height / 2,
+    splitBounds.x + splitBounds.width / 2,
+    splitBounds.y + splitBounds.height / 2,
   );
   await page.mouse.down();
   await page.mouse.move(
-    pageHandleBounds.x + pageHandleBounds.width / 2 + 80,
-    pageHandleBounds.y + pageHandleBounds.height / 2,
+    splitBounds.x + splitBounds.width / 2,
+    splitBounds.y + splitBounds.height / 2 + 120,
     { steps: 8 },
   );
   await page.mouse.up();
   await expect
-    .poll(async () => (await pagePanel.boundingBox())?.width ?? 0)
-    .toBeGreaterThan(pageWidthBeforeResize + 70);
+    .poll(async () => (await box(sections)).height)
+    .toBeGreaterThan(sectionsBeforeSplit + 110);
+  expect(Number(await splitHandle.getAttribute("aria-valuenow"))).toBeGreaterThan(33);
 
-  await sectionHandle.focus();
-  const sectionWidthBeforeKeyboardResize = (await sectionPanel.boundingBox())?.width ?? 0;
-  await sectionHandle.press("ArrowLeft");
-  await expect
-    .poll(async () => (await sectionPanel.boundingBox())?.width ?? 0)
-    .toBeLessThan(sectionWidthBeforeKeyboardResize - 10);
+  // Keyboard resizing stays within the reported bounds.
+  await widthHandle.focus();
+  await widthHandle.press("ArrowLeft");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "328");
+  await widthHandle.press("End");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "440");
+  await widthHandle.press("ArrowRight");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "440");
+  await widthHandle.press("Home");
+  await expect.poll(async () => (await box(sidebar)).width).toBeCloseTo(208, 0);
+  await splitHandle.focus();
+  await splitHandle.press("Home");
+  await expect.poll(async () => (await box(sections)).height).toBeCloseTo(96, 0);
+  await expect(splitHandle).toHaveAttribute(
+    "aria-valuenow",
+    (await splitHandle.getAttribute("aria-valuemin")) ?? "",
+  );
+  await splitHandle.press("End");
+  await expect.poll(async () => (await box(pages)).height).toBeCloseTo(96, 0);
+  await splitHandle.press("ArrowUp");
+  await expect.poll(async () => (await box(pages)).height).toBeCloseTo(112, 0);
 
-  await page.setViewportSize({ width: 800, height: 900 });
-  await expect(sectionHandle).toBeHidden();
-  await expect(pageHandle).toBeHidden();
-  await expect(sections.getByRole("button", { name: "New section", exact: true })).toBeVisible();
-  await expect(pages.getByRole("button", { name: "New page", exact: true })).toBeVisible();
+  // A crowded page list scrolls on its own and keeps the selected page visible.
+  const pageList = pages.locator(".page-list");
+  for (let index = 0; index < 3; index += 1) await openNewPage(page);
+  const pageTitle = page.getByLabel("Page title");
+  const longTitle = "An exceptionally long page title that should never widen the sidebar";
+  await pageTitle.fill(longTitle);
+  await pageTitle.press("Enter");
+  await expect(pages.locator("li.is-active")).toContainText(longTitle);
+  const listMetrics = await pageList.evaluate((list) => {
+    const active = list.querySelector("li.is-active")!.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    return {
+      scrolls: list.scrollHeight > list.clientHeight,
+      wide: list.scrollWidth > list.clientWidth,
+      activeVisible: active.top >= bounds.top - 1 && active.bottom <= bounds.bottom + 1,
+    };
+  });
+  expect(listMetrics).toEqual({ scrolls: true, wide: false, activeVisible: true });
+  expect((await box(sidebar)).y + (await box(sidebar)).height).toBeLessThanOrEqual(1080);
+
+  // Keyboard reordering keeps focus on the moved page.
+  const pageItems = pages.locator(".page-list > li[data-reorder-id]");
+  const firstId = await pageItems.first().getAttribute("data-reorder-id");
+  await pageItems.first().locator(".page-select").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(pageItems.nth(1)).toHaveAttribute("data-reorder-id", firstId ?? "");
+  await expect(pageItems.nth(1).locator(".page-select")).toBeFocused();
+  // The item menu offers the same move for touch.
+  await pageItems.nth(1).locator(".hierarchy-context-trigger").click();
   const pageMenu = page.getByRole("menu", { name: /page actions$/u });
-  await pages.locator(".page-list > li").first().locator(".hierarchy-context-trigger").click();
-  await expect(pageMenu).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(pageMenu).toHaveCount(0);
+  await pageMenu.getByRole("menuitem", { name: "Move page up", exact: true }).click();
+  await expect(pageItems.first()).toHaveAttribute("data-reorder-id", firstId ?? "");
+
+  // Collapsing keeps the toggle in place and settings and theme reachable.
+  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggleBefore = await box(toggle);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sections).toBeHidden();
+  await expect(widthHandle).toHaveCount(0);
+  expect(await box(toggle)).toEqual(toggleBefore);
+  const theme = page.locator(".navigation-footer .theme-toggle");
+  await expect(theme).toBeVisible();
+  await expect(page.locator(".navigation-footer .section-settings > summary")).toBeVisible();
+  await theme.click();
+  await expect(page.locator('.notebook-app[data-theme="dark"]')).toBeVisible();
+  await page.screenshot({ path: "test-results/navigation-collapsed-dark.png" });
+  await toggle.click();
+  await expect(sections).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.screenshot({ path: "test-results/navigation-sidebar-dark.png" });
 });

@@ -170,6 +170,9 @@ function controlNames(root: ParentNode): string[] {
 function appChromeProps(hostSession: boolean): AppChromeProps {
   return {
     theme: "light",
+    navigationOpen: true,
+    navigationToggleRef: { current: null },
+    onToggleNavigation: () => undefined,
     projectTitle: "Test",
     projectTitleDisabled: false,
     onProjectTitleCommit: () => undefined,

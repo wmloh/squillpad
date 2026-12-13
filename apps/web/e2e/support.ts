@@ -41,16 +41,27 @@ export function canvasOf(page: Page): Locator {
   return page.getByLabel("Infinite page canvas", { exact: true });
 }
 
+/** Opens the navigation sidebar, which starts closed as an overlay on narrow screens. */
+export async function openNavigation(page: Page): Promise<void> {
+  const toggle = page.locator(".topbar .navigation-toggle");
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".navigation-lists")).toBeVisible();
+}
+
 /** Adds a page at the end of the current section, opens it and returns its empty canvas. */
 export async function openNewPage(page: Page): Promise<Locator> {
   const pages = page.locator(".page-list > li > .page-select");
   const create = page.getByRole("button", { name: "New page", exact: true });
+  await openNavigation(page);
   // A new section has no pages yet, so wait for the creation control rather than a page.
   await expect(create).toBeEnabled();
   const count = await pages.count();
   await create.click();
   await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
+  // Creating a page selects it, and an overlay closes so its title can take focus.
+  await expect(page.locator(".page-list > li").last()).toHaveClass(/is-active/u);
   await expect(canvasOf(page)).toBeVisible();
   await expect(pageElements(page)).toHaveCount(0);
   return canvasOf(page);

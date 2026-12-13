@@ -255,12 +255,14 @@
   color: var(--app-accent);
   background: var(--app-accent-soft);
 }
+/* Leading header toggle; it keeps one position whether navigation is open or collapsed. */
 .navigation-toggle {
-  display: inline-flex;
-  min-height: 2.5rem;
-  align-items: center;
-  gap: var(--ui-space-4);
-  padding: var(--ui-control-padding-block) var(--ui-control-padding-inline);
+  display: inline-grid;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
+  place-items: center;
+  padding: 0;
   border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
   border-radius: var(--ui-control-radius);
   color: var(--app-topbar-text);
@@ -270,25 +272,8 @@
 .navigation-toggle:focus-visible {
   background: var(--app-topbar-control-hover);
 }
-.navigation-floating-toggle {
-  position: fixed;
-  z-index: 6;
-  bottom: var(--ui-space-6);
-  left: var(--ui-space-6);
-  display: inline-grid;
-  width: 2.5rem;
-  height: 2.5rem;
-  place-items: center;
-  border: 1px solid var(--app-control-border);
-  border-radius: var(--ui-radius-popover);
-  color: var(--app-text);
-  background: var(--app-surface);
-  box-shadow: var(--app-shadow-floating);
-}
-.navigation-floating-toggle:hover,
-.navigation-floating-toggle:focus-visible {
+.navigation-toggle[aria-expanded="true"] {
   color: var(--app-accent);
-  background: var(--app-accent-soft);
 }
 .status-control {
   position: relative;
@@ -507,17 +492,12 @@ button.topbar-status-control:not(:disabled):focus-visible,
   backdrop-filter: var(--app-glass-backdrop);
 }
 .notebook-layout {
-  --navigation-section-width: 12.5rem;
-  --navigation-page-width: 15rem;
   display: grid;
   flex: 1;
-  grid-template-columns:
-    var(--navigation-section-width)
-    var(--navigation-page-width)
-    minmax(0, 1fr);
+  grid-template-columns: var(--navigation-sidebar-width, 16.5rem) minmax(0, 1fr);
   min-height: calc(100dvh - 3.25rem);
-  transition: grid-template-columns 360ms var(--ui-motion-snappy);
+  transition: grid-template-columns 220ms var(--ui-motion-snappy);
 }
 .notebook-layout.navigation-collapsed {
-  grid-template-columns: 0 0 minmax(0, 1fr);
+  grid-template-columns: 0 minmax(0, 1fr);
 }

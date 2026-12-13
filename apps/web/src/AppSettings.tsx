@@ -459,8 +459,16 @@ function positionSettingsMenu(details: HTMLDetailsElement): void {
     SETTINGS_MENU_GUTTER,
     Math.min(summaryBounds.left, viewportWidth - menuWidth - SETTINGS_MENU_GUTTER),
   );
-  const top = summaryBounds.bottom + SETTINGS_MENU_GAP;
-  const maxHeight = Math.max(0, viewportHeight - top - SETTINGS_MENU_GUTTER);
+  // The trigger sits in the sidebar footer, so open upward when more room is above it.
+  const spaceBelow =
+    viewportHeight - summaryBounds.bottom - SETTINGS_MENU_GAP - SETTINGS_MENU_GUTTER;
+  const spaceAbove = summaryBounds.top - SETTINGS_MENU_GAP - SETTINGS_MENU_GUTTER;
+  const menuHeight = menu.scrollHeight;
+  const openAbove = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+  const top = openAbove
+    ? summaryBounds.top - SETTINGS_MENU_GAP - Math.min(menuHeight, maxHeight)
+    : summaryBounds.bottom + SETTINGS_MENU_GAP;
   details.style.setProperty("--section-settings-menu-left", `${left - detailsBounds.left}px`);
   details.style.setProperty("--section-settings-menu-top", `${top - detailsBounds.top}px`);
   details.style.setProperty("--section-settings-menu-max-height", `${maxHeight}px`);

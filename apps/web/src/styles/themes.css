@@ -88,13 +88,10 @@
 [data-theme="dark"] .connection-intro {
   color: var(--app-muted);
 }
-[data-theme="dark"] .new-navigation-button,
 [data-theme="dark"] .page-heading select,
 [data-theme="dark"] .page-heading .canvas-export-menu > summary,
 [data-theme="dark"] .section-settings > summary,
-[data-theme="dark"] .section-rail__footer .theme-toggle,
-[data-theme="dark"] .section-rail__footer .navigation-toggle,
-[data-theme="dark"] .navigation-floating-toggle,
+[data-theme="dark"] .navigation-footer .theme-toggle,
 [data-theme="dark"] .settings-number-control input,
 [data-theme="dark"] .settings-select-control select,
 [data-theme="dark"] .canvas-export-menu__content,
@@ -127,12 +124,8 @@
 [data-theme="dark"] .section-settings > summary:hover,
 [data-theme="dark"] .section-settings > summary:focus-visible,
 [data-theme="dark"] .section-settings[open] > summary,
-[data-theme="dark"] .section-rail__footer .theme-toggle:hover,
-[data-theme="dark"] .section-rail__footer .theme-toggle:focus-visible,
-[data-theme="dark"] .section-rail__footer .navigation-toggle:hover,
-[data-theme="dark"] .section-rail__footer .navigation-toggle:focus-visible,
-[data-theme="dark"] .navigation-floating-toggle:hover,
-[data-theme="dark"] .navigation-floating-toggle:focus-visible {
+[data-theme="dark"] .navigation-footer .theme-toggle:hover,
+[data-theme="dark"] .navigation-footer .theme-toggle:focus-visible {
   border-color: var(--app-accent-strong);
   color: var(--app-accent-foreground);
   background: var(--app-accent-soft);

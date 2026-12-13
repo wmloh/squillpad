@@ -19,7 +19,7 @@ import {
   type PageManifest,
 } from "@squillpad/core-model";
 
-import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
+import { EditableTitle, MoonIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import type { Selection } from "./app-types";
 import { navigateToPage } from "./page-routing";
@@ -30,13 +30,15 @@ export { moveItem } from "./useNotebookHierarchy";
 const CONTEXT_MENU_ANIMATION_MS = 180;
 const PAGE_MOVE_MENU_CLOSE_DELAY_MS = 120;
 const DRAG_START_DISTANCE = 6;
-const NAVIGATION_SECTION_DEFAULT_WIDTH = 200;
-const NAVIGATION_SECTION_MIN_WIDTH = 160;
-const NAVIGATION_SECTION_MAX_WIDTH = 352;
-const NAVIGATION_PAGE_DEFAULT_WIDTH = 240;
-const NAVIGATION_PAGE_MIN_WIDTH = 192;
-const NAVIGATION_PAGE_MAX_WIDTH = 480;
+const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 264;
+const NAVIGATION_SIDEBAR_MIN_WIDTH = 208;
+const NAVIGATION_SIDEBAR_MAX_WIDTH = 440;
 const NAVIGATION_WORKSPACE_MIN_WIDTH = 320;
+// Each list keeps its heading row and at least one item visible.
+const NAVIGATION_LIST_MIN_HEIGHT = 96;
+const NAVIGATION_SECTIONS_DEFAULT_SHARE = 1 / 3;
+// Matches the .navigation-split-handle block size in navigation.css.
+const NAVIGATION_SPLIT_HANDLE_HEIGHT = 12;
 const NAVIGATION_RESIZE_KEY_STEP = 16;
 const SECTION_COLOR_PICKER_FALLBACK = "#7656b3";
 
@@ -50,15 +52,23 @@ interface PageMoveMenuPosition {
 }
 
 type ReorderKind = "section" | "page";
-type NavigationPanelKind = "section" | "page";
-
-type NavigationPanelWidths = Partial<Record<NavigationPanelKind, number>>;
+type NavigationResizeKind = "width" | "split";
 
 interface NavigationResize {
-  readonly kind: NavigationPanelKind;
+  readonly kind: NavigationResizeKind;
   readonly pointerId: number;
   readonly startX: number;
   readonly startWidth: number;
+}
+
+interface NavigationMeasurements {
+  readonly layoutWidth: number | undefined;
+  readonly listsHeight: number | undefined;
+}
+
+interface Bounds {
+  readonly min: number;
+  readonly max: number;
 }
 
 interface ReorderDrag {
@@ -148,9 +158,9 @@ export interface AppNavigationProps {
   readonly onDuplicatePage: (sectionId: string, pageId: string, targetIndex: number) => void;
   readonly onDeletePage: (sectionId: string, pageId: string) => void;
   readonly onSelectionChange: (selection: Selection) => void;
-  readonly onCloseNavigation: () => void;
-  readonly onOpenNavigation: () => void;
-  readonly navigationFloatingToggleRef: RefObject<HTMLButtonElement | null>;
+  /** Present the sidebar as a dismissible overlay above the workspace instead of a column. */
+  readonly navigationOverlay: boolean;
+  readonly onCloseNavigation: (options: { readonly restoreFocus: boolean }) => void;
   readonly nextTheme: "light" | "dark";
   readonly onToggleTheme: () => void;
   readonly children?: ReactNode;
@@ -180,16 +190,15 @@ export function AppNavigation({
   onDuplicatePage,
   onDeletePage,
   onSelectionChange,
+  navigationOverlay,
   onCloseNavigation,
-  onOpenNavigation,
-  navigationFloatingToggleRef,
   nextTheme,
   onToggleTheme,
   children,
 }: AppNavigationProps) {
   const layoutRef = useRef<HTMLDivElement>(null);
-  const sectionRailRef = useRef<HTMLElement>(null);
-  const pageSidebarRef = useRef<HTMLElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const listsRef = useRef<HTMLDivElement>(null);
   const sectionListRef = useRef<HTMLOListElement>(null);
   const pageListRef = useRef<HTMLOListElement>(null);
   const reorderRef = useRef<ReorderDrag | undefined>(undefined);
@@ -202,9 +211,17 @@ export function AppNavigation({
   const contextMenuTriggerRef = useRef<HTMLElement | undefined>(undefined);
   const contextMenuCloseTimerRef = useRef<number | undefined>(undefined);
   const contextMenuOpenFrameRef = useRef<number | undefined>(undefined);
+  const pendingReorderFocusRef = useRef<
+    { readonly kind: ReorderKind; readonly id: string } | undefined
+  >(undefined);
   const [dragging, setDragging] = useState<ReorderDrag>();
-  const [navigationPanelWidths, setNavigationPanelWidths] = useState<NavigationPanelWidths>({});
-  const [resizingPanel, setResizingPanel] = useState<NavigationPanelKind>();
+  const [sidebarWidth, setSidebarWidth] = useState(NAVIGATION_SIDEBAR_DEFAULT_WIDTH);
+  const [sectionsShare, setSectionsShare] = useState(NAVIGATION_SECTIONS_DEFAULT_SHARE);
+  const [measurements, setMeasurements] = useState<NavigationMeasurements>({
+    layoutWidth: undefined,
+    listsHeight: undefined,
+  });
+  const [resizing, setResizing] = useState<NavigationResizeKind>();
   const [clipboard, setClipboard] = useState<HierarchyClipboard>();
   const [contextMenu, setContextMenu] = useState<ContextMenuState>();
   contextMenuStateRef.current = contextMenu;
@@ -372,86 +389,116 @@ export function AppNavigation({
     [clearContextMenuTimers],
   );
 
-  const panelRefFor = useCallback(
-    (kind: NavigationPanelKind) =>
-      kind === "section" ? sectionRailRef.current : pageSidebarRef.current,
-    [],
-  );
-
-  const panelWidthFor = useCallback(
-    (kind: NavigationPanelKind) => {
-      const measuredWidth = panelRefFor(kind)?.getBoundingClientRect().width;
-      if (measuredWidth !== undefined && measuredWidth > 0) return measuredWidth;
-      return (
-        navigationPanelWidths[kind] ??
-        (kind === "section" ? NAVIGATION_SECTION_DEFAULT_WIDTH : NAVIGATION_PAGE_DEFAULT_WIDTH)
+  useLayoutEffect(() => {
+    const layout = layoutRef.current;
+    const lists = listsRef.current;
+    if (layout === null || lists === null) return;
+    const measure = () => {
+      const layoutWidth = layout.getBoundingClientRect().width;
+      const listsHeight = lists.getBoundingClientRect().height;
+      setMeasurements((current) =>
+        current.layoutWidth === layoutWidth && current.listsHeight === listsHeight
+          ? current
+          : { layoutWidth, listsHeight },
       );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(layout);
+    observer.observe(lists);
+    return () => observer.disconnect();
+  }, []);
+
+  const widthBounds = useCallback((): Bounds => {
+    const layoutWidth =
+      layoutRef.current?.getBoundingClientRect().width || measurements.layoutWidth;
+    const available =
+      layoutWidth === undefined || layoutWidth <= 0
+        ? NAVIGATION_SIDEBAR_MAX_WIDTH
+        : layoutWidth - NAVIGATION_WORKSPACE_MIN_WIDTH;
+    return {
+      min: NAVIGATION_SIDEBAR_MIN_WIDTH,
+      max: Math.max(
+        NAVIGATION_SIDEBAR_MIN_WIDTH,
+        Math.min(NAVIGATION_SIDEBAR_MAX_WIDTH, Math.floor(available)),
+      ),
+    };
+  }, [measurements.layoutWidth]);
+
+  /** Heights available to the two lists, excluding the divider between them. */
+  const splitAvailableHeight = useCallback(() => {
+    const lists = listsRef.current;
+    const handle = lists?.querySelector<HTMLElement>(".navigation-split-handle");
+    const listsHeight = lists?.getBoundingClientRect().height || measurements.listsHeight;
+    if (listsHeight === undefined || listsHeight <= 0) return undefined;
+    return Math.max(0, listsHeight - (handle?.getBoundingClientRect().height ?? 0));
+  }, [measurements.listsHeight]);
+
+  const splitBounds = useCallback((available: number): Bounds => {
+    const max = Math.max(NAVIGATION_LIST_MIN_HEIGHT, available - NAVIGATION_LIST_MIN_HEIGHT);
+    return { min: Math.min(NAVIGATION_LIST_MIN_HEIGHT, max), max };
+  }, []);
+
+  const setSectionsHeight = useCallback(
+    (height: number, available: number) => {
+      if (available <= 0) return;
+      const bounds = splitBounds(available);
+      setSectionsShare(clamp(height, bounds.min, bounds.max) / available);
     },
-    [navigationPanelWidths, panelRefFor],
+    [splitBounds],
   );
 
-  const resizeBoundsFor = useCallback(
-    (kind: NavigationPanelKind) => {
-      const minimum = kind === "section" ? NAVIGATION_SECTION_MIN_WIDTH : NAVIGATION_PAGE_MIN_WIDTH;
-      const maximum = kind === "section" ? NAVIGATION_SECTION_MAX_WIDTH : NAVIGATION_PAGE_MAX_WIDTH;
-      const otherKind: NavigationPanelKind = kind === "section" ? "page" : "section";
-      const layoutWidth = layoutRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-      const availableMaximum =
-        layoutWidth - panelWidthFor(otherKind) - NAVIGATION_WORKSPACE_MIN_WIDTH;
-      return {
-        min: minimum,
-        max: Math.max(minimum, Math.min(maximum, availableMaximum)),
-      };
-    },
-    [panelWidthFor],
-  );
-
-  const beginPanelResize = useCallback(
-    (kind: NavigationPanelKind, event: ReactPointerEvent<HTMLButtonElement>) => {
+  const beginResize = useCallback(
+    (kind: NavigationResizeKind, event: ReactPointerEvent<HTMLButtonElement>) => {
       if (!navigationOpen || event.button !== 0 || event.isPrimary === false) return;
-      const current: NavigationResize = {
+      resizeRef.current = {
         kind,
         pointerId: event.pointerId,
         startX: event.clientX,
-        startWidth: panelWidthFor(kind),
+        startWidth: sidebarRef.current?.getBoundingClientRect().width || sidebarWidth,
       };
-      resizeRef.current = current;
-      setNavigationPanelWidths((widths) => ({ ...widths, [kind]: current.startWidth }));
-      setResizingPanel(kind);
+      setResizing(kind);
       event.currentTarget.setPointerCapture(event.pointerId);
       event.preventDefault();
     },
-    [navigationOpen, panelWidthFor],
+    [navigationOpen, sidebarWidth],
   );
 
-  const updatePanelResize = useCallback(
-    (kind: NavigationPanelKind, event: ReactPointerEvent<HTMLButtonElement>) => {
+  const updateResize = useCallback(
+    (kind: NavigationResizeKind, event: ReactPointerEvent<HTMLButtonElement>) => {
       const current = resizeRef.current;
       if (current === undefined || current.kind !== kind || current.pointerId !== event.pointerId) {
         return;
       }
-      const bounds = resizeBoundsFor(kind);
-      const nextWidth = clamp(
-        current.startWidth + event.clientX - current.startX,
-        bounds.min,
-        bounds.max,
-      );
-      setNavigationPanelWidths((widths) =>
-        widths[kind] === nextWidth ? widths : { ...widths, [kind]: nextWidth },
-      );
       event.preventDefault();
+      if (kind === "width") {
+        const bounds = widthBounds();
+        setSidebarWidth(
+          clamp(current.startWidth + event.clientX - current.startX, bounds.min, bounds.max),
+        );
+        return;
+      }
+      const lists = listsRef.current;
+      const available = splitAvailableHeight();
+      if (lists === null || available === undefined) return;
+      const handleHeight = event.currentTarget.getBoundingClientRect().height;
+      setSectionsHeight(
+        event.clientY - lists.getBoundingClientRect().top - handleHeight / 2,
+        available,
+      );
     },
-    [resizeBoundsFor],
+    [setSectionsHeight, splitAvailableHeight, widthBounds],
   );
 
-  const finishPanelResize = useCallback(
-    (kind: NavigationPanelKind, event: ReactPointerEvent<HTMLButtonElement>) => {
+  const finishResize = useCallback(
+    (kind: NavigationResizeKind, event: ReactPointerEvent<HTMLButtonElement>) => {
       const current = resizeRef.current;
       if (current === undefined || current.kind !== kind || current.pointerId !== event.pointerId) {
         return;
       }
       resizeRef.current = undefined;
-      setResizingPanel(undefined);
+      setResizing(undefined);
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
@@ -459,37 +506,62 @@ export function AppNavigation({
     [],
   );
 
-  const cancelPanelResize = useCallback((kind: NavigationPanelKind) => {
+  const cancelResize = useCallback((kind: NavigationResizeKind) => {
     if (resizeRef.current?.kind !== kind) return;
     resizeRef.current = undefined;
-    setResizingPanel(undefined);
+    setResizing(undefined);
   }, []);
 
-  const handlePanelResizeKeyDown = useCallback(
-    (kind: NavigationPanelKind, event: ReactKeyboardEvent<HTMLButtonElement>) => {
+  const handleResizeKeyDown = useCallback(
+    (kind: NavigationResizeKind, event: ReactKeyboardEvent<HTMLButtonElement>) => {
       if (!navigationOpen) return;
-      const bounds = resizeBoundsFor(kind);
-      const currentWidth = panelWidthFor(kind);
       const step = event.shiftKey ? NAVIGATION_RESIZE_KEY_STEP * 3 : NAVIGATION_RESIZE_KEY_STEP;
-      let nextWidth: number;
-      if (event.key === "ArrowRight" || event.key === "ArrowUp") {
-        nextWidth = currentWidth + step;
-      } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
-        nextWidth = currentWidth - step;
-      } else if (event.key === "Home") {
-        nextWidth = bounds.min;
-      } else if (event.key === "End") {
-        nextWidth = bounds.max;
-      } else {
+      if (kind === "width") {
+        const bounds = widthBounds();
+        const current = clamp(sidebarWidth, bounds.min, bounds.max);
+        const next =
+          event.key === "ArrowRight" || event.key === "ArrowUp"
+            ? current + step
+            : event.key === "ArrowLeft" || event.key === "ArrowDown"
+              ? current - step
+              : event.key === "Home"
+                ? bounds.min
+                : event.key === "End"
+                  ? bounds.max
+                  : undefined;
+        if (next === undefined) return;
+        event.preventDefault();
+        setSidebarWidth(clamp(next, bounds.min, bounds.max));
         return;
       }
+      const available = splitAvailableHeight();
+      if (available === undefined) return;
+      const bounds = splitBounds(available);
+      const current = sectionsShare * available;
+      // The divider moves with the arrow: up gives pages more room, down gives sections more.
+      const next =
+        event.key === "ArrowDown" || event.key === "ArrowRight"
+          ? current + step
+          : event.key === "ArrowUp" || event.key === "ArrowLeft"
+            ? current - step
+            : event.key === "Home"
+              ? bounds.min
+              : event.key === "End"
+                ? bounds.max
+                : undefined;
+      if (next === undefined) return;
       event.preventDefault();
-      setNavigationPanelWidths((widths) => ({
-        ...widths,
-        [kind]: clamp(nextWidth, bounds.min, bounds.max),
-      }));
+      setSectionsHeight(next, available);
     },
-    [navigationOpen, panelWidthFor, resizeBoundsFor],
+    [
+      navigationOpen,
+      sectionsShare,
+      setSectionsHeight,
+      sidebarWidth,
+      splitAvailableHeight,
+      splitBounds,
+      widthBounds,
+    ],
   );
 
   const finishReorder = useCallback(
@@ -543,9 +615,11 @@ export function AppNavigation({
       list: HTMLOListElement | null,
       sourceSectionId?: string,
     ) => {
+      // Touch scrolls the lists; touch reordering goes through the item menu instead.
       if (
         mutationDisabled ||
         event.button !== 0 ||
+        event.pointerType === "touch" ||
         list === null ||
         isContextMenuTriggerTarget(event.target)
       ) {
@@ -634,272 +708,221 @@ export function AppNavigation({
     return suppressed.key === reorderKey(kind, id) && suppressed.expiresAt >= Date.now();
   }, []);
 
+  const moveByKeyboard = useCallback(
+    (
+      kind: ReorderKind,
+      id: string,
+      index: number,
+      count: number,
+      event: ReactKeyboardEvent<HTMLButtonElement>,
+      onReorder: (fromIndex: number, toIndex: number) => void,
+    ) => {
+      if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      event.preventDefault();
+      const target = index + (event.key === "ArrowUp" ? -1 : 1);
+      if (mutationDisabled || target < 0 || target >= count) return;
+      pendingReorderFocusRef.current = { kind, id };
+      onReorder(index, target);
+    },
+    [mutationDisabled],
+  );
+
+  // Reordering disables the rows while the command runs, so return focus to the moved row.
+  useEffect(() => {
+    const pending = pendingReorderFocusRef.current;
+    if (pending === undefined || navigationDisabled) return;
+    const list = pending.kind === "section" ? sectionListRef.current : pageListRef.current;
+    const button = [...(list?.querySelectorAll<HTMLLIElement>("li[data-reorder-id]") ?? [])]
+      .find((item) => item.dataset.reorderId === pending.id)
+      ?.querySelector<HTMLButtonElement>(".section-select, .page-select");
+    if (button === undefined || button === null || button.disabled) return;
+    pendingReorderFocusRef.current = undefined;
+    if (document.activeElement !== button) button.focus({ preventScroll: true });
+    revealItem(button.closest("li"));
+  }, [hierarchy, navigationDisabled]);
+
+  // Keep the selected rows visible after navigation, resizing or reopening.
+  useEffect(() => {
+    if (!navigationOpen) return;
+    revealItem(sectionListRef.current?.querySelector("li.is-active"));
+    revealItem(pageListRef.current?.querySelector("li.is-active"));
+  }, [
+    navigationOpen,
+    selectedPage?.id,
+    selectedSection?.manifest.id,
+    sectionsShare,
+    measurements.listsHeight,
+  ]);
+
+  // Move focus into the overlay when it opens so keyboard users land on the lists.
+  const overlayOpen = navigationOverlay && navigationOpen;
+  useEffect(() => {
+    if (!overlayOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const sidebar = sidebarRef.current;
+      if (sidebar === null || sidebar.contains(document.activeElement)) return;
+      const target =
+        sidebar.querySelector<HTMLButtonElement>(".page-list li.is-active .page-select") ??
+        sidebar.querySelector<HTMLButtonElement>(".section-list li.is-active .section-select") ??
+        sidebar.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      target?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [overlayOpen]);
+
+  useEffect(() => {
+    if (!overlayOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Nested menus and dialogs dismiss themselves first.
+      if (contextMenuStateRef.current !== undefined) return;
+      if (document.querySelector("dialog[open]") !== null) return;
+      if (event.target instanceof Element && event.target.closest("details[open]") !== null) {
+        return;
+      }
+      event.preventDefault();
+      onCloseNavigation({ restoreFocus: true });
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onCloseNavigation, overlayOpen]);
+
+  const navigateFromList = useCallback(
+    (pageId: string) => {
+      onNavigateToPage(pageId);
+      if (navigationOverlay) onCloseNavigation({ restoreFocus: true });
+    },
+    [navigationOverlay, onCloseNavigation, onNavigateToPage],
+  );
+
+  const createPageFromList = useCallback(
+    (targetIndex?: number) => {
+      // The new page's title is focused in the workspace, so uncover it.
+      if (navigationOverlay) onCloseNavigation({ restoreFocus: false });
+      onCreatePage(targetIndex);
+    },
+    [navigationOverlay, onCloseNavigation, onCreatePage],
+  );
+
   let sectionDropSlot = 0;
   let pageDropSlot = 0;
+  const currentWidthBounds = widthBounds();
+  const effectiveSidebarWidth = clamp(sidebarWidth, currentWidthBounds.min, currentWidthBounds.max);
+  const splitAvailable =
+    measurements.listsHeight === undefined
+      ? undefined
+      : Math.max(0, measurements.listsHeight - NAVIGATION_SPLIT_HANDLE_HEIGHT);
+  const currentSplitBounds =
+    splitAvailable === undefined || splitAvailable <= 0 ? undefined : splitBounds(splitAvailable);
+  const splitPercent = (value: number) =>
+    splitAvailable === undefined || splitAvailable <= 0
+      ? Math.round(value * 100)
+      : Math.round((value / splitAvailable) * 100);
   const navigationLayoutStyle = {
-    ...(navigationPanelWidths.section === undefined
-      ? {}
-      : { "--navigation-section-width": `${navigationPanelWidths.section}px` }),
-    ...(navigationPanelWidths.page === undefined
-      ? {}
-      : { "--navigation-page-width": `${navigationPanelWidths.page}px` }),
+    "--navigation-sidebar-width": `${effectiveSidebarWidth}px`,
   } as CSSProperties;
+  const listsStyle: CSSProperties = {
+    gridTemplateRows: `minmax(${NAVIGATION_LIST_MIN_HEIGHT}px, ${sectionsShare}fr) auto minmax(${NAVIGATION_LIST_MIN_HEIGHT}px, ${1 - sectionsShare}fr)`,
+  };
+  const sectionsPercent = Math.round(sectionsShare * 100);
 
   return (
     <>
       <div
         ref={layoutRef}
         id="notebook-layout"
-        className={`notebook-layout ${navigationOpen ? "" : "navigation-collapsed"} ${resizingPanel === undefined ? "" : "is-navigation-resizing"} ${resizingPanel === "section" ? "is-section-resizing" : ""} ${resizingPanel === "page" ? "is-page-resizing" : ""}`}
+        className={[
+          "notebook-layout",
+          navigationOpen ? "" : "navigation-collapsed",
+          navigationOverlay ? "is-navigation-overlay" : "",
+          resizing === undefined ? "" : "is-navigation-resizing",
+          resizing === "width" ? "is-width-resizing" : "",
+          resizing === "split" ? "is-split-resizing" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         style={navigationLayoutStyle}
       >
-        <nav
-          ref={sectionRailRef}
-          className="section-rail"
-          aria-label="Sections"
-          aria-hidden={!navigationOpen}
-          inert={!navigationOpen}
+        <div
+          ref={sidebarRef}
+          id="notebook-navigation"
+          className="navigation-sidebar"
           onContextMenu={(event) => event.preventDefault()}
         >
-          <div className="navigation-panel-top">
-            <div className="rail-heading">
-              <span>Sections</span>
-            </div>
-            <button
-              className="new-navigation-button"
-              type="button"
-              title="Create section and focus its title"
-              disabled={mutationDisabled}
-              onClick={() => onCreateSection()}
-            >
-              New section
-            </button>
-          </div>
-          <ol ref={sectionListRef} className="section-list">
-            {hierarchy.sections.map((section, index) => {
-              const isDragged = dragging?.kind === "section" && dragging.id === section.manifest.id;
-              const sectionColor = readSectionColor(section.manifest.metadata);
-              const showIndicator =
-                dragging?.kind === "section" &&
-                !isDragged &&
-                dragging.dropIndex === sectionDropSlot;
-              if (!isDragged) sectionDropSlot += 1;
-              return (
-                <Fragment key={section.manifest.id}>
-                  {showIndicator && <ReorderDropIndicator />}
-                  <li
-                    className={[
-                      section.manifest.id === selectedSection?.manifest.id ? "is-active" : "",
-                      isDragged ? "is-dragging" : "",
-                      dragging?.kind === "page" &&
-                      dragging.targetSectionId === section.manifest.id &&
-                      dragging.sourceSectionId !== section.manifest.id
-                        ? "is-page-drop-target"
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    data-reorder-id={section.manifest.id}
-                    data-section-drop-target={section.manifest.id}
-                    onPointerDown={(event) =>
-                      beginReorder(
-                        "section",
-                        section.manifest.id,
-                        index,
-                        event,
-                        sectionListRef.current,
-                      )
-                    }
-                    onPointerMove={(event) =>
-                      updateReorder("section", event, sectionListRef.current)
-                    }
-                    onPointerUp={(event) => finishReorder("section", event, onReorderSection)}
-                    onPointerCancel={() => cancelReorder("section")}
-                    onLostPointerCapture={() => cancelReorder("section")}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      if (!navigationDisabled) selectSection(hierarchy, section, onSelectionChange);
-                      openContextMenu(
-                        {
-                          key: `section:${section.manifest.id}`,
-                          kind: "section",
-                          sectionId: section.manifest.id,
-                          index,
-                          title: section.manifest.title,
-                          anchorX: event.clientX,
-                          anchorY: event.clientY,
-                        },
-                        event,
-                      );
-                    }}
-                  >
-                    <button
-                      className="section-select"
-                      disabled={navigationDisabled}
-                      onClick={(event) => {
-                        if (consumeSuppressedClick("section", section.manifest.id)) {
-                          event.preventDefault();
-                          return;
-                        }
-                        selectSection(hierarchy, section, onSelectionChange);
-                      }}
-                    >
-                      <BookmarkIcon
-                        className="section-bookmark"
-                        {...(sectionColor === undefined ? {} : { style: { color: sectionColor } })}
-                      />
-                      <span>{section.manifest.title}</span>
-                    </button>
-                    <button
-                      className="hierarchy-context-trigger"
-                      type="button"
-                      aria-label={`More actions for section ${section.manifest.title}`}
-                      aria-haspopup="menu"
-                      title={`More actions for section ${section.manifest.title}`}
-                      data-context-menu-trigger="true"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (!navigationDisabled)
-                          selectSection(hierarchy, section, onSelectionChange);
-                        const anchor = contextMenuAnchorForEvent(event);
-                        openContextMenu(
-                          {
-                            key: `section:${section.manifest.id}`,
-                            kind: "section",
-                            sectionId: section.manifest.id,
-                            index,
-                            title: section.manifest.title,
-                            anchorX: anchor.x,
-                            anchorY: anchor.y,
-                          },
-                          event,
-                        );
-                      }}
-                    >
-                      <span aria-hidden="true">⋮</span>
-                    </button>
-                  </li>
-                </Fragment>
-              );
-            })}
-            {dragging?.kind === "section" && dragging.dropIndex === sectionDropSlot && (
-              <ReorderDropIndicator />
-            )}
-          </ol>
-          <div className="section-rail__footer">
-            <AppSettings {...settings} />
-            <button
-              className="theme-toggle"
-              type="button"
-              aria-label={`Switch to ${nextTheme} mode`}
-              aria-pressed={theme === "dark"}
-              title={`Switch to ${nextTheme} mode`}
-              onClick={onToggleTheme}
-            >
-              {theme === "light" ? <MoonIcon /> : <SunIcon />}
-            </button>
-            <button
-              className="navigation-toggle"
-              type="button"
-              aria-controls="notebook-layout"
-              aria-expanded={navigationOpen}
-              aria-label="Hide section and page panels"
-              title="Hide section and page panels"
-              onClick={onCloseNavigation}
-            >
-              <PanelsIcon />
-            </button>
-          </div>
-          <NavigationResizeHandle
-            kind="section"
-            width={navigationPanelWidths.section}
-            onPointerDown={beginPanelResize}
-            onPointerMove={updatePanelResize}
-            onPointerUp={finishPanelResize}
-            onPointerCancel={cancelPanelResize}
-            onLostPointerCapture={cancelPanelResize}
-            onKeyDown={handlePanelResizeKeyDown}
-          />
-        </nav>
-
-        <aside
-          ref={pageSidebarRef}
-          className="page-sidebar"
-          aria-label="Pages"
-          aria-hidden={!navigationOpen}
-          inert={!navigationOpen}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          <div className="navigation-panel-top">
-            <div className="sidebar-heading">
-              {selectedSection === undefined ? (
-                <span>Pages</span>
-              ) : (
-                <EditableTitle
-                  ariaLabel="Section title"
-                  value={selectedSection.manifest.title}
+          <div
+            ref={listsRef}
+            className="navigation-lists"
+            style={listsStyle}
+            aria-hidden={!navigationOpen}
+            inert={!navigationOpen}
+          >
+            <nav id="notebook-navigation-sections" className="section-rail" aria-label="Sections">
+              <div className="navigation-panel-top">
+                <h2 className="rail-heading">Sections</h2>
+                <button
+                  className="new-navigation-button"
+                  type="button"
+                  title="New section"
                   disabled={mutationDisabled}
-                  onCommit={onRenameSection}
-                />
-              )}
-            </div>
-            <button
-              className="new-navigation-button"
-              type="button"
-              title="Create page and focus its title"
-              disabled={mutationDisabled || selectedSection === undefined}
-              onClick={() => onCreatePage()}
-            >
-              New page
-            </button>
-          </div>
-          {selectedSection === undefined ? (
-            <p className="empty-message">Create a section to begin.</p>
-          ) : (
-            <>
-              <ol ref={pageListRef} className="page-list">
-                {selectedSection.pages.map((page, index) => {
-                  const isDragged = dragging?.kind === "page" && dragging.id === page.id;
+                  onClick={() => onCreateSection()}
+                >
+                  <PlusIcon />
+                  <span className="visually-hidden">New section</span>
+                </button>
+              </div>
+              <ol ref={sectionListRef} className="section-list">
+                {hierarchy.sections.map((section, index) => {
+                  const isDragged =
+                    dragging?.kind === "section" && dragging.id === section.manifest.id;
+                  const sectionColor = readSectionColor(section.manifest.metadata);
                   const showIndicator =
-                    dragging?.kind === "page" && !isDragged && dragging.dropIndex === pageDropSlot;
-                  if (!isDragged) pageDropSlot += 1;
+                    dragging?.kind === "section" &&
+                    !isDragged &&
+                    dragging.dropIndex === sectionDropSlot;
+                  if (!isDragged) sectionDropSlot += 1;
                   return (
-                    <Fragment key={page.id}>
+                    <Fragment key={section.manifest.id}>
                       {showIndicator && <ReorderDropIndicator />}
                       <li
                         className={[
-                          page.id === selectedPage?.id ? "is-active" : "",
+                          section.manifest.id === selectedSection?.manifest.id ? "is-active" : "",
                           isDragged ? "is-dragging" : "",
+                          dragging?.kind === "page" &&
+                          dragging.targetSectionId === section.manifest.id &&
+                          dragging.sourceSectionId !== section.manifest.id
+                            ? "is-page-drop-target"
+                            : "",
                         ]
                           .filter(Boolean)
                           .join(" ")}
-                        data-reorder-id={page.id}
+                        data-reorder-id={section.manifest.id}
+                        data-section-drop-target={section.manifest.id}
                         onPointerDown={(event) =>
                           beginReorder(
-                            "page",
-                            page.id,
+                            "section",
+                            section.manifest.id,
                             index,
                             event,
-                            pageListRef.current,
-                            selectedSection.manifest.id,
+                            sectionListRef.current,
                           )
                         }
-                        onPointerMove={(event) => updateReorder("page", event, pageListRef.current)}
-                        onPointerUp={(event) => finishReorder("page", event, onReorderPage)}
-                        onPointerCancel={() => cancelReorder("page")}
-                        onLostPointerCapture={() => cancelReorder("page")}
+                        onPointerMove={(event) =>
+                          updateReorder("section", event, sectionListRef.current)
+                        }
+                        onPointerUp={(event) => finishReorder("section", event, onReorderSection)}
+                        onPointerCancel={() => cancelReorder("section")}
+                        onLostPointerCapture={() => cancelReorder("section")}
                         onContextMenu={(event) => {
                           event.preventDefault();
-                          if (!navigationDisabled) onNavigateToPage(page.id);
+                          if (!navigationDisabled)
+                            selectSection(hierarchy, section, onSelectionChange);
                           openContextMenu(
                             {
-                              key: `page:${selectedSection.manifest.id}:${page.id}`,
-                              kind: "page",
-                              sectionId: selectedSection.manifest.id,
-                              pageId: page.id,
+                              key: `section:${section.manifest.id}`,
+                              kind: "section",
+                              sectionId: section.manifest.id,
                               index,
-                              title: page.title,
+                              title: section.manifest.title,
                               anchorX: event.clientX,
                               anchorY: event.clientY,
                             },
@@ -908,38 +931,55 @@ export function AppNavigation({
                         }}
                       >
                         <button
-                          className="page-select"
+                          className="section-select"
                           disabled={navigationDisabled}
+                          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                          onKeyDown={(event) =>
+                            moveByKeyboard(
+                              "section",
+                              section.manifest.id,
+                              index,
+                              hierarchy.sections.length,
+                              event,
+                              onReorderSection,
+                            )
+                          }
                           onClick={(event) => {
-                            if (consumeSuppressedClick("page", page.id)) {
+                            if (consumeSuppressedClick("section", section.manifest.id)) {
                               event.preventDefault();
                               return;
                             }
-                            onNavigateToPage(page.id);
+                            selectSection(hierarchy, section, onSelectionChange);
                           }}
                         >
-                          {page.title}
+                          <BookmarkIcon
+                            className="section-bookmark"
+                            {...(sectionColor === undefined
+                              ? {}
+                              : { style: { color: sectionColor } })}
+                          />
+                          <span>{section.manifest.title}</span>
                         </button>
                         <button
                           className="hierarchy-context-trigger"
                           type="button"
-                          aria-label={`More actions for page ${page.title}`}
+                          aria-label={`More actions for section ${section.manifest.title}`}
                           aria-haspopup="menu"
-                          title={`More actions for page ${page.title}`}
+                          title={`More actions for section ${section.manifest.title}`}
                           data-context-menu-trigger="true"
                           onPointerDown={(event) => event.stopPropagation()}
                           onClick={(event) => {
                             event.stopPropagation();
-                            if (!navigationDisabled) onNavigateToPage(page.id);
+                            if (!navigationDisabled)
+                              selectSection(hierarchy, section, onSelectionChange);
                             const anchor = contextMenuAnchorForEvent(event);
                             openContextMenu(
                               {
-                                key: `page:${selectedSection.manifest.id}:${page.id}`,
-                                kind: "page",
-                                sectionId: selectedSection.manifest.id,
-                                pageId: page.id,
+                                key: `section:${section.manifest.id}`,
+                                kind: "section",
+                                sectionId: section.manifest.id,
                                 index,
-                                title: page.title,
+                                title: section.manifest.title,
                                 anchorX: anchor.x,
                                 anchorY: anchor.y,
                               },
@@ -953,38 +993,230 @@ export function AppNavigation({
                     </Fragment>
                   );
                 })}
-                {dragging?.kind === "page" && dragging.dropIndex === pageDropSlot && (
+                {dragging?.kind === "section" && dragging.dropIndex === sectionDropSlot && (
                   <ReorderDropIndicator />
                 )}
               </ol>
-            </>
+            </nav>
+            <button
+              className="navigation-split-handle"
+              type="button"
+              role="separator"
+              aria-label="Resize sections and pages lists"
+              aria-orientation="horizontal"
+              aria-controls="notebook-navigation-sections notebook-navigation-pages"
+              aria-valuemin={
+                currentSplitBounds === undefined ? 0 : splitPercent(currentSplitBounds.min)
+              }
+              aria-valuemax={
+                currentSplitBounds === undefined ? 100 : splitPercent(currentSplitBounds.max)
+              }
+              aria-valuenow={sectionsPercent}
+              aria-valuetext={`Sections ${sectionsPercent}%, pages ${100 - sectionsPercent}%`}
+              title="Drag or use the arrow keys to divide space between sections and pages"
+              onPointerDown={(event) => beginResize("split", event)}
+              onPointerMove={(event) => updateResize("split", event)}
+              onPointerUp={(event) => finishResize("split", event)}
+              onPointerCancel={() => cancelResize("split")}
+              onLostPointerCapture={() => cancelResize("split")}
+              onKeyDown={(event) => handleResizeKeyDown("split", event)}
+            />
+            <aside id="notebook-navigation-pages" className="page-sidebar" aria-label="Pages">
+              <div className="navigation-panel-top">
+                <div className="sidebar-heading">
+                  {selectedSection === undefined ? (
+                    <h2 className="rail-heading">Pages</h2>
+                  ) : (
+                    <EditableTitle
+                      ariaLabel="Section title"
+                      value={selectedSection.manifest.title}
+                      disabled={mutationDisabled}
+                      onCommit={onRenameSection}
+                    />
+                  )}
+                </div>
+                <button
+                  className="new-navigation-button"
+                  type="button"
+                  title="New page"
+                  disabled={mutationDisabled || selectedSection === undefined}
+                  onClick={() => createPageFromList()}
+                >
+                  <PlusIcon />
+                  <span className="visually-hidden">New page</span>
+                </button>
+              </div>
+              {selectedSection === undefined ? (
+                <p className="empty-message">Create a section to begin.</p>
+              ) : (
+                <>
+                  <ol ref={pageListRef} className="page-list">
+                    {selectedSection.pages.map((page, index) => {
+                      const isDragged = dragging?.kind === "page" && dragging.id === page.id;
+                      const showIndicator =
+                        dragging?.kind === "page" &&
+                        !isDragged &&
+                        dragging.dropIndex === pageDropSlot;
+                      if (!isDragged) pageDropSlot += 1;
+                      return (
+                        <Fragment key={page.id}>
+                          {showIndicator && <ReorderDropIndicator />}
+                          <li
+                            className={[
+                              page.id === selectedPage?.id ? "is-active" : "",
+                              isDragged ? "is-dragging" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            data-reorder-id={page.id}
+                            onPointerDown={(event) =>
+                              beginReorder(
+                                "page",
+                                page.id,
+                                index,
+                                event,
+                                pageListRef.current,
+                                selectedSection.manifest.id,
+                              )
+                            }
+                            onPointerMove={(event) =>
+                              updateReorder("page", event, pageListRef.current)
+                            }
+                            onPointerUp={(event) => finishReorder("page", event, onReorderPage)}
+                            onPointerCancel={() => cancelReorder("page")}
+                            onLostPointerCapture={() => cancelReorder("page")}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              if (!navigationDisabled) onNavigateToPage(page.id);
+                              openContextMenu(
+                                {
+                                  key: `page:${selectedSection.manifest.id}:${page.id}`,
+                                  kind: "page",
+                                  sectionId: selectedSection.manifest.id,
+                                  pageId: page.id,
+                                  index,
+                                  title: page.title,
+                                  anchorX: event.clientX,
+                                  anchorY: event.clientY,
+                                },
+                                event,
+                              );
+                            }}
+                          >
+                            <button
+                              className="page-select"
+                              disabled={navigationDisabled}
+                              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                              onKeyDown={(event) =>
+                                moveByKeyboard(
+                                  "page",
+                                  page.id,
+                                  index,
+                                  selectedSection.pages.length,
+                                  event,
+                                  onReorderPage,
+                                )
+                              }
+                              onClick={(event) => {
+                                if (consumeSuppressedClick("page", page.id)) {
+                                  event.preventDefault();
+                                  return;
+                                }
+                                navigateFromList(page.id);
+                              }}
+                            >
+                              {page.title}
+                            </button>
+                            <button
+                              className="hierarchy-context-trigger"
+                              type="button"
+                              aria-label={`More actions for page ${page.title}`}
+                              aria-haspopup="menu"
+                              title={`More actions for page ${page.title}`}
+                              data-context-menu-trigger="true"
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (!navigationDisabled) onNavigateToPage(page.id);
+                                const anchor = contextMenuAnchorForEvent(event);
+                                openContextMenu(
+                                  {
+                                    key: `page:${selectedSection.manifest.id}:${page.id}`,
+                                    kind: "page",
+                                    sectionId: selectedSection.manifest.id,
+                                    pageId: page.id,
+                                    index,
+                                    title: page.title,
+                                    anchorX: anchor.x,
+                                    anchorY: anchor.y,
+                                  },
+                                  event,
+                                );
+                              }}
+                            >
+                              <span aria-hidden="true">⋮</span>
+                            </button>
+                          </li>
+                        </Fragment>
+                      );
+                    })}
+                    {dragging?.kind === "page" && dragging.dropIndex === pageDropSlot && (
+                      <ReorderDropIndicator />
+                    )}
+                  </ol>
+                </>
+              )}
+            </aside>
+          </div>
+          <div className="navigation-footer">
+            <AppSettings {...settings} />
+            <button
+              className="theme-toggle"
+              type="button"
+              aria-label={`Switch to ${nextTheme} mode`}
+              aria-pressed={theme === "dark"}
+              title={`Switch to ${nextTheme} mode`}
+              onClick={onToggleTheme}
+            >
+              {theme === "light" ? <MoonIcon /> : <SunIcon />}
+            </button>
+          </div>
+          {navigationOpen && !navigationOverlay && (
+            <button
+              className="navigation-resize-handle"
+              type="button"
+              role="separator"
+              aria-label="Resize navigation sidebar"
+              aria-orientation="vertical"
+              aria-controls="notebook-navigation"
+              aria-valuemin={currentWidthBounds.min}
+              aria-valuemax={currentWidthBounds.max}
+              aria-valuenow={Math.round(effectiveSidebarWidth)}
+              aria-valuetext={`${Math.round(effectiveSidebarWidth)} pixels wide`}
+              title="Drag or use the arrow keys to resize the sidebar"
+              onPointerDown={(event) => beginResize("width", event)}
+              onPointerMove={(event) => updateResize("width", event)}
+              onPointerUp={(event) => finishResize("width", event)}
+              onPointerCancel={() => cancelResize("width")}
+              onLostPointerCapture={() => cancelResize("width")}
+              onKeyDown={(event) => handleResizeKeyDown("width", event)}
+            />
           )}
-          <NavigationResizeHandle
-            kind="page"
-            width={navigationPanelWidths.page}
-            onPointerDown={beginPanelResize}
-            onPointerMove={updatePanelResize}
-            onPointerUp={finishPanelResize}
-            onPointerCancel={cancelPanelResize}
-            onLostPointerCapture={cancelPanelResize}
-            onKeyDown={handlePanelResizeKeyDown}
+        </div>
+        {overlayOpen && (
+          <div
+            className="navigation-scrim"
+            aria-hidden="true"
+            onPointerDown={(event) => {
+              // Dismiss without letting the press reach the canvas underneath.
+              event.preventDefault();
+              event.stopPropagation();
+              onCloseNavigation({ restoreFocus: true });
+            }}
           />
-        </aside>
+        )}
         {children}
       </div>
-      {!navigationOpen && (
-        <button
-          ref={navigationFloatingToggleRef}
-          className="navigation-floating-toggle"
-          type="button"
-          aria-controls="notebook-layout"
-          aria-label="Show section and page panels"
-          title="Show section and page panels"
-          onClick={onOpenNavigation}
-        >
-          <PanelsIcon />
-        </button>
-      )}
       {contextMenu !== undefined && (
         <NavigationContextMenu
           key={contextMenu.key}
@@ -1000,11 +1232,24 @@ export function AppNavigation({
               onSectionColorChange(contextMenu.sectionId, color);
             }
           }}
+          itemCount={
+            contextMenu.kind === "section"
+              ? hierarchy.sections.length
+              : (selectedSection?.pages.length ?? 0)
+          }
+          onMove={(offset) =>
+            runContextMenuAction(() => {
+              // Closing the menu returns focus to the moved row's menu trigger.
+              const target = contextMenu.index + offset;
+              if (contextMenu.kind === "section") onReorderSection(contextMenu.index, target);
+              else onReorderPage(contextMenu.index, target);
+            })
+          }
           onAdd={() =>
             runContextMenuAction(() =>
               contextMenu.kind === "section"
                 ? onCreateSection(contextMenu.index + 1)
-                : onCreatePage(contextMenu.index + 1),
+                : createPageFromList(contextMenu.index + 1),
             )
           }
           onCopy={() =>
@@ -1070,7 +1315,9 @@ const NavigationContextMenu = (props: {
   readonly canPaste: boolean;
   readonly sections: readonly NotebookSection[];
   readonly sectionColor: string | undefined;
+  readonly itemCount: number;
   readonly onSectionColorChange: (color: string | undefined) => void;
+  readonly onMove: (offset: -1 | 1) => void;
   readonly onAdd: () => void;
   readonly onCopy: () => void;
   readonly onPaste: () => void;
@@ -1085,7 +1332,9 @@ const NavigationContextMenu = (props: {
     canPaste,
     sections,
     sectionColor,
+    itemCount,
     onSectionColorChange,
+    onMove,
     onAdd,
     onCopy,
     onPaste,
@@ -1384,6 +1633,22 @@ const NavigationContextMenu = (props: {
           )}
         </div>
       )}
+      <button
+        type="button"
+        role="menuitem"
+        disabled={mutationDisabled || target.index <= 0}
+        onClick={() => onMove(-1)}
+      >
+        <span aria-hidden="true">↑</span> Move {itemLabel} up
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={mutationDisabled || target.index >= itemCount - 1}
+        onClick={() => onMove(1)}
+      >
+        <span aria-hidden="true">↓</span> Move {itemLabel} down
+      </button>
       <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onAdd}>
         <span aria-hidden="true">＋</span> Add {itemLabel} below
       </button>
@@ -1436,61 +1701,6 @@ function BookmarkIcon({ className, style }: { className?: string; style?: CSSPro
   );
 }
 
-function NavigationResizeHandle({
-  kind,
-  width,
-  onPointerDown,
-  onPointerMove,
-  onPointerUp,
-  onPointerCancel,
-  onLostPointerCapture,
-  onKeyDown,
-}: {
-  readonly kind: NavigationPanelKind;
-  readonly width: number | undefined;
-  readonly onPointerDown: (
-    kind: NavigationPanelKind,
-    event: ReactPointerEvent<HTMLButtonElement>,
-  ) => void;
-  readonly onPointerMove: (
-    kind: NavigationPanelKind,
-    event: ReactPointerEvent<HTMLButtonElement>,
-  ) => void;
-  readonly onPointerUp: (
-    kind: NavigationPanelKind,
-    event: ReactPointerEvent<HTMLButtonElement>,
-  ) => void;
-  readonly onPointerCancel: (kind: NavigationPanelKind) => void;
-  readonly onLostPointerCapture: (kind: NavigationPanelKind) => void;
-  readonly onKeyDown: (
-    kind: NavigationPanelKind,
-    event: ReactKeyboardEvent<HTMLButtonElement>,
-  ) => void;
-}) {
-  const isSection = kind === "section";
-  return (
-    <button
-      className={`navigation-resize-handle ${isSection ? "is-section-resize" : "is-page-resize"}`}
-      type="button"
-      role="separator"
-      aria-label={isSection ? "Resize sections panel" : "Resize pages panel"}
-      aria-orientation="vertical"
-      aria-valuemin={isSection ? NAVIGATION_SECTION_MIN_WIDTH : NAVIGATION_PAGE_MIN_WIDTH}
-      aria-valuemax={isSection ? NAVIGATION_SECTION_MAX_WIDTH : NAVIGATION_PAGE_MAX_WIDTH}
-      aria-valuenow={Math.round(
-        width ?? (isSection ? NAVIGATION_SECTION_DEFAULT_WIDTH : NAVIGATION_PAGE_DEFAULT_WIDTH),
-      )}
-      title={isSection ? "Resize sections panel" : "Resize pages panel"}
-      onPointerDown={(event) => onPointerDown(kind, event)}
-      onPointerMove={(event) => onPointerMove(kind, event)}
-      onPointerUp={(event) => onPointerUp(kind, event)}
-      onPointerCancel={() => onPointerCancel(kind)}
-      onLostPointerCapture={() => onLostPointerCapture(kind)}
-      onKeyDown={(event) => onKeyDown(kind, event)}
-    />
-  );
-}
-
 function contextMenuStyle(menu: ContextMenuState): CSSProperties {
   return {
     left: `${menu.left}px`,
@@ -1502,6 +1712,36 @@ function contextMenuStyle(menu: ContextMenuState): CSSProperties {
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
+}
+
+/** Scrolls a row into view within its own list without moving any outer scroller. */
+function revealItem(item: Element | null | undefined): void {
+  const list = item?.parentElement;
+  if (item === null || item === undefined || list === null || list === undefined) return;
+  const listBounds = list.getBoundingClientRect();
+  const itemBounds = item.getBoundingClientRect();
+  if (itemBounds.top < listBounds.top) {
+    list.scrollTop -= listBounds.top - itemBounds.top;
+  } else if (itemBounds.bottom > listBounds.bottom) {
+    list.scrollTop += Math.min(
+      itemBounds.bottom - listBounds.bottom,
+      itemBounds.top - listBounds.top,
+    );
+  }
+}
+
+function PlusIcon() {
+  return (
+    <svg className="navigation-plus-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="M12 5.5v13M5.5 12h13"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.8"
+      />
+    </svg>
+  );
 }
 
 function ReorderDropIndicator() {

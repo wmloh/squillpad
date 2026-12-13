@@ -1,8 +1,4 @@
 @media (min-width: 901px) and (max-width: 1200px) {
-  .notebook-layout {
-    --navigation-section-width: 11rem;
-    --navigation-page-width: 13rem;
-  }
   .page-workspace {
     padding: var(--ui-space-11);
   }
@@ -64,8 +60,8 @@
 .notebook-app.is-canvas-fullscreen > .topbar,
 .notebook-app.is-canvas-fullscreen > .lan-sharing,
 .notebook-app.is-canvas-fullscreen > .notification-area,
-.notebook-app.is-canvas-fullscreen .section-rail,
-.notebook-app.is-canvas-fullscreen .page-sidebar,
+.notebook-app.is-canvas-fullscreen .navigation-sidebar,
+.notebook-app.is-canvas-fullscreen .navigation-scrim,
 .notebook-app.is-canvas-fullscreen .page-heading {
   display: none;
 }
@@ -94,7 +90,4 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-.notebook-app.is-canvas-fullscreen .navigation-floating-toggle {
-  display: none;
 }

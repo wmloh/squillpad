@@ -1,4 +1,4 @@
-import { expect, openNewPage, test, type Page } from "./support";
+import { expect, openNavigation, openNewPage, test, type Page } from "./support";
 
 const LONG_TITLE = "Quarterly planning notes with an unusually long page title for narrow screens";
 
@@ -26,7 +26,7 @@ function layoutMetrics(page: Page) {
     return {
       documentOverflow: document.documentElement.scrollHeight - innerHeight,
       layoutDisplay: getComputedStyle(layout).display,
-      rail: bounds(".section-rail").toJSON() as DOMRect,
+      sidebar: bounds(".navigation-sidebar").toJSON() as DOMRect,
       workspace: bounds(".page-workspace").toJSON() as DOMRect,
       canvas: bounds(".canvas-viewport").toJSON() as DOMRect,
       saveStatus: bounds(".topbar-status-group").toJSON() as DOMRect,
@@ -34,9 +34,9 @@ function layoutMetrics(page: Page) {
   });
 }
 
-async function scrollLayoutToEnd(page: Page) {
-  await page.locator(".notebook-layout").evaluate((layout) => {
-    layout.scrollTop = layout.scrollHeight;
+async function scrollWorkspaceToEnd(page: Page) {
+  await page.locator(".page-workspace").evaluate((workspace) => {
+    workspace.scrollTop = workspace.scrollHeight;
   });
 }
 
@@ -82,13 +82,18 @@ test("keeps the canvas and save status reachable around the narrow breakpoint", 
       [900, 800],
     ]) {
       await page.setViewportSize({ width, height });
-      // Expanded navigation stacks above the page and scrolls instead of hiding the canvas.
+      // Narrow layouts start on the canvas with navigation tucked into a closed overlay.
+      await expect(page.locator(".topbar .navigation-toggle")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await expect(page.locator(".navigation-lists")).toBeHidden();
       await expect.poll(async () => (await layoutMetrics(page)).canvas.height).toBeGreaterThan(200);
-      const stacked = await layoutMetrics(page);
-      expect(stacked.layoutDisplay).toBe("flex");
-      expect(stacked.documentOverflow).toBeLessThanOrEqual(1);
+      const narrow = await layoutMetrics(page);
+      expect(narrow.workspace.left).toBeLessThanOrEqual(1);
+      expect(narrow.documentOverflow).toBeLessThanOrEqual(1);
 
-      await scrollLayoutToEnd(page);
+      await scrollWorkspaceToEnd(page);
       const scrolled = await layoutMetrics(page);
       expect(scrolled.canvas.top).toBeGreaterThanOrEqual(scrolled.saveStatus.bottom);
       expect(scrolled.canvas.bottom).toBeLessThanOrEqual(height);
@@ -97,9 +102,9 @@ test("keeps the canvas and save status reachable around the narrow breakpoint", 
     }
 
     await page.setViewportSize({ width: 901, height: 800 });
-    await expect.poll(async () => (await layoutMetrics(page)).layoutDisplay).toBe("grid");
+    await expect(page.locator(".navigation-lists")).toBeVisible();
     const sideBySide = await layoutMetrics(page);
-    expect(sideBySide.rail.right).toBeLessThanOrEqual(sideBySide.workspace.left);
+    expect(sideBySide.sidebar.right).toBeLessThanOrEqual(sideBySide.workspace.left + 1);
     expect(sideBySide.canvas.height).toBeGreaterThan(400);
   }
   await setTextScale(page, "100");
@@ -113,8 +118,11 @@ test.describe("narrow toolbar menus", () => {
   }) => {
     await openFreshPage(page);
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await openNavigation(page);
     await page.getByRole("button", { name: "Switch to dark mode", exact: true }).tap();
     await expect(page.locator('.notebook-app[data-theme="dark"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".navigation-lists")).toBeHidden();
 
     const shapes = page.locator(".canvas-toolbar .canvas-shape-menu");
     const toolbar = page.locator(".canvas-toolbar");

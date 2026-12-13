@@ -24,61 +24,12 @@
   .topbar-actions {
     margin-left: 0;
   }
-  /* Scroll the stacked panels rather than squeezing the canvas on short screens.
-     Positioning keeps absolute descendants inside this scroller instead of the document. */
+  /* Navigation is an overlay here, so the workspace takes the full width and scrolls on short
+     screens. Overlay geometry lives with the sidebar in navigation.css. */
   .notebook-layout {
-    position: relative;
-    display: flex;
     height: auto;
     min-height: 0;
-    flex-direction: column;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-  }
-  .section-rail,
-  .page-sidebar {
-    flex: none;
-    border-right: 0;
-    border-bottom: 1px solid var(--app-border);
-    transition:
-      max-height 360ms var(--ui-motion-snappy),
-      opacity 220ms ease,
-      transform 360ms var(--ui-motion-snappy),
-      padding 360ms var(--ui-motion-snappy),
-      border-color 220ms ease;
-  }
-  .navigation-resize-handle {
-    display: none;
-  }
-  .section-rail {
-    max-height: 12rem;
-    padding: var(--ui-space-5) var(--ui-space-6) var(--ui-space-8);
-  }
-  .rail-heading {
-    padding-bottom: 0;
-  }
-  .section-list,
-  .page-list {
-    display: flex;
-    flex: none;
-    gap: var(--ui-space-3);
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: var(--ui-space-1);
-  }
-  .section-list li,
-  .page-list li {
-    flex: 0 0 auto;
-  }
-  .section-rail__footer {
-    margin-top: var(--ui-space-4);
-    padding: var(--ui-space-4) 0 0;
-  }
-  .section-settings > summary,
-  .section-rail__footer .theme-toggle,
-  .section-rail__footer .navigation-toggle {
-    justify-content: center;
+    overflow: hidden;
   }
   .section-settings__menu {
     top: var(--section-settings-menu-top, calc(100% + 0.45rem));
@@ -88,30 +39,11 @@
     max-height: var(--section-settings-menu-max-height, calc(100dvh - 8rem));
     overflow-y: auto;
   }
-  .page-sidebar {
-    max-height: 10.5rem;
-    padding: var(--ui-space-7) var(--ui-space-9);
-    overflow-y: auto;
-  }
-  .notebook-layout.navigation-collapsed .section-rail,
-  .notebook-layout.navigation-collapsed .page-sidebar {
-    max-height: 0;
-    padding-block: 0;
-    overflow: hidden;
-    border-bottom-color: transparent;
-    transform: translateY(-0.8rem);
-  }
-  .navigation-panel-top {
-    gap: 0.35rem;
-    margin-bottom: 0.35rem;
-  }
-  .new-navigation-button {
-    width: auto;
-  }
   .page-workspace {
-    flex: 1 0 auto;
     min-height: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     padding: var(--ui-space-8);
   }
   .spatial-canvas-frame {
@@ -143,14 +75,6 @@
   }
   .canvas-toolbar .canvas-export-menu {
     order: 20;
-  }
-}
-
-@media (max-width: 600px) {
-  .navigation-toggle {
-    width: 2.5rem;
-    justify-content: center;
-    padding-inline: 0.35rem;
   }
 }
 

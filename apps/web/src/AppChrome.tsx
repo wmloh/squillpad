@@ -25,6 +25,9 @@ import type { ProjectPresenceMember, SaveStatus, StorageDiagnosticsResponse } fr
 
 export interface AppChromeProps {
   readonly theme: "light" | "dark";
+  readonly navigationOpen: boolean;
+  readonly navigationToggleRef: RefObject<HTMLButtonElement | null>;
+  readonly onToggleNavigation: () => void;
   readonly projectTitle: string;
   readonly projectTitleDisabled: boolean;
   readonly onProjectTitleCommit: (title: string) => void;
@@ -74,6 +77,9 @@ export interface OperationFailureNotice {
 
 export function AppChrome({
   theme,
+  navigationOpen,
+  navigationToggleRef,
+  onToggleNavigation,
   projectTitle,
   projectTitleDisabled,
   onProjectTitleCommit,
@@ -117,6 +123,18 @@ export function AppChrome({
   return (
     <>
       <header className="topbar">
+        <button
+          ref={navigationToggleRef}
+          className="navigation-toggle"
+          type="button"
+          aria-controls="notebook-navigation"
+          aria-expanded={navigationOpen}
+          aria-label={navigationOpen ? "Hide sections and pages" : "Show sections and pages"}
+          title={navigationOpen ? "Hide sections and pages" : "Show sections and pages"}
+          onClick={onToggleNavigation}
+        >
+          <PanelsIcon />
+        </button>
         <img
           className="brand-mark"
           src={theme === "dark" ? "./squillpad-dark.png" : "./squillpad-light.png"}

@@ -1,4 +1,4 @@
-import { expect, HOST, test } from "./support";
+import { expect, HOST, openNavigation, test } from "./support";
 
 test("configures the host-only client limit from the Sharing panel", async ({ page }) => {
   await page.goto("/");
@@ -59,6 +59,7 @@ test("applies the LAN hosting setting when the notebook host reopens", async ({ 
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
   await expect(sharing).toBeHidden();
   await page.setViewportSize({ width: 420, height: 800 });
+  await openNavigation(page);
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await settingsTrigger.press("Enter");
   await expect(settings).toHaveAttribute("data-menu-phase", "open");
