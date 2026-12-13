@@ -1,4 +1,4 @@
-import { expect, test } from "./support";
+import { expect, HOST, test } from "./support";
 
 test("configures the host-only client limit from the Sharing panel", async ({ page }) => {
   await page.goto("/");
@@ -28,4 +28,49 @@ test("configures the host-only client limit from the Sharing panel", async ({ pa
   await limitInput.fill("5");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(limitInput).toHaveValue("5");
+});
+
+test("applies the LAN hosting setting when the notebook host reopens", async ({ page }) => {
+  const settings = page.locator(".section-settings");
+  const settingsTrigger = settings.locator("summary").first();
+  const sharing = page.locator(".lan-sharing > summary");
+  const hosting = page.getByRole("checkbox", { name: "Allow LAN hosting" });
+  const liveSharing = page.getByRole("checkbox", { name: "LAN sharing", exact: true });
+
+  await page.goto("/");
+  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+  await settingsTrigger.click();
+  await expect(settings).toHaveAttribute("data-menu-phase", "open");
+  await expect(hosting).toBeChecked();
+  await expect(hosting).toHaveAccessibleDescription("Applies after restarting the notebook host.");
+  await hosting.press("Space");
+  await expect(hosting).not.toBeChecked();
+  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+
+  await sharing.click();
+  await expect(liveSharing).toBeChecked();
+  await liveSharing.press("Space");
+  await expect(sharing).toHaveAccessibleName("Sharing: disabled");
+  await liveSharing.press("Space");
+  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
+
+  expect(await page.request.post(`${HOST}/e2e/reopen`)).toBeOK();
+  await page.reload();
+  await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
+  await expect(sharing).toBeHidden();
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  await settingsTrigger.press("Enter");
+  await expect(settings).toHaveAttribute("data-menu-phase", "open");
+  await expect(hosting).toBeEnabled();
+  await expect(hosting).not.toBeChecked();
+  await hosting.press("Space");
+  await expect(hosting).toBeChecked();
+  await expect(sharing).toBeHidden();
+  await page.getByRole("textbox", { name: "Project title" }).click();
+  await expect(hosting).toBeHidden();
+
+  expect(await page.request.post(`${HOST}/e2e/reopen`)).toBeOK();
+  await page.reload();
+  await expect(sharing).toHaveAccessibleName("Sharing: enabled");
 });

@@ -28,6 +28,7 @@ import {
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
   withAutosaveIntervalSeconds,
+  withLanHostingEnabled,
   withLanSharingDefault,
   withLaserPointerSettings,
   withSectionColor,
@@ -186,6 +187,20 @@ export class ProjectHierarchyService {
         settings: {
           ...notebook.settings,
           metadata: withLanSharingDefault(notebook.settings.metadata, enabled),
+        },
+      });
+    });
+  }
+
+  /** Updates whether the next host launch accepts LAN connections. */
+  updateLanHostingEnabled(enabled: boolean): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withLanHostingEnabled(notebook.settings.metadata, enabled),
         },
       });
     });

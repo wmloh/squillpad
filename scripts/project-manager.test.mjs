@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
+import { promisify } from "node:util";
 
 import {
   chooseLaunchPort,
@@ -9,6 +16,156 @@ import {
   startProjectLauncher,
   validateLauncherMetadata,
 } from "./project-manager.mjs";
+
+const runFile = promisify(execFile);
+
+async function creationFixture(context) {
+  const root = await mkdtemp(join(tmpdir(), "squillpad-creation-test-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const scripts = join(root, "scripts");
+  const storage = join(root, "apps/server/node_modules/@squillpad/storage");
+  const coreModel = join(root, "apps/server/node_modules/@squillpad/core-model");
+  const bin = join(root, "bin");
+  for (const directory of [
+    scripts,
+    storage,
+    coreModel,
+    bin,
+    join(root, "node_modules"),
+    join(root, "apps/server/dist"),
+    join(root, "apps/web/dist"),
+  ]) {
+    await mkdir(directory, { recursive: true });
+  }
+  for (const filename of ["create-new-project.sh", "project-manager.mjs"]) {
+    await copyFile(new URL(filename, import.meta.url), join(scripts, filename));
+  }
+
+  // Stand in for pnpm build and the compiled packages so these script tests need no build.
+  await writeFile(join(bin, "pnpm"), '#!/usr/bin/env bash\n[[ "$1" == build ]]\n', { mode: 0o755 });
+  await writeFile(join(root, "apps/server/dist/main.js"), "");
+  await writeFile(join(root, "apps/web/dist/index.html"), "");
+  for (const directory of [storage, coreModel]) {
+    await writeFile(join(directory, "package.json"), '{"type":"module","exports":"./index.js"}');
+  }
+  await writeFile(
+    join(coreModel, "index.js"),
+    `
+export const readPasswordsRequired = (metadata) => metadata.passwordsRequired !== false;
+export const readLanHostingEnabled = (metadata) => metadata.lanHostingEnabled !== false;
+`,
+  );
+  await writeFile(
+    join(storage, "index.js"),
+    `
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+export async function openProject(root) {
+  return {
+    loadNotebook: async () => JSON.parse(await readFile(join(root, "notebook.json"), "utf8")),
+    close: async () => {},
+  };
+}
+export async function createProject(root, { title, ...metadata }) {
+  await mkdir(root);
+  await writeFile(join(root, "notebook.json"), JSON.stringify({ title, settings: { metadata } }));
+  return openProject(root);
+}
+`,
+  );
+  return {
+    root,
+    script: join(scripts, "create-new-project.sh"),
+    manager: join(scripts, "project-manager.mjs"),
+    env: {
+      ...process.env,
+      PATH: [bin, process.env.PATH].join(delimiter),
+      SQUILLPAD_MANAGER_NO_BROWSER: "1",
+    },
+  };
+}
+
+async function assertCreation(root, name, passwordsRequired, lanHostingEnabled) {
+  const notebook = JSON.parse(await readFile(join(root, name, "notebook.json"), "utf8"));
+  assert.deepEqual(notebook.settings.metadata, { passwordsRequired, lanHostingEnabled });
+  const launcher = await readFile(join(root, "launchers", `${name}.sh`), "utf8");
+  assert.ok(
+    launcher.includes(
+      `# Profile passwords at generation: ${passwordsRequired ? "required" : "off"}\n`,
+    ),
+  );
+  assert.ok(
+    launcher.includes(
+      `# LAN hosting at generation: ${lanHostingEnabled ? "enabled" : "loopback-only"}\n`,
+    ),
+  );
+}
+
+test("creation script writes default and explicit access choices to the notebook and launcher", async (context) => {
+  const { root, script, env } = await creationFixture(context);
+  async function run(name, ...flags) {
+    return runFile(
+      "bash",
+      [script, "--name", name, "--directory", join(root, name), "--port", "0", ...flags],
+      { env },
+    );
+  }
+  await run("default");
+  await assertCreation(root, "default", false, true);
+  await run("explicit", "--passwords", "--no-lan-hosting");
+  await assertCreation(root, "explicit", true, false);
+
+  const notebookPath = join(root, "explicit", "notebook.json");
+  const notebookBefore = await readFile(notebookPath, "utf8");
+  await run("explicit", "--launcher-only", "--replace-launcher");
+  await assertCreation(root, "explicit", true, false);
+  assert.equal(await readFile(notebookPath, "utf8"), notebookBefore);
+  await assert.rejects(
+    run("explicit", "--launcher-only", "--replace-launcher", "--lan-hosting"),
+    /apply only when creating a project/,
+  );
+});
+
+test("project manager validates access choices and passes default and explicit flags", async (context) => {
+  const { root, manager, env } = await creationFixture(context);
+  const child = spawn(process.execPath, [manager], { env, stdio: ["ignore", "pipe", "inherit"] });
+  const exited = once(child, "exit");
+  try {
+    const lines = createInterface({ input: child.stdout });
+    const [announcement] = await Promise.race([
+      once(lines, "line"),
+      exited.then(() => assert.fail("Project manager exited before announcing its URL.")),
+    ]);
+    const url = new URL(announcement.slice("SquillPad project manager: ".length));
+    const token = new URLSearchParams(url.hash.slice(1)).get("token");
+    const create = (name, choices = {}) =>
+      fetch(new URL("/api/create", url), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-SquillPad-Manager-Token": token },
+        body: JSON.stringify({ name, directory: join(root, name), port: 0, ...choices }),
+      });
+
+    for (const choices of [{ passwordsRequired: "false" }, { lanHostingEnabled: null }]) {
+      const response = await create("invalid", choices);
+      assert.equal(response.status, 400);
+      assert.match((await response.json()).error, /must be a boolean/);
+    }
+    const defaultResponse = await create("default");
+    assert.equal(defaultResponse.status, 201);
+    assert.equal((await defaultResponse.json()).project.name, "default");
+    await assertCreation(root, "default", false, true);
+    const explicitResponse = await create("explicit", {
+      passwordsRequired: true,
+      lanHostingEnabled: false,
+    });
+    assert.equal(explicitResponse.status, 201);
+    assert.equal((await explicitResponse.json()).project.name, "explicit");
+    await assertCreation(root, "explicit", true, false);
+  } finally {
+    child.kill();
+    await exited;
+  }
+});
 
 function createSink() {
   return {

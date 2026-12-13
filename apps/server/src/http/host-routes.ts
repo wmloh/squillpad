@@ -45,7 +45,7 @@ export const sharingRoute: HostRoute = {
   localHostControl: true,
   handle: (request, response, { options }) => {
     if (request.method === "GET") {
-      sendJson(response, 200, options.sharing?.() ?? { enabled: false });
+      sendJson(response, 200, options.sharing?.() ?? { available: false, enabled: false });
       return;
     }
     return handleSharingRequest(request, response, options);

@@ -122,6 +122,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(guest.getByText("Synchronized", { exact: true })).toBeVisible();
     await guest.locator(".section-settings > summary").click();
     await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
+    await expect(guest.getByRole("checkbox", { name: "Allow LAN hosting" })).toHaveCount(0);
     await guest.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(profiles).toHaveValue("lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();

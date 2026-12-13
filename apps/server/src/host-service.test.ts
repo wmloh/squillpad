@@ -6,6 +6,8 @@ import { startHostService, type HostServiceOptions } from "./host-service.js";
 import {
   disposableProject,
   onTestCleanup,
+  postJson,
+  registerProfile,
   releaseTestResources,
   temporaryDirectory,
 } from "./test-support/host-fixtures.js";
@@ -114,4 +116,56 @@ it("applies a host-only client limit in memory and resets it on relaunch", async
   await service.close();
   const relaunched = await startService({ port: 0, projectPath: root });
   expect(relaunched.sharing()).toMatchObject({ clientLimit: 5, clientSlotsUsed: 1 });
+});
+
+it("only listens on loopback when LAN hosting is disabled at startup", async () => {
+  const { root, session } = await disposableProject();
+  await session.close();
+
+  const original = await startService({ projectPath: root });
+  expect(original.sharing()).toMatchObject({ available: true, enabled: true });
+  const originalToken = original.accessToken!;
+  const lanHost = original.sharing().connections[0];
+  const lanHealth = (port: number) => {
+    const url = new URL("/health", lanHost?.url ?? "http://127.0.0.2");
+    url.port = String(port);
+    return fetch(url);
+  };
+  expect((await lanHealth(original.port)).status).toBe(lanHost === undefined ? 403 : 200);
+
+  const cookie = await registerProfile(original.origin, originalToken, "collaborator");
+  const setHosting = (
+    service: typeof original,
+    enabled: unknown,
+    headers: Record<string, string>,
+  ) =>
+    postJson(
+      `${service.origin}/api/hierarchy/commands`,
+      { action: "update-lan-hosting", enabled },
+      headers,
+    );
+  const hostHeaders = { authorization: `Bearer ${originalToken}` };
+  expect((await setHosting(original, false, { cookie })).status).toBe(403);
+  expect((await setHosting(original, "false", hostHeaders)).status).toBe(400);
+  expect((await setHosting(original, false, hostHeaders)).status).toBe(200);
+  expect(original.sharing()).toMatchObject({ available: true, enabled: true });
+  await original.close();
+
+  const local = await startService({ projectPath: root });
+  const localHeaders = { authorization: `Bearer ${local.accessToken}` };
+  const status = await fetch(`${local.origin}/api/sharing`, { headers: localHeaders });
+  expect(status.status).toBe(200);
+  expect(await status.json()).toEqual({ available: false, enabled: false, connections: [] });
+  await expect(lanHealth(local.port)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+  expect((await fetch(`${local.origin}/health`)).ok).toBe(true);
+  expect(
+    (await postJson(`${local.origin}/api/sharing`, { enabled: true }, localHeaders)).status,
+  ).toBe(503);
+  expect((await setHosting(local, true, localHeaders)).status).toBe(200);
+  expect(local.sharing().available).toBe(false);
+  await local.close();
+
+  const restored = await startService({ projectPath: root });
+  expect(restored.sharing()).toMatchObject({ available: true, enabled: true });
+  expect((await lanHealth(restored.port)).status).toBe(lanHost === undefined ? 403 : 200);
 });

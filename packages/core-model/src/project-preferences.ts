@@ -5,6 +5,7 @@ export const MARKDOWN_BOX_APPEARANCE_METADATA_KEY = "squillpad:markdown-box-appe
 export const MARKDOWN_COLOR_STYLES_METADATA_KEY = "squillpad:markdown-color-styles";
 export const LASER_POINTER_SETTINGS_METADATA_KEY = "squillpad:laser-pointer-settings";
 export const LAN_SHARING_DEFAULT_METADATA_KEY = "squillpad:lan-sharing-default";
+export const LAN_HOSTING_ENABLED_METADATA_KEY = "squillpad:lan-hosting-enabled";
 export const PASSWORDS_REQUIRED_METADATA_KEY = "squillpad:passwords-required";
 export const AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY = "squillpad:autosave-interval-seconds";
 export const SECTION_COLOR_METADATA_KEY = "squillpad:section-color";
@@ -148,6 +149,19 @@ export function withLanSharingDefault(
 ): CanonicalMetadata {
   if (typeof enabled !== "boolean") throw new Error("LAN sharing default must be a boolean");
   return { ...metadata, [LAN_SHARING_DEFAULT_METADATA_KEY]: enabled };
+}
+
+/** Existing notebooks allow LAN hosting unless they explicitly disable it. */
+export function readLanHostingEnabled(metadata: CanonicalMetadata): boolean {
+  return metadata[LAN_HOSTING_ENABLED_METADATA_KEY] !== false;
+}
+
+export function withLanHostingEnabled(
+  metadata: CanonicalMetadata,
+  enabled: boolean,
+): CanonicalMetadata {
+  if (typeof enabled !== "boolean") throw new Error("LAN hosting must be a boolean");
+  return { ...metadata, [LAN_HOSTING_ENABLED_METADATA_KEY]: enabled };
 }
 
 /** Reads the validated disabled-mode autosave interval from notebook metadata. */

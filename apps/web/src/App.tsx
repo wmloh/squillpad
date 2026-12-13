@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   isProjectSettingsExport,
+  readLanHostingEnabled,
   readPasswordsRequired,
   serializeCanonicalJson,
   type NotebookHierarchy,
@@ -985,6 +986,7 @@ export function App() {
           authenticatedUsername,
           applicationPageBackground: applicationPreferences.pageBackground,
           hostSession,
+          lanHostingEnabled: readLanHostingEnabled(hierarchy.notebook.settings.metadata),
           passwordsRequired: readPasswordsRequired(hierarchy.notebook.settings.metadata),
           clientReadOnly,
           busy,
@@ -1011,6 +1013,9 @@ export function App() {
           onImportProfileSettings: (event) => void importProfileSettings(event),
           onExportProjectSettings: () => void exportProjectSettings(),
           onImportProjectSettings: (event) => void importProjectSettings(event),
+          onLanHostingEnabledChange: (enabled) => {
+            if (hostSessionRef.current) void command({ action: "update-lan-hosting", enabled });
+          },
           onPasswordsRequiredChange: (required) => void updatePasswordsRequired(required),
         }}
         onCreateSection={createSection}

@@ -18,6 +18,12 @@ pnpm dev
 `pnpm dev` builds the shared packages and starts the browser client and host together. For the
 production-style application launch, see [README.md](README.md#run-the-application).
 
+New projects default to passwords off and LAN hosting on. Use the creation form in
+`./start-squillpad.sh` to choose both settings, or pass `--passwords` and `--no-lan-hosting` to
+`./scripts/create-new-project.sh` to require profile passwords and bind only to loopback.
+The opposite flags are `--no-passwords` and `--lan-hosting`. The script prompts for omitted access
+choices in a terminal and uses the defaults with noninteractive input.
+
 ## Checks
 
 Add or update focused tests beside changed behavior when practical. The repository provides these
@@ -36,5 +42,8 @@ workflow needs it:
 ```sh
 pnpm --filter @squillpad/web exec playwright install chromium
 ```
+
+Run `node --test scripts/project-manager.test.mjs` to check the project manager and creation script
+with temporary fixtures and the installed Node.js and Bash.
 
 Use `pnpm format` to apply the repository's Prettier formatting.

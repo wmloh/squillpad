@@ -8,6 +8,7 @@ import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_LAN_SHARING_ENABLED,
   readAutosaveIntervalSeconds,
+  readLanHostingEnabled,
   readLanSharingDefault,
   readPasswordsRequired,
   type NotebookHierarchy,
@@ -34,6 +35,7 @@ export interface HostConnection {
 }
 
 export interface HostSharing {
+  readonly available: boolean;
   readonly enabled: boolean;
   readonly defaultEnabled?: boolean;
   readonly clientLimit?: number;
@@ -73,15 +75,13 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
   let profileSettings: ProfileSettingsStore | undefined;
   let synchronization: HostSynchronizationService | undefined;
   let server: ReturnType<typeof createHostServer> | undefined;
-  let sharing: HostSharing = {
-    enabled: false,
-    connections: [],
-  };
 
   try {
     if (options.projectPath !== undefined) session = await openProject(options.projectPath);
     notebook = session === undefined ? undefined : await session.loadNotebook();
     const projectOpen = session !== undefined && notebook !== undefined;
+    const lanHostingAvailable =
+      notebook !== undefined && readLanHostingEnabled(notebook.settings.metadata);
     profileSettings = projectOpen
       ? await ProfileSettingsStore.open(session!.projectRoot)
       : undefined;
@@ -89,8 +89,9 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       ? (readLanSharingDefault(notebook!.settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED)
       : false;
     token = projectOpen ? createAccessToken() : undefined;
-    sharing = projectOpen
+    let sharing: HostSharing = lanHostingAvailable
       ? {
+          available: true,
           enabled: defaultSharingEnabled,
           defaultEnabled: defaultSharingEnabled,
           clientLimit: DEFAULT_CLIENT_LIMIT,
@@ -98,10 +99,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           clientSlotsUsed: 1,
           connections: [],
         }
-      : {
-          enabled: false,
-          connections: [],
-        };
+      : { available: false, enabled: false, connections: [] };
     const authentication =
       session === undefined || token === undefined || notebook === undefined
         ? undefined
@@ -117,7 +115,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             hierarchy,
             projectId: notebook.projectId,
             projectRoot: session.projectRoot,
-            sharingEnabled: defaultSharingEnabled,
+            sharingEnabled: sharing.enabled,
             autosaveIntervalSeconds:
               readAutosaveIntervalSeconds(notebook.settings.metadata) ??
               DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
@@ -237,7 +235,10 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     };
     const onHierarchyMutation = (action: string, next: NotebookManifest | undefined): void => {
       if (next === undefined) return;
-      if (action === "update-lan-sharing-default" || action === "import-project-settings") {
+      if (
+        lanHostingAvailable &&
+        (action === "update-lan-sharing-default" || action === "import-project-settings")
+      ) {
         sharing = {
           ...sharing,
           defaultEnabled:
@@ -252,6 +253,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     };
     const defaultWebRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
     const currentSharing = (): HostSharing => {
+      if (!sharing.available) return sharing;
       const synchronizationStatus = synchronization?.status();
       return {
         ...sharing,
@@ -277,8 +279,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       ...(projectOpen
         ? {
             sharingEnabled: () => sharing.enabled,
-            setSharingEnabled,
-            setClientLimit,
+            ...(lanHostingAvailable ? { setSharingEnabled, setClientLimit } : {}),
             onHierarchyMutation: (action: string, next: NotebookHierarchy) => {
               onHierarchyMutation(action, next.notebook);
             },
@@ -301,7 +302,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       stopHosting: () => close(true),
       webRoot: options.webRoot ?? defaultWebRoot,
     });
-    await listen(server, port, projectOpen ? "0.0.0.0" : "127.0.0.1");
+    await listen(server, port, lanHostingAvailable ? "0.0.0.0" : "127.0.0.1");
     const address = server.address();
     if (address === null || typeof address === "string") throw new Error("Missing host address");
     const actualPort = address.port;

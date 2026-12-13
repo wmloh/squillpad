@@ -587,7 +587,14 @@
             <pre class="command"><code>./scripts/create-new-project.sh \
   --name "Personal Notes" \
   --directory "$PWD/../squillpad-notes" \
-  --port 4173</code></pre>
+  --port 4173 \
+  --passwords --no-lan-hosting</code></pre>
+            <p>
+              This example requires profile passwords and accepts connections on this device only.
+              Omit the last two flags to choose interactively. New projects default to passwords off
+              and LAN hosting on. You can also choose both settings in the project manager opened by
+              <code>./start-squillpad.sh</code>.
+            </p>
           </li>
           <li>
             <p>
@@ -650,9 +657,9 @@
         <ol class="steps">
           <li>
             <p>
-              <strong>Start on the host device.</strong> Run the project's launcher. LAN sharing is
-              enabled by default. Open <strong>Sharing</strong> in the top bar to see the current
-              state, the connection link, and the option to show a QR code.
+              <strong>Start on the host device.</strong> Run the project's launcher with LAN hosting
+              enabled. Open <strong>Sharing</strong> in the top bar to see the current state, the
+              connection link, and the option to show a QR code.
             </p>
             <p>
               If your computer has a firewall, allow the chosen port on your trusted local network
@@ -696,6 +703,11 @@
           <article class="role-card">
             <h3>Sharing controls on the host</h3>
             <ul>
+              <li>
+                <strong>Allow LAN hosting</strong> in Project settings controls whether other
+                devices can connect. With it off, the host listens only on loopback. Changing it
+                takes effect when you restart the host.
+              </li>
               <li><strong>LAN sharing:</strong> turn live remote editing on or off.</li>
               <li>
                 <strong>Start with LAN sharing by default:</strong> choose what the next host start
@@ -726,7 +738,8 @@
         </div>
         <p class="note">
           LAN sharing uses unencrypted HTTP, including password login. Use a trusted network. Keep
-          invitation links private. In projects that require passwords, an invitation lets a client
+          invitation links private. With passwords off, anyone who can connect can create a profile
+          or sign in as an existing one. When passwords are required, an invitation lets a client
           create a profile or set the first password for an existing profile. Stopping the host
           revokes its links, but a browser that already connected may still have an offline copy.
         </p>

@@ -18,11 +18,13 @@ import {
   CANONICAL_SCHEMA_VERSION,
   AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY,
   DEFAULT_PROFILE_SETTINGS,
+  LAN_HOSTING_ENABLED_METADATA_KEY,
   LAN_SHARING_DEFAULT_METADATA_KEY,
   LASER_POINTER_SETTINGS_METADATA_KEY,
   MARKDOWN_BOX_APPEARANCE_METADATA_KEY,
   MARKDOWN_COLOR_KEYS,
   MARKDOWN_COLOR_STYLES_METADATA_KEY,
+  PASSWORDS_REQUIRED_METADATA_KEY,
   SECTION_COLOR_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
   serializeCanvasJsonLines,
@@ -405,6 +407,10 @@ describe("project lifecycle", () => {
     const storedPage = await session.loadPage(section.id, section.pageIds[0] as string);
 
     expect(notebook.title).toBe("My notebook");
+    expect(notebook.settings.metadata).toMatchObject({
+      [PASSWORDS_REQUIRED_METADATA_KEY]: false,
+      [LAN_HOSTING_ENABLED_METADATA_KEY]: true,
+    });
     expect(section.title).toBe("Ideas");
     expect(storedPage).toMatchObject({
       manifest: { title: "First page" },
@@ -422,6 +428,25 @@ describe("project lifecycle", () => {
     await mkdir(join(parentDirectory, "empty"));
     const emptyDirectorySession = await createProject(join(parentDirectory, "empty"));
     await emptyDirectorySession.close();
+  });
+
+  it("persists explicit access settings when the project is reopened", async () => {
+    const session = await createProject(projectRoot, {
+      passwordsRequired: true,
+      lanHostingEnabled: false,
+    });
+    await session.close();
+
+    const reopened = await openProject(projectRoot);
+    try {
+      const { settings } = await reopened.loadNotebook();
+      expect(settings.metadata).toMatchObject({
+        [PASSWORDS_REQUIRED_METADATA_KEY]: true,
+        [LAN_HOSTING_ENABLED_METADATA_KEY]: false,
+      });
+    } finally {
+      await reopened.close();
+    }
   });
 
   it("rejects a non-empty creation target without changing it", async () => {

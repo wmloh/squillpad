@@ -9,7 +9,7 @@ apps/:
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       PageWorkspace.tsx: Selected page and shared canvas integration
-      "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls
+      "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       "{ConfirmationDialog.tsx,useModalDialog.ts}": Confirmations and shared native modal dialog lifecycle
       useRepositorySynchronization.ts: Snapshot operation state and API calls
@@ -24,7 +24,7 @@ apps/:
     src/:
       main.ts: Node host entry point
       index.ts: Host service public exports
-      host-service.ts: Host and project lifecycle
+      host-service.ts: Host and project lifecycle, including the LAN or loopback listen address
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
@@ -70,7 +70,7 @@ packages/:
       "{visual-export,animated-menu,performance-*,random-id}.ts": Export and shared UI helpers
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
-  project-manager.mjs: Local project manager service
+  project-manager.mjs: Local project discovery, creation with access settings, and launching
   project-manager-ui/: Project manager browser interface
   "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
   check-package-boundaries.mjs: Workspace dependency and source import checks

@@ -15,6 +15,7 @@ import { accessHeaders } from "./host-access";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 interface Sharing {
+  available?: boolean;
   enabled: boolean;
   defaultEnabled?: boolean;
   clientLimit?: number;
@@ -23,7 +24,7 @@ interface Sharing {
   connections: { url: string; qr: string }[];
 }
 
-type SharingStatus = "pending" | "enabled" | "disabled" | "error";
+type SharingStatus = "pending" | "enabled" | "disabled" | "unavailable" | "error";
 
 export function LanSharing({
   detailsRef,
@@ -44,9 +45,15 @@ export function LanSharing({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const clientLimitDraftDirtyRef = useRef(false);
+  const unavailable = status === "unavailable";
 
   const applySharing = useCallback(
     (next: Sharing) => {
+      if (next.available === false) {
+        setStatus("unavailable");
+        onEnabledChange?.(false);
+        return;
+      }
       const nextClientLimit = isClientLimit(next.clientLimit)
         ? next.clientLimit
         : DEFAULT_CLIENT_LIMIT;
@@ -88,12 +95,12 @@ export function LanSharing({
   }, [host, onEnabledChange, refreshSharing]);
 
   useEffect(() => {
-    if (!host) return;
+    if (!host || unavailable) return;
     const timer = window.setInterval(() => {
       void refreshSharing().catch(() => undefined);
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [host, refreshSharing]);
+  }, [host, refreshSharing, unavailable]);
 
   const enabled = status === "enabled";
   const statusLabel =
@@ -186,7 +193,7 @@ export function LanSharing({
 
   const parsedClientLimit = parseClientLimit(clientLimitDraft);
 
-  if (!host) return null;
+  if (!host || unavailable) return null;
 
   return (
     <details

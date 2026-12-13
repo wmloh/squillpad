@@ -242,7 +242,7 @@ async function handleHierarchyRequest(
     const action = requiredString(body, "action");
     if (action === "update-lan-sharing-default") {
       requireSharingAuthorization(authentication, request);
-    } else if (action === "update-autosave-frequency") {
+    } else if (action === "update-autosave-frequency" || action === "update-lan-hosting") {
       requireProjectSettingsHostAuthorization(authentication, request);
     }
     if (action === "duplicate-page" || action === "duplicate-section") {
@@ -387,6 +387,8 @@ async function executeHierarchyCommand(
       return hierarchy.updateLaserPointerSettings(requiredLaserPointerSettings(body));
     case "update-lan-sharing-default":
       return hierarchy.updateLanSharingDefault(requiredBoolean(body, "enabled"));
+    case "update-lan-hosting":
+      return hierarchy.updateLanHostingEnabled(requiredBoolean(body, "enabled"));
     case "update-autosave-frequency":
       return hierarchy.updateAutosaveIntervalSeconds(requiredAutosaveIntervalSeconds(body));
     default:

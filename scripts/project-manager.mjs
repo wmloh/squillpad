@@ -345,7 +345,7 @@ function runCommand(command, args, options = {}) {
 function validateCreateRequest(body) {
   if (body === null || typeof body !== "object" || Array.isArray(body))
     throw new Error("Invalid request.");
-  const { name, directory, port } = body;
+  const { name, directory, port, passwordsRequired = false, lanHostingEnabled = true } = body;
   if (typeof name !== "string" || name.trim() === "")
     throw new Error("Project name is required.");
   if (name.includes("\n") || name.includes("\r"))
@@ -356,7 +356,11 @@ function validateCreateRequest(body) {
     throw new Error("Project directory cannot contain a line break.");
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error("Port must be from 0 through 65535.");
-  return { name, directory, port };
+  if (typeof passwordsRequired !== "boolean")
+    throw new Error("Require profile passwords must be a boolean.");
+  if (typeof lanHostingEnabled !== "boolean")
+    throw new Error("Allow LAN hosting must be a boolean.");
+  return { name, directory, port, passwordsRequired, lanHostingEnabled };
 }
 
 async function openBrowser(url) {
@@ -524,6 +528,8 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
             details.directory,
             "--port",
             String(details.port),
+            details.passwordsRequired ? "--passwords" : "--no-passwords",
+            details.lanHostingEnabled ? "--lan-hosting" : "--no-lan-hosting",
           ]);
           if (result.code !== 0) {
             sendJson(response, 400, {

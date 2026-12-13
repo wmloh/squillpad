@@ -6,6 +6,7 @@ import { resolve, join } from "node:path";
 import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   readAutosaveIntervalSeconds,
+  readLanHostingEnabled,
   readPasswordsRequired,
 } from "@squillpad/core-model";
 import {
@@ -131,7 +132,9 @@ async function temporaryProjectRoot(prefix: string): Promise<string> {
 
 async function createSecuredHost() {
   const testToken = "e".repeat(43);
-  const securedSession = await createProject(await temporaryProjectRoot("security-"));
+  const securedSession = await createProject(await temporaryProjectRoot("security-"), {
+    passwordsRequired: true,
+  });
   const securedHierarchy = new ProjectHierarchyService(securedSession);
   const notebook = await securedSession.loadNotebook();
   const securedSynchronization = new HostSynchronizationService({
@@ -171,11 +174,12 @@ async function createSecuredHost() {
 async function createE2eHost() {
   const hierarchy = new ProjectHierarchyService(session);
   const notebook = await session.loadNotebook();
+  const lanHostingAvailable = readLanHostingEnabled(notebook.settings.metadata);
   synchronization = new HostSynchronizationService({
     hierarchy,
     projectId: notebook.projectId,
     projectRoot: session.projectRoot,
-    sharingEnabled,
+    sharingEnabled: lanHostingAvailable && sharingEnabled,
     // Short enough for browser checks to observe idle room release.
     idleRoomReleaseMs: 1_000,
     autosaveIntervalSeconds:
@@ -193,7 +197,8 @@ async function createE2eHost() {
     hierarchy,
     synchronization,
     sharing: () => ({
-      enabled: sharingEnabled,
+      available: lanHostingAvailable,
+      enabled: lanHostingAvailable && sharingEnabled,
       clientLimit: synchronization.status().clientLimit,
       connectedClients: synchronization.status().connectedClients,
       clientSlotsUsed: synchronization.status().clientSlotsUsed,

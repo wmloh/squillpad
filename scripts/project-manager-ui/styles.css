@@ -90,7 +90,7 @@ body {
 }
 
 button,
-input {
+input:not([type="checkbox"]) {
   font: inherit;
 }
 button {
@@ -335,8 +335,23 @@ input {
   border-radius: 10px;
   background: color-mix(in srgb, var(--surface-solid) 90%, transparent);
 }
-input:hover {
+input:not([type="checkbox"]):hover {
   border-color: var(--border-bright);
+}
+.checkbox-field {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 9px;
+}
+.checkbox-field input {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.checkbox-field .field-help {
+  display: block;
+  margin-top: 4px;
 }
 .field-help {
   font-size: 0.72rem;

@@ -104,6 +104,35 @@
                   launch.</span
                 >
               </label>
+              <label class="checkbox-field">
+                <input
+                  type="checkbox"
+                  name="passwordsRequired"
+                  aria-labelledby="passwords-label"
+                  aria-describedby="passwords-help"
+                />
+                <span>
+                  <span id="passwords-label">Require profile passwords</span>
+                  <small id="passwords-help" class="field-help">
+                    With passwords off, anyone who can connect can choose any profile.
+                  </small>
+                </span>
+              </label>
+              <label class="checkbox-field">
+                <input
+                  type="checkbox"
+                  name="lanHostingEnabled"
+                  aria-labelledby="lan-hosting-label"
+                  aria-describedby="lan-hosting-help"
+                  checked
+                />
+                <span>
+                  <span id="lan-hosting-label">Allow LAN hosting</span>
+                  <small id="lan-hosting-help" class="field-help">
+                    Turn this off to limit connections to this device.
+                  </small>
+                </span>
+              </label>
               <button class="primary-button" id="create-project" type="submit">
                 Create project
               </button>

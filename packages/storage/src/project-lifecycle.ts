@@ -24,6 +24,8 @@ import {
   validatePageManifest,
   validateProfileSettingsRecord,
   validateSectionManifest,
+  withLanHostingEnabled,
+  withPasswordsRequired,
   type CanonicalMigrationRegistry,
   type CanvasRecord,
   type NotebookManifest,
@@ -100,6 +102,8 @@ export interface CreateProjectOptions {
   readonly starterSectionTitle?: string;
   readonly starterPageTitle?: string;
   readonly initializeGit?: boolean;
+  readonly passwordsRequired?: boolean;
+  readonly lanHostingEnabled?: boolean;
 }
 
 export interface OpenProjectOptions {
@@ -284,6 +288,10 @@ export async function createProject(
   projectRoot: string,
   options: CreateProjectOptions = {},
 ): Promise<ProjectSession> {
+  const metadata = withLanHostingEnabled(
+    withPasswordsRequired({}, options.passwordsRequired ?? false),
+    options.lanHostingEnabled ?? true,
+  );
   const root = validateAbsoluteRoot(projectRoot);
   await prepareEmptyProjectRoot(root);
   const lock = await acquireLock(root);
@@ -295,7 +303,7 @@ export async function createProject(
     projectId: randomUUID(),
     title: options.title ?? "Untitled Project",
     sectionIds: [sectionId],
-    settings: { defaultZoom: 1, metadata: {} },
+    settings: { defaultZoom: 1, metadata },
   };
   const section: SectionManifest = {
     schemaVersion: CANONICAL_SCHEMA_VERSION,

@@ -115,6 +115,8 @@ createForm.addEventListener("submit", async (event) => {
     name: String(formData.get("name") ?? ""),
     directory: String(formData.get("directory") ?? ""),
     port: Number(formData.get("port")),
+    passwordsRequired: formData.has("passwordsRequired"),
+    lanHostingEnabled: formData.has("lanHostingEnabled"),
   };
   submitButton.disabled = true;
   submitButton.textContent = "Creating and building…";

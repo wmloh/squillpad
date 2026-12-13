@@ -231,6 +231,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     applicationPageBackground: "grid",
     hostSession,
     passwordsRequired: true,
+    lanHostingEnabled: true,
     clientReadOnly: false,
     busy: false,
     profileSettingsImportRef: createRef<HTMLInputElement>(),
@@ -250,6 +251,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     onExportProjectSettings: () => undefined,
     onImportProjectSettings: () => undefined,
     onPasswordsRequiredChange: () => undefined,
+    onLanHostingEnabledChange: () => undefined,
   };
 }
 

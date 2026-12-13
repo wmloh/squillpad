@@ -17,14 +17,16 @@ There is no response-time or remediation SLA.
 
 ## Security assumptions and limitations
 
-- A project host binds to LAN-capable interfaces when a project is open. LAN sharing is enabled by
-  default unless the project setting disables it; a host with no open project is loopback-only.
+- New projects allow LAN hosting by default. With LAN hosting off, or with no project open, the
+  host binds only to loopback. Changes to LAN hosting take effect on restart. When LAN hosting is
+  available, the project's sharing default controls whether remote access starts enabled.
 - Each host process generates separate local administrative and LAN invitation credentials.
   LAN URLs and QR codes allow profile registration, followed by ordinary profile sessions; they
   grant no administrative authority. Administrative controls require the host token and a loopback
   connection. Treat invitation links as credentials and keep them within the trusted network.
   The built-in server uses unencrypted HTTP; it does not provide TLS for notebook traffic or password login. Do not port-forward it to the public internet.
-- Only the local host can change whether profiles require passwords, including through project
+- New projects have profile passwords off by default. Existing notebooks with no saved password
+  setting require passwords. Only the local host can change the requirement, including through project
   settings imports. When passwords are off, anyone who can reach the project can create a profile
   or sign in as an existing profile. When passwords are turned back on, passwordless sessions are
   revoked and profiles without a password need a current invitation or host link to set one.

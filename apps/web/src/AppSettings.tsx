@@ -49,6 +49,7 @@ export interface AppSettingsProps {
   readonly authenticatedUsername: string | undefined;
   readonly applicationPageBackground: "blank" | "ruled" | "grid";
   readonly hostSession: boolean;
+  readonly lanHostingEnabled: boolean;
   readonly passwordsRequired: boolean;
   readonly clientReadOnly: boolean;
   readonly busy: boolean;
@@ -68,6 +69,7 @@ export interface AppSettingsProps {
   readonly onImportProfileSettings: (event: ChangeEvent<HTMLInputElement>) => void;
   readonly onExportProjectSettings: () => void;
   readonly onImportProjectSettings: (event: ChangeEvent<HTMLInputElement>) => void;
+  readonly onLanHostingEnabledChange: (enabled: boolean) => void;
   readonly onPasswordsRequiredChange: (required: boolean) => void;
 }
 
@@ -84,6 +86,7 @@ export function AppSettings({
   authenticatedUsername,
   applicationPageBackground,
   hostSession,
+  lanHostingEnabled,
   passwordsRequired,
   clientReadOnly,
   busy,
@@ -103,6 +106,7 @@ export function AppSettings({
   onImportProfileSettings,
   onExportProjectSettings,
   onImportProjectSettings,
+  onLanHostingEnabledChange,
   onPasswordsRequiredChange,
 }: AppSettingsProps) {
   useEffect(() => {
@@ -389,6 +393,13 @@ export function AppSettings({
                   disabled={busy || clientReadOnly}
                   label="Require profile passwords"
                   onChange={onPasswordsRequiredChange}
+                />
+                <ToggleSwitch
+                  checked={lanHostingEnabled}
+                  disabled={busy || clientReadOnly}
+                  label="Allow LAN hosting"
+                  description="Applies after restarting the notebook host."
+                  onChange={onLanHostingEnabledChange}
                 />
                 <div className="settings-action-row">
                   <button
