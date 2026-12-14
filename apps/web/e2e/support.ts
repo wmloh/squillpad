@@ -102,7 +102,7 @@ export async function openToolbarMenu(page: Page, name: "More tools" | "Edit"): 
   return menu;
 }
 
-/** Chooses Erase, Laser, Insert space or Picture in picture from the More tools menu. */
+/** Chooses Laser, Insert space or Picture in picture from the More tools menu. */
 export async function chooseMoreTool(page: Page, name: string): Promise<void> {
   const menu = await openToolbarMenu(page, "More tools");
   await menu.getByRole("button", { name, exact: true }).click();

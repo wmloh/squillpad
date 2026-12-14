@@ -50,3 +50,71 @@ test("draws with touch in fullscreen when touch navigation is disabled", async (
   await touchStroke(page, fullscreenBounds.x + 320, fullscreenBounds.y + 260, 100, 40);
   await expect(page.locator(".kind-ink")).toHaveCount(2);
 });
+
+test.describe("two-finger double tap", () => {
+  test.use({ hasTouch: true, isMobile: false, viewport: { width: 2560, height: 1440 } });
+
+  async function twoFingerTouch(page: Page, x: number, y: number, panBy = 0) {
+    const client = await page.context().newCDPSession(page);
+    const points = (offset: number) => [
+      { id: 1, x: x - 40 + offset, y },
+      { id: 2, x: x + 40 + offset, y },
+    ];
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(0) });
+    if (panBy !== 0) {
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: points(panBy),
+      });
+    }
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await client.detach();
+  }
+
+  test("undoes with a ripple on the focused canvas and leaves two-finger panning alone", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const canvas = await openNewPage(page);
+    await page.getByRole("button", { name: "Pen", exact: true }).click();
+    const bounds = await canvas.boundingBox();
+    if (bounds === null) throw new Error("Canvas bounds are unavailable");
+    for (const y of [200, 320]) {
+      await page.mouse.move(bounds.x + 300, bounds.y + y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + 500, bounds.y + y + 40, { steps: 6 });
+      await page.mouse.up();
+    }
+    const ink = page.locator(".kind-ink");
+    await expect(ink).toHaveCount(2);
+    await expect(canvas).toBeFocused();
+
+    const ripples = await page.evaluateHandle(() => {
+      const seen = { count: 0 };
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof Element && node.matches(".canvas-undo-ripple")) seen.count += 1;
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+      return seen;
+    });
+    const center = { x: bounds.x + 900, y: bounds.y + 500 };
+    await twoFingerTouch(page, center.x, center.y);
+    await twoFingerTouch(page, center.x, center.y);
+    await expect(ink).toHaveCount(1);
+    expect(await ripples.evaluate((seen) => seen.count)).toBe(1);
+    await expect(page.locator(".canvas-undo-ripple")).toHaveCount(0);
+
+    // Two quick two-finger pans move the canvas but never count as taps.
+    const transform = () =>
+      page.locator(".canvas-world").evaluate((element) => getComputedStyle(element).transform);
+    const before = await transform();
+    await twoFingerTouch(page, center.x, center.y, 40);
+    await twoFingerTouch(page, center.x, center.y, 40);
+    await expect.poll(transform).not.toBe(before);
+    await expect(ink).toHaveCount(1);
+    expect(await ripples.evaluate((seen) => seen.count)).toBe(1);
+  });
+});

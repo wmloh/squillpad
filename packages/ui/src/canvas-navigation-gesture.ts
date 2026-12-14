@@ -15,6 +15,10 @@ export class CanvasNavigationGesture {
     this.pointers.set(id, { point, type });
   }
 
+  has(id: number): boolean {
+    return this.pointers.has(id);
+  }
+
   forget(id: number): void {
     this.pointers.delete(id);
   }

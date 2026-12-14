@@ -778,6 +778,7 @@ describe("App canvas", () => {
       "Text",
       "Pen",
       "Highlighter",
+      "Erase",
       "Shapes",
       "More tools",
       "Edit",
@@ -785,9 +786,10 @@ describe("App canvas", () => {
       "Redo",
     ]);
     const moreTools = toolbar.querySelector(".canvas-more-tools-menu");
-    for (const name of ["Erase", "Laser", "Insert space", "Picture in picture"]) {
+    for (const name of ["Laser", "Insert space", "Picture in picture"]) {
       expect(moreTools?.textContent, name).toContain(name);
     }
+    expect(moreTools?.textContent).not.toContain("Erase");
   });
 
   it("keeps retired, fullscreen-only and transient controls out of the windowed toolbar", () => {

@@ -70,7 +70,6 @@ type CanvasToolAction = ReturnType<typeof canvasToolAction>;
 
 /** Tools kept one step away in the More tools menu; the summary names whichever is active. */
 const MORE_TOOLS = [
-  { tool: "eraser", label: "Erase", title: "Erase (E)", icon: <EraserToolIcon /> },
   { tool: "laser", label: "Laser", title: "Laser pointer (L)", icon: <LaserToolIcon /> },
   {
     tool: "insert-space",
@@ -380,6 +379,12 @@ export function CanvasToolbar({
           title="Highlighter (H)"
           icon={<HighlighterToolIcon />}
         />
+        <ToolButton
+          action={getToolAction("eraser")}
+          label="Erase"
+          title="Erase (E)"
+          icon={<EraserToolIcon />}
+        />
         <details
           className="tool-group canvas-tool-menu canvas-shape-menu"
           ref={shapeMenuRef}
@@ -454,7 +459,7 @@ export function CanvasToolbar({
             }
             title={
               activeMoreTool === undefined
-                ? "More tools: eraser, laser, space and picture in picture"
+                ? "More tools: laser, space and picture in picture"
                 : `More tools: ${activeMoreTool.label} selected`
             }
             onClick={(event) => {

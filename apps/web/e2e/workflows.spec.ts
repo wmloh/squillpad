@@ -548,7 +548,7 @@ test("creates and reopens a complete mixed page workflow", async ({ browser, pag
   await expect(shape).toHaveCount(0);
 
   const ink = page.locator(".kind-ink");
-  await chooseMoreTool(page, "Erase");
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
   const eraserInkBounds = await ink.boundingBox();
   if (eraserInkBounds === null) throw new Error("Ink bounds are unavailable after selecting Erase");
   await page.mouse.move(eraserInkBounds.x + eraserInkBounds.width / 2, eraserInkBounds.y - 12);
@@ -908,7 +908,7 @@ test("keeps controls and toolbar labels out of text selection", async ({ page })
     webkitTapHighlightColor: "rgba(0, 0, 0, 0)",
   });
 
-  await chooseMoreTool(page, "Erase");
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
   const eraserMode = toolbar.getByLabel("Eraser mode");
   await expect(eraserMode).toBeVisible();
   const eraserModeStyle = await eraserMode.evaluate((element) => {
@@ -944,7 +944,7 @@ test("keeps pen and eraser thickness preferences independent", async ({ page }) 
   await penThickness.fill("30");
   await expect(penThickness).toHaveValue("30");
 
-  await chooseMoreTool(page, "Erase");
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
   const eraserThickness = page.getByLabel("Eraser thickness", { exact: true });
   await expect(eraserThickness).toHaveAttribute("min", "2");
   await expect(eraserThickness).toHaveAttribute("max", "30");
@@ -955,7 +955,7 @@ test("keeps pen and eraser thickness preferences independent", async ({ page }) 
 
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await expect(page.getByLabel("Ink thickness", { exact: true })).toHaveValue("30");
-  await chooseMoreTool(page, "Erase");
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
   await expect(page.getByLabel("Eraser thickness", { exact: true })).toHaveValue("6");
 });
 

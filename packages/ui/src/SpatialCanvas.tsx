@@ -74,6 +74,7 @@ import {
 } from "./canvas-camera";
 import { CanvasRadialHold } from "./canvas-radial-hold";
 import { CanvasNavigationGesture } from "./canvas-navigation-gesture";
+import { CanvasTwoFingerTap } from "./canvas-two-finger-tap";
 import { keyboardPanDelta, useCanvasCamera } from "./useCanvasCamera";
 import { selectCanvasElement, selectCanvasLasso } from "./canvas-selection-gesture";
 import { randomId } from "./random-id";
@@ -376,6 +377,7 @@ function SpatialCanvasImpl(
   const activeInkPreviewSvgRef = useRef<SVGSVGElement>(null);
   const activeInkPreviewPathRef = useRef<SVGPathElement>(null);
   const [navigationGesture] = useState(() => new CanvasNavigationGesture());
+  const [twoFingerTap] = useState(() => new CanvasTwoFingerTap());
   const touchOverridePointerIdRef = useRef<number | undefined>(undefined);
   const touchOverrideHeldRef = useRef(false);
   const pendingElementDragRef = useRef<ElementDrag | undefined>(undefined);
@@ -510,6 +512,9 @@ function SpatialCanvasImpl(
   const [activePictureInPicture, setActivePictureInPicture] = useState<ActivePictureInPicture>();
   const [activeSpace, setActiveSpace] = useState<ActiveSpace>();
   const [radialMenu, setRadialMenu] = useState<RadialMenuState>();
+  const [undoRipples, setUndoRipples] = useState<
+    readonly { readonly id: string; readonly point: Point }[]
+  >([]);
   const [radialSectorGlow, setRadialSectorGlow] = useState<RadialSectorGlow>();
   const paletteEditorMenuRefs = useRef<
     Partial<Record<DrawingPaletteKind, HTMLDetailsElement | null>>
@@ -986,6 +991,21 @@ function SpatialCanvasImpl(
       .finally(() => {
         historyRestoreActiveRef.current = false;
       });
+  };
+  /** Undoes after a two-finger double tap on the focused canvas and marks where it landed. */
+  const undoFromTwoFingerTap = (point: Point) => {
+    const surface = surfaceRef.current;
+    if (
+      readOnlyRef.current ||
+      historyRestoreActiveRef.current ||
+      surface === null ||
+      surface.ownerDocument.activeElement !== surface ||
+      !canvasHistory.canUndo(pageId)
+    ) {
+      return;
+    }
+    travelHistory(false);
+    setUndoRipples((current) => [...current, { id: randomId(), point }]);
   };
   /** Applies one history step to the latest canvas state. */
   const applyHistoryStep = (redo: boolean) => {
@@ -1712,7 +1732,9 @@ function SpatialCanvasImpl(
     }
   };
 
-  const cancelPointerGestureForRadial = (pointerId: number) => {
+  /** Drops work a pointer began but has not committed, leaving navigation alone. */
+  const cancelPointerEditing = (pointerId: number) => {
+    clearRadialHold(pointerId);
     inkShapeGesture.cancel(pointerId);
     if (activeInkRef.current?.pointerId === pointerId) {
       activeInkRef.current = undefined;
@@ -1737,10 +1759,15 @@ function SpatialCanvasImpl(
     if (elementDragRef.current?.pointerId === pointerId) elementDragRef.current = undefined;
     if (resizeDragRef.current?.pointerId === pointerId) resizeDragRef.current = undefined;
     if (shapeEditDragRef.current?.pointerId === pointerId) shapeEditDragRef.current = undefined;
-    navigationGesture.cancel(pointerId);
+    if (activePenPointerRef.current === pointerId) activePenPointerRef.current = undefined;
     finishGesture();
     setTextGroupDropTarget(undefined);
     updateGeometryPreview(undefined);
+  };
+
+  const cancelPointerGestureForRadial = (pointerId: number) => {
+    cancelPointerEditing(pointerId);
+    navigationGesture.cancel(pointerId);
     activePenPointerRef.current = undefined;
     setCursorVisible(false);
     setIsPanning(false);
@@ -1835,6 +1862,23 @@ function SpatialCanvasImpl(
     if (isEditableTarget(event.target)) return;
     const point = localPoint(event.clientX, event.clientY);
     updateCursor(point, event.pointerType);
+    const joined =
+      event.pointerType === "touch" &&
+      !presentationOnly &&
+      activePenPointerRef.current === undefined
+        ? twoFingerTap.down(event.pointerId, point, event.timeStamp)
+        : undefined;
+    if (joined !== undefined) {
+      // Two fingers landing together navigate or tap, so drop what the first one began.
+      cancelPointerEditing(joined.pointerId);
+      if (!navigationGesture.has(joined.pointerId)) {
+        navigationGesture.track(joined.pointerId, joined.point, event.pointerType);
+      }
+      navigationGesture.track(event.pointerId, point, event.pointerType);
+      beginCapturedPointer(event);
+      if (navigationGesture.startPinch(cameraRef.current)) setIsPanning(true);
+      return;
+    }
     const world = viewportToWorld(point, cameraRef.current);
     const elementHost =
       event.target instanceof Element
@@ -2044,6 +2088,9 @@ function SpatialCanvasImpl(
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") {
+      twoFingerTap.move(event.pointerId, localPoint(event.clientX, event.clientY));
+    }
     const pictureInPicture = activePictureInPictureRef.current;
     if (pictureInPicture?.pointerId === event.pointerId) {
       event.preventDefault();
@@ -2287,6 +2334,10 @@ function SpatialCanvasImpl(
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const doubleTap =
+      event.pointerType === "touch" ? twoFingerTap.up(event.pointerId, event.timeStamp) : undefined;
+    // Undo after this lift finishes its own gesture cleanup.
+    if (doubleTap !== undefined) queueMicrotask(() => undoFromTwoFingerTap(doubleTap));
     if (radialMenuRef.current?.pointerId === event.pointerId) {
       event.preventDefault();
       clearRadialHold(event.pointerId);
@@ -2472,6 +2523,7 @@ function SpatialCanvasImpl(
   };
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    twoFingerTap.cancel(event.pointerId);
     inkShapeGesture.cancel(event.pointerId);
     if (radialMenuRef.current?.pointerId === event.pointerId) {
       if (radialMenuPointerReleasedRef.current === event.pointerId) return;
@@ -3694,6 +3746,17 @@ function SpatialCanvasImpl(
             />
           )}
           {radialMenuOverlay}
+          {undoRipples.map((ripple) => (
+            <span
+              key={ripple.id}
+              className="canvas-undo-ripple"
+              aria-hidden="true"
+              style={{ left: ripple.point.x, top: ripple.point.y, zIndex: laserZIndex + 1 }}
+              onAnimationEnd={() =>
+                setUndoRipples((current) => current.filter((entry) => entry.id !== ripple.id))
+              }
+            />
+          ))}
         </div>
         <div
           ref={editorOverlayRef}
