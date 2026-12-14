@@ -89,6 +89,138 @@ export function createMarkdownLinkEdit(
   };
 }
 
+const MARKDOWN_INDENT_UNIT = 2;
+const MARKDOWN_LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+
+interface MarkdownLine {
+  readonly from: number;
+  readonly indent: number;
+  /** Column where a list item's content starts, which is where nested items must begin. */
+  readonly contentColumn: number | undefined;
+}
+
+/**
+ * Creates an edit that indents or outdents every line touched by the selection.
+ * List items nest under their previous sibling's content column and outdent to their parent's
+ * column so the result stays a valid nested Markdown list; other lines move by two spaces.
+ */
+export function createMarkdownIndentEdit(
+  source: string,
+  anchor: number,
+  head: number,
+  direction: "indent" | "outdent",
+): MarkdownEditorEdit {
+  const lines = parseMarkdownLines(source);
+  const from = Math.min(anchor, head);
+  const to = Math.max(anchor, head);
+  const first = lineIndexAt(lines, from);
+  let last = lineIndexAt(lines, to);
+  if (last > first && lines[last]!.from === to) last -= 1;
+
+  const changes: MarkdownEditorTextChange[] = [];
+  for (let index = first; index <= last; index += 1) {
+    const line = lines[index]!;
+    if (direction === "indent") {
+      const target =
+        line.contentColumn === undefined
+          ? line.indent + MARKDOWN_INDENT_UNIT
+          : (findListLine(lines, index, (other) => other.indent === line.indent)?.contentColumn ??
+            line.contentColumn);
+      const amount = Math.max(target - line.indent, MARKDOWN_INDENT_UNIT);
+      changes.push({ from: line.from, to: line.from, insert: " ".repeat(amount) });
+    } else {
+      const target =
+        line.contentColumn === undefined
+          ? line.indent - MARKDOWN_INDENT_UNIT
+          : (findListLine(lines, index, (other) => other.indent < line.indent)?.indent ??
+            line.indent - (line.contentColumn - line.indent));
+      const amount = Math.min(line.indent, line.indent - Math.max(0, target));
+      if (amount > 0) changes.push({ from: line.from, to: line.from + amount, insert: "" });
+    }
+  }
+
+  const map = (position: number) => {
+    let mapped = position;
+    for (const change of changes) {
+      if (change.insert.length > 0) {
+        if (position >= change.from) mapped += change.insert.length;
+      } else if (position > change.from) {
+        mapped -= Math.min(position, change.to) - change.from;
+      }
+    }
+    return mapped;
+  };
+  return { changes, selection: { anchor: map(anchor), head: map(head) } };
+}
+
+function parseMarkdownLines(source: string): MarkdownLine[] {
+  const lines: MarkdownLine[] = [];
+  let from = 0;
+  for (const text of source.split("\n")) {
+    const indent = text.length - text.trimStart().length;
+    const listItem = MARKDOWN_LIST_ITEM.exec(text);
+    lines.push({
+      from,
+      indent,
+      contentColumn:
+        listItem === null
+          ? undefined
+          : listItem[1]!.length + listItem[2]!.length + Math.max(1, listItem[3]!.length),
+    });
+    from += text.length + 1;
+  }
+  return lines;
+}
+
+function lineIndexAt(lines: readonly MarkdownLine[], position: number): number {
+  let index = 0;
+  while (index + 1 < lines.length && lines[index + 1]!.from <= position) index += 1;
+  return index;
+}
+
+/** Finds the nearest earlier list item matching the predicate, stopping at a shallower item. */
+function findListLine(
+  lines: readonly MarkdownLine[],
+  index: number,
+  matches: (line: MarkdownLine) => boolean,
+): MarkdownLine | undefined {
+  const current = lines[index]!;
+  for (let previous = index - 1; previous >= 0; previous -= 1) {
+    const line = lines[previous]!;
+    if (line.contentColumn === undefined) continue;
+    if (matches(line)) return line;
+    if (line.indent < current.indent) return undefined;
+  }
+  return undefined;
+}
+
+export function indentMarkdownLines(view: EditorView): boolean {
+  return applyMarkdownIndent(view, "indent");
+}
+
+export function outdentMarkdownLines(view: EditorView): boolean {
+  return applyMarkdownIndent(view, "outdent");
+}
+
+function applyMarkdownIndent(view: EditorView, direction: "indent" | "outdent"): boolean {
+  if (view.state.readOnly) return false;
+  const selection = view.state.selection.main;
+  const edit = createMarkdownIndentEdit(
+    view.state.doc.toString(),
+    selection.anchor,
+    selection.head,
+    direction,
+  );
+  // Tab is consumed even without a change so focus stays in the editor.
+  if (edit.changes.length === 0) return true;
+  view.dispatch({
+    changes: edit.changes,
+    selection: edit.selection,
+    userEvent: direction === "indent" ? "input.indent" : "delete.dedent",
+  });
+  return true;
+}
+
 export function toggleMarkdownInlineFormatting(view: EditorView, marker: string): boolean {
   const selection = view.state.selection.main;
   const edit = createMarkdownInlineFormattingEdit(

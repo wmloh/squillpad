@@ -636,7 +636,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .palette-editor__color-grid {
   display: grid;
-  grid-template-columns: repeat(10, minmax(1.45rem, 1fr));
+  grid-template-columns: repeat(12, minmax(1.45rem, 1fr));
   gap: 0;
 }
 .palette-color-swatch {
@@ -759,6 +759,10 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   cursor: pointer;
   font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
   white-space: nowrap;
+  transition:
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    color var(--ui-motion-feedback) ease;
 }
 .radial-toolbar-toggle input {
   position: absolute;
@@ -774,7 +778,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   border-color: transparent;
   background: transparent;
 }
-.canvas-toolbar .radial-toolbar-toggle:has(input:checked),
+/* The switch track shows the on state; the pill outline is hover feedback only. */
 .canvas-toolbar .radial-toolbar-toggle:has(input:not(:disabled)):hover {
   border-color: var(--app-accent-border);
   color: var(--app-accent-foreground);

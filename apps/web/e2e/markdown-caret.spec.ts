@@ -280,3 +280,23 @@ test("keeps the source caret in view across distant clicks in a long formatted d
     }
   }
 });
+
+test("Tab and Shift+Tab nest and lift Markdown list items inside the editor", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+
+  const canvasBounds = await page.getByLabel("Infinite page canvas").boundingBox();
+  if (canvasBounds === null) throw new Error("Canvas bounds are unavailable");
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(canvasBounds.x + 220, canvasBounds.y + 120);
+  await page.keyboard.insertText("- [ ] one\n- [ ] two");
+  const content = page.locator(".markdown-editor-popover .cm-content");
+  await page.keyboard.press("Tab");
+  await expect(content).toBeFocused();
+  await expect(content).toHaveText("- [ ] one  - [ ] two");
+  expect(await selectedEditorLine(page)).toEqual({ text: "  - [ ] two", column: 11 });
+  await page.keyboard.press("Shift+Tab");
+  await expect(content).toBeFocused();
+  expect(await selectedEditorLine(page)).toEqual({ text: "- [ ] two", column: 9 });
+});

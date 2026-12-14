@@ -14,7 +14,12 @@ import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codem
 import { tags } from "@lezer/highlight";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { insertMarkdownLink, toggleMarkdownInlineFormatting } from "./markdown-formatting";
+import {
+  indentMarkdownLines,
+  insertMarkdownLink,
+  outdentMarkdownLines,
+  toggleMarkdownInlineFormatting,
+} from "./markdown-formatting";
 
 const MARKDOWN_EDITOR_SETUP = [
   highlightSpecialChars(),
@@ -31,6 +36,7 @@ const MARKDOWN_EDITOR_SETUP = [
     { key: "Mod-Shift-x", run: (view) => toggleMarkdownInlineFormatting(view, "~~") },
     { key: "Mod-`", run: (view) => toggleMarkdownInlineFormatting(view, "`") },
     { key: "Mod-k", run: insertMarkdownLink },
+    { key: "Tab", run: indentMarkdownLines, shift: outdentMarkdownLines },
     ...defaultKeymap,
     ...historyKeymap,
   ]),
