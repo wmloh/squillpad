@@ -148,6 +148,15 @@ function mergeCanvasRecord(
   if (sameJson(localValue, remoteValue)) return cloneJson(localValue);
   if (sameJson(localValue, baseValue)) return cloneJson(remoteValue);
   if (sameJson(remoteValue, baseValue)) return cloneJson(localValue);
+  if (base !== undefined && local !== undefined && remote !== undefined) {
+    // The lock flag merges on its own, so locking on one side never conflicts with edits on the other.
+    const [baseRest, localRest, remoteRest] = [base, local, remote].map(withoutLock);
+    const locked = isLocked(local) === isLocked(base) ? isLocked(remote) : isLocked(local);
+    let merged: CanvasRecord | undefined;
+    if (sameJson(localRest, remoteRest) || sameJson(remoteRest, baseRest)) merged = localRest;
+    else if (sameJson(localRest, baseRest)) merged = remoteRest;
+    if (merged !== undefined) return cloneJson(locked ? { ...merged, locked: true } : merged);
+  }
 
   conflicts.push({
     kind: "canvas-record",
@@ -156,6 +165,15 @@ function mergeCanvasRecord(
     editable: true,
   });
   return cloneJson(localValue);
+}
+
+function isLocked(record: CanvasRecord): boolean {
+  return record.locked === true;
+}
+
+function withoutLock(record: CanvasRecord): CanvasRecord {
+  const { locked: _locked, ...unlocked } = record;
+  return unlocked;
 }
 
 function mergeGitHubBaseFile(
@@ -216,6 +234,9 @@ function mergeGitHubBaseCanvas(
       records.push(localRecord);
     } else if (sameJson(localRecord, remoteRecord)) {
       records.push(localRecord);
+    } else if (sameJson(withoutLock(localRecord), withoutLock(remoteRecord))) {
+      // Without a common base, a lock on either side is kept.
+      records.push({ ...remoteRecord, locked: true });
     } else {
       conflicts.push({
         kind: "canvas-record",

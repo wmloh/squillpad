@@ -1,6 +1,7 @@
 import {
   canonicalCoordinate,
   elementBounds,
+  isLockedElement,
   isTableShape,
   shapeOutline,
   tableLayout,
@@ -263,6 +264,10 @@ export function eraseElements(
   const pathBounds = paddedPointBounds(path, radius);
   const result: CanvasElement[] = [];
   for (const element of elements) {
+    if (isLockedElement(element)) {
+      result.push(element);
+      continue;
+    }
     if (element.kind === "shape") {
       // Tables are structure for handwriting; only explicit deletion removes them.
       if (isTableShape(element)) {

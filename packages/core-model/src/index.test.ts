@@ -261,6 +261,27 @@ describe("canonical serialization", () => {
     );
   });
 
+  it("accepts an optional boolean lock flag and omits an unlocked flag from canonical lines", () => {
+    const shape: CanvasRecord = {
+      kind: "shape",
+      id: SHAPE_ID,
+      position: [0, 0],
+      z: 0,
+      geometry: { kind: "rectangle", width: 10, height: 10 },
+      style: { strokeColor: "#000000", strokeWidth: 2, fillColor: null, opacity: 1 },
+    };
+
+    expect(validateCanvasRecord({ ...shape, locked: true }).success).toBe(true);
+    expect(validateCanvasRecord({ ...shape, locked: "yes" })).toMatchObject({
+      success: false,
+      issues: [{ path: "$.locked" }],
+    });
+    expect(serializeCanvasJsonLines([{ ...shape, locked: true }])).toContain('"locked":true');
+    expect(serializeCanvasJsonLines([{ ...shape, locked: false }])).toBe(
+      serializeCanvasJsonLines([shape]),
+    );
+  });
+
   it("quantizes coordinates without negative zero", () => {
     expect(canonicalCoordinate(12.34567)).toBe(12.346);
     expect(canonicalCoordinate(-0.0001)).toBe(0);

@@ -1472,6 +1472,27 @@
   transform: translateY(-50%);
   cursor: ew-resize;
 }
+/* Marks a selected locked object; the canvas counter-scales it to one screen size. */
+.canvas-lock-badge {
+  position: absolute;
+  top: -13px;
+  right: -13px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 2px solid var(--app-accent-contrast);
+  border-radius: 50%;
+  color: var(--app-accent-contrast);
+  background: var(--app-accent-strong);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--app-accent-glow) 35%, transparent);
+  pointer-events: none;
+}
+.canvas-lock-badge .tool-icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
 /* Shape handles follow a rotated box's own frame; the frame itself ignores pointers. */
 .canvas-shape-frame {
   position: absolute;

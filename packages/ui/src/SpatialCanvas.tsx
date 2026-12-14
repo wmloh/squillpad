@@ -34,7 +34,9 @@ import {
   groupElements,
   insertElement,
   insertTextBoxGroupBlock,
+  isLockedElement,
   moveTriangleVertex,
+  preserveLockedElements,
   resizeBoxShapeInFrame,
   resizeElement,
   rotatePoint,
@@ -43,10 +45,12 @@ import {
   shapeOutline,
   shapeRotation,
   sendToBack,
+  setElementsLocked,
   setMarkdownColorStyle,
   assignTextBoxGroup,
   textBoxGroupBounds,
   ungroupElements,
+  unlockedElementIds,
   type BoxShapeRecord,
   type CanvasBounds,
   type CanvasElement,
@@ -548,7 +552,11 @@ function SpatialCanvasImpl(
   const exportRegionMode: CanvasExportRegionMode = controlledExportRegionMode ?? "content";
   const [localMarkdownSearchQuery, setLocalMarkdownSearchQuery] = useState("");
   const [localMarkdownSearchActiveIndex, setLocalMarkdownSearchActiveIndex] = useState(0);
-  const effectiveEditingMarkdownId = readOnly ? undefined : editingMarkdownId;
+  const effectiveEditingMarkdownId =
+    readOnly ||
+    elements.some((element) => element.id === editingMarkdownId && isLockedElement(element))
+      ? undefined
+      : editingMarkdownId;
   const markdownSearchQuery = controlledMarkdownSearchQuery ?? localMarkdownSearchQuery;
   const activeMarkdownSearchIndex =
     controlledMarkdownSearchActiveIndex ?? localMarkdownSearchActiveIndex;
@@ -825,9 +833,11 @@ function SpatialCanvasImpl(
     canvasHistory.record(pageId, before, snapshot(), group, group === undefined ? Date.now() : 0);
     if (next.elements !== undefined) emitElements?.(next.elements);
   };
-  const onElementsChange = (next: readonly CanvasElement[]) => {
+  const onElementsChange = (requested: readonly CanvasElement[]) => {
     if (readOnlyRef.current) return;
     const before = snapshot();
+    // Edits never change locked objects; only the lock commands bypass this.
+    const next = preserveLockedElements(elementsRef.current, requested);
     setElementRefs(next);
     canvasHistory.record(
       pageId,
@@ -1534,6 +1544,10 @@ function SpatialCanvasImpl(
   const beginMarkdownEditing = (id: string) => {
     if (readOnlyRef.current) return;
     const element = elementsRef.current.find((candidate) => candidate.id === id);
+    if (element !== undefined && isLockedElement(element)) {
+      setSelectedIds(new Set([id]));
+      return;
+    }
     if (fullscreen) centerCanvasElement(element, false);
     setSelectedIds(new Set([id]));
     setEditingMarkdownId(id);
@@ -1993,16 +2007,19 @@ function SpatialCanvasImpl(
           wasTextGroupSelected,
         );
         setSelectedIds(nextSelection);
-        if (nextSelection.has(element.id)) {
+        // Locked members of the selection stay put; a fully locked selection does not drag.
+        const dragIds = unlockedElementIds(elementsRef.current, nextSelection);
+        if (nextSelection.has(element.id) && dragIds.size > 0) {
+          const elementLocked = isLockedElement(element);
           const nextDrag = {
-            ids: nextSelection,
+            ids: dragIds,
             pointerId: event.pointerId,
             point: world,
             // A lone free text box dragged onto a text box group attaches to it on release.
-            ...(isAttachableTextBox(element) && nextSelection.size === 1
+            ...(!elementLocked && isAttachableTextBox(element) && nextSelection.size === 1
               ? { attachableMarkdownId: element.id }
               : {}),
-            ...(element.kind === "markdown" && element.textGroupId !== undefined
+            ...(!elementLocked && element.kind === "markdown" && element.textGroupId !== undefined
               ? { textGroupMarkdownId: element.id }
               : {}),
           };
@@ -2678,6 +2695,11 @@ function SpatialCanvasImpl(
     () => expandGroupedSelection(elements, selectedIds),
     [elements, selectedIds],
   );
+  // Commands that change objects act on this unlocked part of the selection.
+  const editableSelectedIds = useMemo(
+    () => unlockedElementIds(elements, effectiveSelectedIds),
+    [effectiveSelectedIds, elements],
+  );
   const effectiveSelectionSignature = [...effectiveSelectedIds].sort().join("\u0000");
   useEffect(() => {
     const shapeMenu = shapeMenuRef.current;
@@ -2878,25 +2900,35 @@ function SpatialCanvasImpl(
   );
   const inkDimensionLabel = inkHighlighterForControls ? "Height" : "Thickness";
   const inkDimensionAriaLabel = inkHighlighterForControls ? "Ink height" : "Ink thickness";
-  const hasGroupedSelection = selectedElements.some((element) => element.groupId !== undefined);
+  const hasGroupedSelection = selectedElements.some(
+    (element) => element.groupId !== undefined && !isLockedElement(element),
+  );
+  const lockedSelectedCount = selectedElements.filter(isLockedElement).length;
 
   const updateLayers = (operation: typeof bringForward) => {
-    if (readOnlyRef.current) return;
-    onElementsChange?.(operation(elementsRef.current, effectiveSelectedIds));
+    if (readOnlyRef.current || editableSelectedIds.size === 0) return;
+    onElementsChange?.(operation(elementsRef.current, editableSelectedIds));
   };
 
   const groupSelection = () => {
-    if (readOnlyRef.current || effectiveSelectedIds.size < 2) return;
-    const next = groupElements(elementsRef.current, effectiveSelectedIds, randomId());
+    if (readOnlyRef.current || editableSelectedIds.size < 2) return;
+    const next = groupElements(elementsRef.current, editableSelectedIds, randomId());
     onElementsChange?.(next);
     setSelectedIds(expandGroupedSelection(next, effectiveSelectedIds));
   };
 
   const ungroupSelection = () => {
     if (readOnlyRef.current || !hasGroupedSelection) return;
-    const next = ungroupElements(elementsRef.current, effectiveSelectedIds);
+    const next = ungroupElements(elementsRef.current, editableSelectedIds);
     onElementsChange?.(next);
     setSelectedIds(new Set(effectiveSelectedIds));
+  };
+
+  const setSelectionLocked = (locked: boolean) => {
+    if (readOnlyRef.current || effectiveSelectedIds.size === 0) return;
+    const next = setElementsLocked(elementsRef.current, effectiveSelectedIds, locked);
+    if (next.every((element, index) => element === elementsRef.current[index])) return;
+    commitCanvasChange(snapshot(), { elements: next });
   };
 
   const setInkPreference = (
@@ -2917,7 +2949,7 @@ function SpatialCanvasImpl(
     }));
     if (selectedInk.length > 0) {
       onElementsChange?.(
-        updateSelectedInkStyle(elementsRef.current, effectiveSelectedIds, normalizedPatch),
+        updateSelectedInkStyle(elementsRef.current, editableSelectedIds, normalizedPatch),
       );
     }
   };
@@ -2936,7 +2968,7 @@ function SpatialCanvasImpl(
     }));
     if (selectedShapes.length > 0) {
       onElementsChange?.(
-        updateSelectedShapeStyle(elementsRef.current, effectiveSelectedIds, normalizedPatch),
+        updateSelectedShapeStyle(elementsRef.current, editableSelectedIds, normalizedPatch),
       );
     }
   };
@@ -2963,7 +2995,10 @@ function SpatialCanvasImpl(
       table: normalizeTablePreferences({ ...tablePreferences(current), ...normalized }),
     }));
     if (selectedTables.length === 0) return;
-    const ids = new Set(selectedTables.map((table) => table.id));
+    const ids = unlockedElementIds(
+      elementsRef.current,
+      new Set(selectedTables.map((table) => table.id)),
+    );
     const { strokeColor: color, strokeWidth, fillColor, opacity, ...grid } = normalized;
     const stylePatch = Object.fromEntries(
       Object.entries({ strokeColor: color, strokeWidth, fillColor, opacity }).filter(
@@ -3029,7 +3064,7 @@ function SpatialCanvasImpl(
     if (kind === "pen" || kind === "highlighter") {
       return selectedInk.length === 0
         ? undefined
-        : updateSelectedInkStyle(elementsRef.current, effectiveSelectedIds, {
+        : updateSelectedInkStyle(elementsRef.current, editableSelectedIds, {
             color: slot.color,
             width: slot.width,
             opacity: slot.opacity,
@@ -3044,7 +3079,7 @@ function SpatialCanvasImpl(
     const filledShapeIds = new Set(
       selectedShapes.filter((shape) => shape.style.fillColor !== null).map((shape) => shape.id),
     );
-    let next = updateSelectedShapeStyle(elementsRef.current, effectiveSelectedIds, shapePatch);
+    let next = updateSelectedShapeStyle(elementsRef.current, editableSelectedIds, shapePatch);
     if (filledShapeIds.size > 0) {
       next = updateSelectedShapeStyle(next, filledShapeIds, { fillColor: slot.color });
     }
@@ -3058,13 +3093,13 @@ function SpatialCanvasImpl(
     if (kind === "pen" || kind === "highlighter") {
       return selectedInk.length === 0
         ? undefined
-        : updateSelectedInkStyle(elementsRef.current, effectiveSelectedIds, { color });
+        : updateSelectedInkStyle(elementsRef.current, editableSelectedIds, { color });
     }
     if (selectedShapes.length === 0) return undefined;
     const filledShapeIds = new Set(
       selectedShapes.filter((shape) => shape.style.fillColor !== null).map((shape) => shape.id),
     );
-    let next = updateSelectedShapeStyle(elementsRef.current, effectiveSelectedIds, {
+    let next = updateSelectedShapeStyle(elementsRef.current, editableSelectedIds, {
       strokeColor: color,
     });
     if (filledShapeIds.size > 0) {
@@ -3329,7 +3364,9 @@ function SpatialCanvasImpl(
       setSelectedIds(new Set(batch.elements.map((element) => element.id)));
     },
     deleteSelection: (ids) => {
-      onElementsChange(deleteElements(elementsRef.current, ids));
+      onElementsChange(
+        deleteElements(elementsRef.current, unlockedElementIds(elementsRef.current, ids)),
+      );
       setSelectedIds(new Set());
     },
   });
@@ -3395,9 +3432,10 @@ function SpatialCanvasImpl(
   }, [clipboardCommands]);
 
   const deleteSelection = () => {
-    if (readOnlyRef.current || effectiveSelectedIds.size === 0) return;
-    onElementsChange(deleteElements(elementsRef.current, effectiveSelectedIds));
-    setSelectedIds(new Set());
+    if (readOnlyRef.current || editableSelectedIds.size === 0) return;
+    onElementsChange(deleteElements(elementsRef.current, editableSelectedIds));
+    // Locked objects survive deletion and stay selected.
+    setSelectedIds(new Set([...effectiveSelectedIds].filter((id) => !editableSelectedIds.has(id))));
   };
 
   useEffect(() => {
@@ -3541,6 +3579,8 @@ function SpatialCanvasImpl(
           spaceRemove={spaceRemove}
           onSetSpaceRemove={setSpaceRemove}
           hasGroupedSelection={hasGroupedSelection}
+          editableSelectedCount={editableSelectedIds.size}
+          lockedSelectedCount={lockedSelectedCount}
           markdownColorStyles={effectiveMarkdownColorStyles}
           markdownSearchControlled={controlledMarkdownSearchQuery !== undefined}
           markdownSearchInputRef={markdownSearchInputRef}
@@ -3584,6 +3624,8 @@ function SpatialCanvasImpl(
           onBringToFront={() => updateLayers(bringToFront)}
           onGroupSelection={groupSelection}
           onUngroupSelection={ungroupSelection}
+          onLockSelection={() => setSelectionLocked(true)}
+          onUnlockSelection={() => setSelectionLocked(false)}
           onCopySelection={clipboardCommands.copySelection}
           onPasteSelection={clipboardCommands.pasteSelection}
           onDeleteSelection={deleteSelection}
@@ -3622,7 +3664,11 @@ function SpatialCanvasImpl(
             const selectedId =
               effectiveSelectedIds.size === 1 ? [...effectiveSelectedIds][0] : undefined;
             const selected = elementsRef.current.find((element) => element.id === selectedId);
-            if (event.key === "Enter" && selected?.kind === "markdown") {
+            if (
+              event.key === "Enter" &&
+              selected?.kind === "markdown" &&
+              !isLockedElement(selected)
+            ) {
               event.preventDefault();
               setEditingMarkdownId(selected.id);
             } else if (

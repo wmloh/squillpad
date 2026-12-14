@@ -110,6 +110,41 @@ describe("canonical repository merge", () => {
     ]);
   });
 
+  it("merges a lock on one side with an edit on the other", () => {
+    const line: CanvasRecord = {
+      id: LINE_ID,
+      kind: "shape",
+      position: [20, 30],
+      z: 0,
+      geometry: { kind: "line", start: [0, 0], end: [100, 80] },
+      style: { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 },
+    };
+    const moved: CanvasRecord = { ...line, position: [40, 50] };
+    const files = (record: CanvasRecord) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([record]))]]);
+
+    const result = mergeCanonicalFiles(files(line), files({ ...line, locked: true }), files(moved));
+    expect(result.conflicts).toEqual([]);
+    expect(result.files.get(CANVAS_PATH)?.toString()).toBe(
+      serializeCanvasJsonLines([{ ...moved, locked: true }]),
+    );
+
+    const unlocked = mergeCanonicalFiles(
+      files({ ...line, locked: true }),
+      files(line),
+      files({ ...moved, locked: true }),
+    );
+    expect(unlocked.conflicts).toEqual([]);
+    expect(unlocked.files.get(CANVAS_PATH)?.toString()).toBe(serializeCanvasJsonLines([moved]));
+
+    const withoutBase = mergeCanonicalFilesWithGitHubBase(
+      files({ ...line, locked: true }),
+      files(line),
+    );
+    expect(withoutBase.conflicts).toEqual([]);
+    expect(withoutBase.files.get(CANVAS_PATH)?.toString()).toContain('"locked":true');
+  });
+
   it("reports a same-field change instead of silently selecting a winner", () => {
     const base = Buffer.from(JSON.stringify({ schemaVersion: 1, title: "Base", metadata: {} }));
     const local = Buffer.from(JSON.stringify({ schemaVersion: 1, title: "Local", metadata: {} }));

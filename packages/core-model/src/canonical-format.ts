@@ -51,6 +51,8 @@ export type CanonicalPoint = readonly [x: number, y: number];
 interface CanvasRecordBase {
   readonly id: string;
   readonly groupId?: string;
+  /** Blocks edits other than unlocking; a missing flag means unlocked. */
+  readonly locked?: boolean;
   readonly position: CanonicalPoint;
   readonly z: number;
 }
@@ -253,9 +255,13 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
   point(value.position, "$.position", issues);
   integer(value.z, "$.z", issues);
   if (value.groupId !== undefined) stableId(value.groupId, "$.groupId", issues);
+  if (value.locked !== undefined && typeof value.locked !== "boolean") {
+    issues.push({ path: "$.locked", message: "must be a boolean" });
+  }
   if (value.kind === "markdown") {
     exactKeys(value, ["height", "id", "kind", "position", "source", "width", "z"], "$", issues, [
       "groupId",
+      "locked",
       "textGroupId",
       "markdownStyleId",
     ]);
@@ -266,18 +272,23 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     positiveCoordinate(value.height, "$.height", issues);
     markdownSource(value.source, value.id, "$.source", issues);
   } else if (value.kind === "ink") {
-    exactKeys(value, ["id", "kind", "points", "position", "style", "z"], "$", issues, ["groupId"]);
+    exactKeys(value, ["id", "kind", "points", "position", "style", "z"], "$", issues, [
+      "groupId",
+      "locked",
+    ]);
     inkPoints(value.points, "$.points", issues);
     inkStyle(value.style, "$.style", issues);
   } else if (value.kind === "shape") {
     exactKeys(value, ["geometry", "id", "kind", "position", "style", "z"], "$", issues, [
       "groupId",
+      "locked",
     ]);
     shapeGeometry(value.geometry, "$.geometry", issues);
     shapeStyle(value.style, "$.style", issues);
   } else if (value.kind === "image") {
     exactKeys(value, ["asset", "height", "id", "kind", "position", "width", "z"], "$", issues, [
       "groupId",
+      "locked",
     ]);
     positiveCoordinate(value.width, "$.width", issues);
     positiveCoordinate(value.height, "$.height", issues);
@@ -330,7 +341,9 @@ export function serializeCanvasJsonLines(records: readonly CanvasRecord[]): stri
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
   );
-  const lines = ordered.map((record) => JSON.stringify(sortJsonValue(record))).join("\n");
+  const lines = ordered
+    .map((record) => JSON.stringify(sortJsonValue(canonicalCanvasRecord(record))))
+    .join("\n");
   return lines.length > 0 ? `${lines}\n` : "";
 }
 
@@ -349,9 +362,17 @@ export function measureCanonicalCanvasRecordBytes(
   return Object.fromEntries(
     ordered.map((record) => [
       record.id,
-      new TextEncoder().encode(`${JSON.stringify(sortJsonValue(record))}\n`).byteLength,
+      new TextEncoder().encode(`${JSON.stringify(sortJsonValue(canonicalCanvasRecord(record)))}\n`)
+        .byteLength,
     ]),
   );
+}
+
+/** Omits an explicit unlocked flag so locking and unlocking round-trip to the same bytes. */
+function canonicalCanvasRecord(record: CanvasRecord): CanvasRecord {
+  if (record.locked !== false) return record;
+  const { locked: _locked, ...unlocked } = record;
+  return unlocked as CanvasRecord;
 }
 
 function result<T>(value: unknown, issues: readonly ValidationIssue[]): ValidationResult<T> {

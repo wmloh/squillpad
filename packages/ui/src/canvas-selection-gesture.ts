@@ -1,4 +1,4 @@
-import { expandGroupedSelection, type CanvasElement } from "@squillpad/core-model";
+import { expandGroupedSelection, isLockedElement, type CanvasElement } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
 import { lassoSelectElements } from "./drawing-tools";
@@ -42,7 +42,14 @@ export function selectCanvasLasso(
   selection: ReadonlySet<string>,
   additive: boolean | undefined,
 ): ReadonlySet<string> {
-  const lassoIds = expandLassoSelection(elements, lassoSelectElements(elements, points));
+  // Locked objects are only selected by clicking them.
+  const lassoIds = expandLassoSelection(
+    elements,
+    lassoSelectElements(
+      elements.filter((element) => !isLockedElement(element)),
+      points,
+    ),
+  );
   return additive
     ? filterMixedTextBoxSelection(elements, new Set([...selection, ...lassoIds]))
     : lassoIds;

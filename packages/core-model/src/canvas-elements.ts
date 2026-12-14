@@ -274,6 +274,65 @@ export function ungroupElements(
   });
 }
 
+/** Reports whether an element is locked against edits other than unlocking. */
+export function isLockedElement(element: CanvasElement): boolean {
+  return element.locked === true;
+}
+
+/** Returns the selected IDs whose elements may be edited. */
+export function unlockedElementIds(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set(
+    elements
+      .filter((element) => ids.has(element.id) && !isLockedElement(element))
+      .map((element) => element.id),
+  );
+}
+
+/** Locks or unlocks every selected element and every member of its groups. */
+export function setElementsLocked(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  locked: boolean,
+): readonly CanvasElement[] {
+  const targets = expandGroupedSelection(elements, ids);
+  return elements.map((element) => {
+    if (!targets.has(element.id) || isLockedElement(element) === locked) return element;
+    if (locked) return { ...element, locked: true };
+    const { locked: _locked, ...unlocked } = element;
+    return unlocked;
+  });
+}
+
+/**
+ * Reverts any change an edit made to a locked element, restoring removed ones. A locked element
+ * keeps its new z so stacking stays normalized when other elements are inserted or reordered.
+ */
+export function preserveLockedElements(
+  previous: readonly CanvasElement[],
+  next: readonly CanvasElement[],
+): readonly CanvasElement[] {
+  const locked = new Map(
+    previous.filter(isLockedElement).map((element) => [element.id, element] as const),
+  );
+  if (locked.size === 0) return next;
+  let changed = false;
+  const kept = new Set<string>();
+  const result = next.map((element) => {
+    const before = locked.get(element.id);
+    if (before === undefined) return element;
+    kept.add(element.id);
+    if (element === before) return element;
+    changed = true;
+    return element.z === before.z ? before : { ...before, z: element.z };
+  });
+  const removed = [...locked.values()].filter((element) => !kept.has(element.id));
+  if (removed.length > 0) return normalizeZ(elementsByZ([...result, ...removed]));
+  return changed ? result : next;
+}
+
 /** Reports whether an element supports rectangular resize handles. */
 export function isResizableElement(
   element: CanvasElement,
@@ -746,12 +805,14 @@ export function boundsOverlap(left: CanvasBounds, right: CanvasBounds): boolean 
 }
 
 function duplicateWithId(
-  element: CanvasElement,
+  original: CanvasElement,
   id: string,
   offset: CanvasDelta,
   groupId: string | undefined,
   textGroupId: string | undefined,
 ): CanvasElement {
+  // Copies start unlocked so they can be placed after pasting or duplicating.
+  const { locked: _locked, ...element } = original;
   const position = [
     canonicalCoordinate(element.position[0] + offset.x),
     canonicalCoordinate(element.position[1] + offset.y),

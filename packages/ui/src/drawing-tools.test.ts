@@ -23,6 +23,7 @@ import {
   updateSelectedTableGeometry,
   updateSelectedTableStyle,
 } from "./drawing-tools";
+import { selectCanvasLasso } from "./canvas-selection-gesture";
 
 const ID = "423e4567-e89b-42d3-a456-426614174003";
 const SHAPE_STYLE: ShapeStyle = {
@@ -114,6 +115,24 @@ describe("drawing tools", () => {
         "stroke",
       ),
     ).toEqual([ink]);
+  });
+
+  it("leaves locked objects to the eraser and the lasso", () => {
+    const locked = { ...ink, locked: true };
+    const crossing = [
+      { x: 50, y: -10 },
+      { x: 50, y: 10 },
+    ];
+    expect(eraseElements([locked], crossing, 3, "segment")).toEqual([locked]);
+    expect(eraseElements([locked], crossing, 3, "stroke")).toEqual([locked]);
+    const lasso = [
+      { x: -10, y: -10 },
+      { x: 120, y: -10 },
+      { x: 120, y: 10 },
+      { x: -10, y: 10 },
+    ];
+    expect(selectCanvasLasso([locked], lasso, new Set(), false)).toEqual(new Set());
+    expect(selectCanvasLasso([ink], lasso, new Set(), false)).toEqual(new Set([ID]));
   });
 
   it("splits segment-erased ink into deterministic editable records", () => {

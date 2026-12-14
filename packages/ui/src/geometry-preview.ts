@@ -2,6 +2,7 @@ import {
   isShapeGeometry,
   moveElements,
   moveTextBoxGroupBlock,
+  preserveLockedElements,
   resizeElement,
   type CanvasBounds,
   type CanvasElement,
@@ -48,7 +49,8 @@ export function applyGeometryPreviews(
   elements: readonly CanvasElement[],
   previews: readonly GeometryPreview[],
 ): readonly CanvasElement[] {
-  return previews.reduce<readonly CanvasElement[]>((current, preview) => {
+  if (previews.length === 0) return elements;
+  const previewed = previews.reduce<readonly CanvasElement[]>((current, preview) => {
     if (preview.kind === "move") {
       return moveElements(current, new Set(preview.elementIds), preview.delta);
     }
@@ -67,6 +69,8 @@ export function applyGeometryPreviews(
     }
     return insertSpace(current, preview.origin, preview.vector, preview.remove);
   }, elements);
+  // Locked objects stay put while moves, resizes and inserted space shift their neighbours.
+  return preserveLockedElements(elements, previewed);
 }
 
 /** Parses an untrusted awareness value into a bounded geometry preview. */

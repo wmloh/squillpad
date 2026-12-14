@@ -17,16 +17,20 @@ import {
   groupElements,
   insertElement,
   insertTextBoxGroupBlock,
+  isLockedElement,
   moveElements,
   moveTextBoxGroupBlock,
+  preserveLockedElements,
   resizeElement,
   sendBackward,
   sendToBack,
+  setElementsLocked,
   setMarkdownColorStyle,
   textBoxGroupBounds,
   textBoxGroupInsertionY,
   textBoxGroupMemberIds,
   ungroupElements,
+  unlockedElementIds,
   type CanvasElement,
 } from "./index";
 
@@ -371,6 +375,57 @@ describe("canvas element model", () => {
     expect(copies).toHaveLength(2);
     expect(new Set(copies.map((element) => element.groupId))).toEqual(new Set([COPY_GROUP_ID]));
     expect(copies.every((element) => element.groupId !== GROUP_ID)).toBe(true);
+  });
+
+  it("locks and unlocks whole groups and keeps the flag off copies", () => {
+    const withGroup = groupElements(
+      [markdown, ink, shape],
+      new Set([MARKDOWN_ID, INK_ID]),
+      GROUP_ID,
+    );
+    const locked = setElementsLocked(withGroup, new Set([INK_ID]), true);
+
+    expect(locked.filter(isLockedElement).map((element) => element.id)).toEqual([
+      MARKDOWN_ID,
+      INK_ID,
+    ]);
+    expect(unlockedElementIds(locked, new Set([MARKDOWN_ID, SHAPE_ID]))).toEqual(
+      new Set([SHAPE_ID]),
+    );
+    const unlocked = setElementsLocked(locked, new Set([MARKDOWN_ID]), false);
+    expect(unlocked.some((element) => "locked" in element)).toBe(false);
+
+    const copies = duplicateElements(locked, new Set([INK_ID]), () => COPY_ID).elements;
+    expect(copies.find((element) => element.id === COPY_ID)?.locked).toBeUndefined();
+  });
+
+  it("reverts edits and deletions of locked elements while keeping new stacking", () => {
+    const elements = setElementsLocked([markdown, ink, shape], new Set([INK_ID]), true);
+    const lockedInk = elements.find((element) => element.id === INK_ID)!;
+
+    const moved = preserveLockedElements(
+      elements,
+      moveElements(elements, new Set([INK_ID, SHAPE_ID]), { x: 5, y: 5 }),
+    );
+    expect(moved.find((element) => element.id === INK_ID)).toBe(lockedInk);
+    expect(moved.find((element) => element.id === SHAPE_ID)?.position).toEqual([45, 55]);
+
+    const reordered = preserveLockedElements(
+      elements,
+      bringToFront(elements, new Set([MARKDOWN_ID])),
+    );
+    expect(reordered.find((element) => element.id === INK_ID)).toEqual({ ...lockedInk, z: 0 });
+
+    const deleted = preserveLockedElements(
+      elements,
+      deleteElements(elements, new Set([MARKDOWN_ID, INK_ID])),
+    );
+    expect(deleted.map((element) => [element.id, element.z])).toEqual([
+      [SHAPE_ID, 0],
+      [INK_ID, 1],
+    ]);
+    const unchanged = moveElements(elements, new Set([SHAPE_ID]), { x: 1, y: 1 });
+    expect(preserveLockedElements(elements, unchanged)).toBe(unchanged);
   });
 
   it("hit-tests front-to-back with interchangeable policies", () => {

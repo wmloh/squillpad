@@ -44,7 +44,7 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
-      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, and rotated, triangle or table shape geometry
+      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, spatial queries, and rotated, triangle or table shape geometry
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown ordering and export

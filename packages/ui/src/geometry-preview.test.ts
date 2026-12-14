@@ -37,6 +37,19 @@ describe("geometry previews", () => {
     expect(markdown).toMatchObject({ position: [10, 20], width: 320, height: 160 });
   });
 
+  it("keeps locked objects in place under move and inserted-space previews", () => {
+    const locked = { ...markdown, locked: true };
+    expect(
+      applyGeometryPreviews(
+        [locked],
+        [
+          { kind: "move", elementIds: [MARKDOWN_ID], delta: { x: 5, y: -2 } },
+          { kind: "space", origin: { x: 0, y: 0 }, vector: { x: 0, y: 40 }, remove: false },
+        ],
+      ),
+    ).toEqual([locked]);
+  });
+
   it("rejects malformed awareness payloads", () => {
     expect(
       parseGeometryPreview({

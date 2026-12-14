@@ -17,3 +17,13 @@ export function ToolIcon({ children }: { readonly children: ReactNode }) {
     </svg>
   );
 }
+
+/** A padlock, drawn open for unlocking. */
+export function LockIcon({ open = false }: { readonly open?: boolean }) {
+  return (
+    <ToolIcon>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d={open ? "M8 11V7a4 4 0 0 1 7.7-1.5" : "M8 11V7a4 4 0 0 1 8 0v4"} />
+    </ToolIcon>
+  );
+}

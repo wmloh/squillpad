@@ -26,6 +26,7 @@ import {
   boxShapeCenter,
   elementBounds,
   isBoxShape,
+  isLockedElement,
   shapeRotation,
   type BoxShapeRecord,
   expandGroupedSelection,
@@ -42,6 +43,7 @@ import { normalizeMarkdownBlockHeight } from "./markdown-layout";
 import type { MarkdownSearchBlock, MarkdownSearchMatch } from "./markdown-search";
 import { outlineToSvgPath, renderInkPath, strokeOutline } from "./ink-engine";
 import { randomId } from "./random-id";
+import { LockIcon } from "./ToolIcon";
 import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import type { LaserPointer } from "./canvas-types";
 
@@ -332,10 +334,12 @@ export function CanvasElementLayer({
         const showElementSelection = selected && selectedTextGroupId === undefined;
         const searchBlock = markdownSearchBlocks.get(element.id);
         const isDimmed = dimmedElementIds?.has(element.id) === true;
+        const locked = isLockedElement(element);
         return (
           <div
             key={element.id}
             data-canvas-element-id={element.id}
+            data-locked={locked ? "true" : undefined}
             className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && element.geometry.kind === "triangle" ? "is-triangle" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
             style={{
               left: bounds.x,
@@ -345,7 +349,7 @@ export function CanvasElementLayer({
               zIndex: element.z,
               opacity: isDimmed ? 0.25 : undefined,
             }}
-            aria-label={`${element.kind} element`}
+            aria-label={`${locked ? "Locked " : ""}${element.kind} element`}
             onPointerEnter={() => {
               if (tool !== "select") setHoveredId(element.id);
             }}
@@ -375,7 +379,9 @@ export function CanvasElementLayer({
               <>
                 <MarkdownBlock
                   editorLayoutKey={`${pageId}:${element.id}`}
-                  captureDoubleClickCaret={!readOnly && (tool === "select" || tool === "text")}
+                  captureDoubleClickCaret={
+                    !readOnly && !locked && (tool === "select" || tool === "text")
+                  }
                   searchMatchOffset={searchBlock?.matchOffset ?? 0}
                   searchQuery={markdownSearchQuery}
                   {...(activeMarkdownSearchElementId === element.id &&
@@ -434,6 +440,7 @@ export function CanvasElementLayer({
             {!readOnly &&
               showElementSelection &&
               selectedElements.length === 1 &&
+              !locked &&
               isResizableElement(element) &&
               (() => {
                 const worldPoint = (event: ReactPointerEvent) =>
@@ -590,6 +597,17 @@ export function CanvasElementLayer({
                 bounds={bounds}
                 renderTolerance={0.15 / Math.max(0.1, cameraZoom)}
               />
+            )}
+            {isLockedElement(element) && (
+              // Counter-scaled so the badge keeps one screen size at every zoom.
+              <span
+                className="canvas-lock-badge"
+                style={{
+                  transform: `scale(${1 / Math.max(0.1, cameraZoom)})${rotation === 0 ? "" : ` rotate(${-rotation}deg)`}`,
+                }}
+              >
+                <LockIcon />
+              </span>
             )}
           </div>
         );

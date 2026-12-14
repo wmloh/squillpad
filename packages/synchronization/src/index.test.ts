@@ -108,6 +108,35 @@ describe("page synchronization document", () => {
     right.destroy();
   });
 
+  it("synchronizes locking alongside a concurrent edit and drops the flag on unlock", () => {
+    const [left, right] = forkPage(initial);
+    const leftPage = materializePageDocument(left);
+    replacePageContent(left, {
+      ...leftPage,
+      canvas: leftPage.canvas.map((record) =>
+        record.id === SHAPE_ID ? { ...record, locked: true } : record,
+      ),
+    });
+    const rightPage = materializePageDocument(right);
+    replacePageContent(right, {
+      ...rightPage,
+      canvas: rightPage.canvas.map((record) =>
+        record.id === MARKDOWN_ID ? { ...record, position: [8, 9] } : record,
+      ),
+    });
+
+    exchange(left, right);
+
+    const merged = materializePageDocument(right);
+    expect(merged.canvas.find((record) => record.id === SHAPE_ID)?.locked).toBe(true);
+    expect(merged.canvas.find((record) => record.id === MARKDOWN_ID)?.position).toEqual([8, 9]);
+    replacePageContent(right, { ...merged, canvas: initial.canvas });
+    exchange(left, right);
+    expect(materializePageDocument(left)).toEqual(initial);
+    left.destroy();
+    right.destroy();
+  });
+
   it("converges concurrent Markdown insertions made by independent clients", () => {
     const [left, right] = forkPage(initial);
     updateMarkdownSource(left, MARKDOWN_ID, "Hello left");

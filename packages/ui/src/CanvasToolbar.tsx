@@ -27,7 +27,7 @@ import {
   type ShapeStyle,
 } from "@squillpad/core-model";
 
-import { ToolIcon } from "./ToolIcon";
+import { LockIcon, ToolIcon } from "./ToolIcon";
 import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   ANIMATED_MENU_CLOSE,
@@ -122,6 +122,9 @@ export interface CanvasToolbarProps {
   readonly spaceRemove: boolean;
   readonly onSetSpaceRemove: (remove: boolean) => void;
   readonly hasGroupedSelection: boolean;
+  /** Selected objects that are not locked, which edit commands change. */
+  readonly editableSelectedCount: number;
+  readonly lockedSelectedCount: number;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
   readonly markdownSearchControlled: boolean;
   readonly markdownSearchInputRef: RefObject<HTMLInputElement | null>;
@@ -182,6 +185,8 @@ export interface CanvasToolbarProps {
   readonly onBringToFront: () => void;
   readonly onGroupSelection: () => void;
   readonly onUngroupSelection: () => void;
+  readonly onLockSelection: () => void;
+  readonly onUnlockSelection: () => void;
   readonly onCopySelection: () => void | Promise<unknown>;
   readonly onPasteSelection: () => void | Promise<unknown>;
   readonly onDeleteSelection: () => void;
@@ -216,6 +221,8 @@ export function CanvasToolbar({
   spaceRemove,
   onSetSpaceRemove,
   hasGroupedSelection,
+  editableSelectedCount,
+  lockedSelectedCount,
   markdownColorStyles,
   markdownSearchControlled,
   markdownSearchInputRef,
@@ -253,6 +260,8 @@ export function CanvasToolbar({
   onBringToFront,
   onGroupSelection,
   onUngroupSelection,
+  onLockSelection,
+  onUnlockSelection,
   onCopySelection,
   onPasteSelection,
   onDeleteSelection,
@@ -338,7 +347,7 @@ export function CanvasToolbar({
     disabled: readOnly || !history.canRedo,
     onClick: () => onTravelHistory(true),
   };
-  const selectionDisabled = readOnly || selectedCount === 0;
+  const selectionDisabled = readOnly || editableSelectedCount === 0;
 
   return (
     <div
@@ -521,7 +530,7 @@ export function CanvasToolbar({
         >
           <summary
             aria-label="Edit"
-            title="Edit: clipboard, layer order and grouping"
+            title="Edit: clipboard, layer order, grouping and locking"
             onClick={(event) => {
               const details = event.currentTarget.parentElement;
               if (details instanceof HTMLDetailsElement) onPositionMiscellaneousMenu(details);
@@ -605,12 +614,31 @@ export function CanvasToolbar({
               <span>Bring to front</span>
             </button>
             <button
-              disabled={readOnly || (selectedCount < 2 && !hasGroupedSelection)}
+              disabled={readOnly || (editableSelectedCount < 2 && !hasGroupedSelection)}
               title={hasGroupedSelection ? "Ungroup selection" : "Group selection"}
               onClick={hasGroupedSelection ? onUngroupSelection : onGroupSelection}
             >
               {hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
               <span>{hasGroupedSelection ? "Ungroup selection" : "Group selection"}</span>
+            </button>
+            <hr className="canvas-tool-menu__separator" />
+            <button
+              disabled={readOnly || selectedCount === lockedSelectedCount}
+              aria-label="Lock selected objects"
+              title="Lock selected objects against changes"
+              onClick={onLockSelection}
+            >
+              <LockIcon />
+              <span>Lock</span>
+            </button>
+            <button
+              disabled={readOnly || lockedSelectedCount === 0}
+              aria-label="Unlock selected objects"
+              title="Unlock selected objects"
+              onClick={onUnlockSelection}
+            >
+              <LockIcon open />
+              <span>Unlock</span>
             </button>
           </div>
         </details>
