@@ -23,6 +23,7 @@ interface FileCommandContext {
   readonly pageId: string;
   /** Converts `[[Page]]` links to and from relative `../<section>/<page>.md` paths when set. */
   readonly pageLinkIndex: PageLinkIndex | undefined;
+  readonly markdownElements?: readonly CanvasElement[];
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
   readonly selectedIds: ReadonlySet<string> | undefined;
@@ -40,7 +41,10 @@ export function createCanvasFileCommands(getContext: () => FileCommandContext) {
   function exportMarkdownPage() {
     const context = getContext();
     try {
-      const markdown = linearizeMarkdownBlocks(context.elements, context.sources);
+      const markdown = linearizeMarkdownBlocks(
+        context.markdownElements ?? context.elements,
+        context.sources,
+      );
       downloadExport(
         `page-${context.pageId}.md`,
         context.pageLinkIndex === undefined

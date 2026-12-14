@@ -743,6 +743,7 @@ describe("App canvas", () => {
     expect(names).toEqual(
       expect.arrayContaining([
         "Select",
+        "Layers",
         "Hand",
         "Pen (P)",
         "Pen",
@@ -787,6 +788,7 @@ describe("App canvas", () => {
     ].map((control) => control.textContent?.trim());
     expect(docked).toEqual([
       "Select",
+      "Layers",
       "Hand",
       "Text",
       "Pen",
@@ -897,6 +899,10 @@ describe("App canvas", () => {
     const root = staticDom(<SpatialCanvas pageId={PAGE_ID} readOnly allowLaserPointer />);
 
     expect(root.querySelector(".is-read-only-laser")).not.toBeNull();
+    expect(root.querySelector<HTMLButtonElement>("[data-layer-trigger]")?.disabled).toBe(false);
+    expect(
+      root.querySelector<HTMLButtonElement>('.layers-panel button[title="Lock layer"]')?.disabled,
+    ).toBe(true);
     expect(root.querySelector('[aria-label="Read-only page canvas"]')).not.toBeNull();
     expect(controlNames(root)).toEqual(expect.arrayContaining(["Laser", "Hand"]));
     expect(

@@ -1,5 +1,6 @@
 import type {
   CanvasElement,
+  CanvasLayer,
   NotebookHierarchy,
   PageManifest,
   ProfileDrawingPalettes,
@@ -27,6 +28,7 @@ export interface PageRoute extends Selection {
 }
 
 export interface PageData {
+  readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasElement[];
   readonly manifest: PageManifest;
   readonly markdown: Readonly<Record<string, string>>;

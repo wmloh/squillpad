@@ -535,10 +535,16 @@ export class HostSynchronizationService {
       const source = stored.markdown[objectId];
       const next = source === undefined ? undefined : edit(source);
       if (next === undefined) return false;
-      await this.#options.hierarchy.savePageContent(sectionId, pageId, stored.canvas, {
-        ...stored.markdown,
-        [objectId]: next,
-      });
+      await this.#options.hierarchy.savePageContent(
+        sectionId,
+        pageId,
+        stored.canvas,
+        {
+          ...stored.markdown,
+          [objectId]: next,
+        },
+        stored.layers,
+      );
       this.pageActivity.record(pageId, editor);
       return true;
     });
@@ -899,6 +905,7 @@ export class HostSynchronizationService {
       return createPageDocument(canonical);
     });
     const content: SynchronizedPageContent = {
+      ...(canonical.layers ? { layers: canonical.layers } : {}),
       canvas: canonical.canvas,
       markdown: canonical.markdown,
     };
@@ -1088,6 +1095,7 @@ export class HostSynchronizationService {
           room.identity.pageId,
           content.canvas,
           content.markdown,
+          content.layers,
         );
       }
     } catch (error) {
@@ -1243,6 +1251,7 @@ export class HostSynchronizationService {
           throw new Error(`Page ${pageId} is no longer referenced by the hierarchy`);
         const canonical = await this.#options.hierarchy.loadPage(section.manifest.id, pageId);
         const next: SynchronizedPageContent = {
+          ...(canonical.layers ? { layers: canonical.layers } : {}),
           canvas: canonical.canvas,
           markdown: canonical.markdown,
         };

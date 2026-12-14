@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   CANONICAL_SCHEMA_VERSION,
   CORE_MODEL_VERSION,
+  DEFAULT_LAYER,
+  layerIdOf,
+  validateCanvasLines,
+  validateCanvasContent,
   canonicalCoordinate,
   measureCanonicalCanvasBytes,
   measureCanonicalCanvasRecordBytes,
@@ -117,6 +121,33 @@ describe("canvas records", () => {
     asset: `assets/${"a".repeat(64)}.png`,
   };
 
+  it("reads legacy records as default and validates layer headers and membership", () => {
+    expect(validateCanvasLines([markdown])).toEqual({
+      success: true,
+      data: { canvas: [markdown] },
+    });
+    expect(layerIdOf(markdown)).toBe(DEFAULT_LAYER.id);
+    const layer = { ...DEFAULT_LAYER, id: SECTION_ID, name: "Notes", order: 1 };
+    const layers = [DEFAULT_LAYER, layer];
+    const canvas = [{ ...shape, layerId: layer.id }];
+    const lines = serializeCanvasJsonLines(canvas, layers)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+    expect(validateCanvasLines(lines)).toEqual({ success: true, data: { canvas, layers } });
+    for (const invalid of [
+      undefined,
+      [],
+      [layer],
+      [DEFAULT_LAYER],
+      [...layers, layer],
+      ...[{ visible: 0 }, { locked: 1 }, { name: " " }, { order: 0 }, { id: "bad" }].map(
+        (patch) => [DEFAULT_LAYER, { ...layer, ...patch }],
+      ),
+    ]) {
+      expect(validateCanvasContent(canvas, invalid).success).toBe(false);
+    }
+  });
   it("validates Markdown, asset-backed images, numeric vector ink, and semantic shapes", () => {
     expect(validateCanvasRecord(markdown).success).toBe(true);
     expect(validateCanvasRecord(image).success).toBe(true);

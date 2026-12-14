@@ -252,6 +252,7 @@ function PictureInPictureWindow({
           camera={camera}
           contentBounds={view.bounds}
           elements={page.canvas}
+          layers={page.layers}
           markdownSources={page.markdown}
           markdownBoxAppearance={markdownBoxAppearance}
           markdownColorStyles={markdownColorStyles}

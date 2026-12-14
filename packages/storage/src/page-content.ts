@@ -1,7 +1,8 @@
 import {
   serializeCanvasJsonLines,
-  validateCanvasRecords,
+  validateCanvasContent,
   type CanvasRecord,
+  type CanvasLayer,
   type PageManifest,
   type ValidationIssue,
 } from "@squillpad/core-model";
@@ -11,12 +12,14 @@ import { canvasPath, markdownPath } from "./canonical-paths.js";
 /** Fully loaded page data, with Markdown source keyed by permanent object ID. */
 export interface StoredPage {
   readonly manifest: PageManifest;
+  readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
 }
 
 /** Editable page content that can be persisted without rewriting its manifest. */
 export interface StoredPageContent {
+  readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
 }
@@ -34,10 +37,11 @@ export type PageContentValidation =
 
 /** Validates canvas records and requires exactly one Markdown source per Markdown record. */
 export function validatePageContent(content: {
+  readonly layers?: unknown;
   readonly canvas: unknown;
   readonly markdown: unknown;
 }): PageContentValidation {
-  const canvasResult = validateCanvasRecords(content.canvas);
+  const canvasResult = validateCanvasContent(content.canvas, content.layers);
   if (!canvasResult.success) {
     return {
       success: false,
@@ -46,7 +50,7 @@ export function validatePageContent(content: {
       issues: canvasResult.issues,
     };
   }
-  const canvas = canvasResult.data;
+  const { canvas } = canvasResult.data;
   const markdown = content.markdown;
   if (typeof markdown !== "object" || markdown === null || Array.isArray(markdown)) {
     return markdownFailure("Markdown sources must be an object keyed by object ID");
@@ -69,7 +73,7 @@ export function validatePageContent(content: {
   }
   return {
     success: true,
-    data: { canvas, markdown: sources as Readonly<Record<string, string>> },
+    data: { ...canvasResult.data, markdown: sources as Readonly<Record<string, string>> },
   };
 }
 
@@ -95,7 +99,10 @@ export function serializePageContentFiles(
       canonicalMarkdown(content.markdown[objectId] as string),
     );
   }
-  files.set(canvasPath(sectionId, pageId), serializeCanvasJsonLines(content.canvas));
+  files.set(
+    canvasPath(sectionId, pageId),
+    serializeCanvasJsonLines(content.canvas, content.layers),
+  );
   return files;
 }
 

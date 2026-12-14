@@ -54,7 +54,13 @@ export async function rewritePageLinksAfterChange(
           changed = true;
         }
         if (!changed) continue;
-        await hierarchy.savePageContent(section.manifest.id, page.id, stored.canvas, markdown);
+        await hierarchy.savePageContent(
+          section.manifest.id,
+          page.id,
+          stored.canvas,
+          markdown,
+          stored.layers,
+        );
         savedPages += 1;
       } catch {
         failedPageIds.push(page.id);

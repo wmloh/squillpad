@@ -14,6 +14,7 @@ import {
   MARKDOWN_FONT_SIZE_MIN,
   type AutosaveIntervalSeconds,
   type CanvasRecord,
+  type CanvasLayer,
   type LaserPointerSettings,
   type MarkdownBoxAppearanceInput,
   type MarkdownColorStyleLibrary,
@@ -209,7 +210,13 @@ async function handlePageRequest(
       // Storage validates the records and their Markdown sources before writing.
       const canvas = requiredArray(body, "canvas") as unknown as readonly CanvasRecord[];
       const markdown = requiredStringRecord(body, "markdown");
-      const saved = await hierarchy.savePageContent(sectionId, pageId, canvas, markdown);
+      const saved = await hierarchy.savePageContent(
+        sectionId,
+        pageId,
+        canvas,
+        markdown,
+        body.layers as readonly CanvasLayer[] | undefined,
+      );
       synchronization?.pageActivity.record(pageId, authentication?.status(request).username);
       sendJson(response, 200, saved);
       return;

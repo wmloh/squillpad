@@ -267,7 +267,7 @@ export function useLivePages({
             pagesRef.current = {
               ...pagesRef.current,
               [pageId]: {
-                ...current,
+                manifest: current.manifest,
                 ...content,
                 markdown: {
                   ...content.markdown,
@@ -337,7 +337,7 @@ export function useLivePages({
         livePagesRef.current.set(pageId, livePage);
         void client.persistence?.whenSynced.then(() => {
           if (livePagesRef.current.get(pageId) !== livePage) return;
-          if (!isPageDocumentEmpty(document) || page.canvas.length === 0) {
+          if (!isPageDocumentEmpty(document) || (page.canvas.length === 0 && !page.layers)) {
             publishDocument();
             setReadyPageIds((current) => new Set(current).add(pageId));
           }

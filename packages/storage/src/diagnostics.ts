@@ -1,7 +1,7 @@
 import { lstat, readFile, readdir, rm, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { validateCanvasRecords } from "@squillpad/core-model";
+import { validateCanvasLines } from "@squillpad/core-model";
 
 const RUNTIME_DIRECTORY = ".squillpad-runtime";
 const RUNTIME_SYNC_DIRECTORY = "sync";
@@ -47,14 +47,14 @@ export async function cleanupOrphanImageAssets(
         .split("\n")
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line) as unknown);
-      const validation = validateCanvasRecords(parsed);
+      const validation = validateCanvasLines(parsed);
       if (!validation.success) {
         throw new Error(
           `Cannot safely clean image assets because ${join(pageDirectory, "canvas.jsonl")} is invalid`,
         );
       }
       const referenced = new Set<string>();
-      for (const record of validation.data) {
+      for (const record of validation.data.canvas) {
         if (record.kind === "image") referenced.add(record.asset);
       }
       const assetsDirectory = join(pageDirectory, "assets");

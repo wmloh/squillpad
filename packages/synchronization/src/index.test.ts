@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_LAYER } from "@squillpad/core-model";
 import * as Y from "yjs";
 
 import {
@@ -42,6 +43,27 @@ const initial: SynchronizedPageContent = {
 };
 
 describe("page synchronization document", () => {
+  it("merges simultaneous layer fields and reconciles deletion by ID", () => {
+    const layer = { ...DEFAULT_LAYER, id: IMAGE_ID, name: "Notes", order: 1 };
+    const page = {
+      ...initial,
+      layers: [DEFAULT_LAYER, layer],
+      canvas: initial.canvas.map((record) => ({ ...record, layerId: layer.id })),
+    };
+    const a = createPageDocument(page),
+      b = createPageDocument();
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    replacePageContent(a, { ...page, layers: [DEFAULT_LAYER, { ...layer, locked: true }] });
+    replacePageContent(b, { ...page, layers: [DEFAULT_LAYER, { ...layer, name: "Draft" }] });
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    const merged = materializePageDocument(a);
+    expect(merged).toEqual({
+      ...page,
+      layers: [DEFAULT_LAYER, { ...layer, locked: true, name: "Draft" }],
+    });
+    reconcilePageContentById(a, merged, initial);
+    expect(materializePageDocument(a)).toEqual(initial);
+  });
   it("round-trips canonical page content without leaking Yjs metadata", () => {
     const document = createPageDocument(initial);
 

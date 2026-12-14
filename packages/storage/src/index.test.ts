@@ -31,6 +31,7 @@ import {
   NOTEBOOK_ICON_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
   serializeCanonicalJson,
+  DEFAULT_LAYER,
   serializeCanvasJsonLines,
   type CanvasRecord,
   type NotebookHierarchy,
@@ -142,6 +143,14 @@ describe("filesystem canonical persistence", () => {
     });
   });
 
+  it("keeps named layers through page and canvas-only saves", async () => {
+    const layer = { ...DEFAULT_LAYER, id: SECTION_ID, name: "Notes", order: 1, visible: false };
+    const layers = [DEFAULT_LAYER, layer];
+    const canvas = [{ ...shapeRecord, layerId: layer.id }];
+    await storage.savePage(SECTION_ID, { ...page, layers, canvas, markdown: {} });
+    await storage.saveCanvas(SECTION_ID, PAGE_ID, canvas);
+    expect(await storage.loadPage(SECTION_ID, PAGE_ID)).toMatchObject({ layers, canvas });
+  });
   it("writes byte-identical canonical files for identical logical documents", async () => {
     await storage.saveNotebook(notebook);
     await storage.saveCanvas(SECTION_ID, PAGE_ID, [markdownRecord, shapeRecord]);

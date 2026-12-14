@@ -268,10 +268,15 @@ export class ProjectHierarchyService {
     pageId: string,
     canvas: readonly CanvasRecord[],
     markdown: Readonly<Record<string, string>>,
+    layers?: StoredPage["layers"],
   ): Promise<StoredPage> {
     return this.#mutateContent(async () => {
       await this.#loadReferencedPage(sectionId, pageId);
-      await this.#session.savePageContent(sectionId, pageId, { canvas, markdown });
+      await this.#session.savePageContent(sectionId, pageId, {
+        canvas,
+        markdown,
+        ...(layers === undefined ? {} : { layers }),
+      });
       return this.#session.loadPage(sectionId, pageId);
     });
   }
@@ -800,7 +805,7 @@ export class ProjectHierarchyService {
     const content = options.content?.get(pageId);
     if (content === undefined) return this.#session.loadPage(sectionId, pageId);
     const manifest = await this.#session.loadPageManifest(sectionId, pageId);
-    return { manifest, canvas: content.canvas, markdown: content.markdown };
+    return { manifest, ...content };
   }
 
   /** Copies referenced assets before the page files so a written page is always complete. */

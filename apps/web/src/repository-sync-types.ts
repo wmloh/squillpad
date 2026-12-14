@@ -1,5 +1,6 @@
 import type {
   CanvasElement,
+  CanvasLayer,
   PageManifest,
   RepositoryConflict as HostRepositoryConflict,
   RepositorySnapshotReview as HostRepositorySnapshotReview,
@@ -32,6 +33,7 @@ export type RepositoryConflict = WithOptionalLineChanges<HostRepositoryConflict>
 /** A snapshot page as the browser edits it before submitting a combined snapshot. */
 export interface RepositoryPreviewPage {
   readonly manifest: PageManifest;
+  readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasElement[];
   readonly markdown: Readonly<Record<string, string>>;
 }

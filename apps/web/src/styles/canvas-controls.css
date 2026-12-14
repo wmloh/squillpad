@@ -44,7 +44,7 @@
 .canvas-toolbar {
   flex-wrap: wrap;
 }
-.canvas-toolbar.is-read-only:not(.is-read-only-laser) {
+.canvas-toolbar.is-read-only:not(.is-read-only-laser) > :not([aria-label="Navigation tools"]) {
   display: none;
 }
 .canvas-toolbar > * {
@@ -1302,4 +1302,119 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .spatial-canvas.is-panning {
   cursor: grabbing;
+}
+
+.layers-panel,
+.layer-notice {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 26;
+  padding: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  color: var(--app-text);
+  background: var(--app-toolbar-surface);
+  box-shadow: var(--app-glass-shadow);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-leading);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .layers-panel,
+  .layer-notice {
+    background: var(--app-frosted-surface);
+    backdrop-filter: var(--app-frosted-backdrop);
+  }
+}
+.layer-notice {
+  right: 50%;
+  transform: translateX(50%);
+}
+.layers-panel {
+  width: 22rem;
+  max-height: calc(100% - 1.5rem);
+  overflow: auto;
+  pointer-events: auto;
+}
+.layers-panel[data-phase="opening"] {
+  animation: floating-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+  pointer-events: none;
+}
+.layers-panel[data-phase="closing"] {
+  animation: floating-menu-close var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+.layers-panel header,
+.layer-line {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.layers-panel header strong,
+.layers-panel .layer-name,
+.layers-panel input {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.layers-panel header strong {
+  padding-left: 0.5rem;
+  font-size: 1rem;
+}
+.layers-panel section {
+  margin-top: 0.5rem;
+  padding: 0.35rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--app-border);
+}
+.layers-panel section[data-active="true"] {
+  background: color-mix(in srgb, var(--app-accent) 10%, transparent);
+  border-color: var(--app-accent);
+}
+.layers-panel section[data-selected="true"] {
+  box-shadow: inset 3px 0 var(--app-accent);
+}
+.layers-panel button,
+.layers-panel input {
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  padding: 0.34rem 0.42rem;
+  font: inherit;
+  min-height: 1.9rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.layers-panel .layer-name {
+  font-weight: 600;
+}
+.layers-panel button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.layers-panel button:enabled:hover,
+.layers-panel button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
+.layers-panel :focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.layer-line + .layer-line {
+  justify-content: space-between;
+  font-size: 0.8rem;
+}
+.layer-line span {
+  font-size: 0.75rem;
+}
+.layer-confirm {
+  display: grid;
+  padding: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.layer-confirm button {
+  white-space: normal;
 }

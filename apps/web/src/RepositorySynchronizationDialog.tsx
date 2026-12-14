@@ -657,6 +657,7 @@ export function RepositorySynchronizationDialogs({
                                         ? {}
                                         : { dimmedElementIds: dimmedPreviewElementIds })}
                                       elements={olderPage.canvas}
+                                      layers={olderPage.layers}
                                       markdownSources={olderPage.markdown}
                                       onCameraChange={handleOlderCameraChange}
                                       pageId={olderPage.manifest.id}
@@ -686,6 +687,7 @@ export function RepositorySynchronizationDialogs({
                                         ? {}
                                         : { dimmedElementIds: dimmedPreviewElementIds })}
                                       elements={newerPage.canvas}
+                                      layers={newerPage.layers}
                                       markdownSources={newerPage.markdown}
                                       onCameraChange={handleNewerCameraChange}
                                       pageId={newerPage.manifest.id}
@@ -709,6 +711,7 @@ export function RepositorySynchronizationDialogs({
                               <SpatialCanvas
                                 key={`${olderSnapshot.option.id}:${newerSnapshot.option.id}:${selectedPageId}:${previewMode}`}
                                 elements={previewPage.canvas}
+                                layers={previewPage.layers}
                                 markdownSources={previewPage.markdown}
                                 onCameraChange={
                                   previewMode === "newer"

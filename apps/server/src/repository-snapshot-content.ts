@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import {
   serializeCanonicalJson,
-  validateCanvasRecords,
+  validateCanvasLines,
   validateNotebookManifest,
   validatePageManifest,
   validateProfileSettingsRecord,
@@ -118,9 +118,9 @@ export async function loadSnapshotPage(
   if (manifest.id !== pageId) throw new Error(`Page identity mismatch for ${pageId}`);
   const canvasPath = `sections/${sectionId}/pages/${pageId}/canvas.jsonl`;
   const source = await git.showText(commit, canvasPath);
-  const canvas = validated(canvasPath, validateCanvasRecords(parseJsonLines(source, canvasPath)));
+  const content = validated(canvasPath, validateCanvasLines(parseJsonLines(source, canvasPath)));
   const markdownEntries = await Promise.all(
-    canvas
+    content.canvas
       .filter((record) => record.kind === "markdown")
       .map(
         async (record) =>
@@ -133,7 +133,7 @@ export async function loadSnapshotPage(
           ] as const,
       ),
   );
-  return { manifest, canvas, markdown: Object.fromEntries(markdownEntries) };
+  return { manifest, ...content, markdown: Object.fromEntries(markdownEntries) };
 }
 
 export function readSnapshotPageManifest(
@@ -178,7 +178,11 @@ export function applyMergePageOverride(
   if (manifest.id !== override.pageId) {
     throw new Error(`Combined page override has the wrong page identity: ${override.pageId}`);
   }
-  const content = validatePageContent({ canvas: rawPage.canvas, markdown: rawPage.markdown });
+  const content = validatePageContent({
+    layers: rawPage.layers,
+    canvas: rawPage.canvas,
+    markdown: rawPage.markdown,
+  });
   if (!content.success) {
     if (content.field === "canvas") {
       throw new Error(

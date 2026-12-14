@@ -124,6 +124,9 @@ export interface CanvasToolbarProps {
   readonly hasGroupedSelection: boolean;
   /** Selected objects that are not locked, which edit commands change. */
   readonly editableSelectedCount: number;
+  readonly layersOpen: boolean;
+  readonly onLayers: () => void;
+  readonly canUnlock: boolean;
   readonly lockedSelectedCount: number;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
   readonly markdownSearchControlled: boolean;
@@ -222,6 +225,9 @@ export function CanvasToolbar({
   onSetSpaceRemove,
   hasGroupedSelection,
   editableSelectedCount,
+  layersOpen,
+  onLayers,
+  canUnlock,
   lockedSelectedCount,
   markdownColorStyles,
   markdownSearchControlled,
@@ -363,13 +369,28 @@ export function CanvasToolbar({
         data-toolbar-primary
       >
         <ToolButton
-          action={getToolAction("select")}
+          action={{ ...getToolAction("select"), active: !layersOpen && tool === "select" }}
           label="Select"
           title="Select or lasso (S)"
           icon={<SelectToolIcon />}
         />
+        <button
+          type="button"
+          data-layer-trigger=""
+          className={layersOpen ? "canvas-toolbar-button is-active" : "canvas-toolbar-button"}
+          aria-label="Layers"
+          aria-pressed={layersOpen}
+          aria-expanded={layersOpen}
+          title="Layers"
+          onClick={onLayers}
+        >
+          <ToolIcon>
+            <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
+          </ToolIcon>
+          <span className="canvas-toolbar-label">Layers</span>
+        </button>
         <ToolButton
-          action={getToolAction("pan")}
+          action={{ ...getToolAction("pan"), active: !layersOpen && tool === "pan" }}
           label="Hand"
           title="Hand (M; hold Space to drag or scroll; add Shift to scroll sideways)"
           icon={<HandToolIcon />}
@@ -632,7 +653,7 @@ export function CanvasToolbar({
               <span>Lock</span>
             </button>
             <button
-              disabled={readOnly || lockedSelectedCount === 0}
+              disabled={readOnly || !canUnlock}
               aria-label="Unlock selected objects"
               title="Unlock selected objects"
               onClick={onUnlockSelection}

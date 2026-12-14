@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 import {
   CANONICAL_SCHEMA_VERSION,
   serializeCanonicalJson,
-  validateCanvasRecords,
+  validateCanvasLines,
   validateNotebookManifest,
   validatePageManifest,
   validateProfileSettingsRecord,
@@ -751,7 +751,7 @@ async function validateTemporaryFile(
         ? validateSectionManifest(parsed)
         : targetName === "page.json"
           ? validatePageManifest(parsed)
-          : (profileResult ?? validateCanvasRecords(parsed));
+          : (profileResult ?? validateCanvasLines(parsed));
   if (!result.success) {
     throw new ProjectLifecycleError(
       "malformed-project",

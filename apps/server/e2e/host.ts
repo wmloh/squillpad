@@ -190,7 +190,13 @@ async function createE2eHost() {
         gate.reached = true;
         await gate.wait;
       }
-      await hierarchy.savePageContent(sectionId, pageId, content.canvas, content.markdown);
+      await hierarchy.savePageContent(
+        sectionId,
+        pageId,
+        content.canvas,
+        content.markdown,
+        content.layers,
+      );
     },
   });
   return createHostServer({

@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 
 import type {
   CanvasElement,
+  CanvasLayer,
   MarkdownBoxAppearance,
   MarkdownColorStyleLibrary,
   NotebookSection,
@@ -84,7 +85,10 @@ export interface PageWorkspaceProps {
   readonly onMarkdownEditingChange: (editing: boolean) => void;
   readonly onGeometryPreviewChange: (preview: GeometryPreview | undefined) => void;
   readonly onLaserPointerChange: (pointers: readonly LaserPointer[]) => void;
-  readonly onElementsChange: (elements: readonly CanvasElement[]) => void;
+  readonly onElementsChange: (
+    elements: readonly CanvasElement[],
+    layers?: readonly CanvasLayer[],
+  ) => void;
   readonly onMarkdownSourceChange: (elementId: string, source: string) => void;
   readonly onMarkdownCommit: (elementId: string, source: string) => void;
   readonly loadImageAsset: (asset: string) => Promise<Blob>;
@@ -269,6 +273,7 @@ export function PageWorkspace({
               onSelectionChange={onSelectionChange}
               onPictureInPictureCapture={onPictureInPictureCapture}
               elements={selectedPageData.canvas}
+              layers={selectedPageData.layers}
               markdownSources={selectedPageData.markdown}
               loadImageAsset={loadImageAsset}
               saveImageAsset={saveImageAsset}

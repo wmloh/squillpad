@@ -1,6 +1,10 @@
 import {
   elementsByZ,
   validateCanvasRecords,
+  validateCanvasContent,
+  type CanvasLayer,
+  DEFAULT_LAYER,
+  layerIdOf,
   type CanvasRecord,
   type JsonValue,
 } from "@squillpad/core-model";
@@ -30,6 +34,7 @@ export function isClientLimit(value: unknown): value is number {
 }
 
 export interface SynchronizedPageContent {
+  readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
 }
@@ -57,7 +62,9 @@ export function hydratePageDocument(document: Y.Doc, content: SynchronizedPageCo
 
 /** Reports whether a document has no synchronized page objects or Markdown text. */
 export function isPageDocumentEmpty(document: Y.Doc): boolean {
-  return objects(document).size === 0 && markdown(document).size === 0;
+  return (
+    layerMap(document).size === 0 && objects(document).size === 0 && markdown(document).size === 0
+  );
 }
 
 /** Reconciles a complete local page projection into its shared Yjs structures. */
@@ -66,10 +73,10 @@ export function replacePageContent(
   content: SynchronizedPageContent,
   origin: unknown = "local-page-update",
 ): void {
-  const valid = validateCanvasRecords(content.canvas);
+  const valid = validateCanvasContent(content.canvas, content.layers);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   const markdownIds = new Set(
-    valid.data.filter((record) => record.kind === "markdown").map((record) => record.id),
+    valid.data.canvas.filter((record) => record.kind === "markdown").map((record) => record.id),
   );
   if (
     Object.keys(content.markdown).some((id) => !markdownIds.has(id)) ||
@@ -80,9 +87,10 @@ export function replacePageContent(
 
   document.transact(() => {
     const objectMap = objects(document);
-    const nextIds = new Set(valid.data.map((record) => record.id));
+    reconcileLayers(document, content.layers);
+    const nextIds = new Set(valid.data.canvas.map((record) => record.id));
     for (const id of objectMap.keys()) if (!nextIds.has(id)) objectMap.delete(id);
-    for (const record of valid.data) {
+    for (const record of valid.data.canvas) {
       let shared = objectMap.get(record.id);
       if (shared === undefined) {
         shared = new Y.Map<unknown>();
@@ -104,12 +112,12 @@ export function reconcilePageContentById(
   next: SynchronizedPageContent,
   origin: unknown = "external-canonical",
 ): void {
-  const valid = validateCanvasRecords(next.canvas);
+  const valid = validateCanvasContent(next.canvas, next.layers);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
-  const nextRecords = new Map(valid.data.map((record) => [record.id, record]));
+  const nextRecords = new Map(valid.data.canvas.map((record) => [record.id, record]));
   const previousRecords = new Map(previous.canvas.map((record) => [record.id, record]));
   const nextMarkdownIds = new Set(
-    valid.data.filter((record) => record.kind === "markdown").map((record) => record.id),
+    valid.data.canvas.filter((record) => record.kind === "markdown").map((record) => record.id),
   );
 
   if (
@@ -121,6 +129,7 @@ export function reconcilePageContentById(
 
   document.transact(() => {
     const objectMap = objects(document);
+    reconcileLayers(document, next.layers, previous);
     const changedIds = new Set([...previousRecords.keys(), ...nextRecords.keys()]);
     for (const id of changedIds) {
       const before = previousRecords.get(id);
@@ -176,15 +185,27 @@ export function materializePageDocument(document: Y.Doc): SynchronizedPageConten
     if (text === undefined) throw new Error(`Missing synchronized Markdown source ${record.id}`);
     sources[record.id] = text.toJSON();
   }
-  return { canvas: elementsByZ(valid.data), markdown: sources };
+  const layers = [...layerMap(document).values()].map(fromShared);
+  const checked = validateCanvasContent([], layers.length ? layers : undefined);
+  if (!checked.success) throw new Error(formatValidationIssues(checked.issues));
+  // An insertion concurrent with layer deletion survives on the default layer.
+  const ids = new Set(checked.data.layers?.map((layer) => layer.id) ?? [DEFAULT_LAYER.id]);
+  const canvas = valid.data.map((record) => {
+    if (ids.has(layerIdOf(record))) return record;
+    const { layerId: _removed, ...rest } = record;
+    return rest;
+  });
+  return { ...checked.data, canvas: elementsByZ(canvas), markdown: sources };
 }
 
 /** Observes any durable page content change. */
 export function observePageDocument(document: Y.Doc, listener: () => void): () => void {
   const notify = () => listener();
+  layerMap(document).observeDeep(notify);
   objects(document).observeDeep(notify);
   markdown(document).observeDeep(notify);
   return () => {
+    layerMap(document).unobserveDeep(notify);
     objects(document).unobserveDeep(notify);
     markdown(document).unobserveDeep(notify);
   };
@@ -233,6 +254,33 @@ function markdown(document: Y.Doc): Y.Map<Y.Text> {
   return document.getMap<Y.Text>(MARKDOWN_KEY);
 }
 
+function layerMap(document: Y.Doc) {
+  return document.getMap<Y.Map<unknown>>("layers");
+}
+function reconcileLayers(
+  document: Y.Doc,
+  layers: readonly CanvasLayer[] | undefined,
+  previous?: SynchronizedPageContent,
+) {
+  const target = layerMap(document);
+  const next = new Map(layers?.map((layer) => [layer.id, layer]));
+  const before = new Map(previous?.layers?.map((layer) => [layer.id, layer]));
+  for (const id of previous ? before.keys() : target.keys()) if (!next.has(id)) target.delete(id);
+  for (const [id, layer] of next) {
+    const old = before.get(id);
+    if (old && equalJson(old, layer)) continue;
+    let shared = target.get(id);
+    if (!shared) {
+      shared = new Y.Map();
+      target.set(id, shared);
+      reconcileMap(shared, { ...layer });
+    } else
+      for (const key of Object.keys(layer) as (keyof CanvasLayer)[]) {
+        if (old?.[key] !== layer[key] && shared.get(key) !== layer[key])
+          shared.set(key, layer[key]);
+      }
+  }
+}
 function reconcileMap(target: Y.Map<unknown>, source: Record<string, unknown>): void {
   for (const key of target.keys()) if (!(key in source)) target.delete(key);
   for (const [key, value] of Object.entries(source)) {

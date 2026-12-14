@@ -67,6 +67,7 @@ export function samePageContent(
   right: SynchronizedPageContent,
 ): boolean {
   return (
+    JSON.stringify(left.layers) === JSON.stringify(right.layers) &&
     JSON.stringify(left.canvas) === JSON.stringify(right.canvas) &&
     JSON.stringify(left.markdown) === JSON.stringify(right.markdown)
   );

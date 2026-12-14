@@ -15,6 +15,10 @@ import {
 } from "react";
 
 import {
+  DEFAULT_LAYERS,
+  DEFAULT_LAYER,
+  layerIdOf,
+  type CanvasLayer,
   DEFAULT_MARKDOWN_BOX_APPEARANCE,
   EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
   DEFAULT_LASER_POINTER_SETTINGS,
@@ -150,6 +154,8 @@ import {
 } from "./CanvasRadialToolbar";
 import { canUseCanvasTool, toolForShortcut, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { CanvasToolbar } from "./CanvasToolbar";
+import { layerView, orderWithinLayers, onLayer } from "./canvas-layers";
+import { LayersPanel } from "./LayersPanel";
 import { CanvasMinimap } from "./CanvasMinimap";
 import { cameraCenteredOn } from "./canvas-minimap";
 import { usePageLinks } from "./page-links";
@@ -164,6 +170,7 @@ export interface SpatialCanvasProps {
   readonly session?: CanvasSession;
   readonly children?: ReactNode;
   readonly camera?: Camera;
+  readonly layers?: readonly CanvasLayer[] | undefined;
   readonly contentBounds?: Bounds;
   /** Element IDs to render at reduced opacity for visual comparison views. */
   readonly dimmedElementIds?: ReadonlySet<string>;
@@ -194,7 +201,10 @@ export interface SpatialCanvasProps {
   readonly remoteGeometryPreviews?: readonly GeometryPreview[];
   readonly remoteLaserPointers?: readonly LaserPointer[];
   readonly theme?: "light" | "dark";
-  readonly onElementsChange?: (elements: readonly CanvasElement[]) => void;
+  readonly onElementsChange?: (
+    elements: readonly CanvasElement[],
+    layers?: readonly CanvasLayer[],
+  ) => void;
   readonly onCameraChange?: (camera: Camera) => void;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
   readonly onExportRegionModeChange?: (mode: CanvasExportRegionMode) => void;
@@ -334,7 +344,8 @@ function SpatialCanvasImpl(
     camera: controlledCamera,
     contentBounds,
     dimmedElementIds,
-    elements = [],
+    elements: allElements = [],
+    layers = DEFAULT_LAYERS,
     fullscreen = false,
     exportRegionMode: controlledExportRegionMode,
     markdownSearchActiveIndex: controlledMarkdownSearchActiveIndex,
@@ -349,7 +360,7 @@ function SpatialCanvasImpl(
     keyboardPanSpeedMultiplier = DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
     remoteGeometryPreviews = [],
     remoteLaserPointers = [],
-    onElementsChange: emitElements,
+    onElementsChange: publishElements,
     onCameraChange,
     onFullscreenChange,
     markdownBoxAppearance,
@@ -381,6 +392,51 @@ function SpatialCanvasImpl(
   }: SpatialCanvasProps,
   ref: ForwardedRef<SpatialCanvasHandle>,
 ) {
+  const view = useMemo(() => layerView(allElements, layers), [allElements, layers]);
+  const elements = view.elements;
+  const [panelPage, setPanelPage] = useState<string>();
+  const layersOpen = panelPage === pageId && !presentationOnly;
+  const storageKey = "squillpad:active-layer:" + pageId;
+  const [active, setActive] = useState<{ key: string; id: string }>();
+  const savedLayer = useMemo(() => {
+    try {
+      return window.localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  }, [storageKey]);
+  const activeId = active?.key === storageKey ? active.id : savedLayer;
+  const activeLayer = layers.find((layer) => layer.id === activeId) ?? layers[0]!;
+  const activate = (id: string) => {
+    setActive({ key: storageKey, id });
+    try {
+      window.localStorage.setItem(storageKey, id);
+    } catch {
+      /* Keep the current choice in memory when storage is unavailable. */
+    }
+  };
+  const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const canInsert = () => {
+    if (activeLayer.visible && !activeLayer.locked) return true;
+    setNotice(
+      "Layer “" +
+        activeLayer.name +
+        "” is " +
+        (activeLayer.visible ? "locked" : "hidden") +
+        ". Choose another layer to draw.",
+    );
+    return false;
+  };
+  const emitElements = useCallback(
+    (records: readonly CanvasElement[]) =>
+      publishElements?.(view.canonical(records, activeLayer.id)),
+    [publishElements, view, activeLayer.id],
+  );
   const surfaceRef = useRef<HTMLDivElement>(null);
   const editorOverlayRef = useRef<HTMLDivElement>(null);
   const readOnlyRef = useRef(readOnly);
@@ -430,7 +486,7 @@ function SpatialCanvasImpl(
   }
   const elementsRef = useRef(elements);
   const imageBlobsRef = useRef(new Map<string, Blob>());
-  const imageAssetsRef = useRef<ReadonlySet<string>>(imageAssetsOf(elements));
+  const imageAssetsRef = useRef<ReadonlySet<string>>(imageAssetsOf(allElements));
   const imageAssetsPageRef = useRef(pageId);
   const historyRestoreActiveRef = useRef(false);
   const spaceHeldRef = useRef(false);
@@ -554,7 +610,7 @@ function SpatialCanvasImpl(
   const [localMarkdownSearchActiveIndex, setLocalMarkdownSearchActiveIndex] = useState(0);
   const effectiveEditingMarkdownId =
     readOnly ||
-    elements.some((element) => element.id === editingMarkdownId && isLockedElement(element))
+    !elements.some((element) => element.id === editingMarkdownId && !isLockedElement(element))
       ? undefined
       : editingMarkdownId;
   const markdownSearchQuery = controlledMarkdownSearchQuery ?? localMarkdownSearchQuery;
@@ -625,6 +681,7 @@ function SpatialCanvasImpl(
   const effectiveMarkdownColorStyles = markdownColorStyles;
   const setTool = useCallback(
     (next: Tool) => {
+      setPanelPage(undefined);
       if (next === "picture-in-picture") {
         if (tool !== "picture-in-picture") previousDrawingToolRef.current = tool;
         setToolState(next);
@@ -796,19 +853,24 @@ function SpatialCanvasImpl(
   const canvasHistory = canvasSession.history;
   const gestureHistoryRef = useRef<string | undefined>(undefined);
   const snapshot = (): CanvasHistorySnapshot => ({
-    elements: elementsRef.current,
+    layers,
+    elements: view.canonical(elementsRef.current, activeLayer.id),
     sources: sourcesRef.current,
     markdownColorStyles: markdownColorStylesRef.current,
     profileDrawingPalettes: profileDrawingPalettesRef.current,
   });
-  const setElementRefs = (next: readonly CanvasElement[]) => {
-    elementsRef.current = next;
-    sourcesRef.current = Object.fromEntries(
-      next
-        .filter((element) => element.kind === "markdown")
-        .map((element) => [element.id, sourcesRef.current[element.id] ?? ""]),
-    );
-  };
+  const setElementRefs = useCallback(
+    (next: readonly CanvasElement[]) => {
+      elementsRef.current = next;
+      sourcesRef.current = Object.fromEntries(
+        view
+          .canonical(next, activeLayer.id)
+          .filter((element) => element.kind === "markdown")
+          .map((element) => [element.id, sourcesRef.current[element.id] ?? ""]),
+      );
+    },
+    [view, activeLayer.id],
+  );
   const setMarkdownColorStylesValue = (next: MarkdownColorStyleLibrary) => {
     markdownColorStylesRef.current = next;
     if (controlledMarkdownColorStyles === undefined) setLocalMarkdownColorStyles(next);
@@ -836,6 +898,7 @@ function SpatialCanvasImpl(
   const onElementsChange = (requested: readonly CanvasElement[]) => {
     if (readOnlyRef.current) return;
     const before = snapshot();
+    if (requested.some((element) => !view.originals.has(element.id)) && !canInsert()) return;
     // Edits never change locked objects; only the lock commands bypass this.
     const next = preserveLockedElements(elementsRef.current, requested);
     setElementRefs(next);
@@ -879,6 +942,7 @@ function SpatialCanvasImpl(
     effectiveMarkdownColorStyles.styles,
     elements,
     emitElements,
+    setElementRefs,
     readOnly,
   ]);
   const updateGeometryPreview = (preview: GeometryPreview | undefined) => {
@@ -925,6 +989,8 @@ function SpatialCanvasImpl(
   };
   const onMarkdownSourceChange = (id: string, source: string) => {
     if (readOnlyRef.current) return;
+    if (!elementsRef.current.some((element) => element.id === id && !isLockedElement(element)))
+      return;
     const before = sourcesRef.current[id];
     sourcesRef.current = { ...sourcesRef.current, [id]: source };
     canvasHistory.recordMarkdownSource(pageId, id, before, source);
@@ -946,7 +1012,11 @@ function SpatialCanvasImpl(
     });
   };
   const commitMarkdown = (id: string, source: string) => {
-    if (readOnlyRef.current) return;
+    if (
+      readOnlyRef.current ||
+      !elementsRef.current.some((element) => element.id === id && !isLockedElement(element))
+    )
+      return;
     if (source.trim().length === 0) {
       sourcesRef.current = { ...sourcesRef.current, [id]: source };
       emitSource?.(id, source);
@@ -956,7 +1026,7 @@ function SpatialCanvasImpl(
     emitMarkdownCommit?.(id, source);
   };
   const addMarkdownSource = (source: string, position: Point) => {
-    if (readOnlyRef.current) return;
+    if (readOnlyRef.current || !canInsert()) return;
     const id = randomId();
     const before = snapshot();
     const element = createElement(
@@ -1046,7 +1116,7 @@ function SpatialCanvasImpl(
     const palettesChanged =
       JSON.stringify(before.profileDrawingPalettes) !== JSON.stringify(next.profileDrawingPalettes);
     sourcesRef.current = next.sources;
-    elementsRef.current = next.elements;
+    elementsRef.current = layerView(next.elements, next.layers).elements;
     markdownColorStylesRef.current = stylesChanged
       ? next.markdownColorStyles
       : before.markdownColorStyles;
@@ -1058,7 +1128,12 @@ function SpatialCanvasImpl(
     }
     if (palettesChanged) setLocalProfileDrawingPalettes(next.profileDrawingPalettes);
     for (const [id, source] of Object.entries(next.sources)) emitSource?.(id, source);
-    emitElements?.(next.elements);
+    publishElements?.(
+      next.elements,
+      JSON.stringify(next.layers ?? DEFAULT_LAYERS) === JSON.stringify(layers)
+        ? undefined
+        : (next.layers ?? DEFAULT_LAYERS),
+    );
     if (stylesChanged) onMarkdownColorStylesChange?.(next.markdownColorStyles);
     if (palettesChanged) onProfileDrawingPalettesChange?.(next.profileDrawingPalettes);
     setSelectedIds(new Set());
@@ -1527,7 +1602,7 @@ function SpatialCanvasImpl(
   };
 
   const addMarkdownAt = (position: Point) => {
-    if (readOnlyRef.current) return;
+    if (readOnlyRef.current || !canInsert()) return;
     const id = randomId();
     const element = createElement(
       "markdown",
@@ -1584,7 +1659,7 @@ function SpatialCanvasImpl(
   };
 
   const addTextGroupBlock = (afterId: string) => {
-    if (readOnlyRef.current) return;
+    if (readOnlyRef.current || !canInsert()) return;
     const id = randomId();
     const after = elementsRef.current.find((element) => element.id === afterId);
     const block = createElement(
@@ -2046,6 +2121,19 @@ function SpatialCanvasImpl(
         pointerId: event.pointerId,
         points: [world],
       });
+      return;
+    }
+    if (
+      drawingPointer &&
+      !penEraser &&
+      (tool === "pen" ||
+        tool === "highlighter" ||
+        isShapeTool(tool) ||
+        tool === "table" ||
+        tool === "text") &&
+      !canInsert()
+    ) {
+      event.preventDefault();
       return;
     }
     if ((tool === "pen" || tool === "highlighter") && drawingPointer && !penEraser) {
@@ -2768,11 +2856,13 @@ function SpatialCanvasImpl(
   }, [activeMarkdownSearchMatchIndex, centerMarkdownSearchMatch, markdownSearchQuery]);
   const displayElements = useMemo(
     () =>
-      applyGeometryPreviews(elements, [
-        ...remoteGeometryPreviews,
-        ...(localGeometryPreview === undefined ? [] : [localGeometryPreview]),
-      ]),
-    [elements, localGeometryPreview, remoteGeometryPreviews],
+      view.display(
+        applyGeometryPreviews(elements, [
+          ...remoteGeometryPreviews,
+          ...(localGeometryPreview === undefined ? [] : [localGeometryPreview]),
+        ]),
+      ),
+    [view, elements, localGeometryPreview, remoteGeometryPreviews],
   );
   const textBoxGroups = useMemo(() => {
     const ids = new Set(
@@ -2905,9 +2995,9 @@ function SpatialCanvasImpl(
   );
   const lockedSelectedCount = selectedElements.filter(isLockedElement).length;
 
-  const updateLayers = (operation: typeof bringForward) => {
+  const updateStackingOrder = (operation: typeof bringForward) => {
     if (readOnlyRef.current || editableSelectedIds.size === 0) return;
-    onElementsChange?.(operation(elementsRef.current, editableSelectedIds));
+    onElementsChange?.(orderWithinLayers(elementsRef.current, editableSelectedIds, operation));
   };
 
   const groupSelection = () => {
@@ -2926,7 +3016,15 @@ function SpatialCanvasImpl(
 
   const setSelectionLocked = (locked: boolean) => {
     if (readOnlyRef.current || effectiveSelectedIds.size === 0) return;
-    const next = setElementsLocked(elementsRef.current, effectiveSelectedIds, locked);
+    const next = setElementsLocked(
+      elementsRef.current,
+      new Set(
+        selectedElements
+          .filter((element) => !view.layerOf(element).locked)
+          .map((element) => element.id),
+      ),
+      locked,
+    );
     if (next.every((element, index) => element === elementsRef.current[index])) return;
     commitCanvasChange(snapshot(), { elements: next });
   };
@@ -3302,7 +3400,7 @@ function SpatialCanvasImpl(
   );
   useEffect(() => {
     const previous = imageAssetsRef.current;
-    const current = imageAssetsOf(elements);
+    const current = imageAssetsOf(allElements);
     imageAssetsRef.current = current;
     if (imageAssetsPageRef.current !== pageId) {
       imageAssetsPageRef.current = pageId;
@@ -3325,7 +3423,7 @@ function SpatialCanvasImpl(
         void loadImageForCanvas(asset).catch(() => undefined);
       }
     }
-  }, [canvasSession, elements, loadImageAsset, loadImageForCanvas, pageId]);
+  }, [canvasSession, allElements, loadImageAsset, loadImageForCanvas, pageId]);
 
   const isCurrentCommandPage = () =>
     mountedRef.current &&
@@ -3346,11 +3444,13 @@ function SpatialCanvasImpl(
     reportFailure: reportOperationFailure,
     onCopy: () => setClipboardRevision((current) => current + 1),
     insertImage: (element) => {
+      if (!canInsert()) return;
       onElementsChange(insertElement(elementsRef.current, element));
       setSelectedIds(new Set([element.id]));
       setTool("select");
     },
     applyBatch: (batch) => {
+      if (!canInsert()) return;
       const before = snapshot();
       const next = applyClipboardBatch(
         { elements: elementsRef.current, sources: sourcesRef.current },
@@ -3378,7 +3478,8 @@ function SpatialCanvasImpl(
   fileContext.current = () => ({
     pageId,
     pageLinkIndex: pageLinks?.index,
-    elements: elementsRef.current,
+    markdownElements: allElements,
+    elements: view.display(elementsRef.current),
     sources: sourcesRef.current,
     selectedIds: exportRegionMode === "selection" ? new Set(effectiveSelectedIds) : undefined,
     region:
@@ -3580,6 +3681,14 @@ function SpatialCanvasImpl(
           onSetSpaceRemove={setSpaceRemove}
           hasGroupedSelection={hasGroupedSelection}
           editableSelectedCount={editableSelectedIds.size}
+          layersOpen={layersOpen}
+          onLayers={() => {
+            setTool(readOnly ? "pan" : "select");
+            setPanelPage(layersOpen ? undefined : pageId);
+          }}
+          canUnlock={selectedElements.some(
+            (element) => !view.layerOf(element).locked && isLockedElement(element),
+          )}
           lockedSelectedCount={lockedSelectedCount}
           markdownColorStyles={effectiveMarkdownColorStyles}
           markdownSearchControlled={controlledMarkdownSearchQuery !== undefined}
@@ -3618,10 +3727,10 @@ function SpatialCanvasImpl(
           onPositionShapeMenu={positionToolbarMenu}
           onPositionMiscellaneousMenu={positionToolbarMenu}
           onPositionMarkdownStyleMenu={positionMarkdownStyleMenu}
-          onSendToBack={() => updateLayers(sendToBack)}
-          onSendBackward={() => updateLayers(sendBackward)}
-          onBringForward={() => updateLayers(bringForward)}
-          onBringToFront={() => updateLayers(bringToFront)}
+          onSendToBack={() => updateStackingOrder(sendToBack)}
+          onSendBackward={() => updateStackingOrder(sendBackward)}
+          onBringForward={() => updateStackingOrder(bringForward)}
+          onBringToFront={() => updateStackingOrder(bringToFront)}
           onGroupSelection={groupSelection}
           onUngroupSelection={ungroupSelection}
           onLockSelection={() => setSelectionLocked(true)}
@@ -3921,8 +4030,63 @@ function SpatialCanvasImpl(
           className={`canvas-screen-overlay ${fullscreen ? "is-fullscreen" : ""}`}
         >
           {!presentationOnly && (
+            <LayersPanel
+              open={layersOpen}
+              layers={layers}
+              active={activeLayer.id}
+              readOnly={readOnly}
+              elements={allElements}
+              selected={selectedElements}
+              editableIds={editableSelectedIds}
+              onActivate={activate}
+              onClose={() => setPanelPage(undefined)}
+              onChange={(nextLayers, nextElements) => {
+                if (readOnlyRef.current) return;
+                const before = snapshot();
+                const sources = Object.fromEntries(
+                  nextElements
+                    .filter((element) => element.kind === "markdown")
+                    .map((element) => [element.id, before.sources[element.id] ?? ""]),
+                );
+                canvasHistory.record(pageId, before, {
+                  ...before,
+                  layers: nextLayers,
+                  elements: nextElements,
+                  sources,
+                });
+                publishElements?.(nextElements, nextLayers);
+                if (!nextLayers.some((layer) => layer.id === activeLayer.id))
+                  activate(DEFAULT_LAYER.id);
+                setSelectedIds(
+                  new Set(
+                    nextElements
+                      .filter(
+                        (e) =>
+                          effectiveSelectedIds.has(e.id) &&
+                          nextLayers.some((layer) => layer.id === layerIdOf(e) && layer.visible),
+                      )
+                      .map((e) => e.id),
+                  ),
+                );
+              }}
+              onMove={(id) => {
+                if (!readOnlyRef.current)
+                  onElementsChange(
+                    elements.map((element) =>
+                      editableSelectedIds.has(element.id) ? onLayer(element, id) : element,
+                    ),
+                  );
+              }}
+            />
+          )}
+          {notice && (
+            <div className="layer-notice" role="status">
+              {notice}
+            </div>
+          )}
+          {!presentationOnly && (
             <TableSettingsPanel
-              open={!readOnly && (tool === "table" || selectedTables.length > 0)}
+              open={!layersOpen && !readOnly && (tool === "table" || selectedTables.length > 0)}
               heading={
                 selectedTables.length === 0
                   ? "New table"

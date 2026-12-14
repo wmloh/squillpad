@@ -85,9 +85,15 @@ export async function checkOpenTask(
   const source = stored.markdown[task.objectId];
   const next = source === undefined ? undefined : edit(source);
   if (next === undefined) return false;
-  await hierarchy.savePageContent(task.sectionId, task.pageId, stored.canvas, {
-    ...stored.markdown,
-    [task.objectId]: next,
-  });
+  await hierarchy.savePageContent(
+    task.sectionId,
+    task.pageId,
+    stored.canvas,
+    {
+      ...stored.markdown,
+      [task.objectId]: next,
+    },
+    stored.layers,
+  );
   return true;
 }

@@ -71,6 +71,7 @@ packages/:
     src/:
       SpatialCanvas.tsx: Canvas event adapters, history integration, and composition
       "Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer}.tsx": Canvas controls and rendering
+      "{LayersPanel.tsx,canvas-layers.ts}": Named layers, visibility, locking, and stacking
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
       "{useCanvasCamera,canvas-camera}.ts": Camera state, transforms, and keyboard panning

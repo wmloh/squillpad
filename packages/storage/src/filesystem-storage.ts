@@ -9,13 +9,15 @@ import {
   parseTrashManifest,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
-  validateCanvasRecords,
+  validateCanvasLines,
+  validateCanvasContent,
   validateNotebookManifest,
   validatePageManifest,
   validateSectionManifest,
   type CanonicalDocumentKind,
   type CanonicalMigrationRegistry,
   type CanvasRecord,
+  type CanvasContent,
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
@@ -133,7 +135,8 @@ export class FileSystemProjectStorage implements ProjectStorage {
 
   async loadPage(sectionId: string, pageId: string): Promise<StoredPage> {
     const manifest = await this.loadPageManifest(sectionId, pageId);
-    const canvas = await this.loadCanvas(sectionId, pageId);
+    const content = await this.#loadCanvasContent(sectionId, pageId);
+    const { canvas } = content;
     const markdownEntries: readonly (readonly [string, string])[] = await Promise.all(
       canvas
         .filter((record) => record.kind === "markdown")
@@ -144,7 +147,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     );
     const markdown: Record<string, string> = {};
     for (const [objectId, source] of markdownEntries) markdown[objectId] = source;
-    return { manifest, canvas, markdown };
+    return { manifest, ...content, markdown };
   }
 
   async loadPageManifest(sectionId: string, pageId: string): Promise<PageManifest> {
@@ -163,11 +166,14 @@ export class FileSystemProjectStorage implements ProjectStorage {
   }
 
   async loadCanvas(sectionId: string, pageId: string): Promise<readonly CanvasRecord[]> {
+    return (await this.#loadCanvasContent(sectionId, pageId)).canvas;
+  }
+  async #loadCanvasContent(sectionId: string, pageId: string) {
     validateHierarchyIds(sectionId, pageId);
     const filePath = await this.#safeExistingPath(canvasPath(sectionId, pageId));
     const source = await readUtf8(filePath);
     const records = parseJsonLines(source, filePath);
-    return validated(filePath, validateCanvasRecords(records));
+    return validated(filePath, validateCanvasLines(records));
   }
 
   async loadImageAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
@@ -393,8 +399,12 @@ export class FileSystemProjectStorage implements ProjectStorage {
     records: readonly CanvasRecord[],
   ): Promise<void> {
     validateHierarchyIds(sectionId, pageId);
-    const valid = validated("canvas.jsonl", validateCanvasRecords(records));
-    await this.#atomicWrite(canvasPath(sectionId, pageId), serializeCanvasJsonLines(valid));
+    const previous = await this.#loadOptionalCanvas(sectionId, pageId);
+    const valid = validated("canvas.jsonl", validateCanvasContent(records, previous?.layers));
+    await this.#atomicWrite(
+      canvasPath(sectionId, pageId),
+      serializeCanvasJsonLines(valid.canvas, valid.layers),
+    );
   }
 
   async saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
@@ -426,7 +436,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
       for (const [path, contents] of serializePageContentFiles(sectionId, pageId, content)) {
         changes.push({ path, contents });
       }
-      for (const record of previousCanvas ?? []) {
+      for (const record of previousCanvas?.canvas ?? []) {
         if (record.kind === "markdown" && !markdownIds.includes(record.id)) {
           changes.push({ path: markdownPath(sectionId, pageId, record.id), contents: undefined });
         }
@@ -585,10 +595,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     }
   }
 
-  async #loadOptionalCanvas(
-    sectionId: string,
-    pageId: string,
-  ): Promise<readonly CanvasRecord[] | undefined> {
+  async #loadOptionalCanvas(sectionId: string, pageId: string): Promise<CanvasContent | undefined> {
     const filePath = await this.#safeWritePath(canvasPath(sectionId, pageId));
     await this.#assertNoSymlinks(filePath);
     let source: string;
@@ -601,7 +608,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
         filePath,
       );
     }
-    return validated(filePath, validateCanvasRecords(parseJsonLines(source, filePath)));
+    return validated(filePath, validateCanvasLines(parseJsonLines(source, filePath)));
   }
 
   async #safeExistingPath(relativePath: string): Promise<string> {

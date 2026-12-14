@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  layerIdOf,
   createPageLinkIndex,
   isProjectSettingsExport,
   readLanHostingEnabled,
@@ -837,7 +838,12 @@ export function App() {
 
   const selectedPageData = selectedPage === undefined ? undefined : pages[selectedPage.id];
   const markdownSearch = searchMarkdown(
-    selectedPageData?.canvas ?? [],
+    selectedPageData?.canvas.filter(
+      (element) =>
+        !selectedPageData.layers?.some(
+          (layer) => !layer.visible && layer.id === layerIdOf(element),
+        ),
+    ) ?? [],
     selectedPageData?.markdown ?? {},
     markdownSearchQuery,
   );
@@ -1379,7 +1385,7 @@ export function App() {
               onLaserPointerChange={(pointers) => {
                 if (selectedPage !== undefined) updateLaserPointers(selectedPage.id, pointers);
               }}
-              onElementsChange={(elements) => {
+              onElementsChange={(elements, layers) => {
                 if (selectedPage === undefined) return;
                 updatePage(selectedPage.id, (page) => {
                   const markdownIds = new Set(
@@ -1390,7 +1396,7 @@ export function App() {
                   const markdown = Object.fromEntries(
                     [...markdownIds].map((id) => [id, page.markdown[id] ?? ""]),
                   );
-                  return { ...page, canvas: elements, markdown };
+                  return { ...page, ...(layers ? { layers } : {}), canvas: elements, markdown };
                 });
               }}
               onMarkdownSourceChange={(elementId, source) => {

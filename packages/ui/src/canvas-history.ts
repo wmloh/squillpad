@@ -1,3 +1,4 @@
+import { layerIdOf, DEFAULT_LAYERS, orderedLayers, type CanvasLayer } from "@squillpad/core-model";
 import type {
   CanvasElement,
   MarkdownColorStyleLibrary,
@@ -5,6 +6,7 @@ import type {
 } from "@squillpad/core-model";
 
 export interface PageSnapshot {
+  readonly layers?: readonly CanvasLayer[];
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
   readonly imageData?: Readonly<Record<string, string>>;
@@ -58,6 +60,9 @@ function diff(before: unknown, after: unknown, path: string[] = []): Change[] {
 }
 function state(snapshot: PageSnapshot) {
   return {
+    layers: Object.fromEntries(
+      (snapshot.layers ?? DEFAULT_LAYERS).map((layer) => [layer.id, layer]),
+    ),
     elements: Object.fromEntries(snapshot.elements.map((element) => [element.id, element])),
     sources: snapshot.sources,
   };
@@ -78,6 +83,9 @@ function canvasState(snapshot: CanvasHistorySnapshot) {
 
 function canvasSnapshot(value: ReturnType<typeof canvasState>): CanvasHistorySnapshot {
   return {
+    ...(equal(value.page.layers, { default: DEFAULT_LAYERS[0] })
+      ? {}
+      : { layers: orderedLayers(Object.values(value.page.layers)) }),
     elements: Object.values(value.page.elements),
     sources: value.page.sources,
     markdownColorStyles: value.markdownColorStyles,
@@ -280,6 +288,10 @@ function applyEntry(
     if (change.before === undefined) deleteValueAt(target, key);
     else setValueAt(target, key, structuredClone(change.before));
     applied.push({ ...change, before: change.after, after: change.before });
+  }
+  // A remote edit may have created a new dependency on a layer or removed its target.
+  if (Object.values(next.page.elements).some((element) => !next.page.layers[layerIdOf(element)])) {
+    return { snapshot: current, applied: [] };
   }
   return { snapshot: canvasSnapshot(next), applied };
 }

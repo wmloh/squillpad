@@ -650,10 +650,12 @@ export function RepositorySnapshotReview({
                     <div className="repository-sync-canvas-preview repository-sync-candidate-canvas">
                       <SpatialCanvas
                         elements={candidatePage.canvas}
+                        layers={candidatePage.layers}
                         markdownSources={candidatePage.markdown}
-                        onElementsChange={(elements) =>
+                        onElementsChange={(elements, layers) =>
                           updateCandidatePage((page) => ({
                             ...page,
+                            ...(layers ? { layers } : {}),
                             canvas: elements,
                             markdown: Object.fromEntries(
                               elements
@@ -737,6 +739,7 @@ function ReviewPage({
             {...(contentBounds === undefined ? {} : { contentBounds })}
             {...(dimmedElementIds === undefined ? {} : { dimmedElementIds })}
             elements={page.canvas}
+            layers={page.layers}
             markdownSources={page.markdown}
             onCameraChange={onCameraChange}
             pageId={page.manifest.id}

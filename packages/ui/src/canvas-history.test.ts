@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_LAYER,
   moveElements,
   resizeElement,
   bringToFront,
@@ -7,6 +8,7 @@ import {
   type CanvasElement,
   type MarkdownColors,
 } from "@squillpad/core-model";
+import { deleteLayer, layerView, orderWithinLayers } from "./canvas-layers";
 import { CanvasHistory, type CanvasHistorySnapshot, type PageSnapshot } from "./canvas-history";
 import { createInkRecord, DEFAULT_INK_STYLE } from "./ink-engine";
 import { createShapeRecord } from "./drawing-tools";
@@ -56,6 +58,36 @@ const canvasSnapshot = (snapshot: PageSnapshot): CanvasHistorySnapshot => ({
 });
 
 describe("canvas history", () => {
+  it("stacks layers before z, orders within a layer and keeps effective locks transient", () => {
+    const layer = { ...DEFAULT_LAYER, id: "notes", order: 1 };
+    const top = { ...text, layerId: layer.id };
+    const elements = [top, ink, shape];
+    const view = layerView(elements, [DEFAULT_LAYER, { ...layer, locked: true }]);
+    expect(view.display(view.elements).map((e) => e.id)).toEqual(["ink", "shape", "text"]);
+    expect(view.elements[0]?.locked).toBe(true);
+    expect(view.canonical([...view.elements], "default")).toEqual(elements);
+    const next = orderWithinLayers(elements, new Set(["ink"]), bringToFront);
+    expect(next[0]).toBe(top);
+    expect(view.display(next).map((e) => e.id)).toEqual(["shape", "ink", "text"]);
+    const hidden = layerView(elements, [DEFAULT_LAYER, { ...layer, visible: false }]);
+    expect(hidden.elements).toEqual([ink, shape]);
+    expect(hidden.canonical([shape], "default")).toEqual([shape, top]);
+  });
+  it("undoes moving or deleting a layer with Markdown and protects the default", () => {
+    const layer = { ...DEFAULT_LAYER, id: "notes", order: 1 };
+    const layers = [DEFAULT_LAYER, layer],
+      elements = [{ ...text, layerId: layer.id }];
+    expect(deleteLayer(layers, elements, "default", false)).toEqual({ layers, elements });
+    for (const move of [true, false]) {
+      const history = new CanvasHistory();
+      const before = { ...canvasInitial, layers, elements };
+      const next = deleteLayer(layers, elements, layer.id, move);
+      expect(next.elements).toEqual(move ? [text] : []);
+      const after = { ...before, ...next, sources: move ? before.sources : {} };
+      history.record("page", before, after);
+      expect(history.undo("page", after)).toEqual(before);
+    }
+  });
   it("previews an undo or redo without consuming history", () => {
     const history = new CanvasHistory();
     const without = canvasSnapshot({ elements: [text, ink], sources: initial.sources });

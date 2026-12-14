@@ -23,7 +23,7 @@ function findAnimatedMenuParts(details: HTMLDetailsElement): AnimatedMenuParts |
   return menu === undefined ? undefined : { menu, summary };
 }
 
-function updateAnimatedMenuOrigin(parts: AnimatedMenuParts): void {
+export function updateAnimatedMenuOrigin(parts: AnimatedMenuParts): void {
   const { menu, summary } = parts;
   const previousAnimation = menu.style.animation;
   const previousTransform = menu.style.transform;

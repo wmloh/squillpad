@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { serializeCanvasJsonLines, type CanvasRecord } from "@squillpad/core-model";
+import { DEFAULT_LAYER, serializeCanvasJsonLines, type CanvasRecord } from "@squillpad/core-model";
 
 import { mergeCanonicalFiles, mergeCanonicalFilesWithGitHubBase } from "./repository-merge.js";
 
@@ -11,6 +11,49 @@ const CANVAS_PATH =
 const MARKDOWN_PATH = `sections/123e4567-e89b-42d3-a456-426614174001/pages/223e4567-e89b-42d3-a456-426614174004/markdown/${MARKDOWN_ID}.md`;
 
 describe("canonical repository merge", () => {
+  it("merges independent layer properties and reports conflicting names", () => {
+    const layer = { ...DEFAULT_LAYER, id: LINE_ID, order: 1 };
+    const files = (patch: Partial<typeof layer>) =>
+      new Map([
+        [
+          CANVAS_PATH,
+          Buffer.from(serializeCanvasJsonLines([], [DEFAULT_LAYER, { ...layer, ...patch }])),
+        ],
+      ]);
+    const result = mergeCanonicalFiles(
+      files({}),
+      files({ visible: false }),
+      files({ name: "Notes" }),
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.files).toEqual(files({ visible: false, name: "Notes" }));
+    expect(
+      mergeCanonicalFiles(files({}), files({ name: "A" }), files({ name: "B" })).conflicts,
+    ).toHaveLength(1);
+  });
+  it("keeps a layer move alongside a remote object edit", () => {
+    const layer = { ...DEFAULT_LAYER, id: LINE_ID, order: 1 };
+    const record: CanvasRecord = {
+      kind: "markdown",
+      id: MARKDOWN_ID,
+      position: [0, 0],
+      z: 0,
+      width: 200,
+      height: 120,
+      source: `markdown/${MARKDOWN_ID}.md`,
+    };
+    const files = (item: CanvasRecord) =>
+      new Map([
+        [CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([item], [DEFAULT_LAYER, layer]))],
+      ]);
+    const result = mergeCanonicalFiles(
+      files(record),
+      files({ ...record, layerId: layer.id }),
+      files({ ...record, width: 300 }),
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.files).toEqual(files({ ...record, width: 300, layerId: layer.id }));
+  });
   it("combines independently added canvas records and Markdown files", () => {
     const line: CanvasRecord = {
       id: LINE_ID,

@@ -50,6 +50,7 @@ export type CanonicalPoint = readonly [x: number, y: number];
 
 interface CanvasRecordBase {
   readonly id: string;
+  readonly layerId?: string;
   readonly groupId?: string;
   /** Blocks edits other than unlocking; a missing flag means unlocked. */
   readonly locked?: boolean;
@@ -254,12 +255,15 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
   stableId(value.id, "$.id", issues);
   point(value.position, "$.position", issues);
   integer(value.z, "$.z", issues);
+  if (value.layerId !== undefined && value.layerId !== DEFAULT_LAYER.id)
+    stableId(value.layerId, "$.layerId", issues);
   if (value.groupId !== undefined) stableId(value.groupId, "$.groupId", issues);
   if (value.locked !== undefined && typeof value.locked !== "boolean") {
     issues.push({ path: "$.locked", message: "must be a boolean" });
   }
   if (value.kind === "markdown") {
     exactKeys(value, ["height", "id", "kind", "position", "source", "width", "z"], "$", issues, [
+      "layerId",
       "groupId",
       "locked",
       "textGroupId",
@@ -273,6 +277,7 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     markdownSource(value.source, value.id, "$.source", issues);
   } else if (value.kind === "ink") {
     exactKeys(value, ["id", "kind", "points", "position", "style", "z"], "$", issues, [
+      "layerId",
       "groupId",
       "locked",
     ]);
@@ -280,6 +285,7 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     inkStyle(value.style, "$.style", issues);
   } else if (value.kind === "shape") {
     exactKeys(value, ["geometry", "id", "kind", "position", "style", "z"], "$", issues, [
+      "layerId",
       "groupId",
       "locked",
     ]);
@@ -287,6 +293,7 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     shapeStyle(value.style, "$.style", issues);
   } else if (value.kind === "image") {
     exactKeys(value, ["asset", "height", "id", "kind", "position", "width", "z"], "$", issues, [
+      "layerId",
       "groupId",
       "locked",
     ]);
@@ -337,14 +344,21 @@ export function serializeCanonicalJson(value: unknown): string {
 }
 
 /** Serializes canvas records in stable z/ID order with one compact object per LF line. */
-export function serializeCanvasJsonLines(records: readonly CanvasRecord[]): string {
+export function serializeCanvasJsonLines(
+  records: readonly CanvasRecord[],
+  layers?: readonly CanvasLayer[],
+): string {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
   );
   const lines = ordered
     .map((record) => JSON.stringify(sortJsonValue(canonicalCanvasRecord(record))))
     .join("\n");
-  return lines.length > 0 ? `${lines}\n` : "";
+  const header =
+    layers === undefined
+      ? ""
+      : JSON.stringify(sortJsonValue({ layers: orderedLayers(layers) })) + "\n";
+  return header + (lines.length > 0 ? `${lines}\n` : "");
 }
 
 /** Measures the UTF-8 bytes occupied by the canonical canvas JSONL representation. */
@@ -672,4 +686,90 @@ function sortJsonValue(value: unknown): unknown {
 
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export interface CanvasLayer {
+  readonly id: string;
+  readonly name: string;
+  readonly visible: boolean;
+  readonly locked: boolean;
+  readonly order: number;
+}
+export const DEFAULT_LAYER: CanvasLayer = {
+  id: "default",
+  name: "Default",
+  visible: true,
+  locked: false,
+  order: 0,
+};
+export const DEFAULT_LAYERS: readonly CanvasLayer[] = [DEFAULT_LAYER];
+export function layerIdOf(record: CanvasRecord): string {
+  return record.layerId ?? DEFAULT_LAYER.id;
+}
+export function orderedLayers(layers: readonly CanvasLayer[] = DEFAULT_LAYERS): CanvasLayer[] {
+  // Concurrent additions can share an order until the next explicit reorder.
+  return [...layers].sort((a, b) => a.order - b.order || compareCodeUnits(a.id, b.id));
+}
+export interface CanvasContent {
+  readonly canvas: readonly CanvasRecord[];
+  readonly layers?: readonly CanvasLayer[];
+}
+export function validateCanvasContent(
+  canvas: unknown,
+  layers?: unknown,
+): ValidationResult<CanvasContent> {
+  const records = validateCanvasRecords(canvas);
+  if (!records.success) return records;
+  const issues: ValidationIssue[] = [];
+  const ids = new Set<string>();
+  if (layers === undefined) ids.add(DEFAULT_LAYER.id);
+  else {
+    if (!Array.isArray(layers)) return invalidRoot("layers must be an array");
+    layers.forEach((item, i) => {
+      const path = `$.layers[${i}]`;
+      if (!isRecord(item)) {
+        issues.push({ path, message: "expected a layer" });
+        return;
+      }
+      exactKeys(item, ["id", "name", "order", "visible", "locked"], path, issues);
+      if (item.id !== DEFAULT_LAYER.id) stableId(item.id, path + ".id", issues);
+      if (typeof item.id === "string") {
+        if (ids.has(item.id)) issues.push({ path, message: "duplicate layer ID" });
+        ids.add(item.id);
+      }
+      if (typeof item.name !== "string" || !item.name.trim())
+        issues.push({ path, message: "expected a layer name" });
+      if (typeof item.visible !== "boolean" || typeof item.locked !== "boolean")
+        issues.push({ path, message: "expected boolean visibility and lock" });
+      if (
+        typeof item.order !== "number" ||
+        !Number.isSafeInteger(item.order) ||
+        (item.id === DEFAULT_LAYER.id ? item.order !== 0 : item.order <= 0)
+      )
+        issues.push({ path, message: "invalid layer order" });
+    });
+    if (!ids.has(DEFAULT_LAYER.id))
+      issues.push({ path: "$.layers", message: "missing default layer" });
+  }
+  records.data.forEach((record, i) => {
+    if (!ids.has(layerIdOf(record)))
+      issues.push({ path: "$[" + i + "].layerId", message: "unknown layer" });
+  });
+  if (issues.length) return { success: false, issues };
+  return {
+    success: true,
+    data: {
+      canvas: records.data,
+      ...(layers === undefined ? {} : { layers: orderedLayers(layers as CanvasLayer[]) }),
+    },
+  };
+}
+
+/** A layer header is optional so unlayered pages retain their original bytes. */
+export function validateCanvasLines(lines: unknown): ValidationResult<CanvasContent> {
+  if (Array.isArray(lines) && isRecord(lines[0]) && "layers" in lines[0]) {
+    if (Object.keys(lines[0]).length !== 1) return invalidRoot("invalid layer header");
+    return validateCanvasContent(lines.slice(1), lines[0].layers);
+  }
+  return validateCanvasContent(lines);
 }
