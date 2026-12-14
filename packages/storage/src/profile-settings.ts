@@ -207,10 +207,13 @@ export function profileSettingsRelativePath(username: string): string {
 
 function mergeProfileSettings(
   current: ProfileSettings,
-  imported: ProfileSettings,
+  importedSettings: ProfileSettings,
 ): ProfileSettings {
+  // Favorites name pages of this project, so an import never replaces them.
+  const { favoritePageIds: _importedFavorites, ...imported } = importedSettings;
+  const { favoritePageIds, ...currentPortable } = current;
   return {
-    ...current,
+    ...currentPortable,
     ...imported,
     application: { ...current.application, ...imported.application },
     drawing: {
@@ -228,7 +231,14 @@ function mergeProfileSettings(
       highlighter: clonePalette(imported.drawingPalettes.highlighter),
       shape: clonePalette(imported.drawingPalettes.shape),
     },
+    ...optionalFavorites(favoritePageIds),
   };
+}
+
+function optionalFavorites(
+  favoritePageIds: ProfileSettings["favoritePageIds"],
+): Pick<ProfileSettings, "favoritePageIds"> {
+  return favoritePageIds === undefined ? {} : { favoritePageIds: [...favoritePageIds] };
 }
 
 function optionalTable(
@@ -254,6 +264,7 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       shape: clonePalette(settings.drawingPalettes.shape),
     },
     keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
+    ...optionalFavorites(settings.favoritePageIds),
   };
 }
 

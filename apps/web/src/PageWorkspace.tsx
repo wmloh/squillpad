@@ -28,7 +28,7 @@ import {
 import { EditableTitle } from "./AppChrome";
 import type { PageData } from "./app-types";
 import { isPageHidden } from "./hierarchy-visibility";
-import { NotebookIconGlyph } from "./notebook-icons";
+import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph } from "./notebook-icons";
 import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInPictureOverlay";
 
 export interface PageWorkspaceProps {
@@ -42,6 +42,9 @@ export interface PageWorkspaceProps {
   readonly mutationDisabled: boolean;
   readonly busy: boolean;
   readonly clientReadOnly: boolean;
+  readonly pageFavorite: boolean;
+  readonly favoriteDisabled: boolean;
+  readonly onToggleFavorite: () => void;
   readonly pageBackground: "blank" | "ruled" | "grid";
   readonly theme: "light" | "dark";
   readonly canvasFullscreen: boolean;
@@ -106,6 +109,9 @@ export function PageWorkspace({
   mutationDisabled,
   busy,
   clientReadOnly,
+  pageFavorite,
+  favoriteDisabled,
+  onToggleFavorite,
   pageBackground,
   theme,
   canvasFullscreen,
@@ -178,6 +184,25 @@ export function PageWorkspace({
               disabled={mutationDisabled}
               onCommit={onPageTitleCommit}
             />
+            <button
+              className="page-favorite-toggle"
+              type="button"
+              aria-pressed={pageFavorite}
+              aria-label="Favorite page"
+              title={pageFavorite ? "Remove from favorites" : "Add to favorites"}
+              disabled={favoriteDisabled}
+              onClick={onToggleFavorite}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path
+                  d={BUILT_IN_ICON_DEFINITIONS.star.path}
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.6"
+                />
+              </svg>
+            </button>
             <MarkdownSearchControl
               className="page-markdown-search"
               inputRef={markdownSearchInputRef}

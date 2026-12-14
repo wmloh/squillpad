@@ -24,6 +24,11 @@ export const KEYBOARD_PAN_SPEED_MULTIPLIER_MAX = 4;
 export const KEYBOARD_PAN_SPEED_MULTIPLIER_STEP = 0.25;
 export const DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER = 1;
 
+/** Most favorite pages one profile keeps in a project. */
+export const FAVORITE_PAGES_MAX = 100;
+
+const PAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 /** Identifies a portable SquillPad profile-settings export. */
 export const PROFILE_SETTINGS_EXPORT_FORMAT = "squillpad-profile-settings" as const;
 
@@ -102,6 +107,11 @@ export interface ProfileSettings {
   readonly toolbarHeight: number;
   readonly palmRejection: boolean;
   readonly drawingPalettes: ProfileDrawingPalettes;
+  /**
+   * The profile's favorite pages in this project, in the order they were added. Optional while
+   * reading older records; exports leave it out because page IDs belong to one project.
+   */
+  readonly favoritePageIds?: readonly string[];
 }
 
 /** Canonical file contents for one profile under `profiles/<username>.json`. */
@@ -164,10 +174,11 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
 /** Creates a settings-only export document from complete profile settings. */
 export function createProfileSettingsExport(settings: ProfileSettings): ProfileSettingsExport {
   if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
+  const { favoritePageIds: _favoritePageIds, ...portable } = settings;
   return {
     format: PROFILE_SETTINGS_EXPORT_FORMAT,
     schemaVersion: PROFILE_SETTINGS_SCHEMA_VERSION,
-    settings,
+    settings: portable,
   };
 }
 
@@ -191,7 +202,7 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
     ["application", "drawing", "drawingPalettes", "palmRejection", "toolbarHeight"],
     "$",
     issues,
-    ["keyboardPanSpeedMultiplier"],
+    ["favoritePageIds", "keyboardPanSpeedMultiplier"],
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -220,7 +231,34 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
       });
     }
   }
+  if (value.favoritePageIds !== undefined && !isFavoritePageIds(value.favoritePageIds)) {
+    issues.push({
+      path: "$.favoritePageIds",
+      message: `must list at most ${FAVORITE_PAGES_MAX} distinct page IDs`,
+    });
+  }
   return result<ProfileSettings>(value, issues);
+}
+
+/** Checks a favorite page list: distinct page IDs, at most {@link FAVORITE_PAGES_MAX}. */
+export function isFavoritePageIds(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= FAVORITE_PAGES_MAX &&
+    value.every((id) => typeof id === "string" && PAGE_ID_PATTERN.test(id)) &&
+    new Set(value).size === value.length
+  );
+}
+
+/** Resolves a profile's favorite pages, keeping valid distinct IDs from a loose value. */
+export function readFavoritePageIds(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = new Set<string>();
+  for (const id of value) {
+    if (ids.size >= FAVORITE_PAGES_MAX) break;
+    if (typeof id === "string" && PAGE_ID_PATTERN.test(id)) ids.add(id);
+  }
+  return [...ids];
 }
 
 /** Resolves the arrow-key pan multiplier, including the default for older profiles. */

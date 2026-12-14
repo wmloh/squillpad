@@ -857,6 +857,9 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       shape: clonePalette(settings.drawingPalettes.shape),
     },
     keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
+    ...(settings.favoritePageIds === undefined
+      ? {}
+      : { favoritePageIds: [...settings.favoritePageIds] }),
   };
 }
 

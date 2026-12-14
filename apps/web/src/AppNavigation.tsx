@@ -38,6 +38,8 @@ import {
 } from "./hierarchy-visibility";
 import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph, notebookIconLabel } from "./notebook-icons";
 import { navigateToPage } from "./page-routing";
+import { PageShortcuts } from "./PageShortcuts";
+import type { PageShortcuts as PageShortcutsState } from "./usePageShortcuts";
 import { useMotionSettle } from "./useMotionSettle";
 
 export { navigateToPage } from "./page-routing";
@@ -174,6 +176,7 @@ export interface AppNavigationProps {
   readonly theme: "light" | "dark";
   readonly settings: AppSettingsProps;
   readonly recycleBin: RecycleBinProps;
+  readonly pageShortcuts: PageShortcutsState;
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
   readonly onRenameSection: (title: string) => void;
@@ -226,6 +229,7 @@ export function AppNavigation({
   theme,
   settings,
   recycleBin,
+  pageShortcuts,
   onCreateSection,
   onCreatePage,
   onRenameSection,
@@ -943,6 +947,11 @@ export function AppNavigation({
     [navigationOverlay, onCloseNavigation, onNavigateToPage],
   );
 
+  const openPageShortcut = (sectionId: string, pageId: string) => {
+    navigateToPage(hierarchy.notebook.projectId, sectionId, pageId);
+    if (navigationOverlay) onCloseNavigation({ restoreFocus: true });
+  };
+
   const createPageFromList = useCallback(
     (targetIndex?: number) => {
       // The new page's title is focused in the workspace, so uncover it.
@@ -997,6 +1006,14 @@ export function AppNavigation({
           className="navigation-sidebar"
           onContextMenu={(event) => event.preventDefault()}
         >
+          <PageShortcuts
+            favorites={pageShortcuts.favorites}
+            recent={pageShortcuts.recent}
+            selectedPageId={selectedPage?.id}
+            disabled={navigationDisabled}
+            concealed={!navigationOpen}
+            onOpenPage={openPageShortcut}
+          />
           <div
             ref={listsRef}
             className="navigation-lists"
@@ -1455,6 +1472,13 @@ export function AppNavigation({
             contextMenuMetadata === undefined ? undefined : readNotebookIcon(contextMenuMetadata)
           }
           archived={contextMenuMetadata !== undefined && readArchived(contextMenuMetadata)}
+          favorite={contextMenu.kind === "page" && pageShortcuts.isFavorite(contextMenu.pageId)}
+          favoriteDisabled={pageShortcuts.favoritesDisabled}
+          onFavoriteChange={() =>
+            runContextMenuAction(() => {
+              if (contextMenu.kind === "page") pageShortcuts.toggleFavorite(contextMenu.pageId);
+            })
+          }
           sectionArchived={
             contextMenu.kind === "page" &&
             contextMenuSection !== undefined &&
@@ -1564,12 +1588,15 @@ const NavigationContextMenu = (props: {
   readonly icon: NotebookIcon | undefined;
   /** The item's own archived flag. */
   readonly archived: boolean;
+  readonly favorite: boolean;
+  readonly favoriteDisabled: boolean;
   /** A page whose section is archived stays hidden whatever its own flag says. */
   readonly sectionArchived: boolean;
   readonly itemCount: number;
   readonly onSectionColorChange: (color: string | undefined) => void;
   readonly onIconChange: (icon: string | undefined) => void;
   readonly onArchivedChange: (archived: boolean) => void;
+  readonly onFavoriteChange: () => void;
   readonly onMove: (offset: -1 | 1) => void;
   readonly onAdd: () => void;
   readonly onCopy: () => void;
@@ -1588,11 +1615,14 @@ const NavigationContextMenu = (props: {
     sectionColor,
     icon,
     archived,
+    favorite,
+    favoriteDisabled,
     sectionArchived,
     itemCount,
     onSectionColorChange,
     onIconChange,
     onArchivedChange,
+    onFavoriteChange,
     onMove,
     onAdd,
     onCopy,
@@ -1970,6 +2000,17 @@ const NavigationContextMenu = (props: {
           <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onDuplicate}>
             <NavigationIcon name="copy" /> Duplicate {itemLabel}
           </button>
+          {target.kind === "page" && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={favoriteDisabled}
+              onClick={onFavoriteChange}
+            >
+              <NavigationIcon name={favorite ? "unfavorite" : "favorite"} />{" "}
+              {favorite ? "Remove from favorites" : "Add to favorites"}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -2121,6 +2162,8 @@ const navigationPaths = {
   unarchive: "M4 5h16v4H4zM5.5 9v10h13V9M12 17v-4.5M9.75 14.5 12 12.25l2.25 2.25",
   icon: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9 14.5c1.6 1.6 4.4 1.6 6 0M9.5 10h.01M14.5 10h.01",
   back: "M20 12H4m6-6-6 6 6 6",
+  favorite: BUILT_IN_ICON_DEFINITIONS.star.path,
+  unfavorite: `${BUILT_IN_ICON_DEFINITIONS.star.path}M4 4l16 16`,
 };
 
 function NavigationIcon({ name }: { readonly name: keyof typeof navigationPaths }) {

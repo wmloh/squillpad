@@ -31,6 +31,24 @@ describe("profile settings store", () => {
     expect(reopened.list()).toMatchObject([{ username: "alice", settings }]);
   });
 
+  it("persists favorite pages and keeps them when profile settings are imported", async () => {
+    const root = await temporaryDirectory("squillpad-profile-settings-");
+    const store = await ProfileSettingsStore.open(root);
+    const favoritePageIds = ["7d9b3c2e-4f1a-4b6c-8d2e-1a2b3c4d5e6f"];
+    await store.save("alice", { ...DEFAULT_PROFILE_SETTINGS, favoritePageIds });
+
+    const merged = await store.merge("alice", {
+      ...DEFAULT_PROFILE_SETTINGS,
+      toolbarHeight: 60,
+      favoritePageIds: ["0f1e2d3c-4b5a-4968-8776-655443322110"],
+    });
+
+    expect(merged).toMatchObject({ toolbarHeight: 60, favoritePageIds });
+    expect((await ProfileSettingsStore.open(root)).get("alice")?.favoritePageIds).toEqual(
+      favoritePageIds,
+    );
+  });
+
   it("keeps profile updates out while a repository snapshot owns the store", async () => {
     const root = await temporaryDirectory("squillpad-profile-settings-");
     const store = await ProfileSettingsStore.open(root);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type RefObj
 import {
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   isProfileSettingsExport,
+  readFavoritePageIds,
   readKeyboardPanSpeedMultiplier,
   serializeProfileSettingsExport,
   type ProfileDrawingPalettes,
@@ -60,6 +61,7 @@ export function useProfilePreferences({
   const [canvasToolbarHeightDraft, setCanvasToolbarHeightDraft] = useState(
     String(DEFAULT_CANVAS_TOOLBAR_HEIGHT),
   );
+  const [favoritePageIds, setFavoritePageIds] = useState<readonly string[]>([]);
   const [session, setSession] = useState<ProfileSession>();
   const [profileSettingsReady, setProfileSettingsReady] = useState(false);
   const sessionRef = useRef<ProfileSession>(undefined);
@@ -86,6 +88,7 @@ export function useProfilePreferences({
     setPalmRejection(settings.palmRejection);
     setProfileDrawingPalettes(normalizeProfileDrawingPalettes(settings.drawingPalettes));
     setCanvasToolbarHeight(clampCanvasToolbarHeight(settings.toolbarHeight));
+    setFavoritePageIds(readFavoritePageIds(settings.favoritePageIds));
   }, []);
 
   const openProfileSession = useCallback(
@@ -122,6 +125,7 @@ export function useProfilePreferences({
         setCanvasToolbarHeight(
           clampCanvasToolbarHeight(status?.toolbarHeight ?? DEFAULT_CANVAS_TOOLBAR_HEIGHT),
         );
+        setFavoritePageIds([]);
       }
     },
     [applyProfileSettings],
@@ -135,6 +139,7 @@ export function useProfilePreferences({
       toolbarHeight: canvasToolbarHeight,
       palmRejection,
       drawingPalettes: profileDrawingPalettes,
+      favoritePageIds,
     }),
     [
       applicationPreferences,
@@ -143,6 +148,7 @@ export function useProfilePreferences({
       canvasToolbarHeight,
       palmRejection,
       profileDrawingPalettes,
+      favoritePageIds,
     ],
   );
 
@@ -262,6 +268,13 @@ export function useProfilePreferences({
     }
   };
 
+  const saveProfileFavoritePageIds = useCallback(
+    (ids: readonly string[]) => {
+      if (!clientReadOnlyRef.current) setFavoritePageIds(ids);
+    },
+    [clientReadOnlyRef],
+  );
+
   const commitCanvasToolbarHeight = () => {
     if (clientReadOnlyRef.current) return;
     const rawValue = canvasToolbarHeightDraft.trim();
@@ -301,5 +314,9 @@ export function useProfilePreferences({
     saveProfileDrawingPalettes: (palettes: ProfileDrawingPalettes) => {
       if (!clientReadOnlyRef.current) setProfileDrawingPalettes(palettes);
     },
+    /** Favorites live in the profile only while the host offers profile settings. */
+    profileFavoritesAvailable: session !== undefined && profileSettingsReady,
+    profileFavoritePageIds: favoritePageIds,
+    saveProfileFavoritePageIds,
   };
 }

@@ -45,6 +45,7 @@ import {
 import { fetchImageAsset, uploadImageAsset, restoreImageAssets } from "./page-assets";
 import { pageStatusKey, useLivePages } from "./useLivePages";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
+import { usePageShortcuts } from "./usePageShortcuts";
 import { useProfilePreferences } from "./useProfilePreferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
@@ -380,7 +381,19 @@ export function App() {
     importProfileSettings,
     invalidateProfileSession,
     openProfileSession,
+    profileFavoritesAvailable,
+    profileFavoritePageIds,
+    saveProfileFavoritePageIds,
   } = useProfilePreferences({ clientReadOnly, clientReadOnlyRef, setBusy, setError });
+  const pageShortcuts = usePageShortcuts({
+    hierarchy,
+    selectedPageId: selectedPage?.id,
+    profileUsername: authenticatedUsername,
+    profileFavoritesAvailable,
+    profileFavoritePageIds,
+    saveProfileFavoritePageIds,
+    clientReadOnly,
+  });
   const {
     markdownBoxAppearance,
     markdownColorStyles,
@@ -1100,6 +1113,7 @@ export function App() {
         mutationDisabled={mutationDisabled}
         navigationDisabled={navigationDisabled}
         theme={applicationPreferences.theme}
+        pageShortcuts={pageShortcuts}
         recycleBin={{
           detailsRef: recycleBinRef,
           hierarchy,
@@ -1205,6 +1219,11 @@ export function App() {
           mutationDisabled={mutationDisabled}
           busy={busy}
           clientReadOnly={clientReadOnly}
+          pageFavorite={selectedPage !== undefined && pageShortcuts.isFavorite(selectedPage.id)}
+          favoriteDisabled={pageShortcuts.favoritesDisabled}
+          onToggleFavorite={() => {
+            if (selectedPage !== undefined) pageShortcuts.toggleFavorite(selectedPage.id);
+          }}
           pageBackground={applicationPreferences.pageBackground}
           theme={applicationPreferences.theme}
           canvasFullscreen={canvasFullscreen}

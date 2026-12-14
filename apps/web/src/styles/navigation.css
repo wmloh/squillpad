@@ -816,6 +816,206 @@
   line-height: var(--type-secondary-leading);
   background: var(--app-surface-muted);
 }
+/* The page heading's favorite star: quiet at rest, filled with the accent when on. */
+.page-favorite-toggle {
+  display: inline-grid;
+  width: 1.9rem;
+  height: 1.9rem;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-muted);
+  background: transparent;
+  transition:
+    border-color var(--ui-motion-feedback) ease,
+    color var(--ui-motion-feedback) ease,
+    background-color var(--ui-motion-feedback) ease;
+}
+.page-favorite-toggle svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: transparent;
+  transition: fill var(--ui-motion-feedback) ease;
+}
+.page-favorite-toggle:not(:disabled):hover,
+.page-favorite-toggle:focus-visible {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
+}
+.page-favorite-toggle[aria-pressed="true"] {
+  color: var(--app-accent);
+}
+.page-favorite-toggle[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+.page-favorite-toggle:disabled {
+  opacity: 0.5;
+}
+/* Favorites and Recent sit above the section and page lists; the body folds by row height. */
+.page-shortcuts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 40%;
+  padding: var(--ui-space-6) var(--ui-space-sidebar-inline) var(--ui-space-2);
+  border-bottom: 1px solid var(--app-neutral-border-color);
+  transition:
+    opacity var(--ui-motion-layout) ease,
+    transform var(--ui-motion-layout) var(--ui-motion-snappy),
+    visibility 0s;
+}
+.page-shortcuts.is-collapsed {
+  max-height: none;
+}
+.notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .page-shortcuts {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-0.8rem);
+  visibility: hidden;
+  transition:
+    opacity var(--ui-motion-layout) ease,
+    transform var(--ui-motion-layout) var(--ui-motion-exit),
+    visibility 0s var(--ui-motion-layout);
+}
+.page-shortcuts__toggle {
+  display: flex;
+  min-height: var(--ui-control-height);
+  flex: none;
+  align-items: center;
+  gap: var(--ui-space-4);
+  padding: 0 var(--ui-space-5);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
+  text-align: left;
+  background: transparent;
+}
+.page-shortcuts__toggle:hover,
+.page-shortcuts__toggle:focus-visible {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
+}
+.page-shortcuts__chevron {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex: none;
+  transform: rotate(90deg);
+  transition: transform var(--ui-motion-layout) var(--ui-motion-snappy);
+}
+.page-shortcuts.is-collapsed .page-shortcuts__chevron {
+  transform: rotate(0deg);
+}
+.page-shortcuts__body {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  opacity: 1;
+  transition:
+    grid-template-rows var(--ui-motion-layout) var(--ui-motion-snappy),
+    opacity var(--ui-motion-layout) ease,
+    visibility 0s;
+}
+.page-shortcuts.is-collapsed .page-shortcuts__body {
+  grid-template-rows: minmax(0, 0fr);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--ui-motion-layout) var(--ui-motion-exit),
+    opacity var(--ui-motion-layout) ease,
+    visibility 0s var(--ui-motion-layout);
+}
+.page-shortcuts__content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.page-shortcuts__group + .page-shortcuts__group {
+  margin-top: var(--ui-space-3);
+}
+.page-shortcuts__heading {
+  margin: var(--ui-space-3) 0 var(--ui-space-1);
+  padding: 0 var(--ui-space-5);
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-caption-leading);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.page-shortcuts__empty {
+  margin: 0;
+  padding: var(--ui-space-1) var(--ui-space-5);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  line-height: var(--type-secondary-leading);
+}
+.page-shortcuts__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.page-shortcuts__list li {
+  border-radius: var(--ui-radius-action);
+}
+.page-shortcuts__list li:hover {
+  background: var(--floating-control-fill);
+}
+.page-shortcuts__list li.is-active {
+  background: var(--floating-control-fill-strong);
+  box-shadow: inset 3px 0 0 var(--app-accent);
+}
+.page-shortcuts__item {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 1.9rem;
+  align-items: center;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-1) 0.6rem;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  text-align: left;
+  background: transparent;
+}
+.page-shortcuts__icon {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 1rem;
+  color: var(--app-muted);
+}
+.page-shortcuts__list li.is-active .page-shortcuts__icon {
+  color: var(--app-accent);
+}
+.page-shortcuts__title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-shortcuts__section {
+  min-width: 0;
+  max-width: 45%;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .archive-filter-toggle .navigation-icon {
   width: 1.1rem;
   height: 1.1rem;
