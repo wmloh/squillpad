@@ -32,6 +32,7 @@ export interface MarkdownAstNode {
 export const MARKDOWN_PREVIEW_REMARK_PLUGINS: PluggableList = [
   remarkGfm,
   remarkMath,
+  remarkPageLinks,
   remarkMarkdownHeadingIds,
   remarkSingleLineDisplayMath,
   remarkMarkdownHardBreaks,
@@ -296,4 +297,53 @@ function isTrailingMarkdownHardBreak(node: MarkdownAstNode, source: string): boo
     slashCount += 1;
   }
   return slashCount % 2 === 1;
+}
+
+/** Data attribute carrying a preview link's target from the Markdown tree to its renderer. */
+export const PAGE_LINK_TARGET_ATTRIBUTE = "data-page-link";
+
+const PAGE_LINK_TEXT = /\[\[([^[\]\n]+)\]\]/gu;
+const PAGE_LINK_SKIPPED_PARENTS = new Set(["link", "linkReference", "inlineCode", "code"]);
+
+/** Turns `[[target]]` text into link nodes that the preview renders with `PageLink`. */
+export function remarkPageLinks() {
+  return (tree: MarkdownAstNode): void => {
+    transformPageLinks(tree);
+  };
+}
+
+function transformPageLinks(node: MarkdownAstNode): void {
+  if (node.children === undefined || PAGE_LINK_SKIPPED_PARENTS.has(node.type)) return;
+  const children: MarkdownAstNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && child.value?.includes("[[") === true) {
+      children.push(...pageLinkNodes(child.value));
+      continue;
+    }
+    transformPageLinks(child);
+    children.push(child);
+  }
+  node.children = children;
+}
+
+function pageLinkNodes(value: string): MarkdownAstNode[] {
+  const nodes: MarkdownAstNode[] = [];
+  let cursor = 0;
+  for (const match of value.matchAll(PAGE_LINK_TEXT)) {
+    const target = match[1]?.trim() ?? "";
+    if (target.length === 0) continue;
+    if (match.index > cursor) nodes.push({ type: "text", value: value.slice(cursor, match.index) });
+    nodes.push({
+      type: "pageLink",
+      data: {
+        hName: "a",
+        hProperties: { [PAGE_LINK_TARGET_ATTRIBUTE]: target, className: ["page-link"] },
+      },
+      children: [{ type: "text", value: target }],
+    });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor === 0) return [{ type: "text", value }];
+  if (cursor < value.length) nodes.push({ type: "text", value: value.slice(cursor) });
+  return nodes;
 }

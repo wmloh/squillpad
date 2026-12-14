@@ -895,6 +895,50 @@
 .markdown-content a {
   color: var(--markdown-color-link, #2a6247);
 }
+/* Internal [[Page]] links; status rules outrank theme and named-style link colors. */
+.markdown-content .page-link {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+.markdown-content a.page-link:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.markdown-content .page-link__icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.2em;
+  vertical-align: -0.14em;
+}
+.markdown-content .page-link__icon.notebook-icon--emoji {
+  width: auto;
+  font-size: 0.95em;
+  line-height: 1;
+}
+.markdown-content .page-link__archived {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-left: 0.2em;
+  vertical-align: -0.08em;
+  opacity: 0.7;
+}
+.markdown-block .markdown-content .page-link.is-ambiguous {
+  color: var(--app-status-warning);
+  text-decoration-style: wavy;
+}
+.markdown-block .markdown-content .page-link.is-trashed,
+.markdown-block .markdown-content .page-link.is-missing {
+  color: var(--app-muted);
+  opacity: 0.68;
+  text-decoration-style: dashed;
+}
+.markdown-block .markdown-content .page-link.is-missing {
+  cursor: default;
+}
 .markdown-content .katex {
   font-size: 1em;
   line-height: 1.2;
@@ -1450,4 +1494,47 @@
   -webkit-touch-callout: default;
   -webkit-user-select: text;
   user-select: text;
+}
+/* `[[` page link suggestions in the Markdown editor. CodeMirror removes the list at once on close. */
+.markdown-editor-popover .cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  overflow: hidden;
+  padding: var(--ui-space-2);
+  border: var(--ui-control-border-width) solid var(--app-glass-border-color);
+  border-radius: var(--ui-radius-popover);
+  color: var(--app-text);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-shadow-floating);
+  font-family: var(--app-font-family);
+  transform-origin: 0 0;
+  animation: page-link-completion-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+}
+.markdown-editor-popover .cm-editor .cm-tooltip-autocomplete > ul {
+  max-height: 16rem;
+  font-family: inherit;
+}
+.markdown-editor-popover .cm-editor .cm-tooltip-autocomplete > ul > li {
+  padding: var(--ui-space-2) var(--ui-space-5);
+  border-radius: var(--ui-radius-action);
+  line-height: var(--type-label-leading);
+}
+.markdown-editor-popover .cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  color: var(--app-text);
+  background: var(--app-accent-soft);
+}
+.markdown-editor-popover .cm-editor .cm-completionDetail {
+  margin-left: var(--ui-space-5);
+  color: var(--app-muted);
+  font-style: normal;
+}
+@keyframes page-link-completion-open {
+  from {
+    opacity: 0;
+    transform: translateY(-0.25rem) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }

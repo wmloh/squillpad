@@ -1,4 +1,10 @@
-import { linearizeMarkdownBlocks, type CanvasElement } from "@squillpad/core-model";
+import {
+  exportPageLinks,
+  importPageLinks,
+  linearizeMarkdownBlocks,
+  type CanvasElement,
+  type PageLinkIndex,
+} from "@squillpad/core-model";
 
 import { blobDataUrl } from "./canvas-clipboard";
 import type { Bounds, Point } from "./canvas-camera";
@@ -15,6 +21,8 @@ import {
 
 interface FileCommandContext {
   readonly pageId: string;
+  /** Converts `[[Page]]` links to and from relative `../<section>/<page>.md` paths when set. */
+  readonly pageLinkIndex: PageLinkIndex | undefined;
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
   readonly selectedIds: ReadonlySet<string> | undefined;
@@ -32,9 +40,12 @@ export function createCanvasFileCommands(getContext: () => FileCommandContext) {
   function exportMarkdownPage() {
     const context = getContext();
     try {
+      const markdown = linearizeMarkdownBlocks(context.elements, context.sources);
       downloadExport(
         `page-${context.pageId}.md`,
-        linearizeMarkdownBlocks(context.elements, context.sources),
+        context.pageLinkIndex === undefined
+          ? markdown
+          : exportPageLinks(markdown, context.pageLinkIndex),
         "text/markdown;charset=utf-8",
       );
     } catch (error) {
@@ -68,7 +79,15 @@ export function createCanvasFileCommands(getContext: () => FileCommandContext) {
     if (!context.canImport()) return;
     try {
       const source = await readMarkdownFile(file);
-      if (context.canImport()) context.addMarkdown(source, context.position);
+      // Resolve links against the notebook as it is once the file has been read.
+      const current = getContext();
+      if (!current.canImport()) return;
+      current.addMarkdown(
+        current.pageLinkIndex === undefined
+          ? source
+          : importPageLinks(source, current.pageLinkIndex),
+        context.position,
+      );
     } catch (error) {
       context.reportFailure("markdown-import", error, () => void importMarkdown(file));
     }

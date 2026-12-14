@@ -46,6 +46,7 @@ export {
   resumeReversedMotion,
 } from "./motion";
 export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
+export { PageLinkContext, type PageLinkServices } from "./page-links";
 export {
   MarkdownPreview,
   renderMarkdownPreviewHtml,

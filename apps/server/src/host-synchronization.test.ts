@@ -481,6 +481,66 @@ describe("host synchronization", () => {
     });
   });
 
+  it("rewrites page links in open and closed pages after renames and moves", async () => {
+    const fixture = await startHost(undefined, { sharingEnabled: false });
+    const { sectionId, pageId: livePageId } = fixture;
+    await fixture.hierarchy.renameSection(sectionId, "Untitled Section");
+    await fixture.hierarchy.renamePage(sectionId, livePageId, "Live");
+    const withTarget = await fixture.hierarchy.createPage(sectionId, "Target");
+    const targetId = withTarget.createdId;
+    const closedId = (await fixture.hierarchy.createPage(sectionId, "Closed")).createdId;
+    const otherSectionId = (await fixture.hierarchy.createSection("Other")).createdId;
+    await fixture.hierarchy.savePageContent(sectionId, closedId, [markdownRecord()], {
+      [MARKDOWN_ID]: "Closed links [[Target]] and `[[Target]]`",
+    });
+    const live = client(fixture.url, fixture.projectId, livePageId);
+    await synced(live);
+    replacePageContent(live.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "Live links [[target]] and [[Untitled Section/Target]]" },
+    });
+    await live.readPersistence();
+    const command = async (body: Record<string, unknown>) => {
+      const response = await fetch(
+        new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      expect(response.ok).toBe(true);
+    };
+
+    await command({ action: "rename-page", sectionId, pageId: targetId, title: "Goal" });
+    await eventually(
+      () =>
+        materializePageDocument(live.document).markdown[MARKDOWN_ID] ===
+        "Live links [[Goal]] and [[Untitled Section/Goal]]",
+    );
+    expect((await fixture.hierarchy.loadPage(sectionId, closedId)).markdown).toEqual({
+      [MARKDOWN_ID]: "Closed links [[Goal]] and `[[Target]]`",
+    });
+
+    await command({ action: "rename-section", sectionId, title: "Work" });
+    await command({
+      action: "move-page",
+      sourceSectionId: sectionId,
+      targetSectionId: otherSectionId,
+      pageId: targetId,
+    });
+    await eventually(
+      () =>
+        materializePageDocument(live.document).markdown[MARKDOWN_ID] ===
+        "Live links [[Goal]] and [[Other/Goal]]",
+    );
+    // The host saves its own rewrite of an open page like any other edit.
+    await live.save();
+    expect((await fixture.hierarchy.loadPage(sectionId, livePageId)).markdown).toEqual({
+      [MARKDOWN_ID]: "Live links [[Goal]] and [[Other/Goal]]",
+    });
+  });
+
   it("rejects manual saves when the page has no synchronization room", async () => {
     const fixture = await startHost();
     const missing = client(fixture.url, fixture.projectId, MARKDOWN_ID);

@@ -146,6 +146,7 @@ import {
 } from "./CanvasRadialToolbar";
 import { canUseCanvasTool, toolForShortcut, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { CanvasToolbar } from "./CanvasToolbar";
+import { usePageLinks } from "./page-links";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
   describeCanvasOperationFailure,
@@ -3318,9 +3319,11 @@ function SpatialCanvasImpl(
   const [clipboardCommands] = useState(() =>
     createCanvasClipboardCommands(() => clipboardContext.current()),
   );
+  const pageLinks = usePageLinks();
   const fileContext = useRef<Parameters<typeof createCanvasFileCommands>[0]>(null!);
   fileContext.current = () => ({
     pageId,
+    pageLinkIndex: pageLinks?.index,
     elements: elementsRef.current,
     sources: sourcesRef.current,
     selectedIds: exportRegionMode === "selection" ? new Set(effectiveSelectedIds) : undefined,

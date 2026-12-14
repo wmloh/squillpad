@@ -30,6 +30,7 @@ import {
 
 import { AuthenticationError, type AuthenticationService } from "../authentication.js";
 import type { HostSynchronizationService } from "../host-synchronization.js";
+import { PAGE_LINK_REWRITING_ACTIONS, rewritePageLinksAfterChange } from "../page-link-rewrite.js";
 import {
   requireProjectSettingsHostAuthorization,
   requireSharingAuthorization,
@@ -265,7 +266,14 @@ async function handleHierarchyRequest(
       return;
     }
     const deletedBy = authentication?.status(request).username ?? null;
-    const execute = () => executeHierarchyCommand(hierarchy, action, body, deletedBy);
+    const execute = PAGE_LINK_REWRITING_ACTIONS.has(action)
+      ? async () => {
+          const before = await hierarchy.load();
+          const result = await executeHierarchyCommand(hierarchy, action, body, deletedBy);
+          await rewritePageLinksAfterChange(hierarchy, synchronization, before, result);
+          return result;
+        }
+      : () => executeHierarchyCommand(hierarchy, action, body, deletedBy);
     const deletion =
       body.confirmed === true && (action === "delete-section" || action === "delete-page")
         ? {

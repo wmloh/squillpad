@@ -1,3 +1,4 @@
+import { autocompletion } from "@codemirror/autocomplete";
 import {
   defaultKeymap,
   history,
@@ -20,6 +21,7 @@ import {
   outdentMarkdownLines,
   toggleMarkdownInlineFormatting,
 } from "./markdown-formatting";
+import { pageLinkCompletionSource, usePageLinks } from "./page-links";
 
 const MARKDOWN_EDITOR_SETUP = [
   highlightSpecialChars(),
@@ -88,6 +90,9 @@ export function useMarkdownEditor({
     canUndo: false,
   });
   callbacksRef.current = { onChange, onCommit, onFinishEditing };
+  const pageLinks = usePageLinks();
+  const pageLinksRef = useRef(pageLinks);
+  pageLinksRef.current = pageLinks;
 
   useEffect(() => {
     const view = viewRef.current;
@@ -113,6 +118,10 @@ export function useMarkdownEditor({
         extensions: [
           MARKDOWN_EDITOR_SETUP,
           markdown(),
+          autocompletion({
+            override: [pageLinkCompletionSource(() => pageLinksRef.current?.index)],
+            icons: false,
+          }),
           EditorView.lineWrapping,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {

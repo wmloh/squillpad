@@ -10,6 +10,7 @@ import {
   type MarkdownAstNode,
 } from "./markdown-preview-pipeline";
 import { highlightMarkdownSearchMatches } from "./markdown-search";
+import { PAGE_LINK_TARGET_ATTRIBUTE, PageLink } from "./page-links";
 
 const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -92,6 +93,10 @@ function SafeMarkdownLink({
   ...props
 }: ComponentProps<"a"> & { node?: unknown }) {
   void node;
+  const pageLinkTarget = (props as Record<string, unknown>)[PAGE_LINK_TARGET_ATTRIBUTE];
+  if (typeof pageLinkTarget === "string") {
+    return <PageLink target={pageLinkTarget}>{children}</PageLink>;
+  }
   const safeHref = href === undefined ? undefined : sanitizeMarkdownHref(href);
   if (href !== undefined && safeHref === undefined) return <span {...props}>{children}</span>;
 

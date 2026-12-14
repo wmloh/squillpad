@@ -30,6 +30,7 @@ import {
   CLIENT_LIMIT_CLOSE_REASON,
   DEFAULT_CLIENT_LIMIT,
   isClientLimit,
+  updateMarkdownSource,
   type PagePersistenceSnapshot,
   type SynchronizedPageContent,
 } from "@squillpad/synchronization";
@@ -55,6 +56,9 @@ import {
   pageIdentityFromCanonicalPath,
 } from "./live/canonical-file-watcher.js";
 import { EXTERNAL_CANONICAL_ORIGIN, PagePersistenceScheduler } from "./live/page-persistence.js";
+
+/** Origin of host edits that keep `[[Page]]` links pointing at renamed or moved pages. */
+const PAGE_LINK_REWRITE_ORIGIN = "page-link-rewrite";
 import {
   clearIdleTimer,
   disposeRoom,
@@ -446,6 +450,34 @@ export class HostSynchronizationService {
       }
     });
     return operation;
+  }
+
+  /**
+   * Applies a Markdown rewrite to every loaded page room as a host edit that clients receive and
+   * autosave persists, and returns those rooms' page IDs. Callers rewrite other pages on disk.
+   * Call only from inside a serialized hierarchy mutation.
+   */
+  async rewriteLoadedMarkdown(
+    rewrite: (source: string) => string | undefined,
+  ): Promise<ReadonlySet<string>> {
+    const pageIds = new Set<string>();
+    for (const room of await this.#loadedRooms()) {
+      if (room.deletionState !== undefined) continue;
+      pageIds.add(room.identity.pageId);
+      let markdown: Readonly<Record<string, string>>;
+      try {
+        ({ markdown } = materializePageDocument(room.document));
+      } catch {
+        continue;
+      }
+      for (const [objectId, source] of Object.entries(markdown)) {
+        const next = rewrite(source);
+        if (next !== undefined) {
+          updateMarkdownSource(room.document, objectId, next, PAGE_LINK_REWRITE_ORIGIN);
+        }
+      }
+    }
+    return pageIds;
   }
 
   /**

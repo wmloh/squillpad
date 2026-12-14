@@ -354,6 +354,65 @@
   color: var(--app-danger);
   background: color-mix(in srgb, var(--app-danger-background) 78%, var(--app-danger) 22%);
 }
+/* Page link choices: pages sharing a title, or recycle bin items to restore. */
+.page-link-dialog__icon {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.page-link-dialog__list {
+  display: grid;
+  gap: var(--ui-space-3);
+  max-height: min(18rem, 50vh);
+  margin: var(--ui-space-9) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.page-link-dialog__option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--ui-space-6);
+  min-height: 2.4rem;
+  padding: var(--ui-space-4) var(--ui-space-8);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: var(--app-surface-muted);
+  text-align: left;
+}
+.page-link-dialog__option:hover:not(:disabled),
+.page-link-dialog__option:focus-visible {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.page-link-dialog__option:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.page-link-dialog__option:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.page-link-dialog__option .page-link__icon {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.page-link-dialog__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--type-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-link-dialog__detail {
+  flex: none;
+  margin-left: auto;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
 @keyframes confirmation-dialog-open {
   from {
     opacity: 0;
