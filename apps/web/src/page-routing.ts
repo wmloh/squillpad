@@ -1,5 +1,6 @@
-import type { NotebookHierarchy } from "@squillpad/core-model";
+import type { NotebookHierarchy, NotebookSection } from "@squillpad/core-model";
 import type { PageRoute, Selection } from "./app-types";
+import { isSectionArchived, listedPages } from "./hierarchy-visibility";
 
 export function containsRoute(hierarchy: NotebookHierarchy, route: PageRoute): boolean {
   const section = hierarchy.sections.find((item) => item.manifest.id === route.sectionId);
@@ -13,19 +14,26 @@ export function resolveSelection(hierarchy: NotebookHierarchy, candidate: Select
   for (const selection of [route, candidate, stored]) {
     const section = hierarchy.sections.find((item) => item.manifest.id === selection.sectionId);
     if (section === undefined) continue;
+    // A selected archived page stays open; only fallbacks skip archived items.
     if (section.pages.some((page) => page.id === selection.pageId)) {
       return { sectionId: section.manifest.id, pageId: selection.pageId as string };
     }
-    const firstPageId = section.pages[0]?.id;
+    const firstPageId = defaultPageId(section);
     return {
       sectionId: section.manifest.id,
       ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
     };
   }
-  const section = hierarchy.sections[0];
+  const section =
+    hierarchy.sections.find((item) => !isSectionArchived(item)) ?? hierarchy.sections[0];
   if (section === undefined) return {};
-  const pageId = section.pages[0]?.id;
+  const pageId = defaultPageId(section);
   return { sectionId: section.manifest.id, ...(pageId === undefined ? {} : { pageId }) };
+}
+
+/** The first page normal navigation lists, or the first page of an archived section. */
+function defaultPageId(section: NotebookSection): string | undefined {
+  return isSectionArchived(section) ? section.pages[0]?.id : listedPages(section, "active")[0]?.id;
 }
 
 export function parsePageRoute(hash: string): PageRoute {

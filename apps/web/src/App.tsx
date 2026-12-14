@@ -259,6 +259,8 @@ export function App() {
     duplicateSection,
     duplicatePage,
     updateSectionColor,
+    setIcon,
+    setArchived,
     reorderSection,
     navigateToSelectedSectionPage,
     reorderPage,
@@ -1104,6 +1106,8 @@ export function App() {
           })
         }
         onSectionColorChange={updateSectionColor}
+        onSetIcon={setIcon}
+        onSetArchived={setArchived}
         onDeleteSection={requestDeleteSection}
         onReorderSection={reorderSection}
         onNavigateToPage={navigateToSelectedSectionPage}

@@ -297,6 +297,28 @@ export function useNotebookHierarchy({
     });
   };
 
+  /** Assigns or clears a section icon, or a page icon when `pageId` is given. */
+  const setIcon = (sectionId: string, pageId: string | undefined, icon: string | undefined) => {
+    if (navigationBlocked()) return;
+    void command({
+      action: "set-icon",
+      sectionId,
+      ...(pageId === undefined ? {} : { pageId }),
+      ...(icon === undefined ? {} : { icon }),
+    });
+  };
+
+  /** Archives or unarchives a section, or a page when `pageId` is given. */
+  const setArchived = (sectionId: string, pageId: string | undefined, archived: boolean) => {
+    if (navigationBlocked()) return;
+    void command({
+      action: "set-archived",
+      sectionId,
+      ...(pageId === undefined ? {} : { pageId }),
+      archived,
+    });
+  };
+
   const reorderSection = (fromIndex: number, toIndex: number) => {
     if (hierarchy === undefined || navigationBlocked() || fromIndex === toIndex) return;
     void command({
@@ -350,6 +372,8 @@ export function useNotebookHierarchy({
     duplicateSection,
     duplicatePage,
     updateSectionColor,
+    setIcon,
+    setArchived,
     reorderSection,
     navigateToSelectedSectionPage,
     reorderPage,

@@ -8,6 +8,7 @@ import type {
   PageManifest,
   ProfileDrawingPalettes,
 } from "@squillpad/core-model";
+import { readNotebookIcon } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
   type CanvasSession,
@@ -26,6 +27,8 @@ import {
 
 import { EditableTitle } from "./AppChrome";
 import type { PageData } from "./app-types";
+import { isPageHidden } from "./hierarchy-visibility";
+import { NotebookIconGlyph } from "./notebook-icons";
 import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInPictureOverlay";
 
 export interface PageWorkspaceProps {
@@ -150,11 +153,24 @@ export function PageWorkspace({
   loadPictureInPictureImageAsset,
   onOperationError,
 }: PageWorkspaceProps) {
+  const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
+  const pageArchived =
+    selectedSection !== undefined &&
+    selectedPage !== undefined &&
+    isPageHidden(selectedSection, selectedPage);
   return (
     <section className="page-workspace" aria-label="Active page">
       {selectedSection !== undefined && selectedPage !== undefined ? (
         <>
           <div className="page-heading">
+            {pageIcon !== undefined && (
+              <NotebookIconGlyph icon={pageIcon} className="page-heading__icon" />
+            )}
+            {pageArchived && (
+              <span className="page-heading__archived" title="Hidden from normal navigation">
+                Archived
+              </span>
+            )}
             <EditableTitle
               ariaLabel="Page title"
               showFullTitle

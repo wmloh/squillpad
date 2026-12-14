@@ -765,3 +765,113 @@
 .canvas-placeholder small {
   align-self: start;
 }
+/* Section and page icons, the Archived filter and the icon picker. */
+.navigation-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notebook-icon--emoji {
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.95em;
+  line-height: 1;
+}
+.page-icon {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 1rem;
+  margin-right: var(--ui-space-6);
+  color: var(--app-muted);
+}
+.page-list li.is-active .page-icon {
+  color: var(--app-accent);
+}
+.sidebar-heading__icon,
+.page-heading__icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  color: var(--app-muted);
+}
+.sidebar-heading__icon {
+  margin-left: var(--ui-space-5);
+}
+.page-heading__archived {
+  flex: none;
+  padding: var(--ui-space-1) var(--ui-space-5);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-pill);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
+  background: var(--app-surface-muted);
+}
+.archive-filter-toggle .navigation-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.archive-filter-toggle[aria-pressed="true"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.navigation-lists .section-rail > .empty-message {
+  margin: 0;
+  padding: var(--ui-space-2) var(--ui-space-5);
+}
+.hierarchy-context-menu .navigation-icon.notebook-icon--emoji {
+  font-size: 1.05rem;
+}
+.notebook-icon-picker {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.notebook-icon-picker__search {
+  min-height: var(--ui-control-height);
+  margin: 0 var(--ui-space-2);
+  padding: var(--ui-control-padding-block) var(--ui-space-6);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-control-radius);
+  color: var(--app-text);
+  font: inherit;
+  background: var(--app-surface);
+}
+.notebook-icon-picker__search:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.notebook-icon-picker__grid {
+  display: grid;
+  max-height: min(15rem, 45dvh);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1) var(--ui-space-2);
+  overflow-y: auto;
+}
+.hierarchy-context-menu .notebook-icon-picker__grid button {
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0;
+}
+.notebook-icon-picker__grid .notebook-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+.notebook-icon-picker__grid .notebook-icon--emoji {
+  font-size: 1.1rem;
+}
+.hierarchy-context-menu .notebook-icon-picker__grid button[aria-checked="true"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.notebook-icon-picker__empty {
+  margin: 0;
+  padding: 0 var(--ui-space-5);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  line-height: var(--type-secondary-leading);
+}

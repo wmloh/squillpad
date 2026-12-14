@@ -7,6 +7,7 @@ import {
   isMarkdownBoxAppearance,
   isMarkdownColorStyleLibrary,
   isProjectSettingsExport,
+  isNotebookIconValue,
   isSectionColor,
   isSynchronizedInkColors,
   MARKDOWN_FONT_SIZE_MAX,
@@ -341,6 +342,22 @@ async function executeHierarchyCommand(
         requiredString(body, "sectionId"),
         optionalSectionColor(body),
       );
+    case "set-icon": {
+      const sectionId = requiredString(body, "sectionId");
+      const pageId = optionalString(body, "pageId");
+      const icon = optionalIcon(body);
+      return pageId === undefined
+        ? hierarchy.updateSectionIcon(sectionId, icon)
+        : hierarchy.updatePageIcon(sectionId, pageId, icon);
+    }
+    case "set-archived": {
+      const sectionId = requiredString(body, "sectionId");
+      const pageId = optionalString(body, "pageId");
+      const archived = requiredBoolean(body, "archived");
+      return pageId === undefined
+        ? hierarchy.updateSectionArchived(sectionId, archived)
+        : hierarchy.updatePageArchived(sectionId, pageId, archived);
+    }
     case "rename-project":
       return hierarchy.renameProject(requiredString(body, "title"));
     case "reorder-sections":
@@ -411,6 +428,15 @@ function optionalSectionColor(body: JsonBody): string | undefined {
     throw new Error("color must be a six-digit hexadecimal color");
   }
   return color;
+}
+
+function optionalIcon(body: JsonBody): string | undefined {
+  const icon = body.icon;
+  if (icon === undefined) return undefined;
+  if (!isNotebookIconValue(icon)) {
+    throw new Error("icon must be a single emoji or a built-in icon name");
+  }
+  return icon;
 }
 
 function requiredProjectSettingsExport(body: JsonBody): ProjectSettingsExport {

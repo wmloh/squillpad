@@ -10,6 +10,7 @@ import {
   isLaserPointerSettings,
   isMarkdownBoxAppearance,
   isMarkdownColorStyleLibrary,
+  isNotebookIconValue,
   isSectionColor,
   isSynchronizedInkColors,
   readMarkdownBoxAppearance,
@@ -27,10 +28,12 @@ import {
   type SynchronizedInkColors,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
+  withArchived,
   withAutosaveIntervalSeconds,
   withLanHostingEnabled,
   withLanSharingDefault,
   withLaserPointerSettings,
+  withNotebookIcon,
   withSectionColor,
   withSynchronizedInkColors,
 } from "@squillpad/core-model";
@@ -349,6 +352,31 @@ export class ProjectHierarchyService {
     });
   }
 
+  /** Assigns a section icon (an emoji or built-in icon name), or clears it when undefined. */
+  updateSectionIcon(sectionId: string, icon: string | undefined): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      assertIcon(icon);
+      await this.#assertSectionReferenced(sectionId);
+      const section = await this.#session.loadSection(sectionId);
+      await this.#session.saveSection({
+        ...section,
+        metadata: withNotebookIcon(section.metadata, icon),
+      });
+    });
+  }
+
+  /** Archives or unarchives a section; its pages keep their own archived flags. */
+  updateSectionArchived(sectionId: string, archived: boolean): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      await this.#assertSectionReferenced(sectionId);
+      const section = await this.#session.loadSection(sectionId);
+      await this.#session.saveSection({
+        ...section,
+        metadata: withArchived(section.metadata, archived),
+      });
+    });
+  }
+
   renameProject(title: string): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {
       const notebook = await this.#session.loadNotebook();
@@ -443,6 +471,36 @@ export class ProjectHierarchyService {
       await this.#session.savePageManifest(sectionId, {
         ...page,
         title: normalizedTitle(title, page.title),
+      });
+    });
+  }
+
+  /** Assigns a page icon (an emoji or built-in icon name), or clears it when undefined. */
+  updatePageIcon(
+    sectionId: string,
+    pageId: string,
+    icon: string | undefined,
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      assertIcon(icon);
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      await this.#session.savePageManifest(sectionId, {
+        ...page,
+        metadata: withNotebookIcon(page.metadata, icon),
+      });
+    });
+  }
+
+  updatePageArchived(
+    sectionId: string,
+    pageId: string,
+    archived: boolean,
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      await this.#session.savePageManifest(sectionId, {
+        ...page,
+        metadata: withArchived(page.metadata, archived),
       });
     });
   }
@@ -650,6 +708,12 @@ function assertPermutation(
 function assertIncludes(ids: readonly string[], id: string, label: string): void {
   if (!ids.includes(id)) {
     throw new HierarchyError("not-found", `Referenced ${label} ${id} was not found`);
+  }
+}
+
+function assertIcon(icon: string | undefined): void {
+  if (icon !== undefined && !isNotebookIconValue(icon)) {
+    throw new Error("Icon must be a single emoji or a built-in icon name");
   }
 }
 

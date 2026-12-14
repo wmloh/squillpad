@@ -26,6 +26,8 @@ import {
   MARKDOWN_COLOR_STYLES_METADATA_KEY,
   PASSWORDS_REQUIRED_METADATA_KEY,
   SECTION_COLOR_METADATA_KEY,
+  ARCHIVED_METADATA_KEY,
+  NOTEBOOK_ICON_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
   serializeCanvasJsonLines,
   type CanvasRecord,
@@ -1091,6 +1093,44 @@ describe("project hierarchy", () => {
 
     const cleared = await hierarchy.updateSectionColor(sectionId, undefined);
     expect(cleared.sections[0]?.manifest.metadata[SECTION_COLOR_METADATA_KEY]).toBeUndefined();
+    await session.close();
+  });
+
+  it("stores, clears and validates section and page icons and archived flags", async () => {
+    const session = await createProject(projectRoot);
+    const hierarchy = new ProjectHierarchyService(session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]?.manifest.id as string;
+    const pageId = initial.sections[0]?.pages[0]?.id as string;
+    const sectionPath = join(projectRoot, "sections", sectionId, "section.json");
+    const pagePath = join(projectRoot, "sections", sectionId, "pages", pageId, "page.json");
+
+    await hierarchy.updateSectionIcon(sectionId, "flask");
+    await hierarchy.updateSectionArchived(sectionId, true);
+    await hierarchy.updatePageIcon(sectionId, pageId, "🧪");
+    const updated = await hierarchy.updatePageArchived(sectionId, pageId, true);
+    expect(updated.sections[0]?.manifest.metadata).toMatchObject({
+      [NOTEBOOK_ICON_METADATA_KEY]: "flask",
+      [ARCHIVED_METADATA_KEY]: true,
+    });
+    expect(JSON.parse(await readFile(pagePath, "utf8"))).toMatchObject({
+      metadata: { [NOTEBOOK_ICON_METADATA_KEY]: "🧪", [ARCHIVED_METADATA_KEY]: true },
+    });
+
+    // Unarchiving the section keeps the page's own flag.
+    await hierarchy.updateSectionArchived(sectionId, false);
+    await hierarchy.updateSectionIcon(sectionId, undefined);
+    expect(JSON.parse(await readFile(sectionPath, "utf8")).metadata).toEqual({});
+    expect((await hierarchy.load()).sections[0]?.pages[0]?.metadata).toMatchObject({
+      [ARCHIVED_METADATA_KEY]: true,
+    });
+
+    await expect(hierarchy.updatePageIcon(sectionId, pageId, "not an icon")).rejects.toThrow(
+      /single emoji/u,
+    );
+    await expect(hierarchy.updatePageArchived(sectionId, "missing", true)).rejects.toMatchObject({
+      code: "not-found",
+    });
     await session.close();
   });
 

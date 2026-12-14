@@ -78,6 +78,25 @@ const metadataCommands: readonly {
     }),
   },
   {
+    name: "section icon and archive",
+    command: ({ sectionId }) => ({ action: "set-icon", sectionId, icon: "📚" }),
+    expected: ({ sectionId }) => ({
+      sections: [{ manifest: { id: sectionId, metadata: { "squillpad:icon": "📚" } } }],
+    }),
+  },
+  {
+    name: "page archive",
+    command: ({ sectionId, pageId }) => ({
+      action: "set-archived",
+      sectionId,
+      pageId,
+      archived: true,
+    }),
+    expected: ({ pageId }) => ({
+      sections: [{ pages: [{ id: pageId, metadata: { "squillpad:archived": true } }] }],
+    }),
+  },
+  {
     name: "Markdown appearance",
     command: () => ({ action: "update-markdown-box-appearance", opacity: 0, fontSize: 22 }),
     expected: () =>
@@ -220,6 +239,21 @@ describe("host server", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject(row.expected(project));
     expect(await project.hierarchy.load()).toMatchObject(row.expected(project));
+  });
+
+  it("rejects invalid icons and archive flags without changing metadata", async () => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const before = await project.hierarchy.load();
+
+    for (const command of [
+      { action: "set-icon", sectionId: project.sectionId, icon: "<svg/>" },
+      { action: "set-archived", sectionId: project.sectionId, archived: "yes" },
+    ]) {
+      const response = await postJson(`${base}/api/hierarchy/commands`, command);
+      expect(response.status).toBe(400);
+    }
+    expect(await project.hierarchy.load()).toEqual(before);
   });
 
   it("returns a transient conflict when repository work owns mutable project data", async () => {

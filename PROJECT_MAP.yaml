@@ -6,6 +6,7 @@ apps/:
       useLivePages.ts: Live page connections, edits, awareness, and save acknowledgements
       "{live-page-retention,page-assets}.ts": Live page retention and image asset access
       "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, ordered refreshes, and routing
+      "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       PageWorkspace.tsx: Selected page and shared canvas integration
@@ -41,6 +42,7 @@ packages/:
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown ordering and export
+      notebook-organization.ts: Section and page icon and archive metadata
       repository-snapshots.ts: Snapshot API response types shared by host and browser
   storage/:
     src/:
