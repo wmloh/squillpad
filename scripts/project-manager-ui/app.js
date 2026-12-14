@@ -149,14 +149,11 @@ document.querySelector("#back-to-projects").addEventListener("click", () => {
 refreshButton.addEventListener("click", loadProjects);
 
 const themeButton = document.querySelector("#theme-toggle");
-const storedTheme = localStorage.getItem("squillpad-manager-theme");
-if (storedTheme === "light" || storedTheme === "dark")
-  document.documentElement.dataset.theme = storedTheme;
+// Dark is the default; only a saved light choice changes it.
+if (localStorage.getItem("squillpad-manager-theme") === "light")
+  document.documentElement.dataset.theme = "light";
 themeButton.addEventListener("click", () => {
-  const current =
-    document.documentElement.dataset.theme ||
-    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  const next = current === "dark" ? "light" : "dark";
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
   document.documentElement.dataset.theme = next;
   localStorage.setItem("squillpad-manager-theme", next);
 });

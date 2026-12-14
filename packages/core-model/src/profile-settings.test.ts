@@ -2,13 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   createProfileSettingsExport,
-  DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   DEFAULT_PROFILE_SETTINGS,
   isProfileSettings,
   isProfileSettingsExport,
   readKeyboardPanSpeedMultiplier,
-  readApplicationTextScalePercent,
   validateProfileSettingsExport,
 } from "./profile-settings.js";
 
@@ -58,12 +56,6 @@ describe("profile settings format", () => {
       settings: { ...DEFAULT_PROFILE_SETTINGS, keyboardPanSpeedMultiplier: 0.1 },
     },
     {
-      name: "an app text scale off the percentage steps",
-      settings: settingsWith((settings) => {
-        settings.application.textScalePercent = 82;
-      }),
-    },
-    {
       name: "a table with more rows than the limit",
       settings: settingsWith((settings) => {
         settings.drawing.table = { ...settings.drawing.table, rows: 21 };
@@ -87,12 +79,6 @@ describe("profile settings format", () => {
       }),
     },
     {
-      name: "app text scale",
-      settings: settingsWith((settings) => {
-        delete settings.application.textScalePercent;
-      }),
-    },
-    {
       name: "table tool",
       settings: settingsWith((settings) => {
         delete settings.drawing.table;
@@ -105,8 +91,12 @@ describe("profile settings format", () => {
   it("reads missing or out-of-range optional values as their defaults", () => {
     expect(readKeyboardPanSpeedMultiplier(undefined)).toBe(DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER);
     expect(readKeyboardPanSpeedMultiplier(4.5)).toBe(DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER);
-    expect(readApplicationTextScalePercent(undefined)).toBe(DEFAULT_APPLICATION_TEXT_SCALE_PERCENT);
-    expect(readApplicationTextScalePercent(120)).toBe(120);
-    expect(readApplicationTextScalePercent(125)).toBe(DEFAULT_APPLICATION_TEXT_SCALE_PERCENT);
+  });
+
+  it("accepts and ignores the retired app text scale from older settings", () => {
+    const settings = settingsWith((settings) => {
+      settings.application.textScalePercent = 82;
+    });
+    expect(isProfileSettings(settings)).toBe(true);
   });
 });

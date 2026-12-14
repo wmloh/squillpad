@@ -24,12 +24,6 @@ export const KEYBOARD_PAN_SPEED_MULTIPLIER_MAX = 4;
 export const KEYBOARD_PAN_SPEED_MULTIPLIER_STEP = 0.25;
 export const DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER = 1;
 
-/** Bounds and default for the app-wide text scale percentage. */
-export const APPLICATION_TEXT_SCALE_PERCENT_MIN = 80;
-export const APPLICATION_TEXT_SCALE_PERCENT_MAX = 120;
-export const APPLICATION_TEXT_SCALE_PERCENT_STEP = 5;
-export const DEFAULT_APPLICATION_TEXT_SCALE_PERCENT = 100;
-
 /** Identifies a portable SquillPad profile-settings export. */
 export const PROFILE_SETTINGS_EXPORT_FORMAT = "squillpad-profile-settings" as const;
 
@@ -84,8 +78,6 @@ export interface ProfileTablePreferences {
 export interface ProfileApplicationPreferences {
   readonly theme: ProfileApplicationTheme;
   readonly pageBackground: ProfilePageBackground;
-  /** Optional while reading settings written before the app-wide text scale existed. */
-  readonly textScalePercent?: number;
 }
 
 export interface ProfileDrawingPreferences {
@@ -129,9 +121,8 @@ export interface ProfileSettingsExport {
 /** Defaults used when migrating an existing account or initializing a new profile record. */
 export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   application: {
-    theme: "light",
+    theme: "dark",
     pageBackground: "grid",
-    textScalePercent: DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
   },
   drawing: {
     lastTool: "select",
@@ -326,6 +317,7 @@ function validateApplication(value: unknown, path: string, issues: ValidationIss
     issues.push({ path, message: "must be an object" });
     return;
   }
+  // Settings written while the app text scale existed may still carry it; it is ignored.
   exactKeys(value, ["pageBackground", "theme"], path, issues, ["textScalePercent"]);
   if (value.theme !== "light" && value.theme !== "dark") {
     issues.push({ path: `${path}.theme`, message: "must be light or dark" });
@@ -337,30 +329,6 @@ function validateApplication(value: unknown, path: string, issues: ValidationIss
   ) {
     issues.push({ path: `${path}.pageBackground`, message: "must be blank, ruled, or grid" });
   }
-  if (
-    value.textScalePercent !== undefined &&
-    !isApplicationTextScalePercent(value.textScalePercent)
-  ) {
-    issues.push({
-      path: `${path}.textScalePercent`,
-      message: `must be an integer between ${APPLICATION_TEXT_SCALE_PERCENT_MIN} and ${APPLICATION_TEXT_SCALE_PERCENT_MAX} in ${APPLICATION_TEXT_SCALE_PERCENT_STEP}% steps`,
-    });
-  }
-}
-
-/** Resolves the app-wide text scale, including the default for older profiles. */
-export function readApplicationTextScalePercent(value: unknown): number {
-  return isApplicationTextScalePercent(value) ? value : DEFAULT_APPLICATION_TEXT_SCALE_PERCENT;
-}
-
-function isApplicationTextScalePercent(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= APPLICATION_TEXT_SCALE_PERCENT_MIN &&
-    value <= APPLICATION_TEXT_SCALE_PERCENT_MAX &&
-    (value - APPLICATION_TEXT_SCALE_PERCENT_MIN) % APPLICATION_TEXT_SCALE_PERCENT_STEP === 0
-  );
 }
 
 function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]): void {

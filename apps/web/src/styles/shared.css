@@ -8,6 +8,9 @@
   border-radius: var(--ui-radius-control);
   color: var(--app-danger);
   background: var(--app-danger-background);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .notification-area {
   padding: var(--ui-space-8) 1.1rem 0;
@@ -49,8 +52,9 @@
 }
 .connection-card h1 {
   margin: 0 0 0.7rem;
-  font-size: calc(var(--app-font-size-display) * var(--app-text-scale));
-  line-height: 1.15;
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+  line-height: var(--type-title-leading);
   letter-spacing: -0.045em;
 }
 .connection-intro {
@@ -59,11 +63,13 @@
 }
 .connection-guide-link {
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-compact) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .connection-guide-link a {
   color: var(--app-accent-foreground);
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 .connection-card form {
   display: grid;
@@ -71,12 +77,14 @@
   margin-top: 1.3rem;
 }
 .connection-card label {
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 .field-fineprint {
   margin: -0.15rem 0 var(--ui-space-4);
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
 }
 .connection-card input,
 .connection-card select {
@@ -123,7 +131,9 @@
 }
 .account-management h2 {
   margin: 0;
-  font-size: calc(var(--app-font-size-body) * var(--app-text-scale));
+  font-size: var(--type-body-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-body-leading);
 }
 .account-management > div {
   display: flex;
@@ -133,7 +143,7 @@
 }
 .account-management > div span {
   margin-right: auto;
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 .connection-error {
   padding: var(--ui-space-8) var(--ui-space-9);

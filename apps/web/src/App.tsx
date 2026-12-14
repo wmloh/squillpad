@@ -363,7 +363,6 @@ export function App() {
     canvasToolbarHeightDraft,
     setCanvasToolbarHeightDraft,
     commitCanvasToolbarHeight,
-    updateApplicationTextScalePercent,
     profileSettingsImportRef,
     exportProfileSettings,
     importProfileSettings,
@@ -1056,7 +1055,6 @@ export function App() {
         settings={{
           detailsRef: sectionSettingsRef,
           markdownBoxAppearance,
-          textScalePercent: applicationPreferences.textScalePercent,
           laserPointerSettings,
           keyboardPanSpeedMultiplier,
           autosaveIntervalSeconds,
@@ -1073,7 +1071,6 @@ export function App() {
           profileSettingsImportRef,
           projectSettingsImportRef,
           onMarkdownBoxAppearanceChange: updateMarkdownBoxAppearance,
-          onTextScalePercentChange: updateApplicationTextScalePercent,
           onLaserPointerSettingsChange: updateLaserPointerSettings,
           onKeyboardPanSpeedMultiplierChange: updateKeyboardPanSpeedMultiplier,
           onAutosaveIntervalChange: updateAutosaveFrequency,

@@ -1748,12 +1748,13 @@ test("names save, sync and sharing separately and bounds scoped Settings at FHD"
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight - 8);
   expect(geometry.maxHeight).toBeLessThanOrEqual(geometry.viewportHeight - 16);
   expect(geometry.overflowY).toBe("auto");
-  // The corner over the toolbar must stay above the docked controls.
+  // The panel's corner stays above the docked controls: over the toolbar when it reaches that
+  // high, otherwise just inside its own top edge.
   const toolbar = await page.locator(".canvas-toolbar").boundingBox();
   const panel = await menu.boundingBox();
   if (!toolbar || !panel) throw new Error("Missing toolbar or Settings bounds");
   const x = panel.x + panel.width - 16;
-  const y = toolbar.y + toolbar.height - 4;
+  const y = Math.max(toolbar.y + toolbar.height - 4, panel.y + 4);
   expect(
     await menu.evaluate(
       (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),

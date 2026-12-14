@@ -43,7 +43,7 @@ export function ConnectionScreen({
   authentication = false,
   onRetry,
   transientOperation = false,
-  theme = "light",
+  theme = "dark",
 }: ConnectionScreenProps) {
   const [hostUrl, setHostUrl] = useState("");
   const [message, setMessage] = useState<string>();

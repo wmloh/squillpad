@@ -19,8 +19,13 @@ export interface CanonicalPage {
   readonly markdown: Readonly<Record<string, string>>;
 }
 
-/** Starts every case on its own disposable notebook with default host settings. */
-export const test = base.extend<{ notebook: void }>({
+/**
+ * Starts every case on its own disposable notebook with default host settings. Cases begin in
+ * the light theme, saved as a browser preference, so they can compare it with dark; set
+ * `lightThemeSeed` to false to see the application's own default.
+ */
+export const test = base.extend<{ notebook: void; lightThemeSeed: boolean }>({
+  lightThemeSeed: [true, { option: true }],
   notebook: [
     async ({ request }, use) => {
       expect(await request.post(`${HOST}/e2e/reset`)).toBeOK();
@@ -28,6 +33,17 @@ export const test = base.extend<{ notebook: void }>({
     },
     { auto: true },
   ],
+  context: async ({ context, lightThemeSeed }, use) => {
+    if (lightThemeSeed) {
+      await context.addInitScript(() => {
+        const key = "squillpad:application-preferences:v1";
+        if (localStorage.getItem(key) === null) {
+          localStorage.setItem(key, JSON.stringify({ theme: "light", pageBackground: "grid" }));
+        }
+      });
+    }
+    await use(context);
+  },
 });
 
 /** Elements on the selected page's canvas, excluding picture-in-picture reference views. */

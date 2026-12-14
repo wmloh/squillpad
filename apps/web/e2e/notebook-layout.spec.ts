@@ -17,15 +17,6 @@ async function box(locator: Locator) {
   return bounds;
 }
 
-async function setTextScale(page: Page, value: string) {
-  const settings = page.locator(".section-settings");
-  await settings.locator("> summary").click();
-  await expect(settings).toHaveAttribute("data-menu-phase", "open");
-  await page.getByLabel("App text scale").fill(value);
-  await page.keyboard.press("Escape");
-  await expect(settings).not.toHaveAttribute("open", "");
-}
-
 /** Whether every visible toolbar control lies inside the toolbar without horizontal scrolling. */
 function toolbarFits(page: Page) {
   return page.locator(".canvas-toolbar").evaluate((toolbar) => {
@@ -116,7 +107,6 @@ test("fits whole toolbar groups in the tightest FHD layout and its overflow menu
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openNewPage(page);
-  await setTextScale(page, "120");
   const handle = page.getByRole("separator", { name: "Resize navigation sidebar" });
   await handle.focus();
   await handle.press("End");
@@ -154,7 +144,6 @@ test("fits whole toolbar groups in the tightest FHD layout and its overflow menu
   }
   await page.getByRole("button", { name: "Exit fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app")).toHaveAttribute("data-fullscreen-phase", "closed");
-  await setTextScale(page, "100");
 });
 
 test("closes notebook menus with Escape and returns focus to their triggers at UWQHD", async ({
@@ -217,7 +206,7 @@ test("settles navigation, Settings and the Markdown editor at once with reduced 
   await settings.locator("> summary").click();
   await expect(settings).toHaveAttribute("data-menu-phase", "open");
   await expect(page.locator(".section-settings__menu")).toHaveCSS("opacity", "1");
-  await page.getByLabel("App text scale").focus();
+  await page.getByLabel("Arrow key panning speed").focus();
   await page.keyboard.press("Escape");
   await expect(settings).not.toHaveAttribute("open", "");
   await expect(settings.locator("> summary")).toBeFocused();
@@ -232,4 +221,29 @@ test("settles navigation, Settings and the Markdown editor at once with reduced 
   await page.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
   await expect(editor).toHaveCount(0);
   await expect(page.locator(".canvas-element.kind-markdown")).toContainText("Reduced motion note");
+});
+
+test.describe("without a saved theme", () => {
+  test.use({ lightThemeSeed: false });
+
+  test("starts dark and keeps inline labels the size of their controls at QHD", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    const canvas = await openNewPage(page);
+    await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByRole("button", { name: "Switch to light mode", exact: true })).toBeVisible();
+
+    const bounds = await canvas.boundingBox();
+    if (bounds === null) throw new Error("Canvas bounds are unavailable");
+    await page.getByRole("button", { name: "Text", exact: true }).click();
+    await page.mouse.click(bounds.x + 200, bounds.y + 160);
+    const styleSelect = page.locator(".markdown-editor-style-select");
+    await expect(styleSelect.locator("select")).toBeVisible();
+    for (const part of [styleSelect.locator("> span"), styleSelect.locator("select")]) {
+      await expect(part).toHaveCSS("font-size", "14px");
+    }
+  });
 });

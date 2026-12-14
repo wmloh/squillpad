@@ -3,7 +3,9 @@
 }
 body {
   margin: 0;
-  font-size: calc(var(--app-font-size-body) * var(--app-text-scale));
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-weight);
+  line-height: var(--type-body-leading);
   color: var(--app-text);
   background: var(--app-background);
 }
@@ -12,6 +14,10 @@ input,
 select,
 textarea {
   font: inherit;
+}
+/* Inline emphasis uses the shared strong weight; Markdown content keeps its own styling. */
+:where(strong, b):not(:where(.markdown-content *)) {
+  font-weight: var(--type-weight-strong);
 }
 button,
 button *,
@@ -52,8 +58,9 @@ button:disabled {
   max-width: min(24rem, 38vw);
   flex: 0 1 min(24rem, 38vw);
   margin: 0;
-  font-size: calc(var(--app-font-size-body) * var(--app-text-scale));
-  font-weight: 650;
+  font-size: var(--type-body-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-body-leading);
   letter-spacing: -0.025em;
 }
 .topbar h1 .editable-title {

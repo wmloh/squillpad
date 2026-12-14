@@ -237,8 +237,9 @@
 }
 .canvas-radial-menu__tool text {
   fill: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale) * 0.67 + 5px);
-  font-weight: 700;
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-caption-leading);
   pointer-events: none;
   text-anchor: middle;
   dominant-baseline: middle;
@@ -478,9 +479,9 @@
   border: 1px solid color-mix(in srgb, var(--app-accent) 74%, white);
   border-radius: 0.35rem;
   color: var(--app-accent-contrast);
-  font-size: calc(var(--app-font-size-micro) * var(--app-text-scale));
-  font-weight: 700;
-  line-height: 1.1;
+  font-size: var(--type-badge-size);
+  font-weight: var(--type-badge-weight);
+  line-height: var(--type-badge-leading);
   background: color-mix(in srgb, var(--app-accent) 82%, var(--app-topbar));
   box-shadow: var(--app-shadow-floating);
   pointer-events: none;
@@ -705,9 +706,9 @@
   display: flow-root;
   min-height: 2.2rem;
   font-family: var(--app-font-family);
-  font-size: var(--markdown-font-size, var(--app-font-size-body));
+  font-size: var(--markdown-font-size, var(--type-body-size));
   font-weight: 400;
-  line-height: var(--app-reading-line-height);
+  line-height: var(--type-body-leading);
   overflow-wrap: anywhere;
   cursor: text;
   -webkit-user-select: text;
@@ -1118,8 +1119,9 @@
   gap: 0.3rem;
   margin-bottom: 0.4rem;
   color: var(--app-muted);
-  font-size: var(--app-font-size-caption);
-  font-weight: 700;
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
 }
 .markdown-editor-popover .markdown-editor-heading {
   flex: 0 0 auto;
@@ -1168,7 +1170,12 @@
   gap: 0.35rem;
   margin-right: auto;
   white-space: nowrap;
-  font-size: var(--app-font-size-caption);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+}
+.markdown-editor-style-select > span {
+  color: var(--app-muted);
 }
 .markdown-editor-style-select select {
   min-width: 0;
@@ -1177,7 +1184,9 @@
   border: 1px solid rgb(var(--markdown-editor-border) / 48%);
   border-radius: 0.35rem;
   color: var(--app-text);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   background: rgb(var(--markdown-editor-input) / 68%);
 }
 .markdown-editor-group-bar button {
@@ -1188,7 +1197,9 @@
   border: 1px solid rgb(var(--markdown-editor-border) / 48%);
   border-radius: 0.35rem;
   color: var(--app-text);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   background: rgb(var(--markdown-editor-input) / 68%);
 }
 .markdown-editor-group-bar button:hover,
@@ -1253,7 +1264,7 @@
 .markdown-source-editor .cm-scroller {
   overflow: auto;
   font-family: var(--app-font-family-mono);
-  line-height: var(--app-reading-line-height);
+  line-height: var(--type-body-leading);
 }
 .markdown-source-editor .cm-content {
   caret-color: var(--app-accent);

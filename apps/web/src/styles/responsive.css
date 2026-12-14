@@ -104,7 +104,9 @@
 .lan-sharing {
   position: relative;
   flex-shrink: 0;
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
   white-space: nowrap;
 }
 .lan-sharing summary {
@@ -151,7 +153,7 @@
 }
 .lan-sharing__error {
   color: var(--app-danger);
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 .lan-sharing__controls {
   display: grid;
@@ -192,7 +194,7 @@
   gap: var(--ui-space-4);
 }
 .lan-sharing__limit-form label {
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 .lan-sharing__limit-control {
   display: flex;
@@ -224,7 +226,9 @@
 }
 .lan-sharing__limit-help {
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  line-height: var(--type-caption-leading);
 }
 .lan-sharing__connection {
   display: grid;

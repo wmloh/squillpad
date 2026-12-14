@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type RefObj
 import {
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   isProfileSettingsExport,
-  readApplicationTextScalePercent,
   readKeyboardPanSpeedMultiplier,
   serializeProfileSettingsExport,
   type ProfileDrawingPalettes,
@@ -75,9 +74,10 @@ export function useProfilePreferences({
   useEffect(() => invalidateProfileSession, [invalidateProfileSession]);
 
   const applyProfileSettings = useCallback((settings: ProfileSettings) => {
+    // Copy only current fields so a retired setting in older profiles is dropped on next save.
     setApplicationPreferences({
-      ...settings.application,
-      textScalePercent: readApplicationTextScalePercent(settings.application.textScalePercent),
+      theme: settings.application.theme,
+      pageBackground: settings.application.pageBackground,
     });
     setDrawingPreferences(settings.drawing);
     setKeyboardPanSpeedMultiplier(
@@ -148,10 +148,6 @@ export function useProfilePreferences({
 
   useEffect(() => {
     document.documentElement.dataset.theme = applicationPreferences.theme;
-    document.documentElement.style.setProperty(
-      "--app-text-scale",
-      String(applicationPreferences.textScalePercent / 100),
-    );
     const favicon = document.querySelector<HTMLLinkElement>("#squillpad-favicon");
     if (favicon !== null) favicon.href = "./squillpad-tab-icon.png";
 
@@ -266,14 +262,6 @@ export function useProfilePreferences({
     }
   };
 
-  const updateApplicationTextScalePercent = (percent: number) => {
-    if (clientReadOnlyRef.current) return;
-    setApplicationPreferences((current) => ({
-      ...current,
-      textScalePercent: readApplicationTextScalePercent(percent),
-    }));
-  };
-
   const commitCanvasToolbarHeight = () => {
     if (clientReadOnlyRef.current) return;
     const rawValue = canvasToolbarHeightDraft.trim();
@@ -298,7 +286,6 @@ export function useProfilePreferences({
     canvasToolbarHeightDraft,
     setCanvasToolbarHeightDraft,
     commitCanvasToolbarHeight,
-    updateApplicationTextScalePercent,
     profileSettingsImportRef,
     exportProfileSettings,
     importProfileSettings,

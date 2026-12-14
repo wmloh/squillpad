@@ -1034,7 +1034,7 @@ function useToolbarDensity(toolbarRef: RefObject<HTMLDivElement | null>, layoutK
         toolbar.clientWidth -
         Number.parseFloat(style.paddingLeft) -
         Number.parseFloat(style.paddingRight);
-      // Text scale changes label widths without resizing the toolbar, so key on font size too.
+      // A font size change alters label widths without resizing the toolbar, so key on it too.
       const key = `${available}|${style.fontSize}`;
       if (!force && key === measured) return;
       measured = key;

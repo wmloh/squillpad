@@ -97,8 +97,9 @@
 .settings-scope__heading {
   margin: 0;
   color: var(--app-text);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
-  font-weight: 650;
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
 }
 .settings-scope__heading + .settings-fineprint {
   margin: calc(var(--ui-space-4) * -1) 0 0;
@@ -112,7 +113,9 @@
   grid-template-columns: 1fr auto;
   gap: var(--ui-space-3) var(--ui-space-7);
   align-items: center;
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .settings-range-control input[type="range"] {
   width: 100%;
@@ -131,7 +134,9 @@
   grid-column: 1 / -1;
 }
 .settings-toggle {
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .toggle-switch {
   display: inline-flex;
@@ -198,7 +203,14 @@
 .settings-number-control {
   display: grid;
   gap: var(--ui-space-3);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+}
+.settings-range-control > span,
+.settings-select-control > span,
+.settings-number-control > span {
+  color: var(--app-muted);
 }
 .settings-number-control input {
   width: 6rem;
@@ -214,7 +226,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-6);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .settings-select-control select {
   min-height: var(--ui-control-height);
@@ -227,7 +241,9 @@
 }
 .settings-fineprint {
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  line-height: var(--type-caption-leading);
 }
 .settings-action-row {
   display: flex;
@@ -249,7 +265,9 @@
   padding: var(--ui-control-padding-block) 0.5rem;
   border: var(--ui-control-border-width) solid transparent;
   border-radius: var(--ui-radius-action);
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   color: var(--app-muted);
   background: transparent;
   white-space: nowrap;
@@ -309,7 +327,9 @@
   border: var(--ui-control-border-width) solid var(--app-control-border);
   border-radius: var(--ui-radius-action);
   color: var(--app-text);
-  font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
   opacity: 0;
   pointer-events: none;
   background: var(--app-frosted-surface);
@@ -364,8 +384,9 @@
   border: var(--ui-control-border-width) solid transparent;
   border-radius: var(--ui-control-radius);
   color: var(--app-topbar-text);
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
-  line-height: 1.2;
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
   white-space: nowrap;
   background: transparent;
 }
@@ -412,9 +433,9 @@ button.topbar-status-control:not(:disabled):focus-visible,
   border: var(--ui-control-border-width) solid rgb(255 255 255 / 64%);
   border-radius: 50%;
   color: var(--app-presence-avatar-text);
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
-  font-weight: 750;
-  line-height: 1;
+  font-size: var(--type-badge-size);
+  font-weight: var(--type-badge-weight);
+  line-height: var(--type-badge-leading);
   background: var(--app-presence-avatar-background);
   cursor: help;
   -webkit-user-select: none;
@@ -456,7 +477,9 @@ button.topbar-status-control:not(:disabled):focus-visible,
   flex-shrink: 0;
   align-items: center;
   color: var(--app-topbar-text);
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -476,7 +499,9 @@ button.topbar-status-control:not(:disabled):focus-visible,
   border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
   border-radius: 0.3rem;
   color: var(--app-topbar-text);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   background: transparent;
 }
 .storage-diagnostics button:hover,
@@ -505,7 +530,9 @@ button.topbar-status-control:not(:disabled):focus-visible,
 }
 .storage-diagnostics > div small {
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  line-height: var(--type-caption-leading);
 }
 .notebook-layout {
   display: grid;

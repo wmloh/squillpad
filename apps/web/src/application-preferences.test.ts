@@ -15,11 +15,7 @@ describe("application preferences", () => {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
     };
-    const preferences = {
-      theme: "dark" as const,
-      pageBackground: "ruled" as const,
-      textScalePercent: 120,
-    };
+    const preferences = { theme: "light" as const, pageBackground: "ruled" as const };
 
     saveApplicationPreferences(preferences, storage);
 
@@ -37,6 +33,16 @@ describe("application preferences", () => {
     expect(loadApplicationPreferences({ getItem: () => stored })).toEqual(
       DEFAULT_APPLICATION_PREFERENCES,
     );
+  });
+
+  it("defaults to dark but keeps a saved light theme and drops the retired text scale", () => {
+    expect(DEFAULT_APPLICATION_PREFERENCES.theme).toBe("dark");
+    expect(loadApplicationPreferences({ getItem: () => null }).theme).toBe("dark");
+    const stored = JSON.stringify({ theme: "light", pageBackground: "grid", textScalePercent: 120 });
+    expect(loadApplicationPreferences({ getItem: () => stored })).toEqual({
+      theme: "light",
+      pageBackground: "grid",
+    });
   });
 
   it("survives storage write failures", () => {
@@ -61,7 +67,6 @@ describe("application preferences", () => {
     expect(loadProfileApplicationPreferences(storage, "alice")).toEqual({
       theme: "dark",
       pageBackground: "ruled",
-      textScalePercent: 100,
     });
     expect(loadProfileApplicationPreferences(storage, "bob")).toBe(DEFAULT_APPLICATION_PREFERENCES);
   });

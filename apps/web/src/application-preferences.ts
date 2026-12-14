@@ -3,10 +3,6 @@ import type {
   ProfileApplicationTheme,
   ProfilePageBackground,
 } from "@squillpad/core-model";
-import {
-  DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
-  readApplicationTextScalePercent,
-} from "@squillpad/core-model";
 
 export const APPLICATION_PREFERENCES_KEY = "squillpad:application-preferences:v1";
 const APPLICATION_PREFERENCES_OWNER_KEY = "squillpad:application-preferences-owner:v1";
@@ -14,14 +10,11 @@ const APPLICATION_PREFERENCES_OWNER_KEY = "squillpad:application-preferences-own
 export type ApplicationTheme = ProfileApplicationTheme;
 export type PageBackground = ProfilePageBackground;
 
-export type ApplicationPreferences = Omit<ProfileApplicationPreferences, "textScalePercent"> & {
-  readonly textScalePercent: number;
-};
+export type ApplicationPreferences = ProfileApplicationPreferences;
 
 export const DEFAULT_APPLICATION_PREFERENCES: ApplicationPreferences = {
-  theme: "light",
+  theme: "dark",
   pageBackground: "grid",
-  textScalePercent: DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
 };
 
 /** Reads validated browser-local application preferences. */
@@ -85,9 +78,9 @@ function loadStoredApplicationPreferences(
     const value: unknown = JSON.parse(storage.getItem(key) ?? "null");
     if (!isRecord(value)) return DEFAULT_APPLICATION_PREFERENCES;
     return {
-      theme: value.theme === "dark" ? "dark" : "light",
+      // Only an explicit light choice is kept; anything else uses the dark default.
+      theme: value.theme === "light" ? "light" : "dark",
       pageBackground: pageBackground(value.pageBackground),
-      textScalePercent: readApplicationTextScalePercent(value.textScalePercent),
     };
   } catch {
     return DEFAULT_APPLICATION_PREFERENCES;

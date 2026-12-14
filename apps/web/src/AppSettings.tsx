@@ -3,9 +3,6 @@ import type { ChangeEvent, RefObject } from "react";
 
 import {
   AUTOSAVE_INTERVAL_SECONDS,
-  APPLICATION_TEXT_SCALE_PERCENT_MAX,
-  APPLICATION_TEXT_SCALE_PERCENT_MIN,
-  APPLICATION_TEXT_SCALE_PERCENT_STEP,
   KEYBOARD_PAN_SPEED_MULTIPLIER_MAX,
   KEYBOARD_PAN_SPEED_MULTIPLIER_MIN,
   KEYBOARD_PAN_SPEED_MULTIPLIER_STEP,
@@ -39,7 +36,6 @@ const SETTINGS_MENU_GAP = 6;
 export interface AppSettingsProps {
   readonly detailsRef: RefObject<HTMLDetailsElement | null>;
   readonly markdownBoxAppearance: MarkdownBoxAppearance;
-  readonly textScalePercent: number;
   readonly laserPointerSettings: LaserPointerSettings;
   readonly keyboardPanSpeedMultiplier: number;
   readonly autosaveIntervalSeconds: AutosaveIntervalSeconds;
@@ -56,7 +52,6 @@ export interface AppSettingsProps {
   readonly profileSettingsImportRef: RefObject<HTMLInputElement | null>;
   readonly projectSettingsImportRef: RefObject<HTMLInputElement | null>;
   readonly onMarkdownBoxAppearanceChange: (appearance: MarkdownBoxAppearance) => void;
-  readonly onTextScalePercentChange: (percent: number) => void;
   readonly onLaserPointerSettingsChange: (settings: LaserPointerSettings) => void;
   readonly onKeyboardPanSpeedMultiplierChange: (multiplier: number) => void;
   readonly onAutosaveIntervalChange: (seconds: AutosaveIntervalSeconds) => void;
@@ -76,7 +71,6 @@ export interface AppSettingsProps {
 export function AppSettings({
   detailsRef,
   markdownBoxAppearance,
-  textScalePercent,
   laserPointerSettings,
   keyboardPanSpeedMultiplier,
   autosaveIntervalSeconds,
@@ -93,7 +87,6 @@ export function AppSettings({
   profileSettingsImportRef,
   projectSettingsImportRef,
   onMarkdownBoxAppearanceChange,
-  onTextScalePercentChange,
   onLaserPointerSettingsChange,
   onKeyboardPanSpeedMultiplierChange,
   onAutosaveIntervalChange,
@@ -180,20 +173,6 @@ export function AppSettings({
               : `Saved to the ${authenticatedUsername} profile on this host.`}
           </p>
           <div className="settings-group">
-            <label className="settings-range-control">
-              <span>App text scale</span>
-              <input
-                aria-label="App text scale"
-                type="range"
-                min={APPLICATION_TEXT_SCALE_PERCENT_MIN}
-                max={APPLICATION_TEXT_SCALE_PERCENT_MAX}
-                step={APPLICATION_TEXT_SCALE_PERCENT_STEP}
-                value={textScalePercent}
-                disabled={clientReadOnly}
-                onChange={(event) => onTextScalePercentChange(Number(event.target.value))}
-              />
-              <output>{textScalePercent}%</output>
-            </label>
             <label className="settings-range-control">
               <span>Arrow key panning speed</span>
               <input

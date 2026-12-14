@@ -223,7 +223,6 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
   return {
     detailsRef: createRef<HTMLDetailsElement>(),
     markdownBoxAppearance: DEFAULT_MARKDOWN_BOX_APPEARANCE,
-    textScalePercent: 100,
     laserPointerSettings: DEFAULT_LASER_POINTER_SETTINGS,
     keyboardPanSpeedMultiplier: 1,
     autosaveIntervalSeconds: DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
@@ -240,7 +239,6 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     profileSettingsImportRef: createRef<HTMLInputElement>(),
     projectSettingsImportRef: createRef<HTMLInputElement>(),
     onMarkdownBoxAppearanceChange: () => undefined,
-    onTextScalePercentChange: () => undefined,
     onLaserPointerSettingsChange: () => undefined,
     onKeyboardPanSpeedMultiplierChange: () => undefined,
     onAutosaveIntervalChange: () => undefined,

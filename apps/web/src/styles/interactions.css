@@ -61,7 +61,7 @@ a,
 }
 .section-list li.is-active .section-select,
 .page-list li.is-active .page-select {
-  font-weight: 500;
+  font-weight: var(--type-weight-medium);
 }
 .new-navigation-button:not(:disabled):hover {
   color: var(--app-accent);
@@ -118,8 +118,9 @@ a,
 }
 .empty-message {
   padding: var(--ui-space-11) var(--ui-space-6);
-  font-size: calc(var(--app-font-size-compact) * var(--app-text-scale));
-  line-height: 1.7;
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
 }
 .connection-card input,
 .connection-card select {
@@ -131,7 +132,7 @@ a,
 }
 .connection-card form button {
   margin-top: var(--ui-space-3);
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 [data-theme="dark"] .connection-guide-link,
 [data-theme="dark"] .markdown-editor-heading,
