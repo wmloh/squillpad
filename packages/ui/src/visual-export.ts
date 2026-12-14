@@ -358,13 +358,13 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
         }
       : {
           blockBackground: "#fff",
-          blockBorder: "#d7d0e0",
-          codeBackground: "#f2eff6",
-          link: "#573690",
-          muted: "#62596c",
-          tableBorder: "#d8d1e0",
-          text: "#27252b",
-          quoteBorder: "#c7b9dc",
+          blockBorder: "#d2dbd5",
+          codeBackground: "#eef3ef",
+          link: "#2a6247",
+          muted: "#59645c",
+          tableBorder: "#d3dbd5",
+          text: "#242826",
+          quoteBorder: "#b4cebd",
         };
   return [
     `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,

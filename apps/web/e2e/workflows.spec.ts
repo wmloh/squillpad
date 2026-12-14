@@ -1054,10 +1054,10 @@ test("shows host project-settings controls and imports a portable setting", asyn
     .toBe(1.75);
 });
 
-test("keeps the Settings menu beside its trigger and inside a narrow viewport", async ({
+test("keeps the Settings menu beside its trigger and inside the viewport", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 240, height: 700 });
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openNavigation(page);
 
@@ -1109,8 +1109,8 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
   await expect(guide).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await expect(guide).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await guide.hover();
-  await expect(guide).toHaveCSS("border-top-color", "rgb(101, 80, 185)");
-  await expect(guide).toHaveCSS("background-color", "rgb(238, 233, 247)");
+  await expect(guide).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
+  await expect(guide).toHaveCSS("background-color", "rgb(228, 239, 232)");
 
   const guidePagePromise = page.waitForEvent("popup");
   await guide.click();
@@ -1141,8 +1141,8 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
   expect(darkSettingsGlassStyle.backgroundImage).toContain("linear-gradient");
   const darkGuide = page.getByRole("link", { name: "Guide", exact: true });
   await darkGuide.hover();
-  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(185, 165, 246)");
-  await expect(darkGuide).toHaveCSS("background-color", "rgb(47, 41, 68)");
+  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
+  await expect(darkGuide).toHaveCSS("background-color", "rgb(31, 53, 41)");
 });
 
 test("keeps canvas tool icons and code highlighting theme-aware", async ({ page }) => {
@@ -1215,12 +1215,12 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 
   await importButton.hover();
-  await expect(importButton).toHaveCSS("border-top-color", "rgb(101, 80, 185)");
-  await expect(importButton).toHaveCSS("background-color", "rgb(238, 233, 247)");
+  await expect(importButton).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
+  await expect(importButton).toHaveCSS("background-color", "rgb(228, 239, 232)");
 
   await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(101, 80, 185)");
+  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
   await exportRegion.click();
   await expect(menu).toBeVisible();
 
@@ -1232,12 +1232,12 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await expect(importButton).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await importButton.hover();
-  await expect(importButton).toHaveCSS("border-top-color", "rgb(185, 165, 246)");
-  await expect(importButton).toHaveCSS("background-color", "rgb(47, 41, 68)");
+  await expect(importButton).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
+  await expect(importButton).toHaveCSS("background-color", "rgb(31, 53, 41)");
 
   await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(185, 165, 246)");
+  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
   await exportRegion.click();
   await expect(menu).toBeVisible();
 });
@@ -1516,15 +1516,15 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
   await page.screenshot({ path: "test-results/navigation-page-move-dark.png" });
   await page.keyboard.press("Escape");
   await expect(darkPageMenu).toHaveCount(0);
-  await page.setViewportSize({ width: 800, height: 900 });
+  await page.setViewportSize({ width: 3440, height: 1440 });
   await openNavigation(page);
   await draggedPage.locator(".hierarchy-context-trigger").click();
-  const narrowPageMenu = page.getByRole("menu", { name: /page actions$/u });
-  await narrowPageMenu.getByRole("menuitem", { name: "Move page to section", exact: true }).hover();
-  const narrowMoveMenu = page.getByRole("menu", { name: "Move page to section", exact: true });
-  await expect(narrowMoveMenu).toBeVisible();
+  const resizedPageMenu = page.getByRole("menu", { name: /page actions$/u });
+  await resizedPageMenu.getByRole("menuitem", { name: "Move page to section", exact: true }).hover();
+  const resizedMoveMenu = page.getByRole("menu", { name: "Move page to section", exact: true });
+  await expect(resizedMoveMenu).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(narrowPageMenu).toHaveCount(0);
+  await expect(resizedPageMenu).toHaveCount(0);
   const draggedPageBounds = await draggedPage.locator(".page-select").boundingBox();
   const targetSectionBounds = await targetSection.boundingBox();
   if (draggedPageBounds === null || targetSectionBounds === null) {

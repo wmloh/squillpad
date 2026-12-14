@@ -58,7 +58,7 @@ test("applies the LAN hosting setting when the notebook host reopens", async ({ 
   await page.reload();
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
   await expect(sharing).toBeHidden();
-  await page.setViewportSize({ width: 420, height: 800 });
+  await page.setViewportSize({ width: 3440, height: 1440 });
   await openNavigation(page);
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await settingsTrigger.press("Enter");

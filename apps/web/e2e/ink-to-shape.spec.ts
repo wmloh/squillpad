@@ -91,7 +91,7 @@ async function records(page: Page) {
 for (const theme of ["light", "dark"] as const) {
   test(`holds, resizes and persists one editable rectangle in ${theme} mode`, async ({ page }) => {
     if (theme === "dark") {
-      await page.setViewportSize({ width: 1100, height: 900 });
+      await page.setViewportSize({ width: 2560, height: 1440 });
       await page.emulateMedia({ reducedMotion: "reduce" });
     }
     const errors: string[] = [];

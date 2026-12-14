@@ -7,7 +7,7 @@ for (const theme of ["light", "dark"] as const) {
     const errors: Error[] = [];
     page.on("pageerror", (error) => errors.push(error));
     if (theme === "dark") {
-      await page.setViewportSize({ width: 1100, height: 900 });
+      await page.setViewportSize({ width: 2560, height: 1440 });
       await page.emulateMedia({ reducedMotion: "reduce" });
     }
     await page.goto("/");

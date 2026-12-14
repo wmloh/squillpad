@@ -2,55 +2,55 @@
   color-scheme: light;
 
   /* Theme roles */
-  --app-background: #f5f6fa;
+  --app-background: #f4f6f4;
   --app-surface: #ffffff;
-  --app-surface-muted: #faf9fb;
-  --app-rail: #eef0f6;
-  --app-text: #27252b;
-  --app-muted: #665e70;
-  --app-border: #dedce3;
-  --app-control-border: #d4cedd;
-  --app-accent: #6550b9;
-  --app-accent-strong: #7052a5;
-  --app-accent-border: #8b73b5;
-  --app-accent-soft: #eee9f7;
-  --app-accent-foreground: #3f286b;
+  --app-surface-muted: #f9faf9;
+  --app-rail: #eef2ef;
+  --app-text: #242826;
+  --app-muted: #5b655e;
+  --app-border: #dbe1dd;
+  --app-control-border: #cdd6d0;
+  --app-accent: #2f6b4f;
+  --app-accent-strong: #3a7a5c;
+  --app-accent-border: #6f9a83;
+  --app-accent-soft: #e4efe8;
+  --app-accent-foreground: #1e4534;
   --app-accent-contrast: #ffffff;
-  --app-accent-glow: #3f2f80;
+  --app-accent-glow: #1f4d38;
   --app-toolbar-surface: color-mix(in srgb, var(--app-surface) 92%, transparent);
-  --app-control-track: #bdb6c9;
+  --app-control-track: #b4c1b8;
   --app-danger: #8a1830;
   --app-danger-background: #fbe9ed;
-  --app-topbar: #29223f;
+  --app-topbar: #1f3329;
   --app-topbar-text: #ffffff;
   --app-topbar-control-border: rgb(255 255 255 / 35%);
   --app-topbar-control-surface: rgb(255 255 255 / 10%);
   --app-topbar-control-hover: rgb(255 255 255 / 20%);
   --app-topbar-control-hover-border: rgb(255 255 255 / 42%);
-  --app-topbar-focus: #d6c7ff;
-  --app-overlay: rgb(12 9 20 / 62%);
-  --app-overlay-soft: rgb(12 9 20 / 24%);
+  --app-topbar-focus: #bfe3cc;
+  --app-overlay: rgb(9 16 12 / 62%);
+  --app-overlay-soft: rgb(9 16 12 / 24%);
   --app-overlay-backdrop: blur(5px);
-  --app-onboarding-glow: #e5def6;
+  --app-onboarding-glow: #dcebe1;
   --app-presence-avatar-text: #303136;
   --app-presence-avatar-background: #d8d9dd;
-  --canvas-background: #fbfafc;
-  --canvas-border: #d8d3df;
-  --canvas-grid: #d9d4df;
-  --canvas-rule: #ddd6ea;
-  --canvas-placeholder-dot: #ded9e6;
+  --canvas-background: #fafbfa;
+  --canvas-border: #d2dbd5;
+  --canvas-grid: #d3dcd6;
+  --canvas-rule: #d5e2d9;
+  --canvas-placeholder-dot: #d8e1db;
 
   /* Depth roles: raised controls, docked chrome, floating menus and modal dialogs. */
-  --ui-depth-shade: 33 27 55;
+  --ui-depth-shade: 22 38 30;
   --ui-depth-1: 0 1px 2px rgb(var(--ui-depth-shade) / 6%);
   --ui-depth-2: 0 4px 14px rgb(var(--ui-depth-shade) / 7%);
   --ui-depth-3: 0 14px 36px rgb(var(--ui-depth-shade) / 18%);
   --ui-depth-4: 0 24px 64px rgb(var(--ui-depth-shade) / 30%);
 
   /* Shared glass roles. Tints are RGB channels so each surface can set its own alpha. */
-  --app-glass-tint: 236 232 244;
+  --app-glass-tint: 232 239 235;
   --app-glass-highlight: 255 255 255;
-  --app-glass-border: 75 53 99;
+  --app-glass-border: 45 82 63;
   --app-glass-alpha-chrome: 0.82;
   --app-glass-alpha-floating: 0.9;
   --app-glass-highlight-alpha-chrome: 0.62;
@@ -83,8 +83,8 @@
   --app-frosted-backdrop: var(--app-glass-backdrop);
   --app-topbar-surface: linear-gradient(
     180deg,
-    rgb(52 42 86 / var(--app-glass-alpha-floating)),
-    rgb(38 31 64 / var(--app-glass-alpha-floating))
+    rgb(38 64 51 / var(--app-glass-alpha-floating)),
+    rgb(27 48 38 / var(--app-glass-alpha-floating))
   );
   --app-topbar-edge: inset 0 1px 0 rgb(255 255 255 / 12%), inset 0 -1px 0 rgb(255 255 255 / 8%);
   --app-shadow: var(--ui-depth-2);
@@ -190,16 +190,16 @@
   --ui-control-border-width: 1px;
 
   /* Markdown-specific glass roles remain independent from app chrome. */
-  --markdown-glass-tint: 226 220 235;
+  --markdown-glass-tint: 220 231 224;
   --markdown-glass-highlight: 255 255 255;
-  --markdown-glass-border: 75 53 99;
-  --markdown-editor-tint: 236 231 243;
+  --markdown-glass-border: 45 82 63;
+  --markdown-editor-tint: 231 239 234;
   --markdown-editor-highlight: 255 255 255;
-  --markdown-editor-border: 74 52 99;
-  --markdown-editor-input: 250 248 252;
+  --markdown-editor-border: 44 80 62;
+  --markdown-editor-input: 248 251 249;
   --markdown-editor-markup-color: #404740;
   --markdown-editor-font-size: 1rem;
-  --canvas-origin: #9e91ad;
+  --canvas-origin: #8fa496;
   --ui-motion-snappy: cubic-bezier(0.22, 1, 0.36, 1);
   --ui-motion-exit: cubic-bezier(0.4, 0, 1, 1);
   /* Durations mirror the MOTION_*_MS constants in packages/ui/src/motion.ts. */

@@ -3,20 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#463177" />
+    <meta name="theme-color" content="#1f3329" />
     <link rel="icon" href="./squillpad-tab-icon.png" type="image/png" />
     <title>SquillPad — Guide</title>
     <style>
       :root {
         color-scheme: light;
-        --ink: #27252b;
-        --muted: #655e70;
-        --purple: #463177;
-        --purple-soft: #eee9f7;
-        --line: #ded8e5;
+        --ink: #242826;
+        --muted: #5b655e;
+        --accent: #2a5e45;
+        --accent-soft: #e4efe8;
+        --line: #d6ded9;
         --paper: #ffffff;
-        --wash: #f7f4fa;
-        --note-ink: #4d4359;
+        --wash: #f4f7f5;
+        --note-ink: #435249;
         font-family:
           Inter,
           ui-sans-serif,
@@ -36,7 +36,7 @@
         line-height: 1.6;
       }
       a {
-        color: var(--purple);
+        color: var(--accent);
       }
       .page {
         width: min(100% - 2rem, 68rem);
@@ -49,11 +49,11 @@
         border: 1px solid var(--line);
         border-radius: 0.75rem;
         background: var(--paper);
-        box-shadow: 0 8px 24px rgb(53 41 69 / 6%);
+        box-shadow: 0 8px 24px rgb(30 52 41 / 6%);
       }
       .section-nav__title {
         margin: 0 0 0.55rem;
-        color: var(--purple);
+        color: var(--accent);
         font-size: 0.82rem;
         font-weight: 750;
         letter-spacing: 0.06em;
@@ -86,7 +86,7 @@
         width: 0.42rem;
         height: 0.42rem;
         border-radius: 50%;
-        background: var(--purple);
+        background: var(--accent);
         content: "";
         opacity: 0;
         transform: translateY(-50%) scale(0.65);
@@ -95,20 +95,20 @@
           transform 140ms ease;
       }
       .section-nav a.is-current {
-        color: var(--purple);
+        color: var(--accent);
         font-weight: 700;
-        background: var(--purple-soft);
+        background: var(--accent-soft);
       }
       .section-nav a.is-current::before {
         opacity: 1;
         transform: translateY(-50%) scale(1);
       }
       .section-nav a:hover {
-        color: var(--purple);
-        background: var(--purple-soft);
+        color: var(--accent);
+        background: var(--accent-soft);
       }
       .section-nav a:focus-visible {
-        outline: 2px solid var(--purple);
+        outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
       .card {
@@ -138,7 +138,7 @@
       }
       .back-link {
         padding: 0.35rem 0.7rem;
-        border: 1px solid #bcaed0;
+        border: 1px solid #b4cbbc;
         border-radius: 0.4rem;
         background: var(--paper);
         text-decoration: none;
@@ -149,7 +149,7 @@
       }
       .eyebrow {
         margin: 0 0 0.4rem;
-        color: var(--purple);
+        color: var(--accent);
         font-size: 0.78rem;
         font-weight: 750;
         letter-spacing: 0.08em;
@@ -193,7 +193,7 @@
         border: 1px solid var(--line);
         border-radius: 0.9rem;
         background: var(--paper);
-        box-shadow: 0 10px 30px rgb(53 41 69 / 7%);
+        box-shadow: 0 10px 30px rgb(30 52 41 / 7%);
       }
       .card {
         margin: 1.25rem 0;
@@ -216,12 +216,12 @@
       .quick-start div {
         padding: 1rem;
         border-radius: 0.65rem;
-        background: var(--purple-soft);
+        background: var(--accent-soft);
       }
       .quick-start strong {
         display: block;
         margin-bottom: 0.25rem;
-        color: var(--purple);
+        color: var(--accent);
       }
       .platforms {
         display: grid;
@@ -233,7 +233,7 @@
         padding: 1.25rem;
       }
       .platform-card h3 {
-        color: var(--purple);
+        color: var(--accent);
       }
       .section-lead {
         max-width: 52rem;
@@ -253,12 +253,12 @@
         padding: 1.25rem;
         border: 1px solid var(--line);
         border-radius: 0.75rem;
-        background: #fcfbfd;
+        background: #fbfcfb;
       }
       .role-card h3,
       .use-case h3,
       .workflow h3 {
-        color: var(--purple);
+        color: var(--accent);
       }
       .role-card ul,
       .use-case ul,
@@ -289,7 +289,7 @@
         color: white;
         font-size: 0.8rem;
         font-weight: 750;
-        background: var(--purple);
+        background: var(--accent);
       }
       .mini-steps p {
         margin: 0;
@@ -305,18 +305,18 @@
       .note {
         margin-top: 1rem;
         padding: 0.8rem 1rem;
-        border-left: 4px solid #8b73b5;
+        border-left: 4px solid #6f9a83;
         border-radius: 0.25rem;
         color: var(--note-ink);
-        background: #f7f2fc;
+        background: #f1f7f3;
       }
       .command {
         margin: 1rem 0 0;
         padding: 1rem;
         overflow-x: auto;
         border-radius: 0.55rem;
-        color: #f8f5fc;
-        background: #30273a;
+        color: #f4f9f6;
+        background: #22302a;
         font-size: 0.9rem;
       }
       .steps {
@@ -346,7 +346,7 @@
         border-radius: 50%;
         color: white;
         font-weight: 750;
-        background: var(--purple);
+        background: var(--accent);
       }
       .steps p {
         margin: 0;
@@ -381,17 +381,17 @@
         min-width: 13rem;
       }
       .button-guide td:first-child {
-        color: var(--purple);
+        color: var(--accent);
         font-weight: 700;
       }
       kbd {
         padding: 0.12rem 0.35rem;
-        border: 1px solid #cfc4dc;
+        border: 1px solid #c6d6cc;
         border-bottom-width: 2px;
         border-radius: 0.25rem;
         font-family: inherit;
         font-size: 0.85em;
-        background: #f5f0fa;
+        background: #eff6f1;
       }
       .footer {
         margin-top: 2rem;
@@ -407,7 +407,7 @@
       .faq-list details {
         border: 1px solid var(--line);
         border-radius: 0.6rem;
-        background: #fcfbfd;
+        background: #fbfcfb;
       }
       .faq-list summary {
         padding: 0.8rem 1rem;
@@ -453,7 +453,7 @@
           max-height: calc(100vh - 2.5rem);
           margin: 0;
           overflow-y: auto;
-          background: color-mix(in srgb, var(--paper) 94%, var(--purple-soft));
+          background: color-mix(in srgb, var(--paper) 94%, var(--accent-soft));
           backdrop-filter: blur(10px);
           top: 50%;
           transform: translateY(-50%);

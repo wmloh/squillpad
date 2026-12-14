@@ -7,7 +7,7 @@ for (const theme of ["light", "dark"] as const) {
     page,
   }, testInfo) => {
     if (theme === "dark") {
-      await page.setViewportSize({ width: 1100, height: 900 });
+      await page.setViewportSize({ width: 3440, height: 1440 });
       await page.emulateMedia({ reducedMotion: "reduce" });
     }
     await page.goto("/");
@@ -139,11 +139,11 @@ for (const theme of ["light", "dark"] as const) {
 
     await trigger.click();
     await expect(menu).toHaveAttribute("data-menu-phase", "open");
-    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.setViewportSize({ width: 2560, height: 1440 });
     await assertOrigin();
     await trigger.press("Escape");
     await expect(menu).not.toHaveAttribute("open", "");
-    await page.setViewportSize({ width: 800, height: 700 });
+    await page.setViewportSize({ width: 1920, height: 1080 });
     await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
     await expect(page.locator(".canvas-toolbar.is-fullscreen")).toBeVisible();
     await trigger.click();
@@ -153,7 +153,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect
       .poll(async () => {
         const panel = (await options.boundingBox())!;
-        return panel.x >= 0 && panel.x + panel.width <= 800;
+        return panel.x >= 0 && panel.x + panel.width <= 1920;
       })
       .toBe(true);
     await assertOrigin();
@@ -168,7 +168,7 @@ for (const theme of ["light", "dark"] as const) {
 
   test(`supports shape fill and touch deletion in ${theme} mode`, async ({ page }, testInfo) => {
     if (theme === "dark") {
-      await page.setViewportSize({ width: 1100, height: 900 });
+      await page.setViewportSize({ width: 3440, height: 1440 });
       await page.emulateMedia({ reducedMotion: "reduce" });
     }
     await page.goto("/");

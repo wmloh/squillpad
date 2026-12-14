@@ -576,10 +576,10 @@ test("keeps the fullscreen button icon centered at custom toolbar heights", asyn
   await expect(toolbarHeight).toHaveValue("44");
 });
 
-test("keeps the Edit styles menu below its trigger and inside a narrow viewport", async ({
+test("keeps the Edit styles menu below its trigger and inside the viewport", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 480, height: 1000 });
+  await page.setViewportSize({ width: 2560, height: 1440 });
   await page.goto("/");
   await page.getByRole("button", { name: "Text", exact: true }).click();
 

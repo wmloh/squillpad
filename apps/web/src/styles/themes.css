@@ -13,41 +13,41 @@
   --app-muted: #a4a7a1;
   --app-border: #3a3d39;
   --app-control-border: #555a54;
-  --app-accent: #b9a5f6;
-  --app-accent-soft: #2f2944;
-  --app-accent-strong: #a18aef;
-  --app-accent-border: #a18aef;
-  --app-accent-foreground: #ece6ff;
-  --app-accent-contrast: #1a1430;
-  --app-accent-glow: #6f5bd0;
+  --app-accent: #8fcaa5;
+  --app-accent-soft: #1f3529;
+  --app-accent-strong: #76b58e;
+  --app-accent-border: #76b58e;
+  --app-accent-foreground: #e0f2e7;
+  --app-accent-contrast: #0e1f16;
+  --app-accent-glow: #3f8a60;
   --app-positive: #86d9a8;
   --app-positive-soft: #1f3529;
   --app-positive-on-chrome: #86d9a8;
-  --app-topbar: #0c0c0f;
+  --app-topbar: #0b0f0d;
   --app-topbar-text: #eceeea;
   --app-topbar-focus: var(--app-accent);
   --app-topbar-surface: linear-gradient(
     180deg,
-    rgb(26 25 32 / var(--app-glass-alpha-floating)),
-    rgb(14 14 18 / var(--app-glass-alpha-floating))
+    rgb(23 29 26 / var(--app-glass-alpha-floating)),
+    rgb(12 16 14 / var(--app-glass-alpha-floating))
   );
   --app-topbar-edge: inset 0 1px 0 rgb(255 255 255 / 7%), inset 0 -1px 0 rgb(255 255 255 / 7%);
-  --app-toolbar-surface: rgb(31 31 36 / 94%);
-  --app-control-track: #5c5868;
-  --app-code-background: #29282e;
-  --app-glass-tint: 30 30 36;
-  --app-glass-highlight: 50 48 62;
-  --app-glass-border: 196 184 240;
+  --app-toolbar-surface: rgb(29 33 31 / 94%);
+  --app-control-track: #56625a;
+  --app-code-background: #262b28;
+  --app-glass-tint: 28 33 30;
+  --app-glass-highlight: 46 56 50;
+  --app-glass-border: 176 218 192;
   --app-glass-border-color: rgb(var(--app-glass-border) / 0.16);
   --app-glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.08);
-  --app-onboarding-glow: #2f2944;
-  --markdown-glass-tint: 44 42 54;
-  --markdown-glass-highlight: 122 112 162;
-  --markdown-glass-border: 196 184 240;
-  --markdown-editor-tint: 46 44 58;
-  --markdown-editor-highlight: 150 136 196;
-  --markdown-editor-border: 190 176 240;
-  --markdown-editor-input: 36 35 44;
+  --app-onboarding-glow: #1f3529;
+  --markdown-glass-tint: 40 48 44;
+  --markdown-glass-highlight: 106 140 120;
+  --markdown-glass-border: 176 218 192;
+  --markdown-editor-tint: 40 50 45;
+  --markdown-editor-highlight: 128 170 145;
+  --markdown-editor-border: 170 214 188;
+  --markdown-editor-input: 32 38 35;
   --markdown-editor-markup-color: var(--app-text);
   --app-danger: #ffb8c1;
   --app-danger-background: #4a2a34;

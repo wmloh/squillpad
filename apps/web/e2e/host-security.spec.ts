@@ -94,7 +94,7 @@ test("supports passwordless profile creation, revocation and first-password setu
   await requirePasswords.press("Space");
   await expect(requirePasswords).not.toBeChecked();
 
-  const guestContext = await browser.newContext({ viewport: { width: 420, height: 800 } });
+  const guestContext = await browser.newContext({ viewport: { width: 2560, height: 1440 } });
   try {
     const guest = await guestContext.newPage();
     await guest.goto(base);

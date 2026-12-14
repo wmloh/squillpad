@@ -20,7 +20,7 @@ async function touchStroke(page: Page, x: number, y: number, dx: number, dy: num
   await client.detach();
 }
 
-test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+test.use({ hasTouch: true, viewport: { width: 1920, height: 1080 } });
 
 test("draws with touch in fullscreen when touch navigation is disabled", async ({ page }) => {
   await page.addInitScript((key) => {

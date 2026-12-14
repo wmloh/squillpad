@@ -57,8 +57,8 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await expect(pip).toContainText("PiP live reference");
   const initial = await pip.boundingBox();
   if (initial === null) throw new Error("PiP bounds are unavailable");
-  expect(Math.abs(1600 - initial.x - initial.width)).toBeLessThanOrEqual(22);
-  expect(Math.abs(1100 - initial.y - initial.height)).toBeLessThanOrEqual(22);
+  expect(Math.abs(1920 - initial.x - initial.width)).toBeLessThanOrEqual(22);
+  expect(Math.abs(1080 - initial.y - initial.height)).toBeLessThanOrEqual(22);
 
   await sourceMarkdown.dblclick();
   await expect(page.locator(".cm-content")).toBeVisible();
