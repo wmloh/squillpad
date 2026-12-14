@@ -1146,6 +1146,87 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   user-select: none;
   white-space: nowrap;
 }
+/* Fullscreen navigation map: a glass panel in the bottom-right corner at the 3:2 drawing aspect. */
+.canvas-minimap {
+  position: absolute;
+  z-index: 3;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  width: 15rem;
+  max-width: calc(100% - 1.5rem);
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-glass-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  transform-origin: bottom right;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .canvas-minimap {
+    background: var(--app-surface);
+  }
+}
+.canvas-minimap:focus-visible {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 2px;
+}
+.canvas-minimap.is-dragging {
+  cursor: grabbing;
+}
+.canvas-minimap.is-opening {
+  animation: canvas-minimap-in var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+}
+.canvas-minimap.is-closing {
+  animation: canvas-minimap-out var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+@keyframes canvas-minimap-in {
+  from {
+    opacity: 0;
+    transform: translate(0.35rem, 0.35rem) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes canvas-minimap-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(0.35rem, 0.35rem) scale(0.94);
+  }
+}
+.canvas-minimap__map {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.canvas-minimap__element {
+  fill: color-mix(in srgb, var(--app-text) 22%, transparent);
+  stroke: color-mix(in srgb, var(--app-text) 38%, transparent);
+  stroke-width: 0.5;
+}
+.canvas-minimap__viewport {
+  fill: color-mix(in srgb, var(--app-accent) 14%, transparent);
+  stroke: var(--app-accent);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+.canvas-minimap.is-dragging .canvas-minimap__viewport {
+  cursor: grabbing;
+}
 .spatial-canvas {
   position: relative;
   flex: 1;

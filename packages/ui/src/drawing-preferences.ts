@@ -69,6 +69,7 @@ export const DEFAULT_DRAWING_PREFERENCES: DrawingPreferences = {
   },
   penDrawsTouchNavigates: true,
   radialToolbarEnabled: true,
+  minimapEnabled: false,
   eraserMode: "stroke",
   eraserWidth: 14,
   shape: { strokeColor: "#38245f", strokeWidth: 3, fillColor: null, opacity: 1 },
@@ -233,6 +234,7 @@ function loadStoredDrawingPreferences(
         typeof value.radialToolbarEnabled === "boolean"
           ? value.radialToolbarEnabled
           : DEFAULT_DRAWING_PREFERENCES.radialToolbarEnabled,
+      minimapEnabled: value.minimapEnabled === true,
       eraserMode: value.eraserMode === "segment" ? "segment" : "stroke",
       eraserWidth: inkWidth(value.eraserWidth, DEFAULT_DRAWING_PREFERENCES.eraserWidth, false),
       shape: shapeStyle(value.shape, DEFAULT_DRAWING_PREFERENCES.shape),

@@ -91,6 +91,8 @@ export interface ProfileDrawingPreferences {
   readonly highlighter: InkStyle;
   readonly penDrawsTouchNavigates: boolean;
   readonly radialToolbarEnabled: boolean;
+  /** Shows the fullscreen canvas minimap; optional while reading settings written before it. */
+  readonly minimapEnabled?: boolean;
   readonly eraserMode: ProfileEraserMode;
   readonly eraserWidth: number;
   readonly shape: ShapeStyle;
@@ -388,7 +390,7 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
     ],
     path,
     issues,
-    ["table"],
+    ["minimapEnabled", "table"],
   );
   if (!isDrawingTool(value.lastTool)) {
     issues.push({ path: `${path}.lastTool`, message: "must be a supported drawing tool" });
@@ -400,6 +402,9 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
   }
   if (typeof value.radialToolbarEnabled !== "boolean") {
     issues.push({ path: `${path}.radialToolbarEnabled`, message: "must be a boolean" });
+  }
+  if (value.minimapEnabled !== undefined && typeof value.minimapEnabled !== "boolean") {
+    issues.push({ path: `${path}.minimapEnabled`, message: "must be a boolean" });
   }
   if (value.eraserMode !== "stroke" && value.eraserMode !== "segment") {
     issues.push({ path: `${path}.eraserMode`, message: "must be stroke or segment" });

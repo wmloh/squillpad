@@ -146,6 +146,8 @@ import {
 } from "./CanvasRadialToolbar";
 import { canUseCanvasTool, toolForShortcut, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { CanvasToolbar } from "./CanvasToolbar";
+import { CanvasMinimap } from "./CanvasMinimap";
+import { cameraCenteredOn } from "./canvas-minimap";
 import { usePageLinks } from "./page-links";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
@@ -1084,6 +1086,19 @@ function SpatialCanvasImpl(
       }),
     );
   }, [derivedContentBounds, setCamera]);
+  const centerCameraOn = useCallback(
+    (point: Point) => {
+      const surface = surfaceRef.current;
+      if (surface === null) return;
+      setCamera((current) =>
+        cameraCenteredOn(current, point, {
+          width: surface.clientWidth,
+          height: surface.clientHeight,
+        }),
+      );
+    },
+    [setCamera],
+  );
   const homeRef = useRef(home);
   homeRef.current = home;
   const revealMarkdownSearchFrameRef = useRef<number | undefined>(undefined);
@@ -3883,6 +3898,15 @@ function SpatialCanvasImpl(
               <span aria-hidden="true"> | </span>
               <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
             </div>
+          )}
+          {!presentationOnly && (
+            <CanvasMinimap
+              open={fullscreen && preferences.minimapEnabled === true}
+              elements={displayElements}
+              camera={camera}
+              viewportSize={viewportSize}
+              onCenter={centerCameraOn}
+            />
           )}
         </div>
       </div>

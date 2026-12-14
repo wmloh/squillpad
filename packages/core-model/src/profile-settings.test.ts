@@ -93,6 +93,12 @@ describe("profile settings format", () => {
         settings.drawing.table = { ...settings.drawing.table, border: "dashed" };
       }),
     },
+    {
+      name: "a non-boolean minimap switch",
+      settings: settingsWith((settings) => {
+        settings.drawing.minimapEnabled = "yes";
+      }),
+    },
   ])("rejects $name", ({ settings }) => {
     expect(isProfileSettings(settings)).toBe(false);
   });
@@ -112,6 +118,16 @@ describe("profile settings format", () => {
     },
   ])("accepts profiles written before the $name setting existed", ({ settings }) => {
     expect(isProfileSettings(settings)).toBe(true);
+  });
+
+  it("accepts a saved minimap switch", () => {
+    expect(
+      isProfileSettings(
+        settingsWith((settings) => {
+          settings.drawing.minimapEnabled = true;
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("reads missing or out-of-range optional values as their defaults", () => {

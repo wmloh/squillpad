@@ -642,6 +642,25 @@ export function CanvasToolbar({
           <span className="canvas-toolbar-label">Redo</span>
         </button>
       </div>
+      {fullscreen && (
+        <label className="radial-toolbar-toggle canvas-minimap-toggle">
+          <span>Minimap</span>
+          <input
+            type="checkbox"
+            checked={preferences.minimapEnabled === true}
+            aria-label="Show canvas minimap"
+            onChange={(event) =>
+              onUpdatePreferences((current) => ({
+                ...current,
+                minimapEnabled: event.target.checked,
+              }))
+            }
+          />
+          <span className="radial-toolbar-toggle__track" aria-hidden="true">
+            <span className="radial-toolbar-toggle__thumb" />
+          </span>
+        </label>
+      )}
       {fullscreen && !readOnly && (
         <label className="radial-toolbar-toggle">
           <span>Radial toolbar</span>

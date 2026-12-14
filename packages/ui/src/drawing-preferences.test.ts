@@ -29,6 +29,14 @@ describe("drawing preferences", () => {
     expect(DEFAULT_DRAWING_PREFERENCES.highlighter.color).toBe(INK_PALETTE[0]);
   });
 
+  it("hides the fullscreen minimap until it is switched on", () => {
+    expect(DEFAULT_DRAWING_PREFERENCES.minimapEnabled).toBe(false);
+    const load = (stored: object) =>
+      loadDrawingPreferences({ getItem: () => JSON.stringify(stored) }).minimapEnabled;
+    expect(load({ ...DEFAULT_DRAWING_PREFERENCES, minimapEnabled: true })).toBe(true);
+    expect(load({ radialToolbarEnabled: false })).toBe(false);
+  });
+
   it("enables the fullscreen radial toolbar by default", () => {
     expect(DEFAULT_DRAWING_PREFERENCES.radialToolbarEnabled).toBe(true);
     expect(
