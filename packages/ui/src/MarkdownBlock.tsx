@@ -11,7 +11,11 @@ import { createPortal } from "react-dom";
 
 import { markdownBlockHeightFromContent } from "./markdown-layout";
 import { MarkdownPreview } from "./MarkdownPreview";
-import { useMarkdownEditor, type MarkdownEditorPhase } from "./useMarkdownEditor";
+import {
+  useMarkdownEditor,
+  type MarkdownCheckStatus,
+  type MarkdownEditorPhase,
+} from "./useMarkdownEditor";
 import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
 import { MOTION_LAYOUT_MS } from "./motion";
 
@@ -653,6 +657,28 @@ function MarkdownCloseIcon() {
   );
 }
 
+function MarkdownIssueArrowIcon({ direction }: { readonly direction: "up" | "down" }) {
+  return (
+    <svg className="markdown-editor-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d={direction === "up" ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"}
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.8"
+      />
+    </svg>
+  );
+}
+
+function markdownCheckLabel(check: MarkdownCheckStatus | undefined): string {
+  if (check === undefined) return "";
+  if (check.found === 0) return "No issues";
+  if (check.remaining === 0) return "Edited; check again";
+  return `${check.remaining} ${check.remaining === 1 ? "issue" : "issues"}`;
+}
+
 function CodeMirrorEditor({
   initialCaretOffset,
   editorPhase,
@@ -691,6 +717,10 @@ function CodeMirrorEditor({
   const {
     hostRef,
     historyAvailability,
+    markdownCheck,
+    checkMarkdown,
+    previousMarkdownIssue,
+    nextMarkdownIssue,
     finishEditing,
     runTextGroupAction,
     keepEditorOpenForFooterInteraction,
@@ -776,6 +806,48 @@ function CodeMirrorEditor({
             ))}
           </select>
         </label>
+        <div className="markdown-editor-check" role="group" aria-label="Markdown checks">
+          <button
+            type="button"
+            title="Check this text box for Markdown issues"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={checkMarkdown}
+          >
+            Check Markdown
+          </button>
+          <span
+            className={`markdown-editor-check-status${
+              (markdownCheck?.remaining ?? 0) > 0 ? " has-issues" : ""
+            }`}
+            role="status"
+          >
+            {markdownCheckLabel(markdownCheck)}
+          </span>
+          <button
+            className="markdown-editor-issue-button"
+            type="button"
+            aria-keyshortcuts="Shift+Alt+F8"
+            aria-label="Previous Markdown issue"
+            title="Previous issue (Shift+Alt+F8)"
+            disabled={(markdownCheck?.remaining ?? 0) === 0}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={previousMarkdownIssue}
+          >
+            <MarkdownIssueArrowIcon direction="up" />
+          </button>
+          <button
+            className="markdown-editor-issue-button"
+            type="button"
+            aria-keyshortcuts="Alt+F8"
+            aria-label="Next Markdown issue"
+            title="Next issue (Alt+F8)"
+            disabled={(markdownCheck?.remaining ?? 0) === 0}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={nextMarkdownIssue}
+          >
+            <MarkdownIssueArrowIcon direction="down" />
+          </button>
+        </div>
         {textGroupId === undefined ? (
           <button
             type="button"

@@ -27,6 +27,13 @@ import {
   outdentMarkdownLines,
   toggleMarkdownInlineFormatting,
 } from "./markdown-formatting";
+import { lintMarkdown } from "./markdown-lint";
+import {
+  markdownIssueExtension,
+  markdownIssueField,
+  moveToMarkdownIssue,
+  setMarkdownIssues,
+} from "./markdown-lint-marks";
 import { completionTabKeymap, slashCommandCompletionSource } from "./markdown-slash-commands";
 import { pageLinkCompletionSource, usePageLinks } from "./page-links";
 
@@ -66,6 +73,12 @@ function insertMarkdownHardBreak(view: EditorView): boolean {
   return true;
 }
 
+/** Result of the last Markdown check: issues found then, and marks still unedited. */
+export interface MarkdownCheckStatus {
+  readonly found: number;
+  readonly remaining: number;
+}
+
 export type MarkdownEditorPhase = "closed" | "opening" | "open" | "closing";
 
 interface MarkdownEditorOptions {
@@ -97,6 +110,7 @@ export function useMarkdownEditor({
     canUndo: false,
   });
   callbacksRef.current = { onChange, onCommit, onFinishEditing };
+  const [markdownCheck, setMarkdownCheck] = useState<MarkdownCheckStatus | undefined>(undefined);
   const pageLinks = usePageLinks();
   const pageLinksRef = useRef(pageLinks);
   pageLinksRef.current = pageLinks;
@@ -133,10 +147,15 @@ export function useMarkdownEditor({
             icons: false,
           }),
           completionTabKeymap,
+          markdownIssueExtension,
           // The editor clips overflow, so completion menus flip or shrink to fit inside it.
           tooltips({ tooltipSpace: (currentView) => currentView.dom.getBoundingClientRect() }),
           EditorView.lineWrapping,
           EditorView.updateListener.of((update) => {
+            const issues = update.state.field(markdownIssueField);
+            if (issues !== update.startState.field(markdownIssueField)) {
+              setMarkdownCheck((check) => check && { ...check, remaining: issues.length });
+            }
             if (update.docChanged) {
               callbacksRef.current.onChange(update.state.doc.toString());
               const historyCommand = update.transactions.some(
@@ -281,8 +300,27 @@ export function useMarkdownEditor({
     });
   };
 
+  const checkMarkdown = () => {
+    const view = viewRef.current;
+    if (view === undefined) return;
+    const issues = lintMarkdown(view.state.doc.toString(), {
+      pageLinks: pageLinksRef.current?.index,
+    });
+    view.dispatch({ effects: setMarkdownIssues.of(issues) });
+    setMarkdownCheck({ found: issues.length, remaining: issues.length });
+  };
+  const goToMarkdownIssue = (direction: 1 | -1) => {
+    const view = viewRef.current;
+    if (view === undefined || !moveToMarkdownIssue(view, direction)) return;
+    view.focus();
+  };
+
   return {
     hostRef,
+    markdownCheck,
+    checkMarkdown,
+    previousMarkdownIssue: () => goToMarkdownIssue(-1),
+    nextMarkdownIssue: () => goToMarkdownIssue(1),
     historyAvailability,
     finishEditing,
     runTextGroupAction,

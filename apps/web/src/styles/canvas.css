@@ -1302,6 +1302,38 @@
   border-color: var(--app-accent-strong);
   background: color-mix(in srgb, var(--app-text) 8%, rgb(var(--markdown-editor-input) / 68%));
 }
+.markdown-editor-group-bar button:disabled {
+  cursor: default;
+  opacity: 0.45;
+  border-color: rgb(var(--markdown-editor-border) / 28%);
+  background: transparent;
+}
+.markdown-editor-check {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.35rem;
+}
+.markdown-editor-check-status {
+  min-width: 0;
+  color: var(--app-muted);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  white-space: nowrap;
+}
+.markdown-editor-check-status:empty {
+  display: none;
+}
+.markdown-editor-check-status.has-issues {
+  color: var(--markdown-callout-warning);
+}
+.markdown-editor-group-bar .markdown-editor-issue-button {
+  display: inline-grid;
+  width: 1.75rem;
+  padding: 0;
+  place-items: center;
+}
 .markdown-editor-heading button:not(:disabled):hover,
 .markdown-editor-heading button:focus-visible {
   border-color: var(--app-accent-border);
@@ -1572,6 +1604,32 @@
   margin-left: var(--ui-space-5);
   color: var(--app-muted);
   font-style: normal;
+}
+/* Markdown check marks and their hover messages; marks never appear in the rendered preview. */
+.markdown-editor-popover .cm-editor .cm-markdown-issue {
+  text-decoration: underline wavy var(--markdown-callout-warning);
+  text-decoration-skip-ink: none;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  background: color-mix(in srgb, var(--markdown-callout-warning) 12%, transparent);
+}
+.markdown-editor-popover .cm-editor .cm-tooltip.cm-tooltip-hover {
+  max-width: min(24rem, 90%);
+  padding: var(--ui-space-2) var(--ui-space-5);
+  border: var(--ui-control-border-width) solid var(--app-glass-border-color);
+  border-radius: var(--ui-radius-popover);
+  color: var(--app-text);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-shadow-floating);
+  font-family: var(--app-font-family);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-leading);
+  animation: page-link-completion-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+}
+.cm-markdown-issue-message + .cm-markdown-issue-message {
+  margin-top: var(--ui-space-2);
 }
 @keyframes page-link-completion-open {
   from {
