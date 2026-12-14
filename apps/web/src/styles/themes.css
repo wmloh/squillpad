@@ -51,6 +51,11 @@
   --markdown-editor-input: 28 29 30;
   --markdown-panel-highlight: 92 94 97;
   --markdown-editor-markup-color: var(--app-text);
+  --markdown-callout-note: #7ea7ef;
+  --markdown-callout-tip: #6cc596;
+  --markdown-callout-important: #b897ef;
+  --markdown-callout-warning: #e0aa4b;
+  --markdown-callout-caution: #f08a98;
   --app-danger: #ffb8c1;
   --app-danger-background: #4a2a34;
   --canvas-background: #080909;

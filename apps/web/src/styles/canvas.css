@@ -809,6 +809,51 @@
   border-left: 3px solid #b4cebd;
   color: var(--markdown-color-blockquote, #59645c);
 }
+/* The attribute keeps callouts ahead of the theme's plain blockquote colors. */
+.markdown-content blockquote.markdown-callout[data-markdown-callout] {
+  padding: 0.45rem 0.75rem;
+  border-left: 3px solid var(--markdown-callout-color);
+  border-radius: 0 0.3rem 0.3rem 0;
+  color: inherit;
+  background: color-mix(in srgb, var(--markdown-callout-color) 10%, transparent);
+}
+.markdown-content blockquote[data-markdown-callout="note"] {
+  --markdown-callout-color: var(--markdown-callout-note);
+}
+.markdown-content blockquote[data-markdown-callout="tip"] {
+  --markdown-callout-color: var(--markdown-callout-tip);
+}
+.markdown-content blockquote[data-markdown-callout="important"] {
+  --markdown-callout-color: var(--markdown-callout-important);
+}
+.markdown-content blockquote[data-markdown-callout="warning"] {
+  --markdown-callout-color: var(--markdown-callout-warning);
+}
+.markdown-content blockquote[data-markdown-callout="caution"] {
+  --markdown-callout-color: var(--markdown-callout-caution);
+}
+.markdown-content .markdown-callout > :first-child {
+  margin-top: 0;
+}
+.markdown-content .markdown-callout > :last-child {
+  margin-bottom: 0;
+}
+.markdown-content .markdown-callout__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  margin-bottom: 0;
+  font-weight: 600;
+  color: var(--markdown-callout-color);
+}
+.markdown-content .markdown-callout__title + * {
+  margin-top: 0.3rem;
+}
+.markdown-content .markdown-callout__icon {
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+}
 .markdown-content pre,
 .markdown-content code {
   border-radius: 0.2rem;
@@ -1495,7 +1540,7 @@
   -webkit-user-select: text;
   user-select: text;
 }
-/* `[[` page link suggestions in the Markdown editor. CodeMirror removes the list at once on close. */
+/* `[[` page link and `/` command suggestions in the Markdown editor. CodeMirror removes the list at once on close. */
 .markdown-editor-popover .cm-editor .cm-tooltip.cm-tooltip-autocomplete {
   overflow: hidden;
   padding: var(--ui-space-2);

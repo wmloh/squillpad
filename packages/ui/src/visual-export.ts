@@ -367,6 +367,13 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
           tableBorder: "#3a3d39",
           text: "#eceeea",
           quoteBorder: "#80ae96",
+          callouts: {
+            note: "126 167 239",
+            tip: "108 197 150",
+            important: "184 151 239",
+            warning: "224 170 75",
+            caution: "240 138 152",
+          },
         }
       : {
           blockBackground: "#fff",
@@ -377,6 +384,13 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
           tableBorder: "#d3dbd5",
           text: "#242826",
           quoteBorder: "#b4cebd",
+          callouts: {
+            note: "47 98 184",
+            tip: "29 122 76",
+            important: "115 70 181",
+            warning: "148 96 0",
+            caution: "180 35 53",
+          },
         };
   return [
     `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,
@@ -384,6 +398,11 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
     ".markdown-export-content>:first-child{margin-top:0}.markdown-export-content>:last-child{margin-bottom:0}",
     `.markdown-export-content pre,.markdown-export-content code{font-family:var(--markdown-export-mono);background:${colors.codeBackground};border-radius:3px}.markdown-export-content pre{padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}.markdown-export-content code{padding:1px 3px}.markdown-export-content pre code{padding:0}`,
     `.markdown-export-content blockquote{margin-left:0;padding-left:10px;border-left:3px solid ${colors.quoteBorder};color:${colors.muted}}.markdown-export-content a{color:${colors.link}}.markdown-export-content table{width:100%;border-collapse:collapse}.markdown-export-content th,.markdown-export-content td{padding:4px 7px;border:1px solid ${colors.tableBorder};text-align:left}`,
+    ".markdown-export-content blockquote.markdown-callout{padding:7px 12px;border-radius:0 5px 5px 0;color:inherit}.markdown-export-content .markdown-callout>:first-child{margin-top:0}.markdown-export-content .markdown-callout>:last-child{margin-bottom:0}.markdown-export-content .markdown-callout__title{display:flex;align-items:center;gap:0.4em;margin-bottom:0;font-weight:600}.markdown-export-content .markdown-callout__title+*{margin-top:5px}.markdown-export-content .markdown-callout__icon{flex:none;width:1.05em;height:1.05em}",
+    ...Object.entries(colors.callouts).map(
+      ([kind, rgb]) =>
+        `.markdown-export-content blockquote[data-markdown-callout="${kind}"]{border-left-color:rgb(${rgb});background:rgb(${rgb} / 10%)}.markdown-export-content [data-markdown-callout="${kind}"]>.markdown-callout__title{color:rgb(${rgb})}`,
+    ),
     ".markdown-export-source{box-sizing:border-box;width:100%;height:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;font:16px/1.5 var(--markdown-export-mono)}",
     ".katex{font-size:1em;line-height:1.2}.katex-display{display:block;margin:1em 0;overflow:hidden;text-align:center}.katex-display>.katex{display:inline-block}.katex-error{color:#a3203e}",
   ].join("");

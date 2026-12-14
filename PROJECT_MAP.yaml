@@ -80,7 +80,7 @@ packages/:
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
-      "markdown-*.ts": Markdown formatting, layout, keyboard, preview transforms, and search indexing
+      "markdown-*.ts": Markdown formatting, slash commands, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:

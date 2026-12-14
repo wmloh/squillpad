@@ -11,7 +11,13 @@ import {
 import { markdown } from "@codemirror/lang-markdown";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
+import {
+  drawSelection,
+  EditorView,
+  highlightSpecialChars,
+  keymap,
+  tooltips,
+} from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -21,6 +27,7 @@ import {
   outdentMarkdownLines,
   toggleMarkdownInlineFormatting,
 } from "./markdown-formatting";
+import { completionTabKeymap, slashCommandCompletionSource } from "./markdown-slash-commands";
 import { pageLinkCompletionSource, usePageLinks } from "./page-links";
 
 const MARKDOWN_EDITOR_SETUP = [
@@ -119,9 +126,15 @@ export function useMarkdownEditor({
           MARKDOWN_EDITOR_SETUP,
           markdown(),
           autocompletion({
-            override: [pageLinkCompletionSource(() => pageLinksRef.current?.index)],
+            override: [
+              pageLinkCompletionSource(() => pageLinksRef.current?.index),
+              slashCommandCompletionSource,
+            ],
             icons: false,
           }),
+          completionTabKeymap,
+          // The editor clips overflow, so completion menus flip or shrink to fit inside it.
+          tooltips({ tooltipSpace: (currentView) => currentView.dom.getBoundingClientRect() }),
           EditorView.lineWrapping,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {

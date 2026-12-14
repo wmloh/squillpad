@@ -218,6 +218,12 @@
   --markdown-editor-input: 248 249 250;
   --markdown-editor-markup-color: #404740;
   --markdown-editor-font-size: 1rem;
+  /* GitHub alert callout accents; the preview tints backgrounds from them. */
+  --markdown-callout-note: #2f62b8;
+  --markdown-callout-tip: #1d7a4c;
+  --markdown-callout-important: #7346b5;
+  --markdown-callout-warning: #946000;
+  --markdown-callout-caution: #b42335;
   --canvas-origin: #8fa496;
   --ui-motion-snappy: cubic-bezier(0.22, 1, 0.36, 1);
   --ui-motion-exit: cubic-bezier(0.4, 0, 1, 1);

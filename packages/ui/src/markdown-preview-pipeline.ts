@@ -33,6 +33,7 @@ export const MARKDOWN_PREVIEW_REMARK_PLUGINS: PluggableList = [
   remarkGfm,
   remarkMath,
   remarkPageLinks,
+  remarkMarkdownCallouts,
   remarkMarkdownHeadingIds,
   remarkSingleLineDisplayMath,
   remarkMarkdownHardBreaks,
@@ -297,6 +298,89 @@ function isTrailingMarkdownHardBreak(node: MarkdownAstNode, source: string): boo
     slashCount += 1;
   }
   return slashCount % 2 === 1;
+}
+
+const CALLOUT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/iu;
+const CALLOUT_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
+  note: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 11v5", "M12 7.5h.01"],
+  tip: [
+    "M9 18h6M10 21h4",
+    "M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z",
+  ],
+  important: ["M4 4h16v12H9l-5 4z", "M12 7v4", "M12 13.5h.01"],
+  warning: ["M12 3.5 2.5 20h19z", "M12 10v4", "M12 17h.01"],
+  caution: ["M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z", "M12 7.5v5", "M12 16h.01"],
+};
+
+/**
+ * Renders GitHub alerts, blockquotes whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
+ * `[!WARNING]` or `[!CAUTION]`, as titled callouts. The Markdown source is unchanged.
+ */
+function remarkMarkdownCallouts() {
+  return (tree: MarkdownAstNode): void => {
+    transformMarkdownCallouts(tree);
+  };
+}
+
+function transformMarkdownCallouts(node: MarkdownAstNode): void {
+  if (node.type === "blockquote") markMarkdownCallout(node);
+  node.children?.forEach(transformMarkdownCallouts);
+}
+
+function markMarkdownCallout(blockquote: MarkdownAstNode): void {
+  const paragraph = blockquote.children?.[0];
+  const text = paragraph?.type === "paragraph" ? paragraph.children?.[0] : undefined;
+  if (paragraph === undefined || text?.type !== "text" || text.value === undefined) return;
+  const match = CALLOUT_MARKER.exec(text.value);
+  const kind = match?.[1]?.toLowerCase();
+  if (match === null || kind === undefined) return;
+  const remainder = text.value.slice(match[0].length);
+  const paragraphChildren = paragraph.children ?? [];
+  if (remainder.length > 0) paragraphChildren[0] = { ...text, value: remainder };
+  else paragraphChildren.shift();
+  if (paragraphChildren[0]?.type === "break") paragraphChildren.shift();
+  if (paragraphChildren.length === 0) blockquote.children?.shift();
+  const label = kind[0]!.toUpperCase() + kind.slice(1);
+  blockquote.data = {
+    ...blockquote.data,
+    hProperties: {
+      ...blockquote.data?.hProperties,
+      className: ["markdown-callout"],
+      "data-markdown-callout": kind,
+    },
+  };
+  blockquote.children?.unshift({
+    type: "calloutTitle",
+    data: {
+      hName: "p",
+      hProperties: { className: ["markdown-callout__title"] },
+      hChildren: [
+        {
+          type: "element",
+          tagName: "svg",
+          properties: {
+            className: ["markdown-callout__icon"],
+            viewBox: "0 0 24 24",
+            width: "1em",
+            height: "1em",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: "1.8",
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            ariaHidden: "true",
+          },
+          children: (CALLOUT_ICON_PATHS[kind] ?? []).map((d) => ({
+            type: "element",
+            tagName: "path",
+            properties: { d },
+            children: [],
+          })),
+        },
+        { type: "text", value: label },
+      ],
+    },
+  });
 }
 
 /** Data attribute carrying a preview link's target from the Markdown tree to its renderer. */
