@@ -45,11 +45,13 @@
   -webkit-backdrop-filter: var(--app-glass-backdrop);
   backdrop-filter: var(--app-glass-backdrop);
 }
-.section-settings {
+.section-settings,
+.recycle-bin {
   min-width: 0;
   flex: 0 0 1.9rem;
 }
-.section-settings > summary {
+.section-settings > summary,
+.recycle-bin > summary {
   display: inline-grid;
   width: 100%;
   height: 2.5rem;
@@ -63,18 +65,23 @@
   list-style: none;
   background: var(--app-surface);
 }
-.section-settings > summary::-webkit-details-marker {
+.section-settings > summary::-webkit-details-marker,
+.recycle-bin > summary::-webkit-details-marker {
   display: none;
 }
 .section-settings > summary:hover,
 .section-settings > summary:focus-visible,
-.section-settings[open] > summary {
+.section-settings[open] > summary,
+.recycle-bin > summary:hover,
+.recycle-bin > summary:focus-visible,
+.recycle-bin[open] > summary {
   color: var(--app-accent);
   background: var(--app-accent-soft);
 }
 /* Positioned from measured trigger bounds in AppSettings, bounded to the visual viewport and
    scrolled internally. A denser tint keeps labels readable over the header and canvas. */
-.section-settings__menu {
+.section-settings__menu,
+.recycle-bin__menu {
   top: var(--section-settings-menu-top, auto);
   right: auto;
   bottom: auto;

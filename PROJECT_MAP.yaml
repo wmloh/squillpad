@@ -7,6 +7,7 @@ apps/:
       "{live-page-retention,page-assets}.ts": Live page retention and image asset access
       "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, ordered refreshes, and routing
       "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
+      RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       PageWorkspace.tsx: Selected page and shared canvas integration
@@ -32,7 +33,7 @@ apps/:
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
       "repository-{synchronization,merge}.ts": Snapshot policy and canonical merge
-      "{git-repository,repository-snapshot-content}.ts": Git operations and snapshot validation
+      "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot validation
     e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
 packages/:
   core-model/:
@@ -43,6 +44,7 @@ packages/:
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown ordering and export
       notebook-organization.ts: Section and page icon and archive metadata
+      recycle-bin.ts: Recycle bin manifest items and validation
       repository-snapshots.ts: Snapshot API response types shared by host and browser
   storage/:
     src/:
@@ -50,8 +52,8 @@ packages/:
       filesystem-storage.ts: Canonical file reads and atomic or journaled writes
       "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
       project-lifecycle.ts: Project creation, sessions, locking, and recovery
-      hierarchy.ts: Section and page filesystem operations
-      operation-journal.ts: Recoverable multi-file page saves and moves
+      hierarchy.ts: Section and page filesystem operations, including recycle bin delete, restore and purge
+      operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
       "{profile-settings,diagnostics}.ts": Profile persistence and storage maintenance
   synchronization/:
     src/:

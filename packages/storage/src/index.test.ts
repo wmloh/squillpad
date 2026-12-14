@@ -1,6 +1,7 @@
 import {
   access,
   chmod,
+  cp,
   link,
   mkdir,
   readFile,
@@ -29,6 +30,7 @@ import {
   ARCHIVED_METADATA_KEY,
   NOTEBOOK_ICON_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
+  serializeCanonicalJson,
   serializeCanvasJsonLines,
   type CanvasRecord,
   type NotebookHierarchy,
@@ -42,7 +44,6 @@ import {
   cleanupOrphanImageAssets,
   cleanupRuntimeCache,
   FileSystemProjectStorage,
-  HierarchyError,
   migrateCanonicalDocument,
   ProjectHierarchyService,
   ProjectLifecycleError,
@@ -249,8 +250,13 @@ describe("filesystem canonical persistence", () => {
     await mkdir(syncPath, { recursive: true });
     await writeFile(join(syncPath, "history.updates"), "runtime history", "utf8");
 
+    const trashPath = join(projectPath, "trash", "pages", PAGE_ID);
+    await mkdir(trashPath, { recursive: true });
+    await writeFile(join(trashPath, "page.json"), "deleted page", "utf8");
+
     const before = await inspectProjectStorage(projectPath);
     expect(before.canonicalBytes).toBeGreaterThan(0);
+    expect(before).toMatchObject({ trashBytes: "deleted page".length, trashFileCount: 1 });
     expect(before.runtimeCacheBytes).toBeGreaterThan(before.runtimeCacheFileCount);
     expect(before.runtimeCacheFileCount).toBeGreaterThan(0);
 
@@ -812,28 +818,107 @@ describe("project hierarchy", () => {
     await session.close();
   });
 
-  it("requires explicit confirmation before deleting canonical directories", async () => {
+  it("moves deleted items to the recycle bin and restores them in place", async () => {
+    const session = await createProject(projectRoot, { starterSectionTitle: "Notes" });
+    const hierarchy = new ProjectHierarchyService(session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]?.manifest.id as string;
+    const first = initial.sections[0]?.pages[0]?.id as string;
+    const second = (await hierarchy.createPage(sectionId, "Second")).createdId;
+    const third = (await hierarchy.createPage(sectionId, "Third")).createdId;
+    const pageIds = async (id = sectionId) =>
+      (await hierarchy.load()).sections.find((section) => section.manifest.id === id)?.manifest
+        .pageIds;
+
+    await expect(hierarchy.deletePage(sectionId, second, false)).rejects.toMatchObject({
+      code: "confirmation-required",
+    });
+    await hierarchy.updatePageIcon(sectionId, second, "star");
+    await hierarchy.deletePage(sectionId, second, true, "alice");
+    expect(await pageIds()).toEqual([first, third]);
+    await access(join(projectRoot, "trash", "pages", second, "page.json"));
+    expect(await hierarchy.loadTrash()).toEqual([
+      expect.objectContaining({
+        kind: "page",
+        id: second,
+        title: "Second",
+        icon: "star",
+        sectionId,
+        sectionTitle: "Notes",
+        index: 1,
+        deletedBy: "alice",
+      }),
+    ]);
+    await hierarchy.restoreTrashItem(second);
+    expect(await pageIds()).toEqual([first, second, third]);
+    expect(await hierarchy.loadTrash()).toEqual([]);
+
+    // A position that no longer exists falls back to the end of the section.
+    await hierarchy.deletePage(sectionId, third, true);
+    await hierarchy.deletePage(sectionId, first, true);
+    await hierarchy.restoreTrashItem(third);
+    expect(await pageIds()).toEqual([second, third]);
+
+    // A page whose section is in the bin brings the whole section back first.
+    const other = (await hierarchy.createSection("Other")).createdId;
+    await hierarchy.deleteSection(sectionId, true, "bob");
+    expect((await hierarchy.load()).notebook.sectionIds).toEqual([other]);
+    await access(join(projectRoot, "trash", "sections", sectionId, "section.json"));
+    expect((await hierarchy.loadTrash()).at(-1)).toMatchObject({
+      kind: "section",
+      id: sectionId,
+      pageCount: 2,
+      index: 0,
+      deletedBy: "bob",
+    });
+    await hierarchy.restoreTrashItem(first);
+    expect((await hierarchy.load()).notebook.sectionIds).toEqual([sectionId, other]);
+    expect(await pageIds()).toEqual([first, second, third]);
+    expect(await hierarchy.loadTrash()).toEqual([]);
+
+    // A page whose section was deleted forever is restored into a recreated section.
+    const kept = (await hierarchy.createPage(other, "Kept")).createdId;
+    await hierarchy.deletePage(other, kept, true);
+    await hierarchy.deleteSection(other, true);
+    await hierarchy.purgeTrashItem(other);
+    await expect(access(join(projectRoot, "trash", "sections", other))).rejects.toThrow();
+    const recreated = await hierarchy.restoreTrashItem(kept);
+    expect(recreated.sections.at(-1)?.manifest).toMatchObject({
+      id: other,
+      title: "Other",
+      pageIds: [kept],
+    });
+    await session.close();
+  });
+
+  it("refuses conflicting recycle bin moves and empties the bin with leftovers", async () => {
     const session = await createProject(projectRoot);
     const hierarchy = new ProjectHierarchyService(session);
     const initial = await hierarchy.load();
     const sectionId = initial.sections[0]?.manifest.id as string;
     const pageId = initial.sections[0]?.pages[0]?.id as string;
-
-    await expect(hierarchy.deletePage(sectionId, pageId, false)).rejects.toBeInstanceOf(
-      HierarchyError,
-    );
-    expect((await hierarchy.load()).sections[0]?.pages).toHaveLength(1);
+    const pageDirectory = join(projectRoot, "sections", sectionId, "pages", pageId);
     await hierarchy.deletePage(sectionId, pageId, true);
-    await expect(
-      access(join(projectRoot, "sections", sectionId, "pages", pageId)),
-    ).rejects.toThrow();
 
-    await expect(hierarchy.deleteSection(sectionId, false)).rejects.toMatchObject({
-      code: "confirmation-required",
+    // A snapshot restore can bring back a page that is also in the bin.
+    await cp(join(projectRoot, "trash", "pages", pageId), pageDirectory, { recursive: true });
+    await session.saveSection({ ...(await session.loadSection(sectionId)), pageIds: [pageId] });
+    await expect(hierarchy.restoreTrashItem(pageId)).rejects.toMatchObject({ code: "conflict" });
+    await expect(hierarchy.deletePage(sectionId, pageId, true)).rejects.toMatchObject({
+      code: "conflict",
     });
-    await hierarchy.deleteSection(sectionId, true);
-    expect((await hierarchy.load()).sections).toEqual([]);
-    await expect(access(join(projectRoot, "sections", sectionId))).rejects.toThrow();
+    await expect(
+      hierarchy.purgeTrashItem("923e4567-e89b-42d3-a456-426614174099"),
+    ).rejects.toMatchObject({ code: "not-found" });
+
+    const leftover = join(projectRoot, "trash", "pages", "923e4567-e89b-42d3-a456-426614174099");
+    await mkdir(leftover, { recursive: true });
+    await writeFile(join(leftover, "page.json"), "{}", "utf8");
+    await hierarchy.emptyTrash();
+    expect(await hierarchy.loadTrash()).toEqual([]);
+    expect(await readdir(join(projectRoot, "trash", "pages"))).toEqual([]);
+    await hierarchy.deletePage(sectionId, pageId, true);
+    expect(await hierarchy.loadTrash()).toHaveLength(1);
     await session.close();
   });
 
@@ -1381,6 +1466,110 @@ describe("interrupted operation recovery", () => {
           await expect(
             access(join(fixture.root, "sections", otherId, "pages", fixture.pageId)),
           ).rejects.toThrow();
+          expect(await readdir(join(fixture.root, RECOVERY_DIRECTORY))).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("keeps a page in exactly one place after interruption at every recycle bin step", async () => {
+    for (const operation of ["trash-move", "trash-restore"] as const) {
+      const createFixture = async () => {
+        const root = await newProjectRoot();
+        const session = await createProject(root);
+        const sectionId = (await session.loadNotebook()).sectionIds[0] as string;
+        const section = await session.loadSection(sectionId);
+        const pageId = section.pageIds[0] as string;
+        await session.savePage(sectionId, pageRevision(pageId, "old"));
+        if (operation === "trash-restore") {
+          await new ProjectHierarchyService(session).deletePage(sectionId, pageId, true);
+        }
+        await session.close();
+        const live = `sections/${sectionId}/pages/${pageId}`;
+        const trashed = `trash/pages/${pageId}`;
+        const deleting = operation === "trash-move";
+        const item = {
+          kind: "page",
+          id: pageId,
+          title: "Before",
+          sectionId,
+          sectionTitle: section.title,
+          index: 0,
+          deletedAt: "2026-12-14T00:00:00.000Z",
+          deletedBy: null,
+        };
+        const run = (storage: FileSystemProjectStorage) =>
+          storage.moveTrashDirectory(
+            operation,
+            deleting ? { from: live, to: trashed } : { from: trashed, to: live },
+            [
+              {
+                path: `sections/${sectionId}/section.json`,
+                contents: serializeCanonicalJson({ ...section, pageIds: deleting ? [] : [pageId] }),
+              },
+              {
+                path: "trash/manifest.json",
+                contents: serializeCanonicalJson({
+                  schemaVersion: 1,
+                  items: deleting ? [item] : [],
+                }),
+              },
+            ],
+          );
+        return { root, sectionId, pageId, run, deleting };
+      };
+
+      const steps: OperationStep[] = [];
+      const counted = await createFixture();
+      await counted.run(
+        new FileSystemProjectStorage(counted.root, [], { beforeOperationStep: recordSteps(steps) }),
+      );
+      expect(steps).toHaveLength(7);
+
+      for (const [index, step] of steps.entries()) {
+        const committed = step.phase === "apply" || step.phase === "complete";
+        for (const interruptRecoveryAt of committed ? [undefined, 0, 2] : [undefined]) {
+          const fixture = await createFixture();
+          await expect(
+            fixture.run(
+              new FileSystemProjectStorage(fixture.root, [], {
+                beforeOperationStep: interruptAt(index),
+              }),
+            ),
+          ).rejects.toBeInstanceOf(Interruption);
+          if (interruptRecoveryAt !== undefined) {
+            await recoverInterruptedOperations(fixture.root, {
+              beforeStep: interruptAt(interruptRecoveryAt),
+            }).catch((error: unknown) => {
+              if (!(error instanceof Interruption)) throw error;
+            });
+          }
+          // Before the commit the page stays where it was; after it, recovery finishes the move.
+          const inTrash = committed === fixture.deleting;
+          const session = await openProject(fixture.root);
+          expect((await session.loadSection(fixture.sectionId)).pageIds).toEqual(
+            inTrash ? [] : [fixture.pageId],
+          );
+          expect((await session.loadTrashManifest()).items.map((item) => item.id)).toEqual(
+            inTrash ? [fixture.pageId] : [],
+          );
+          if (!inTrash) {
+            expect(await session.loadPage(fixture.sectionId, fixture.pageId)).toEqual(
+              pageRevision(fixture.pageId, "old"),
+            );
+          }
+          await session.close();
+          const [present, absent] = inTrash
+            ? [
+                ["trash", "pages"],
+                ["sections", fixture.sectionId, "pages"],
+              ]
+            : [
+                ["sections", fixture.sectionId, "pages"],
+                ["trash", "pages"],
+              ];
+          await access(join(fixture.root, ...present, fixture.pageId, "canvas.jsonl"));
+          await expect(access(join(fixture.root, ...absent, fixture.pageId))).rejects.toThrow();
           expect(await readdir(join(fixture.root, RECOVERY_DIRECTORY))).toEqual([]);
         }
       }

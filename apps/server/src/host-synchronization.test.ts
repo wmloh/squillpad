@@ -892,6 +892,17 @@ describe("host synchronization", () => {
       await eventually(
         () => fixture.synchronization.status().canonical?.[survivorKey]?.dirty === true,
       );
+      const deletedKey = `${fixture.projectId}:${fixture.pageId}`;
+      if (kind === "page") {
+        // Unsaved edits on the deleted page are saved into the recycle bin.
+        replacePageContent(deletedClient.document, {
+          canvas: [markdownRecord()],
+          markdown: { [MARKDOWN_ID]: "unsaved when deleted" },
+        });
+        await eventually(
+          () => fixture.synchronization.status().canonical?.[deletedKey]?.dirty === true,
+        );
+      }
       if (kind === "section") {
         // A confirmed section deletion also clears an existing error within the section.
         await writeFile(canvasPath(fixture), "{ malformed canvas }\n");
@@ -926,6 +937,14 @@ describe("host synchronization", () => {
       });
       expect(fixture.synchronization.status().canonicalError).toBeUndefined();
       expect(survivorClient.status).toBe("synchronized");
+      if (kind === "page") {
+        expect(
+          await readFile(
+            join(fixture.root, "trash", "pages", fixture.pageId, "markdown", `${MARKDOWN_ID}.md`),
+            "utf8",
+          ),
+        ).toBe("unsaved when deleted");
+      }
       const before = fixture.synchronization.status().canonical?.[survivorKey]?.revision ?? 0;
       updateMarkdownSource(survivorClient.document, MARKDOWN_ID, "saved after deletion");
       await eventually(
@@ -957,6 +976,14 @@ describe("host synchronization", () => {
         ({ manifest }) => manifest.pageIds,
       );
       for (const deleted of sectionPageIds) expect(remainingIds).not.toContain(deleted);
+      if (kind === "page") {
+        await restarted.hierarchy.restoreTrashItem(fixture.pageId);
+        expect(
+          (await restarted.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[
+            MARKDOWN_ID
+          ],
+        ).toBe("unsaved when deleted");
+      }
       expect(
         (await restarted.hierarchy.loadPage(section.manifest.id, survivor.id)).markdown[
           MARKDOWN_ID

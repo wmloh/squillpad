@@ -16,6 +16,7 @@ import {
   serializeCanonicalJson,
   type NotebookHierarchy,
   type ProjectSettingsExport,
+  type TrashItem,
 } from "@squillpad/core-model";
 import type { SynchronizationStatus } from "@squillpad/synchronization";
 import {
@@ -86,6 +87,11 @@ type PendingDeletion =
       readonly pageId: string;
       readonly title: string;
     };
+
+/** A permanent recycle bin deletion awaiting confirmation; only the host can request one. */
+type PendingPurge =
+  | { readonly kind: "item"; readonly item: TrashItem }
+  | { readonly kind: "empty"; readonly count: number };
 
 export type { ProjectPresenceMember } from "./app-types";
 
@@ -175,6 +181,7 @@ export function App() {
   const navigationToggleRef = useRef<HTMLButtonElement>(null);
   const fileMenuRef = useRef<HTMLDetailsElement>(null);
   const sectionSettingsRef = useRef<HTMLDetailsElement>(null);
+  const recycleBinRef = useRef<HTMLDetailsElement>(null);
   const lanSharingRef = useRef<HTMLDetailsElement>(null);
   const storageDiagnosticsRef = useRef<HTMLDetailsElement>(null);
   const hostStopRef = useRef<HTMLDetailsElement>(null);
@@ -203,6 +210,9 @@ export function App() {
   const [canvasSelectionCount, setCanvasSelectionCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion>();
+  const [pendingPurge, setPendingPurge] = useState<PendingPurge>();
+  // Bumped after recycle bin commands so an open bin reloads even when the hierarchy is unchanged.
+  const [recycleBinRevision, setRecycleBinRevision] = useState(0);
   const deletionFocusTargetRef = useRef<PendingDeletion>(undefined);
   if (pendingDeletion !== undefined) deletionFocusTargetRef.current = pendingDeletion;
   // The context menu that opened the confirmation is gone once it closes, so return focus to the
@@ -513,6 +523,7 @@ export function App() {
     () => [
       fileMenuRef.current,
       sectionSettingsRef.current,
+      recycleBinRef.current,
       lanSharingRef.current,
       storageDiagnosticsRef.current,
       hostStopRef.current,
@@ -864,7 +875,43 @@ export function App() {
           };
     void command(value, () => {
       setPendingDeletion(undefined);
+      setRecycleBinRevision((revision) => revision + 1);
     });
+  };
+
+  /** Restores a recycle bin item and selects it, or the first page of a restored section. */
+  const restoreTrashItem = (item: TrashItem) => {
+    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
+    void command({ action: "restore-trash-item", itemId: item.id }, (next) => {
+      setRecycleBinRevision((revision) => revision + 1);
+      const section = next.sections.find((candidate) =>
+        item.kind === "section"
+          ? candidate.manifest.id === item.id
+          : candidate.manifest.pageIds.includes(item.id),
+      );
+      if (section === undefined) return;
+      const pageId = item.kind === "page" ? item.id : section.manifest.pageIds[0];
+      setSelection({ sectionId: section.manifest.id, ...(pageId === undefined ? {} : { pageId }) });
+    });
+  };
+
+  const requestPurge = (purge: PendingPurge) => {
+    if (!hostSessionRef.current || clientReadOnlyRef.current || busy) return;
+    setPendingPurge(purge);
+  };
+
+  const confirmPendingPurge = () => {
+    const pending = pendingPurge;
+    if (pending === undefined || clientReadOnlyRef.current || busy) return;
+    void command(
+      pending.kind === "item"
+        ? { action: "purge-trash-item", itemId: pending.item.id }
+        : { action: "empty-trash" },
+      () => {
+        setPendingPurge(undefined);
+        setRecycleBinRevision((revision) => revision + 1);
+      },
+    );
   };
 
   const toggleTheme = () => {
@@ -1053,6 +1100,15 @@ export function App() {
         mutationDisabled={mutationDisabled}
         navigationDisabled={navigationDisabled}
         theme={applicationPreferences.theme}
+        recycleBin={{
+          detailsRef: recycleBinRef,
+          hierarchy,
+          revision: recycleBinRevision,
+          disabled: mutationDisabled,
+          onRestore: restoreTrashItem,
+          onRequestPurge: (item) => requestPurge({ kind: "item", item }),
+          onRequestEmpty: (count) => requestPurge({ kind: "empty", count }),
+        }}
         settings={{
           detailsRef: sectionSettingsRef,
           markdownBoxAppearance,
@@ -1252,14 +1308,16 @@ export function App() {
         description={
           pendingDeletion?.kind === "section" ? (
             <>
-              Delete <strong>“{pendingDeletion.title}”</strong> and all {pendingDeletion.pageCount}{" "}
-              {pendingDeletion.pageCount === 1 ? "page" : "pages"}? This cannot be undone.
+              Move <strong>“{pendingDeletion.title}”</strong> and its {pendingDeletion.pageCount}{" "}
+              {pendingDeletion.pageCount === 1 ? "page" : "pages"} to the recycle bin? You can
+              restore them from the bin in the sidebar footer.
             </>
           ) : pendingDeletion === undefined ? (
             ""
           ) : (
             <>
-              Delete <strong>“{pendingDeletion.title}”</strong>? This cannot be undone.
+              Move <strong>“{pendingDeletion.title}”</strong> to the recycle bin? You can restore it
+              from the bin in the sidebar footer.
             </>
           )
         }
@@ -1269,6 +1327,32 @@ export function App() {
         onConfirm={confirmPendingDeletion}
         onCancel={() => setPendingDeletion(undefined)}
         fallbackFocus={deletionDialogFallbackFocus}
+      />
+      <ConfirmationDialog
+        open={pendingPurge !== undefined}
+        title={pendingPurge?.kind === "empty" ? "Empty recycle bin?" : "Delete forever?"}
+        description={
+          pendingPurge === undefined ? (
+            ""
+          ) : pendingPurge.kind === "empty" ? (
+            <>
+              Permanently delete {pendingPurge.count === 1 ? "the" : `all ${pendingPurge.count}`}{" "}
+              {pendingPurge.count === 1 ? "item" : "items"} in the recycle bin? This cannot be
+              undone.
+            </>
+          ) : (
+            <>
+              Permanently delete <strong>“{pendingPurge.item.title}”</strong>
+              {pendingPurge.item.kind === "section" ? " and its pages" : ""}? This cannot be undone.
+            </>
+          )
+        }
+        confirmLabel={pendingPurge?.kind === "empty" ? "Empty bin" : "Delete forever"}
+        busyLabel="Deleting…"
+        busy={busy}
+        onConfirm={confirmPendingPurge}
+        onCancel={() => setPendingPurge(undefined)}
+        fallbackFocus={() => recycleBinRef.current?.querySelector("summary")}
       />
     </main>
   );

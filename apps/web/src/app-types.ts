@@ -51,6 +51,8 @@ export interface StorageDiagnosticsResponse {
   readonly canonicalFileCount: number;
   readonly runtimeCacheBytes: number;
   readonly runtimeCacheFileCount: number;
+  readonly trashBytes: number;
+  readonly trashFileCount: number;
 }
 
 export interface RuntimeCacheCleanupResponse {

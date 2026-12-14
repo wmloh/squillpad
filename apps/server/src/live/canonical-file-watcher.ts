@@ -288,7 +288,7 @@ async function scanCanonicalFiles(projectRoot: string): Promise<CanonicalFileMap
   async function visit(directory: string, relativeDirectory: string): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === ".squillpad-runtime" || entry.name === ".git") continue;
+      if (isUnwatchedEntry(entry.name, relativeDirectory)) continue;
       const absolutePath = join(directory, entry.name);
       const relativePath = join(relativeDirectory, entry.name).split(sep).join("/");
       if (entry.isDirectory()) {
@@ -307,14 +307,29 @@ async function scanCanonicalFiles(projectRoot: string): Promise<CanonicalFileMap
   }
 }
 
-async function collectWatchDirectories(root: string, result: Set<string>): Promise<void> {
+async function collectWatchDirectories(
+  root: string,
+  result: Set<string>,
+  relativeDirectory = "",
+): Promise<void> {
   result.add(root);
   for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.name === ".squillpad-runtime" || entry.name === ".git" || !entry.isDirectory()) {
-      continue;
-    }
-    await collectWatchDirectories(join(root, entry.name), result);
+    if (isUnwatchedEntry(entry.name, relativeDirectory) || !entry.isDirectory()) continue;
+    await collectWatchDirectories(
+      join(root, entry.name),
+      result,
+      join(relativeDirectory, entry.name),
+    );
   }
+}
+
+/** Runtime state, Git data and the recycle bin hold no live canonical files. */
+function isUnwatchedEntry(name: string, relativeDirectory: string): boolean {
+  return (
+    name === ".squillpad-runtime" ||
+    name === ".git" ||
+    (relativeDirectory === "" && name === "trash")
+  );
 }
 
 function changedCanonicalPaths(
@@ -353,7 +368,9 @@ function isIgnoredPath(path: string, root: string): boolean {
     relativePath === ".squillpad-runtime" ||
     relativePath.startsWith(".squillpad-runtime/") ||
     relativePath === ".git" ||
-    relativePath.startsWith(".git/")
+    relativePath.startsWith(".git/") ||
+    relativePath === "trash" ||
+    relativePath.startsWith("trash/")
   );
 }
 

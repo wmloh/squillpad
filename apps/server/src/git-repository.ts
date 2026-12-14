@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { execFile, type ExecFileException } from "node:child_process";
-import { lstat, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 
 import type { RepositoryLineChanges } from "@squillpad/core-model";
 
@@ -93,6 +93,30 @@ export class GitRepository {
       if (isFileSystemError(error, "ENOENT")) return false;
       throw error;
     }
+  }
+
+  /** Adds missing patterns to the repository's untracked `info/exclude` file. */
+  async ensureLocalExclude(patterns: readonly string[]): Promise<void> {
+    if (!(await this.hasRepository())) return;
+    const path = resolve(
+      this.#root,
+      await this.required(
+        ["rev-parse", "--git-path", "info/exclude"],
+        "Git exclude file is missing",
+      ),
+    );
+    let current = "";
+    try {
+      current = await readFile(path, "utf8");
+    } catch (error) {
+      if (!isFileSystemError(error, "ENOENT")) throw error;
+    }
+    const lines = new Set(current.split(/\r?\n/).map((line) => line.trim()));
+    const missing = patterns.filter((pattern) => !lines.has(pattern));
+    if (missing.length === 0) return;
+    await mkdir(dirname(path), { recursive: true });
+    const separator = current.length > 0 && !current.endsWith("\n") ? "\n" : "";
+    await appendFile(path, `${separator}${missing.join("\n")}\n`, "utf8");
   }
 
   head(): Promise<string | undefined> {

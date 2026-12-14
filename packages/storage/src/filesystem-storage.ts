@@ -1,9 +1,12 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
+  EMPTY_TRASH_MANIFEST,
+  TRASH_MANIFEST_PATH,
+  parseTrashManifest,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
   validateCanvasRecords,
@@ -16,6 +19,7 @@ import {
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
+  type TrashManifest,
   type ValidationResult,
 } from "@squillpad/core-model";
 
@@ -270,6 +274,101 @@ export class FileSystemProjectStorage implements ProjectStorage {
         { from, to },
       );
     });
+  }
+
+  /** Reads the recycle bin manifest; a project without one has an empty bin. */
+  async loadTrashManifest(): Promise<TrashManifest> {
+    const filePath = await this.#safeWritePath(TRASH_MANIFEST_PATH);
+    await this.#assertNoSymlinks(filePath);
+    let source: string;
+    try {
+      source = decodeUtf8(await readFile(filePath));
+    } catch (error) {
+      if (isMissingFileError(error)) return EMPTY_TRASH_MANIFEST;
+      throw new CanonicalStorageError(
+        `Unable to read ${filePath}: ${errorMessage(error)}`,
+        filePath,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(source);
+    } catch (error) {
+      throw new CanonicalStorageError(
+        `Malformed JSON in ${filePath}: ${errorMessage(error)}`,
+        filePath,
+      );
+    }
+    const manifest = parseTrashManifest(parsed);
+    if (manifest === undefined) {
+      throw new CanonicalStorageError("The recycle bin manifest is invalid", filePath);
+    }
+    return manifest;
+  }
+
+  /** Reads the manifest of a whole section kept in the recycle bin. */
+  async loadTrashedSection(sectionId: string): Promise<SectionManifest> {
+    assertStableId(sectionId, "section ID");
+    const filePath = await this.#safeExistingPath(
+      `${trashedSectionDirectory(sectionId)}/section.json`,
+    );
+    const section = await this.#loadJson(filePath, "section", validateSectionManifest);
+    if (section.id !== sectionId) throw identityMismatch(filePath, sectionId, section.id);
+    return section;
+  }
+
+  /**
+   * Moves a page or section directory into or out of the recycle bin and replaces the affected
+   * manifests as one recoverable operation. The journal accepts only matching bin locations.
+   */
+  async moveTrashDirectory(
+    operation: "trash-move" | "trash-restore",
+    move: PlannedDirectoryMove,
+    changes: readonly { readonly path: string; readonly contents: string | undefined }[],
+  ): Promise<void> {
+    await this.#journaled(async () => {
+      await this.#assertRealDirectory(move.from);
+      const targetPath = await this.#safeWritePath(move.to);
+      await this.#assertNoSymlinks(targetPath);
+      try {
+        await lstat(targetPath);
+        throw new CanonicalStorageError("The destination directory already exists", targetPath);
+      } catch (error) {
+        if (!isMissingFileError(error)) throw error;
+      }
+      await this.#replaceFiles(operation, changes, move);
+    });
+  }
+
+  /** Permanently removes one page or section directory from the recycle bin, if present. */
+  async removeTrashDirectory(relativePath: string): Promise<void> {
+    if (!/^trash\/(?:pages|sections)\/[^/]+$/.test(relativePath)) {
+      throw new CanonicalStorageError("Only recycle bin items can be removed", relativePath);
+    }
+    assertStableId(relativePath.slice(relativePath.lastIndexOf("/") + 1), "recycle bin item ID");
+    await this.#journaled(async () => {
+      const directory = await this.#safeWritePath(relativePath);
+      await this.#assertNoSymlinks(directory);
+      try {
+        if (!(await lstat(directory)).isDirectory()) {
+          throw new CanonicalStorageError("Recycle bin item must be a real directory", directory);
+        }
+      } catch (error) {
+        if (isMissingFileError(error)) return;
+        throw error;
+      }
+      await rm(directory, { recursive: true });
+    });
+  }
+
+  /** Replaces the recycle bin manifest atomically. */
+  async saveTrashManifest(manifest: TrashManifest): Promise<void> {
+    if (parseTrashManifest(manifest) === undefined) {
+      throw new CanonicalStorageError("The recycle bin manifest is invalid", TRASH_MANIFEST_PATH);
+    }
+    await this.#journaled(() =>
+      this.#atomicWrite(TRASH_MANIFEST_PATH, serializeCanonicalJson(manifest)),
+    );
   }
 
   /** Completes any journaled operation left unfinished by an earlier failed replacement. */
@@ -560,6 +659,10 @@ export class FileSystemProjectStorage implements ProjectStorage {
       }
     }
   }
+}
+
+function trashedSectionDirectory(sectionId: string): string {
+  return `trash/sections/${sectionId}`;
 }
 
 function pageAssetPath(sectionId: string, pageId: string, asset: string): string {

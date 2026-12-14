@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { parseTrashManifest } from "./recycle-bin";
+
 import {
   ARCHIVED_METADATA_KEY,
   BUILT_IN_NOTEBOOK_ICONS,
@@ -50,5 +52,39 @@ describe("archived metadata", () => {
     const archived = withArchived({ keep: 1 }, true);
     expect(readArchived(archived)).toBe(true);
     expect(withArchived(archived, false)).toEqual({ keep: 1 });
+  });
+});
+
+describe("recycle bin manifest", () => {
+  const section = "123e4567-e89b-42d3-a456-426614174000";
+  const page = "223e4567-e89b-42d3-a456-426614174001";
+  const pageItem = {
+    kind: "page",
+    id: page,
+    title: "Plans",
+    icon: "star",
+    sectionId: section,
+    sectionTitle: "Work",
+    index: 2,
+    deletedAt: "2026-12-14T10:00:00.000Z",
+    deletedBy: null,
+  };
+  const sectionItem = { ...pageItem, kind: "section", id: section, icon: undefined, pageCount: 3 };
+
+  it("accepts page and section items and rejects inconsistent ones", () => {
+    const manifest = { schemaVersion: 1, items: [pageItem, sectionItem] };
+    expect(parseTrashManifest(manifest)).toBe(manifest);
+    for (const items of [
+      [pageItem, pageItem],
+      [{ ...pageItem, sectionId: page }],
+      [{ ...pageItem, pageCount: 1 }],
+      [{ ...sectionItem, pageCount: undefined }],
+      [{ ...pageItem, index: -1 }],
+      [{ ...pageItem, deletedAt: "yesterday" }],
+      [{ ...pageItem, icon: "not-an-icon" }],
+    ]) {
+      expect(parseTrashManifest({ schemaVersion: 1, items })).toBeUndefined();
+    }
+    expect(parseTrashManifest({ schemaVersion: 2, items: [] })).toBeUndefined();
   });
 });

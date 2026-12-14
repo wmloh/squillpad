@@ -5,12 +5,16 @@ import { validateCanvasRecords } from "@squillpad/core-model";
 
 const RUNTIME_DIRECTORY = ".squillpad-runtime";
 const RUNTIME_SYNC_DIRECTORY = "sync";
+const TRASH_DIRECTORY = "trash";
 
 export interface ProjectStorageDiagnostics {
   readonly canonicalBytes: number;
   readonly canonicalFileCount: number;
   readonly runtimeCacheBytes: number;
   readonly runtimeCacheFileCount: number;
+  /** Recycle bin contents, counted apart from the live project files. */
+  readonly trashBytes: number;
+  readonly trashFileCount: number;
   readonly measuredAt: string;
 }
 
@@ -74,18 +78,21 @@ export async function cleanupOrphanImageAssets(
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ASSET_FILENAME_PATTERN = /^[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;
 
-/** Measures canonical project files and disposable runtime files independently. */
+/** Measures canonical project files, the recycle bin and disposable runtime files independently. */
 export async function inspectProjectStorage(
   projectRoot: string,
 ): Promise<ProjectStorageDiagnostics> {
   const root = await validateProjectRoot(projectRoot);
   const canonical = await measureDirectory(root, true);
   const runtime = await measureOptionalDirectory(join(root, RUNTIME_DIRECTORY));
+  const trash = await measureOptionalDirectory(join(root, TRASH_DIRECTORY));
   return {
     canonicalBytes: canonical.bytes,
     canonicalFileCount: canonical.fileCount,
     runtimeCacheBytes: runtime.bytes,
     runtimeCacheFileCount: runtime.fileCount,
+    trashBytes: trash.bytes,
+    trashFileCount: trash.fileCount,
     measuredAt: new Date().toISOString(),
   };
 }
@@ -131,7 +138,9 @@ async function measureDirectory(directory: string, skipRuntimeAtRoot: boolean): 
   let bytes = 0;
   let fileCount = 0;
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (skipRuntimeAtRoot && entry.name === RUNTIME_DIRECTORY) continue;
+    if (skipRuntimeAtRoot && (entry.name === RUNTIME_DIRECTORY || entry.name === TRASH_DIRECTORY)) {
+      continue;
+    }
     if (entry.name === ".git") continue;
     const entryPath = join(directory, entry.name);
     if (entry.isSymbolicLink()) {
@@ -154,7 +163,7 @@ async function measureOptionalDirectory(directory: string): Promise<SizeTotal> {
   try {
     const stats = await lstat(directory);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
-      throw new Error(`Runtime cache path must be a real directory: ${directory}`);
+      throw new Error(`Storage diagnostics path must be a real directory: ${directory}`);
     }
     return measureDirectory(directory, false);
   } catch (error) {

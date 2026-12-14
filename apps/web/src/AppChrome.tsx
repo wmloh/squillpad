@@ -207,8 +207,12 @@ export function AppChrome({
                 </summary>
                 <div data-animated-menu aria-label="Project storage">
                   <span>Project files {formatByteCount(storageDiagnostics.canonicalBytes)}</span>
+                  <span>Recycle bin {formatByteCount(storageDiagnostics.trashBytes)}</span>
                   <span>Runtime cache {formatByteCount(storageDiagnostics.runtimeCacheBytes)}</span>
-                  <small>Clearing removes stored sync history only. Project files are kept.</small>
+                  <small>
+                    Clearing removes stored sync history only. Project files and the recycle bin are
+                    kept.
+                  </small>
                   <button
                     type="button"
                     disabled={cleaningRuntimeCache || clientReadOnly}

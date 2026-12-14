@@ -11,7 +11,12 @@ const JOURNAL_VERSION = 1;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const OPERATION_DIRECTORY_PATTERN = new RegExp(`^\\d{13}-${UUID}$`);
 const PAGE_DIRECTORY_PATTERN = new RegExp(`^sections/(${UUID})/pages/(${UUID})$`);
+const SECTION_DIRECTORY_PATTERN = new RegExp(`^sections/(${UUID})$`);
+const TRASHED_PAGE_PATTERN = new RegExp(`^trash/pages/(${UUID})$`);
+const TRASHED_SECTION_PATTERN = new RegExp(`^trash/sections/(${UUID})$`);
 const JOURNAL_FILE_PATTERNS = [
+  /^notebook\.json$/,
+  /^trash\/manifest\.json$/,
   new RegExp(`^sections/${UUID}/section\\.json$`),
   new RegExp(`^sections/${UUID}/pages/${UUID}/(?:page\\.json|canvas\\.jsonl)$`),
   new RegExp(`^sections/${UUID}/pages/${UUID}/markdown/${UUID}\\.md$`),
@@ -19,7 +24,14 @@ const JOURNAL_FILE_PATTERNS = [
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const STAGED_PATTERN = /^staged-\d+$/;
 
-export type JournaledOperationKind = "page-save" | "page-move";
+export type JournaledOperationKind = "page-save" | "page-move" | "trash-move" | "trash-restore";
+
+const OPERATION_LABELS: Readonly<Record<JournaledOperationKind, string>> = {
+  "page-save": "page save",
+  "page-move": "page move",
+  "trash-move": "move to the recycle bin",
+  "trash-restore": "restore from the recycle bin",
+};
 
 /** Boundary reported before each durable step, used by tests to simulate interruption. */
 export interface OperationStep {
@@ -37,7 +49,7 @@ export interface PlannedFileChange {
   readonly after: string | undefined;
 }
 
-/** A canonical page directory moved between sections before its manifests change. */
+/** A page or section directory moved between sections or the recycle bin before manifests change. */
 export interface PlannedDirectoryMove {
   readonly from: string;
   readonly to: string;
@@ -255,7 +267,7 @@ async function pendingEntries(
       else
         conflict ??= {
           path: entry.to,
-          reason: "the page directory exists in both or neither section",
+          reason: "the directory exists in both or neither location",
         };
       continue;
     }
@@ -278,7 +290,7 @@ async function pendingEntries(
   if (conflict === undefined) return pending;
   if (mode === "live" && done === 0) return undefined;
   throw new OperationRecoveryError(
-    `An interrupted ${journal.operation === "page-move" ? "page move" : "page save"} could not be completed because ${conflict.path} ${conflict.reason}. Its staged revision was kept in ${directory}. Keep the intended page files, then remove that directory before reopening.`,
+    `An interrupted ${OPERATION_LABELS[journal.operation]} could not be completed because ${conflict.path} ${conflict.reason}. Its staged revision was kept in ${directory}. Keep the intended page files, then remove that directory before reopening.`,
     join(root, conflict.path),
     directory,
   );
@@ -297,7 +309,8 @@ function validateJournal(value: unknown, directory: string): Journal {
     journal.version !== JOURNAL_VERSION ||
     typeof journal.id !== "string" ||
     !new RegExp(`^${UUID}$`).test(journal.id) ||
-    (journal.operation !== "page-save" && journal.operation !== "page-move") ||
+    typeof journal.operation !== "string" ||
+    !Object.hasOwn(OPERATION_LABELS, journal.operation) ||
     typeof journal.createdAt !== "string" ||
     !Array.isArray(journal.entries) ||
     journal.entries.length === 0
@@ -309,10 +322,7 @@ function validateJournal(value: unknown, directory: string): Journal {
     if (typeof entry !== "object" || entry === null) throw invalid();
     const record = entry as Record<string, unknown>;
     if (record.type === "directory-move") {
-      const from =
-        typeof record.from === "string" ? PAGE_DIRECTORY_PATTERN.exec(record.from) : null;
-      const to = typeof record.to === "string" ? PAGE_DIRECTORY_PATTERN.exec(record.to) : null;
-      if (index !== 0 || from === null || to === null || from[1] === to[1] || from[2] !== to[2]) {
+      if (index !== 0 || !isAllowedDirectoryMove(journal.operation, record)) {
         throw invalid();
       }
       continue;
@@ -336,6 +346,23 @@ function validateJournal(value: unknown, directory: string): Journal {
     paths.add(record.path);
   }
   return value as Journal;
+}
+
+/** Page moves stay between sections; recycle bin moves keep the page or section ID. */
+function isAllowedDirectoryMove(operation: string, record: Record<string, unknown>): boolean {
+  if (typeof record.from !== "string" || typeof record.to !== "string") return false;
+  const { from, to } = record;
+  if (operation === "page-move") {
+    const source = PAGE_DIRECTORY_PATTERN.exec(from);
+    const target = PAGE_DIRECTORY_PATTERN.exec(to);
+    return source !== null && target !== null && source[1] !== target[1] && source[2] === target[2];
+  }
+  const [live, trashed] = operation === "trash-move" ? [from, to] : [to, from];
+  if (operation !== "trash-move" && operation !== "trash-restore") return false;
+  const page = PAGE_DIRECTORY_PATTERN.exec(live);
+  if (page !== null) return TRASHED_PAGE_PATTERN.exec(trashed)?.[1] === page[2];
+  const section = SECTION_DIRECTORY_PATTERN.exec(live);
+  return section !== null && TRASHED_SECTION_PATTERN.exec(trashed)?.[1] === section[1];
 }
 
 function isOptionalHash(value: unknown): boolean {

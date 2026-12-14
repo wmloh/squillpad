@@ -123,6 +123,28 @@ describe("repository synchronization", () => {
     expect(published).not.toHaveProperty("sessions");
   });
 
+  it("keeps the recycle bin out of snapshots, even for projects created before it", async () => {
+    const fixture = await createFixture();
+    const gitignore = join(fixture.projectRoot, ".gitignore");
+    await writeFile(
+      gitignore,
+      (await readFile(gitignore, "utf8")).replace(/^# SquillPad recycle bin.*\n\/trash\/\n\n/m, ""),
+    );
+    expect(await readFile(gitignore, "utf8")).not.toContain("trash");
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]!.manifest.id;
+    await hierarchy.createPage(sectionId, "Kept");
+    await hierarchy.deletePage(sectionId, initial.sections[0]!.pages[0]!.id, true);
+
+    await expect(fixture.service().configure(fixture.remoteUrl)).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const files = await gitOutput(fixture.projectRoot, ["ls-tree", "-r", "--name-only", "HEAD"]);
+    expect(files).not.toContain("trash/");
+    expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
+  });
+
   it("checks remote changes without committing or applying them", async () => {
     const fixture = await createFixture();
     let flushes = 0;

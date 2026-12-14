@@ -50,6 +50,7 @@ export type { RepositoryMergePageOverride } from "./repository-snapshot-content.
 export type AffectedPage = RepositoryAffectedPage;
 
 const REMOTE_NAME = "squillpad-sync";
+const LOCAL_EXCLUDES = ["/trash/"] as const;
 const SYNC_BRANCH_KEY = "squillpad.syncBranch";
 
 export interface RepositorySynchronizationOptions {
@@ -612,7 +613,12 @@ export class RepositorySynchronizationService {
   }
 
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.#pending.then(operation, operation);
+    // The recycle bin stays on this device, so Git must never see it, even in older projects.
+    const run = async () => {
+      await this.#git.ensureLocalExclude(LOCAL_EXCLUDES);
+      return operation();
+    };
+    const result = this.#pending.then(run, run);
     this.#pending = result.catch(() => undefined);
     return result;
   }
@@ -872,6 +878,7 @@ export class RepositorySynchronizationService {
   async #ensureRepository(): Promise<void> {
     if (await this.#git.hasRepository()) return;
     await this.#git.run(["init", "--initial-branch=main"]);
+    await this.#git.ensureLocalExclude(LOCAL_EXCLUDES);
   }
 
   async #assertConfigured(): Promise<void> {

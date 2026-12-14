@@ -102,24 +102,7 @@ export function AppSettings({
   onLanHostingEnabledChange,
   onPasswordsRequiredChange,
 }: AppSettingsProps) {
-  useEffect(() => {
-    const repositionSettingsMenu = () => {
-      const details = detailsRef.current;
-      if (details === null || !details.open) return;
-      positionSettingsMenu(details);
-      refreshAnimatedMenuOrigin(details);
-    };
-    window.addEventListener("resize", repositionSettingsMenu);
-    window.addEventListener("scroll", repositionSettingsMenu, true);
-    window.visualViewport?.addEventListener("resize", repositionSettingsMenu);
-    window.visualViewport?.addEventListener("scroll", repositionSettingsMenu);
-    return () => {
-      window.removeEventListener("resize", repositionSettingsMenu);
-      window.removeEventListener("scroll", repositionSettingsMenu, true);
-      window.visualViewport?.removeEventListener("resize", repositionSettingsMenu);
-      window.visualViewport?.removeEventListener("scroll", repositionSettingsMenu);
-    };
-  }, [detailsRef]);
+  useFooterMenuPosition(detailsRef);
 
   return (
     <details
@@ -127,7 +110,7 @@ export function AppSettings({
       className="topbar-settings section-settings"
       onToggle={(event) => {
         const details = event.currentTarget;
-        if (details.open) positionSettingsMenu(details);
+        if (details.open) positionFooterMenu(details);
         prepareAnimatedMenu(details);
       }}
       onAnimationEnd={(event) => {
@@ -145,7 +128,7 @@ export function AppSettings({
         onClick={(event) => {
           const details = event.currentTarget.parentElement;
           if (details instanceof HTMLDetailsElement && !details.open) {
-            positionSettingsMenu(details);
+            positionFooterMenu(details);
           }
           prepareAnimatedMenuFromSummary(event.currentTarget, event);
         }}
@@ -428,7 +411,30 @@ export function AppSettings({
   );
 }
 
-function positionSettingsMenu(details: HTMLDetailsElement): void {
+/** Keeps an open sidebar-footer disclosure menu within the viewport as the layout changes. */
+export function useFooterMenuPosition(detailsRef: RefObject<HTMLDetailsElement | null>): void {
+  useEffect(() => {
+    const reposition = () => {
+      const details = detailsRef.current;
+      if (details === null || !details.open) return;
+      positionFooterMenu(details);
+      refreshAnimatedMenuOrigin(details);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    window.visualViewport?.addEventListener("resize", reposition);
+    window.visualViewport?.addEventListener("scroll", reposition);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+      window.visualViewport?.removeEventListener("resize", reposition);
+      window.visualViewport?.removeEventListener("scroll", reposition);
+    };
+  }, [detailsRef]);
+}
+
+/** Places a sidebar-footer disclosure menu beside its trigger, above it when roomier. */
+export function positionFooterMenu(details: HTMLDetailsElement): void {
   const summary = details.firstElementChild;
   const menu = [...details.children].find(
     (child): child is HTMLElement =>

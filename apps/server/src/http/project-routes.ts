@@ -234,6 +234,13 @@ async function handleHierarchyRequest(
       sendJson(response, 200, await hierarchy.load());
       return;
     }
+    if (request.method === "GET" && request.url === "/api/hierarchy/trash") {
+      sendJson(response, 200, {
+        items: await hierarchy.loadTrash(),
+        canPurge: hostPurgeAuthorized(authentication, request),
+      });
+      return;
+    }
     if (request.method !== "POST" || request.url !== "/api/hierarchy/commands") {
       sendJson(response, 404, { error: "Not found" });
       return;
@@ -243,7 +250,12 @@ async function handleHierarchyRequest(
     const action = requiredString(body, "action");
     if (action === "update-lan-sharing-default") {
       requireSharingAuthorization(authentication, request);
-    } else if (action === "update-autosave-frequency" || action === "update-lan-hosting") {
+    } else if (
+      action === "update-autosave-frequency" ||
+      action === "update-lan-hosting" ||
+      action === "purge-trash-item" ||
+      action === "empty-trash"
+    ) {
       requireProjectSettingsHostAuthorization(authentication, request);
     }
     if (action === "duplicate-page" || action === "duplicate-section") {
@@ -252,7 +264,8 @@ async function handleHierarchyRequest(
       sendJson(response, 200, result);
       return;
     }
-    const execute = () => executeHierarchyCommand(hierarchy, action, body);
+    const deletedBy = authentication?.status(request).username ?? null;
+    const execute = () => executeHierarchyCommand(hierarchy, action, body, deletedBy);
     const deletion =
       body.confirmed === true && (action === "delete-section" || action === "delete-page")
         ? {
@@ -321,10 +334,24 @@ function optionalReceipts(body: JsonBody): ReadonlyMap<string, number> {
   return receipts;
 }
 
+/** Reports whether a request may permanently delete recycle bin items. */
+function hostPurgeAuthorized(
+  authentication: AuthenticationService | undefined,
+  request: IncomingMessage,
+): boolean {
+  try {
+    requireProjectSettingsHostAuthorization(authentication, request);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function executeHierarchyCommand(
   hierarchy: ProjectHierarchyService,
   action: string,
   body: JsonBody,
+  deletedBy: string | null,
 ) {
   switch (action) {
     case "create-section":
@@ -363,7 +390,11 @@ async function executeHierarchyCommand(
     case "reorder-sections":
       return hierarchy.reorderSections(requiredStringArray(body, "sectionIds"));
     case "delete-section":
-      return hierarchy.deleteSection(requiredString(body, "sectionId"), body.confirmed === true);
+      return hierarchy.deleteSection(
+        requiredString(body, "sectionId"),
+        body.confirmed === true,
+        deletedBy,
+      );
     case "create-page":
       return hierarchy.createPage(
         requiredString(body, "sectionId"),
@@ -393,7 +424,14 @@ async function executeHierarchyCommand(
         requiredString(body, "sectionId"),
         requiredString(body, "pageId"),
         body.confirmed === true,
+        deletedBy,
       );
+    case "restore-trash-item":
+      return hierarchy.restoreTrashItem(requiredString(body, "itemId"));
+    case "purge-trash-item":
+      return hierarchy.purgeTrashItem(requiredString(body, "itemId"));
+    case "empty-trash":
+      return hierarchy.emptyTrash();
     case "update-ink-colors":
       return hierarchy.updateSynchronizedInkColors(requiredInkColors(body));
     case "update-markdown-box-appearance":

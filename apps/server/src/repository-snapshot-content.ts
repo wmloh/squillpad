@@ -201,13 +201,19 @@ export function applyMergePageOverride(
   }
 }
 
-/** Lists local root entries that would make the project directory unsafe to snapshot. */
+/**
+ * Lists local root entries that would make the project directory unsafe to snapshot. Runtime
+ * state and the recycle bin are local-only and excluded from Git.
+ */
 export async function unexpectedLocalPaths(projectRoot: string): Promise<readonly string[]> {
   const unexpected: string[] = [];
   const visit = async (directory: string, prefix: string): Promise<void> => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
-      if (prefix.length === 0 && (entry.name === ".git" || entry.name === ".squillpad-runtime")) {
+      if (
+        prefix.length === 0 &&
+        (entry.name === ".git" || entry.name === ".squillpad-runtime" || entry.name === "trash")
+      ) {
         continue;
       }
       if (entry.isSymbolicLink()) {

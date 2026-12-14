@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { lstat, rm } from "node:fs/promises";
+import { lstat, readdir, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
 import {
   CANONICAL_SCHEMA_VERSION,
+  EMPTY_TRASH_MANIFEST,
+  NOTEBOOK_ICON_METADATA_KEY,
+  TRASH_MANIFEST_PATH,
   MARKDOWN_FONT_SIZE_MAX,
   MARKDOWN_FONT_SIZE_MIN,
   isAutosaveIntervalSeconds,
@@ -15,6 +18,8 @@ import {
   isSynchronizedInkColors,
   readMarkdownBoxAppearance,
   mergePortableProjectSettings,
+  serializeCanonicalJson,
+  type CanonicalMetadata,
   type CanvasRecord,
   type AutosaveIntervalSeconds,
   type LaserPointerSettings,
@@ -26,6 +31,8 @@ import {
   type PortableProjectSettings,
   type SectionManifest,
   type SynchronizedInkColors,
+  type TrashItem,
+  type TrashManifest,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
   withArchived,
@@ -395,16 +402,41 @@ export class ProjectHierarchyService {
     });
   }
 
-  deleteSection(sectionId: string, confirmed: boolean): Promise<NotebookHierarchy> {
+  /** Moves a section with all its pages into the recycle bin. */
+  deleteSection(
+    sectionId: string,
+    confirmed: boolean,
+    deletedBy: string | null = null,
+  ): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {
       requireConfirmation(confirmed, "section");
       const notebook = await this.#session.loadNotebook();
       assertIncludes(notebook.sectionIds, sectionId, "section");
-      await this.#session.saveNotebook({
-        ...notebook,
-        sectionIds: notebook.sectionIds.filter((id) => id !== sectionId),
-      });
-      await removeCanonicalDirectory(this.#session.projectRoot, sectionDirectory(sectionId));
+      const section = await this.#session.loadSection(sectionId);
+      const trash = await this.#loadTrashForDeletion(sectionId);
+      const item: TrashItem = {
+        kind: "section",
+        id: sectionId,
+        title: section.title,
+        ...trashIcon(section.metadata),
+        sectionId,
+        sectionTitle: section.title,
+        index: notebook.sectionIds.indexOf(sectionId),
+        pageCount: section.pageIds.length,
+        deletedAt: new Date().toISOString(),
+        deletedBy,
+      };
+      await this.#session.moveTrashDirectory(
+        "trash-move",
+        { from: sectionPath(sectionId), to: trashedSectionPath(sectionId) },
+        [
+          notebookChange({
+            ...notebook,
+            sectionIds: notebook.sectionIds.filter((id) => id !== sectionId),
+          }),
+          trashChange({ ...trash, items: [...trash.items, item] }),
+        ],
+      );
     });
   }
 
@@ -558,16 +590,186 @@ export class ProjectHierarchyService {
     });
   }
 
-  deletePage(sectionId: string, pageId: string, confirmed: boolean): Promise<NotebookHierarchy> {
+  /** Moves a page into the recycle bin, remembering its section and position. */
+  deletePage(
+    sectionId: string,
+    pageId: string,
+    confirmed: boolean,
+    deletedBy: string | null = null,
+  ): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {
       requireConfirmation(confirmed, "page");
-      const { section } = await this.#loadReferencedPage(sectionId, pageId);
-      await this.#session.saveSection({
-        ...section,
-        pageIds: section.pageIds.filter((id) => id !== pageId),
-      });
-      await removeCanonicalDirectory(this.#session.projectRoot, pageDirectory(sectionId, pageId));
+      const { section, page } = await this.#loadReferencedPage(sectionId, pageId);
+      const trash = await this.#loadTrashForDeletion(pageId);
+      const item: TrashItem = {
+        kind: "page",
+        id: pageId,
+        title: page.title,
+        ...trashIcon(page.metadata),
+        sectionId,
+        sectionTitle: section.title,
+        index: section.pageIds.indexOf(pageId),
+        deletedAt: new Date().toISOString(),
+        deletedBy,
+      };
+      await this.#session.moveTrashDirectory(
+        "trash-move",
+        { from: pagePath(sectionId, pageId), to: trashedPagePath(pageId) },
+        [
+          sectionChange({ ...section, pageIds: section.pageIds.filter((id) => id !== pageId) }),
+          trashChange({ ...trash, items: [...trash.items, item] }),
+        ],
+      );
     });
+  }
+
+  /** Lists recycle bin items, most recently deleted last. */
+  async loadTrash(): Promise<readonly TrashItem[]> {
+    await this.#pendingMutation;
+    return (await this.#session.loadTrashManifest()).items;
+  }
+
+  /**
+   * Restores a recycle bin item to its original position, or the end of its section or notebook
+   * when that position is gone. A page whose section is in the bin brings the section back first;
+   * a page whose section was deleted forever gets a new section with the original ID and title.
+   */
+  restoreTrashItem(itemId: string): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const trash = await this.#session.loadTrashManifest();
+      const item = findTrashItem(trash, itemId);
+      if (item.kind === "section") {
+        await this.#restoreTrashedSection(trash, item);
+        return;
+      }
+      const notebook = await this.#session.loadNotebook();
+      const trashedSection = trash.items.find(
+        (candidate) => candidate.kind === "section" && candidate.id === item.sectionId,
+      );
+      if (!notebook.sectionIds.includes(item.sectionId) && trashedSection !== undefined) {
+        await this.#restoreTrashedSection(trash, trashedSection);
+      }
+      await this.#restoreTrashedPage(item);
+    });
+  }
+
+  /** Permanently deletes one recycle bin item. */
+  purgeTrashItem(itemId: string): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const trash = await this.#session.loadTrashManifest();
+      const item = findTrashItem(trash, itemId);
+      // Forget the item first: an interruption leaves only an unlisted directory for emptying.
+      await this.#session.saveTrashManifest({
+        ...trash,
+        items: trash.items.filter((candidate) => candidate.id !== itemId),
+      });
+      await this.#session.removeTrashDirectory(
+        item.kind === "page" ? trashedPagePath(item.id) : trashedSectionPath(item.id),
+      );
+    });
+  }
+
+  /** Permanently deletes everything in the recycle bin, including unlisted leftovers. */
+  emptyTrash(): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      await this.#session.saveTrashManifest(EMPTY_TRASH_MANIFEST);
+      for (const kind of ["pages", "sections"] as const) {
+        const directory = join(this.#session.projectRoot, "trash", kind);
+        let entries;
+        try {
+          entries = await readdir(directory, { withFileTypes: true });
+        } catch (error) {
+          if (isMissingPath(error)) continue;
+          throw error;
+        }
+        for (const entry of entries) {
+          if (!STABLE_ID.test(entry.name)) continue;
+          await this.#session.removeTrashDirectory(`trash/${kind}/${entry.name}`);
+        }
+      }
+    });
+  }
+
+  async #loadTrashForDeletion(itemId: string): Promise<TrashManifest> {
+    const trash = await this.#session.loadTrashManifest();
+    if (trash.items.some((item) => item.id === itemId)) {
+      throw new HierarchyError(
+        "conflict",
+        "An older copy of this item is already in the recycle bin. Restore it or delete it forever first.",
+      );
+    }
+    return trash;
+  }
+
+  async #restoreTrashedSection(trash: TrashManifest, item: TrashItem): Promise<void> {
+    const notebook = await this.#session.loadNotebook();
+    if (notebook.sectionIds.includes(item.id)) {
+      throw new HierarchyError("conflict", "This section is already in the notebook");
+    }
+    const section = await this.#session.loadTrashedSection(item.id);
+    await this.#assertPagesUnreferenced(notebook.sectionIds, section.pageIds);
+    const sectionIds = [...notebook.sectionIds];
+    sectionIds.splice(Math.min(item.index, sectionIds.length), 0, item.id);
+    await this.#session.moveTrashDirectory(
+      "trash-restore",
+      { from: trashedSectionPath(item.id), to: sectionPath(item.id) },
+      [notebookChange({ ...notebook, sectionIds }), trashChange(withoutTrashItem(trash, item.id))],
+    );
+  }
+
+  async #restoreTrashedPage(item: TrashItem): Promise<void> {
+    // A section restored just before this changed the manifest, so read it again.
+    const trash = await this.#session.loadTrashManifest();
+    const notebook = await this.#session.loadNotebook();
+    await this.#assertPagesUnreferenced(notebook.sectionIds, [item.id]);
+    const move = { from: trashedPagePath(item.id), to: pagePath(item.sectionId, item.id) };
+    const remaining = trashChange(withoutTrashItem(trash, item.id));
+    if (notebook.sectionIds.includes(item.sectionId)) {
+      const section = await this.#session.loadSection(item.sectionId);
+      const pageIds = [...section.pageIds];
+      pageIds.splice(Math.min(item.index, pageIds.length), 0, item.id);
+      await this.#session.moveTrashDirectory("trash-restore", move, [
+        sectionChange({ ...section, pageIds }),
+        remaining,
+      ]);
+      return;
+    }
+    // The original section is gone for good: recreate it at the end of the notebook.
+    try {
+      await lstat(join(this.#session.projectRoot, "sections", item.sectionId));
+      throw new HierarchyError(
+        "conflict",
+        `Unreferenced files for section ${item.sectionId} are in the way of this restore`,
+      );
+    } catch (error) {
+      if (!isMissingPath(error)) throw error;
+    }
+    await this.#session.moveTrashDirectory("trash-restore", move, [
+      sectionChange({
+        schemaVersion: CANONICAL_SCHEMA_VERSION,
+        id: item.sectionId,
+        title: item.sectionTitle,
+        pageIds: [item.id],
+        metadata: {},
+      }),
+      notebookChange({ ...notebook, sectionIds: [...notebook.sectionIds, item.sectionId] }),
+      remaining,
+    ]);
+  }
+
+  async #assertPagesUnreferenced(
+    sectionIds: readonly string[],
+    pageIds: readonly string[],
+  ): Promise<void> {
+    for (const sectionId of sectionIds) {
+      const section = await this.#session.loadSection(sectionId);
+      if (section.pageIds.some((pageId) => pageIds.includes(pageId))) {
+        throw new HierarchyError(
+          "conflict",
+          "A page from this item is already in the notebook, for example after a snapshot restore",
+        );
+      }
+    }
   }
 
   async #assertSectionReferenced(sectionId: string): Promise<NotebookManifest> {
@@ -724,6 +926,61 @@ function requireConfirmation(confirmed: boolean, label: string): void {
       `Deleting a ${label} requires explicit confirmation`,
     );
   }
+}
+
+const STABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// Journal paths always use forward slashes.
+function sectionPath(sectionId: string): string {
+  assertStableId(sectionId);
+  return `sections/${sectionId}`;
+}
+
+function pagePath(sectionId: string, pageId: string): string {
+  assertStableId(pageId);
+  return `${sectionPath(sectionId)}/pages/${pageId}`;
+}
+
+function trashedSectionPath(sectionId: string): string {
+  assertStableId(sectionId);
+  return `trash/sections/${sectionId}`;
+}
+
+function trashedPagePath(pageId: string): string {
+  assertStableId(pageId);
+  return `trash/pages/${pageId}`;
+}
+
+function notebookChange(notebook: NotebookManifest) {
+  return { path: "notebook.json", contents: serializeCanonicalJson(notebook) };
+}
+
+function sectionChange(section: SectionManifest) {
+  return {
+    path: `${sectionPath(section.id)}/section.json`,
+    contents: serializeCanonicalJson(section),
+  };
+}
+
+function trashChange(trash: TrashManifest) {
+  return { path: TRASH_MANIFEST_PATH, contents: serializeCanonicalJson(trash) };
+}
+
+function withoutTrashItem(trash: TrashManifest, itemId: string): TrashManifest {
+  return { ...trash, items: trash.items.filter((item) => item.id !== itemId) };
+}
+
+function findTrashItem(trash: TrashManifest, itemId: string): TrashItem {
+  const item = trash.items.find((candidate) => candidate.id === itemId);
+  if (item === undefined) {
+    throw new HierarchyError("not-found", "That item is no longer in the recycle bin");
+  }
+  return item;
+}
+
+function trashIcon(metadata: CanonicalMetadata): { readonly icon?: string } {
+  const icon = metadata[NOTEBOOK_ICON_METADATA_KEY];
+  return typeof icon === "string" && isNotebookIconValue(icon) ? { icon } : {};
 }
 
 function sectionDirectory(sectionId: string): string {

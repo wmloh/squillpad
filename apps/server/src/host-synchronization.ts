@@ -405,9 +405,14 @@ export class HostSynchronizationService {
             (deletion.pageId !== undefined || room.sectionId !== deletion.sectionId)
           )
             continue;
-          room.deletionState = "pending";
           rooms.push(room);
         }
+        // Deleted pages go to the recycle bin, so save their latest live edits first. A page that
+        // cannot be saved is still deleted with its last canonical content.
+        await Promise.all(
+          rooms.map((room) => this.#persistence.flush(room).catch(() => undefined)),
+        );
+        for (const room of rooms) room.deletionState = "pending";
         await Promise.all(rooms.map((room) => room.pendingWrites));
         const next = await mutate();
         const remaining = new Set(next.sections.flatMap((section) => section.manifest.pageIds));

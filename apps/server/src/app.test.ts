@@ -145,6 +145,8 @@ describe("host server", () => {
           canonicalFileCount: 3,
           runtimeCacheBytes: cleaned ? 4 : 40,
           runtimeCacheFileCount: cleaned ? 1 : 2,
+          trashBytes: 16,
+          trashFileCount: 1,
           measuredAt: "2026-09-06T00:00:00.000Z",
         }),
       cleanupRuntimeCache: () => {
@@ -156,6 +158,7 @@ describe("host server", () => {
     expect(await (await fetch(`${base}/api/storage/diagnostics`)).json()).toMatchObject({
       canonicalBytes: 120,
       runtimeCacheBytes: 40,
+      trashBytes: 16,
     });
     expect(
       await (await fetch(`${base}/api/storage/runtime-cache/cleanup`, { method: "POST" })).json(),
@@ -576,6 +579,47 @@ describe("host server", () => {
 
     const left = await fetch(`${base}/api/presence`, { method: "POST", headers: firstHeaders });
     expect(await left.json()).toEqual({ participants: [participant("reader-client-two")] });
+  });
+
+  it("lets profiles delete and restore but keeps permanent deletion on the host", async () => {
+    const project = await disposableProject();
+    const token = "r".repeat(43);
+    const authentication = await AuthenticationService.open(project.root, token);
+    const base = await startServer({
+      authentication,
+      authenticate: (credential) => authentication.acceptsCredential(credential),
+      hierarchy: project.hierarchy,
+      token,
+    });
+    const host = { authorization: `Bearer ${token}` };
+    const profile = { cookie: await registerProfile(base, token, "editor") };
+    const command = (body: Record<string, unknown>, headers: Record<string, string>) =>
+      postJson(`${base}/api/hierarchy/commands`, body, headers);
+    const trash = async (headers: Record<string, string>) =>
+      (await fetch(`${base}/api/hierarchy/trash`, { headers })).json();
+
+    const { pageId, sectionId } = project;
+    const deletion = { action: "delete-page", sectionId, pageId, confirmed: true };
+    expect((await command(deletion, profile)).status).toBe(200);
+    expect(await trash(profile)).toMatchObject({
+      canPurge: false,
+      items: [{ id: pageId, deletedBy: "editor" }],
+    });
+    for (const action of [
+      { action: "purge-trash-item", itemId: pageId },
+      { action: "empty-trash" },
+    ]) {
+      expect((await command(action, profile)).status).toBe(403);
+    }
+    expect((await command({ action: "restore-trash-item", itemId: pageId }, profile)).status).toBe(
+      200,
+    );
+    expect((await project.hierarchy.load()).sections[0]?.manifest.pageIds).toEqual([pageId]);
+
+    expect((await command(deletion, host)).status).toBe(200);
+    expect(await trash(host)).toMatchObject({ canPurge: true, items: [{ id: pageId }] });
+    expect((await command({ action: "purge-trash-item", itemId: pageId }, host)).status).toBe(200);
+    expect(await trash(host)).toMatchObject({ items: [] });
   });
 
   it("rejects hierarchy deletion commands without explicit confirmation", async () => {

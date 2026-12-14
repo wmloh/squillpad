@@ -26,6 +26,7 @@ import {
 
 import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
+import { RecycleBin, type RecycleBinProps } from "./RecycleBin";
 import type { Selection } from "./app-types";
 import {
   fullOrderMove,
@@ -172,6 +173,7 @@ export interface AppNavigationProps {
   readonly navigationDisabled: boolean;
   readonly theme: "light" | "dark";
   readonly settings: AppSettingsProps;
+  readonly recycleBin: RecycleBinProps;
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
   readonly onRenameSection: (title: string) => void;
@@ -223,6 +225,7 @@ export function AppNavigation({
   navigationDisabled,
   theme,
   settings,
+  recycleBin,
   onCreateSection,
   onCreatePage,
   onRenameSection,
@@ -1377,6 +1380,7 @@ export function AppNavigation({
           </div>
           <div className="navigation-footer">
             <AppSettings {...settings} />
+            <RecycleBin {...recycleBin} />
             <button
               className="theme-toggle"
               type="button"

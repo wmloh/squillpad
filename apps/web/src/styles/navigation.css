@@ -13,7 +13,8 @@
   transition: border-color var(--ui-motion-layout) ease;
 }
 /* Settings extends over the docked toolbar and page heading. */
-.notebook-layout:not(.is-navigation-overlay) .navigation-sidebar:has(.section-settings[open]) {
+.notebook-layout:not(.is-navigation-overlay) .navigation-sidebar:has(.section-settings[open]),
+.notebook-layout:not(.is-navigation-overlay) .navigation-sidebar:has(.recycle-bin[open]) {
   z-index: 7;
 }
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-sidebar {
@@ -195,13 +196,14 @@
   display: grid;
   flex: none;
   align-items: center;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--ui-space-3);
   padding: var(--ui-space-5) var(--ui-space-sidebar-inline) var(--ui-space-6);
   border-top: 1px solid var(--app-neutral-border-color);
   background: var(--app-background);
 }
-/* Collapsed navigation keeps settings, theme and the panel toggle in a small floating group. */
+/* Collapsed navigation keeps settings, the recycle bin, theme and the panel toggle in a small
+   floating group. */
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-footer {
   position: fixed;
   z-index: 6;
@@ -209,7 +211,7 @@
   left: var(--ui-space-6);
 }
 .notebook-layout.navigation-collapsed .navigation-footer {
-  grid-template-columns: repeat(3, 2.5rem);
+  grid-template-columns: repeat(4, 2.5rem);
   padding: var(--ui-space-2);
   border: 1px solid var(--app-neutral-border-color);
   border-radius: var(--ui-radius-popover);
@@ -226,11 +228,13 @@
   -webkit-backdrop-filter: var(--app-glass-backdrop);
   backdrop-filter: var(--app-glass-backdrop);
 }
-.section-settings {
+.section-settings,
+.recycle-bin {
   min-width: 0;
   flex: none;
 }
 .navigation-footer .section-settings > summary,
+.navigation-footer .recycle-bin > summary,
 .navigation-footer .theme-toggle,
 .navigation-footer .navigation-toggle {
   display: inline-grid;
@@ -248,6 +252,8 @@
 /* Footer buttons: no edge at rest, a neutral fill and accent edge on hover, stronger when open. */
 .navigation-footer .section-settings > summary:hover,
 .navigation-footer .section-settings > summary:focus-visible,
+.navigation-footer .recycle-bin > summary:hover,
+.navigation-footer .recycle-bin > summary:focus-visible,
 .navigation-footer .theme-toggle:hover,
 .navigation-footer .theme-toggle:focus-visible,
 .navigation-footer .navigation-toggle:hover,
@@ -256,7 +262,8 @@
   color: var(--app-text);
   background: var(--floating-control-fill);
 }
-.navigation-footer .section-settings[open] > summary {
+.navigation-footer .section-settings[open] > summary,
+.navigation-footer .recycle-bin[open] > summary {
   border-color: var(--app-accent-border);
   color: var(--app-text);
   background: var(--floating-control-fill-strong);
@@ -874,4 +881,118 @@
   color: var(--app-muted);
   font-size: var(--type-secondary-size);
   line-height: var(--type-secondary-leading);
+}
+
+/* Recycle bin: a footer disclosure sharing the settings menu surface and placement. */
+.recycle-bin__menu.topbar-settings__menu {
+  width: min(22rem, calc(100vw - 1rem));
+}
+.recycle-bin__status {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-leading);
+}
+.recycle-bin__list {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recycle-bin__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  transition:
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease;
+}
+.recycle-bin__item:hover,
+.recycle-bin__item:focus-within {
+  border-color: var(--app-neutral-border-color);
+  background: var(--floating-control-fill);
+}
+.recycle-bin__icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--app-muted);
+}
+.recycle-bin__text {
+  display: grid;
+  min-width: 0;
+}
+.recycle-bin__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recycle-bin__title {
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+}
+.recycle-bin__meta {
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+}
+.recycle-bin__actions {
+  display: inline-flex;
+  gap: var(--ui-space-2);
+}
+.recycle-bin__actions button,
+.recycle-bin__empty {
+  display: inline-flex;
+  min-height: var(--ui-control-height-menu);
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-space-2) var(--ui-space-5);
+  border: var(--ui-control-border-width) solid var(--app-neutral-border-color);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  background: var(--floating-control-fill);
+  transition:
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    color var(--ui-motion-feedback) ease;
+}
+.recycle-bin__actions button:not(:disabled):hover,
+.recycle-bin__actions button:focus-visible,
+.recycle-bin__empty:not(:disabled):hover,
+.recycle-bin__empty:focus-visible {
+  border-color: var(--app-accent-border);
+  background: var(--floating-control-fill-strong);
+}
+.recycle-bin__actions button:focus-visible,
+.recycle-bin__empty:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.recycle-bin__actions .recycle-bin__purge {
+  width: var(--ui-control-height-menu);
+  padding: 0;
+}
+.recycle-bin__purge .topbar-icon {
+  width: 1rem;
+  height: 1rem;
+}
+.recycle-bin__empty,
+.recycle-bin__actions .recycle-bin__purge {
+  color: var(--app-danger);
+}
+.recycle-bin__actions .recycle-bin__purge:not(:disabled):hover,
+.recycle-bin__actions .recycle-bin__purge:focus-visible,
+.recycle-bin__empty:not(:disabled):hover,
+.recycle-bin__empty:focus-visible {
+  border-color: color-mix(in srgb, var(--app-danger) 55%, transparent);
+  color: var(--app-danger);
+  background: var(--app-danger-background);
 }

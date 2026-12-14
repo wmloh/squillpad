@@ -436,6 +436,8 @@ test("keeps a LAN client editable in fullscreen", async ({ page }) => {
         canonicalFileCount: 3,
         runtimeCacheBytes: 40,
         runtimeCacheFileCount: 2,
+        trashBytes: 0,
+        trashFileCount: 0,
       }),
     });
   });

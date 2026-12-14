@@ -31,6 +31,7 @@ import {
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
+  type TrashManifest,
 } from "@squillpad/core-model";
 
 import { CanonicalStorageError } from "./canonical-documents.js";
@@ -51,6 +52,9 @@ const LOCK_FILENAME = "project.lock";
 const RUNTIME_IGNORE_CONTENT = "*\n";
 const PROJECT_GITIGNORE_CONTENT = `# SquillPad disposable runtime state
 .squillpad-runtime/
+
+# SquillPad recycle bin, kept on this device only
+/trash/
 
 # Temporary, cache, log, and packaged output files
 *.tmp
@@ -214,6 +218,33 @@ export class ProjectSession implements ProjectStorage {
   /** Moves a page directory and writes both post-move section manifests recoverably. */
   movePage(source: SectionManifest, target: SectionManifest, pageId: string): Promise<void> {
     return this.#trackWrite(() => this.#storage.movePage(source, target, pageId));
+  }
+
+  loadTrashManifest(): Promise<TrashManifest> {
+    this.#assertOpen();
+    return this.#storage.loadTrashManifest();
+  }
+
+  loadTrashedSection(sectionId: string): Promise<SectionManifest> {
+    this.#assertOpen();
+    return this.#storage.loadTrashedSection(sectionId);
+  }
+
+  /** Moves a directory into or out of the recycle bin with its manifest changes, recoverably. */
+  moveTrashDirectory(
+    operation: "trash-move" | "trash-restore",
+    move: { readonly from: string; readonly to: string },
+    changes: readonly { readonly path: string; readonly contents: string | undefined }[],
+  ): Promise<void> {
+    return this.#trackWrite(() => this.#storage.moveTrashDirectory(operation, move, changes));
+  }
+
+  removeTrashDirectory(relativePath: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.removeTrashDirectory(relativePath));
+  }
+
+  saveTrashManifest(manifest: TrashManifest): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveTrashManifest(manifest));
   }
 
   /** Completes any page operation left unfinished by an earlier failed replacement. */
