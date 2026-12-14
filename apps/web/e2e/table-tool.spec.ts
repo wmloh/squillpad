@@ -153,11 +153,12 @@ test("draws square rounded cells with Shift in dark mode", async ({ page }) => {
   await expect(cells.first()).toHaveAttribute("rx", "6");
   await expect(cells.first()).toHaveAttribute("fill-opacity", "0.2");
 
-  // The panel drags by its header and collapses with Escape; both are remembered.
-  const handle = options.getByRole("button", { name: /^Move table settings/ });
+  // The panel drags from its background (it has no title row) and collapses with Escape; both are
+  // remembered.
+  await expect(options.getByRole("button", { name: /^Move table settings/ })).toBeVisible();
   const before = (await options.boundingBox())!;
-  const grip = (await handle.boundingBox())!;
-  await drag(page, grip.x + 20, grip.y + grip.height / 2, -600, 300);
+  const background = (await options.getByText("Corners", { exact: true }).boundingBox())!;
+  await drag(page, background.x + 4, background.y + background.height / 2, -600, 300);
   await expect.poll(async () => (await options.boundingBox())!.x).toBeCloseTo(before.x - 600, 0);
   const moved = (await options.boundingBox())!;
   expect(moved.y).toBeCloseTo(before.y + 300, 0);

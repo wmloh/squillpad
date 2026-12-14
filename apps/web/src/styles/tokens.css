@@ -57,18 +57,21 @@
   --app-glass-highlight-alpha-floating: 0.83;
   --app-glass-alpha-dense: 0.96;
   --app-glass-highlight-alpha-dense: 0.94;
+  /* Floating menus and panels use neutral gray glass; the accent stays on edges and states. */
+  --app-glass-floating-tint: 236 237 238;
+  --app-glass-floating-highlight: 255 255 255;
   --app-glass-border-color: rgb(var(--app-glass-border) / 0.2);
   --app-glass-edge: inset 0 1px 0 rgb(var(--app-glass-highlight) / 0.7);
   --app-glass-surface: linear-gradient(
     180deg,
-    rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-floating)),
-    rgb(var(--app-glass-tint) / var(--app-glass-alpha-floating))
+    rgb(var(--app-glass-floating-highlight) / var(--app-glass-highlight-alpha-floating)),
+    rgb(var(--app-glass-floating-tint) / var(--app-glass-alpha-floating))
   );
   /* Dense floating glass for text-heavy panels such as Settings that can overlap the header. */
   --app-glass-dense-surface: linear-gradient(
     180deg,
-    rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-dense)),
-    rgb(var(--app-glass-tint) / var(--app-glass-alpha-dense))
+    rgb(var(--app-glass-floating-highlight) / var(--app-glass-highlight-alpha-dense)),
+    rgb(var(--app-glass-floating-tint) / var(--app-glass-alpha-dense))
   );
   --app-glass-chrome-surface: linear-gradient(
     180deg,
@@ -193,10 +196,12 @@
   --markdown-glass-tint: 220 231 224;
   --markdown-glass-highlight: 255 255 255;
   --markdown-glass-border: 45 82 63;
-  --markdown-editor-tint: 231 239 234;
+  /* Floating Markdown panels use gray glass (tint, panel highlight); the border keeps the accent. */
+  --markdown-editor-tint: 232 233 234;
+  --markdown-panel-highlight: 255 255 255;
   --markdown-editor-highlight: 255 255 255;
   --markdown-editor-border: 44 80 62;
-  --markdown-editor-input: 248 251 249;
+  --markdown-editor-input: 248 249 250;
   --markdown-editor-markup-color: #404740;
   --markdown-editor-font-size: 1rem;
   --canvas-origin: #8fa496;

@@ -717,9 +717,7 @@ function CodeMirrorEditor({
           onPointerMove={onMovePointerMove}
           onPointerUp={onMovePointerUp}
           onPointerCancel={onMovePointerUp}
-        >
-          Markdown source
-        </button>
+        />
         <div className="markdown-editor-actions">
           <button
             className="markdown-editor-history-button"

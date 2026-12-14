@@ -1277,9 +1277,10 @@ describe("Markdown editing", () => {
 
     expect(root.querySelector(".markdown-editor-popover .markdown-source-editor")).not.toBeNull();
     expect(root.querySelector(".markdown-inline-editor")).toBeNull();
-    expect(root.textContent).toContain("Markdown source");
+    expect(root.textContent).not.toContain("Markdown source");
     expect(names).toEqual(
       expect.arrayContaining([
+        "Move Markdown editor",
         "Undo Markdown changes",
         "Redo Markdown changes",
         "Close Markdown editor",

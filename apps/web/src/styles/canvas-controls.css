@@ -147,9 +147,6 @@
   text-overflow: ellipsis;
 }
 .canvas-toolbar .markdown-style-editor__sidebar button.is-selected {
-  border-color: transparent;
-  color: var(--app-accent-foreground);
-  background: var(--app-accent-soft);
   font-weight: 600;
 }
 .canvas-toolbar .markdown-style-editor__sidebar button:last-child {
@@ -631,14 +628,14 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .tool-style {
   position: relative;
 }
-/* Floating table settings: a compact glass panel over the canvas, movable by its header. */
+/* Floating table settings: a compact glass panel over the canvas, movable from its background. */
 .table-settings-panel {
   position: absolute;
   z-index: 25;
   top: 0.75rem;
   right: 0.75rem;
   display: flex;
-  width: 16.5rem;
+  width: 17.25rem;
   max-width: calc(100% - 1rem);
   max-height: calc(100% - 1rem);
   flex-direction: column;
@@ -652,8 +649,22 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   pointer-events: auto;
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
+  cursor: grab;
+  touch-action: none;
   user-select: none;
   transform-origin: top right;
+}
+.table-settings-panel:active {
+  cursor: grabbing;
+}
+.table-settings-panel :is(button, input[type="range"]) {
+  cursor: pointer;
+}
+.table-settings-panel input[type="number"] {
+  cursor: text;
+}
+.table-settings-panel.is-collapsed {
+  width: auto;
 }
 /* Outranks the overlay rule that makes floating editors text-selectable. */
 .canvas-screen-overlay .table-settings-panel[data-canvas-editor] {
@@ -696,50 +707,37 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
     transform: translateY(-0.35rem) scale(0.97);
   }
 }
-.table-settings-panel__header {
+.table-settings-panel__top {
   display: flex;
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-8) var(--ui-space-8) 0 var(--ui-space-4);
+}
+.table-settings-panel.is-collapsed .table-settings-panel__top {
   padding: var(--ui-space-2);
-  border-bottom: 1px solid var(--app-glass-border-color);
 }
-.table-settings-panel.is-collapsed .table-settings-panel__header {
-  border-bottom-color: transparent;
-}
-.table-settings-panel__header button {
+.table-settings-panel__top > button {
   display: inline-flex;
-  min-height: 1.9rem;
+  min-height: 1.7rem;
+  flex: none;
   align-items: center;
-  gap: var(--ui-space-4);
-  padding: var(--ui-space-2) var(--ui-space-4);
+  justify-content: center;
+  padding: 0 var(--ui-space-2);
   border: 1px solid transparent;
   border-radius: var(--ui-radius-action);
   color: var(--app-muted);
   background: transparent;
   font: inherit;
 }
-.table-settings-panel__handle {
-  flex: 1 1 auto;
-  min-width: 0;
+.table-settings-panel__handle,
+.table-settings-panel .table-settings-panel__handle {
   cursor: grab;
-  font-weight: 600;
-  text-align: left;
-  touch-action: none;
 }
-.table-settings-panel__handle:active {
-  cursor: grabbing;
+.table-settings-panel__collapse {
+  margin-left: auto;
 }
-.table-settings-panel__handle > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.table-settings-panel__header button:hover,
-.table-settings-panel__segments button:not(:disabled):hover,
-.table-settings-panel__segments button[aria-pressed="true"] {
+.table-settings-panel__segments button:not(:disabled):hover {
   border-color: var(--app-accent-border);
-  color: var(--app-accent-foreground);
-  background: var(--app-accent-soft);
 }
 .table-settings-panel button:focus-visible,
 .table-settings-panel input:focus-visible {
@@ -760,16 +758,16 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .table-settings-panel__body {
   display: grid;
   gap: var(--ui-space-3);
-  padding: var(--ui-space-4) var(--ui-space-5) var(--ui-space-5);
+  padding: var(--ui-space-6) var(--ui-space-10) var(--ui-space-10);
 }
 .table-settings-panel__body[hidden] {
   display: none;
 }
 .table-settings-panel__swatches {
   display: flex;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
-  padding-bottom: var(--ui-space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
 }
 .table-settings-panel__swatch {
   width: 1.7rem;
@@ -877,8 +875,8 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   color: var(--app-text);
   background: linear-gradient(
     135deg,
-    rgb(var(--markdown-glass-highlight) / 0.34),
-    rgb(var(--markdown-glass-tint) / 0.7)
+    rgb(var(--markdown-panel-highlight) / 0.34),
+    rgb(var(--markdown-editor-tint) / 0.74)
   );
   box-shadow: var(--app-shadow-card);
   user-select: text;

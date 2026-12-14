@@ -50,7 +50,8 @@ function browserStorage(): Storage | undefined {
 
 /**
  * A compact, draggable settings panel floating over the canvas for the table tool and selected
- * tables. Its position and collapsed state are remembered per browser.
+ * tables. It has no title row: the heading names the grip for assistive technology only. Its
+ * position and collapsed state are remembered per browser.
  */
 export function TableSettingsPanel({
   open,
@@ -132,9 +133,17 @@ export function TableSettingsPanel({
 
   if (phase === "closed") return null;
 
+  // The panel drags from its grip or any background area; controls keep their own pointer input.
   const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
     const panel = panelRef.current;
     if (event.button !== 0 || panel === null) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, input, select, textarea, a") !== null &&
+      event.target.closest(".table-settings-panel__handle") === null
+    ) {
+      return;
+    }
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
@@ -222,6 +231,10 @@ export function TableSettingsPanel({
       aria-label="Table settings"
       data-canvas-editor="active"
       onKeyDown={handleKeyDown}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
       onAnimationEnd={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.animationName === "table-settings-panel-in") {
@@ -231,21 +244,34 @@ export function TableSettingsPanel({
         }
       }}
     >
-      <div className="table-settings-panel__header">
+      <div className="table-settings-panel__top">
         <button
           type="button"
           className="table-settings-panel__handle"
           aria-label={`Move table settings: ${shown.heading}`}
-          title="Drag to move; arrow keys nudge"
-          onPointerDown={startDrag}
-          onPointerMove={moveDrag}
-          onPointerUp={finishDrag}
-          onPointerCancel={finishDrag}
+          title={`${shown.heading}: drag the panel to move; arrow keys nudge`}
           onKeyDown={nudge}
         >
           <TableGripIcon />
-          <span>{shown.heading}</span>
         </button>
+        {!layout.collapsed && (
+          <div className="table-settings-panel__swatches" role="group" aria-label="Table color">
+            {colors.map((color, index) => (
+              <button
+                key={`${color}-${index}`}
+                type="button"
+                className="table-settings-panel__swatch"
+                style={{ backgroundColor: color }}
+                aria-label={`Use table color ${color}`}
+                aria-keyshortcuts={String(index + 1)}
+                title={`Use table color ${color} (${index + 1})`}
+                aria-pressed={shown.settings.strokeColor.toLowerCase() === color.toLowerCase()}
+                disabled={disabled}
+                onClick={() => onChange({ strokeColor: color })}
+              />
+            ))}
+          </div>
+        )}
         <button
           type="button"
           className="table-settings-panel__collapse"
@@ -259,22 +285,6 @@ export function TableSettingsPanel({
         </button>
       </div>
       <div id={bodyId} className="table-settings-panel__body" hidden={layout.collapsed}>
-        <div className="table-settings-panel__swatches" role="group" aria-label="Table color">
-          {colors.map((color, index) => (
-            <button
-              key={`${color}-${index}`}
-              type="button"
-              className="table-settings-panel__swatch"
-              style={{ backgroundColor: color }}
-              aria-label={`Use table color ${color}`}
-              aria-keyshortcuts={String(index + 1)}
-              title={`Use table color ${color} (${index + 1})`}
-              aria-pressed={shown.settings.strokeColor.toLowerCase() === color.toLowerCase()}
-              disabled={disabled}
-              onClick={() => onChange({ strokeColor: color })}
-            />
-          ))}
-        </div>
         <TableRangeRow
           label="Thickness"
           ariaLabel="Table border thickness"
