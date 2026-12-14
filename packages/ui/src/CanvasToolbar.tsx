@@ -126,6 +126,8 @@ export interface CanvasToolbarProps {
   readonly editableSelectedCount: number;
   readonly layersOpen: boolean;
   readonly onLayers: () => void;
+  /** Places a new Kanban board at the center of the view. */
+  readonly onInsertBoard: () => void;
   readonly canUnlock: boolean;
   readonly lockedSelectedCount: number;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
@@ -227,6 +229,7 @@ export function CanvasToolbar({
   editableSelectedCount,
   layersOpen,
   onLayers,
+  onInsertBoard,
   canUnlock,
   lockedSelectedCount,
   markdownColorStyles,
@@ -500,7 +503,7 @@ export function CanvasToolbar({
             }
             title={
               activeMoreTool === undefined
-                ? "More tools: table, laser, space and picture in picture"
+                ? "More tools: board, table, laser, space and picture in picture"
                 : `More tools: ${activeMoreTool.label} selected`
             }
             onClick={(event) => {
@@ -532,6 +535,15 @@ export function CanvasToolbar({
                 <span>{label}</span>
               </button>
             ))}
+            <button
+              type="button"
+              disabled={readOnly}
+              title="Board: add a Kanban board at the center of the view"
+              onClick={onInsertBoard}
+            >
+              <BoardToolIcon />
+              <span>Board</span>
+            </button>
           </div>
         </details>
         <details
@@ -1856,6 +1868,15 @@ function EllipseToolIcon() {
   return (
     <ToolIcon>
       <ellipse cx="12" cy="12" rx="7.5" ry="5.5" />
+    </ToolIcon>
+  );
+}
+
+function BoardToolIcon() {
+  return (
+    <ToolIcon>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <path d="M9.2 4.5v15M14.8 4.5v15M5.5 8h2M11 8h2M16.5 8h2M5.5 11h2M11 11h2" />
     </ToolIcon>
   );
 }

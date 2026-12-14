@@ -5,6 +5,12 @@ import {
   resizeElement,
   bringToFront,
   MARKDOWN_COLOR_KEYS,
+  addBoardCard,
+  boardColumnCards,
+  createBoardRecord,
+  moveBoardCard,
+  orderedBoardColumns,
+  type BoardCanvasRecord,
   type CanvasElement,
   type MarkdownColors,
 } from "@squillpad/core-model";
@@ -58,6 +64,32 @@ const canvasSnapshot = (snapshot: PageSnapshot): CanvasHistorySnapshot => ({
 });
 
 describe("canvas history", () => {
+  it("undoes one board action at a time and keeps a collaborator's card", () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const board = createBoardRecord("board", { x: 0, y: 0 }, nextId);
+    const [todo, doing] = orderedBoardColumns(board).map(([id]) => id);
+    const history = new CanvasHistory();
+    const snapshotOf = (record: BoardCanvasRecord) =>
+      canvasSnapshot({ elements: [record], sources: {} });
+    const titles = (snapshot: CanvasHistorySnapshot, columnId: string) =>
+      boardColumnCards(snapshot.elements[0] as BoardCanvasRecord, columnId).map(
+        ([, card]) => card.title,
+      );
+
+    const added = addBoardCard(board, todo!, "mine", "Mine");
+    history.record("page", snapshotOf(board), snapshotOf(added));
+    const moved = moveBoardCard(added, "mine", doing!, 0);
+    history.record("page", snapshotOf(added), snapshotOf(moved));
+    const remote = addBoardCard(moved, todo!, "theirs", "Theirs");
+
+    const afterMoveUndo = history.undo("page", snapshotOf(remote));
+    expect(titles(afterMoveUndo, todo!)).toEqual(["Mine", "Theirs"]);
+    const afterAddUndo = history.undo("page", afterMoveUndo);
+    expect(titles(afterAddUndo, todo!)).toEqual(["Theirs"]);
+    expect(titles(history.redo("page", afterAddUndo), todo!)).toEqual(["Mine", "Theirs"]);
+  });
+
   it("stacks layers before z, orders within a layer and keeps effective locks transient", () => {
     const layer = { ...DEFAULT_LAYER, id: "notes", order: 1 };
     const top = { ...text, layerId: layer.id };

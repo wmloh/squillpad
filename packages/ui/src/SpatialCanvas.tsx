@@ -24,6 +24,7 @@ import {
   DEFAULT_LASER_POINTER_SETTINGS,
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   attachTextBoxGroupBlock,
+  createBoardRecord,
   boundsContainPoint,
   boundsOverlap,
   bringForward,
@@ -159,6 +160,7 @@ import { LayersPanel } from "./LayersPanel";
 import { CanvasMinimap } from "./CanvasMinimap";
 import { cameraCenteredOn } from "./canvas-minimap";
 import { usePageLinks } from "./page-links";
+import type { BoardUpdate } from "./KanbanBoard";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
   describeCanvasOperationFailure,
@@ -1632,6 +1634,39 @@ function SpatialCanvasImpl(
     if (readOnlyRef.current) return;
     const next = assignTextBoxGroup(elementsRef.current, markdownId, randomId());
     onElementsChange(next);
+  };
+
+  const updateBoard = (boardId: string, update: BoardUpdate) => {
+    if (readOnlyRef.current) return;
+    const current = elementsRef.current.find((element) => element.id === boardId);
+    if (current?.kind !== "board" || isLockedElement(current)) return;
+    const next = update(current);
+    if (next === current) return;
+    // Each board command is its own undo step, never merged into a canvas gesture.
+    gestureHistoryRef.current = undefined;
+    onElementsChange(
+      elementsRef.current.map((element) => (element.id === boardId ? next : element)),
+    );
+  };
+
+  const insertBoard = () => {
+    if (readOnlyRef.current || !canInsert()) return;
+    const id = randomId();
+    const center = viewportToWorld(
+      { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+      cameraRef.current,
+    );
+    const draft = createBoardRecord(id, center, randomId);
+    const { width, height } = elementBounds(draft);
+    const board = createBoardRecord(
+      id,
+      { x: center.x - width / 2, y: center.y - height / 2 },
+      randomId,
+    );
+    gestureHistoryRef.current = undefined;
+    onElementsChange(insertElement(elementsRef.current, board));
+    setSelectedIds(new Set([id]));
+    setTool("select");
   };
 
   const changeMarkdownStyle = (markdownId: string, markdownStyleId: string | undefined) => {
@@ -3682,6 +3717,7 @@ function SpatialCanvasImpl(
           hasGroupedSelection={hasGroupedSelection}
           editableSelectedCount={editableSelectedIds.size}
           layersOpen={layersOpen}
+          onInsertBoard={insertBoard}
           onLayers={() => {
             setTool(readOnly ? "pan" : "select");
             setPanelPage(layersOpen ? undefined : pageId);
@@ -3936,6 +3972,7 @@ function SpatialCanvasImpl(
             addTextGroupBlock={addTextGroupBlock}
             detachTextGroupBlock={detachTextGroupBlock}
             changeMarkdownStyle={changeMarkdownStyle}
+            updateBoard={updateBoard}
             onMarkdownHeightChange={handleMarkdownHeightChange}
             {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
             activeInkPreviewRef={activeInkPreviewRef}

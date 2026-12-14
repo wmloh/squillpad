@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_LAYER, serializeCanvasJsonLines, type CanvasRecord } from "@squillpad/core-model";
+import {
+  DEFAULT_LAYER,
+  addBoardCard,
+  createBoardRecord,
+  orderedBoardColumns,
+  renameBoardCard,
+  serializeCanvasJsonLines,
+  type BoardCanvasRecord,
+  type CanvasRecord,
+} from "@squillpad/core-model";
 
 import { mergeCanonicalFiles, mergeCanonicalFilesWithGitHubBase } from "./repository-merge.js";
 
@@ -186,6 +195,44 @@ describe("canonical repository merge", () => {
     );
     expect(withoutBase.conflicts).toEqual([]);
     expect(withoutBase.files.get(CANVAS_PATH)?.toString()).toContain('"locked":true');
+  });
+
+  it("merges independent board card edits and conflicts on the same card field", () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const card = "00000000-0000-4000-8000-0000000000aa";
+    const base = addBoardCard(
+      createBoardRecord(LINE_ID, { x: 0, y: 0 }, nextId),
+      "00000000-0000-4000-8000-000000000000",
+      card,
+      "Base",
+    );
+    const [todo, doing] = orderedBoardColumns(base).map(([id]) => id);
+    const files = (record: BoardCanvasRecord) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([record]))]]);
+    const local = addBoardCard(base, todo!, "00000000-0000-4000-8000-0000000000bb", "Local");
+    const remote = addBoardCard(
+      renameBoardCard(base, card, "Renamed"),
+      doing!,
+      "00000000-0000-4000-8000-0000000000cc",
+      "Remote",
+    );
+
+    const result = mergeCanonicalFiles(files(base), files(local), files(remote));
+    expect(result.conflicts).toEqual([]);
+    const merged = result.files.get(CANVAS_PATH)!.toString();
+    expect(merged).toContain('"Local"');
+    expect(merged).toContain('"Remote"');
+    expect(merged).toContain('"Renamed"');
+
+    const clash = mergeCanonicalFiles(
+      files(base),
+      files(renameBoardCard(base, card, "Mine")),
+      files(renameBoardCard(base, card, "Theirs")),
+    );
+    expect(clash.conflicts).toMatchObject([
+      { kind: "canvas-record", path: `${CANVAS_PATH}#${LINE_ID}`, editable: true },
+    ]);
   });
 
   it("reports a same-field change instead of silently selecting a winner", () => {

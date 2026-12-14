@@ -1175,6 +1175,25 @@
             into a <a href="#text-box-groups">Markdown text box group</a>.
           </li>
           <li>
+            <strong>Insert Markdown quickly:</strong> in the editor, type <code>/</code> at the
+            start of a line, including after indentation or a list or quote marker. Type to filter
+            the menu, then choose an item or press <kbd>Enter</kbd> or <kbd>Tab</kbd> to insert it.
+            Choose headings, lists, a quote, divider, code block, table, or callout. Press
+            <kbd>Escape</kbd> or space to close the menu and keep the slash as text.
+            Callouts also work when written directly: start a quote with, for example,
+            <code>&gt; [!NOTE]</code>, then put the message on following quoted lines. Note, Tip,
+            Important, Warning, and Caution callouts appear with a title and color in the preview.
+          </li>
+          <li>
+            <strong>Check Markdown:</strong> while editing a text box, choose
+            <strong>Check Markdown</strong> in the editor footer. The check looks at that box for
+            issues such as missing or ambiguous page links, malformed links, skipped heading levels,
+            inconsistent lists, and unbalanced syntax. Hover over an underline for its message; use
+            the previous and next issue buttons or <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F8</kbd>
+            and <kbd>Alt</kbd>+<kbd>F8</kbd> to navigate. Run the check again after editing to
+            refresh the results.
+          </li>
+          <li>
             <strong>Link pages:</strong> type <code>[[</code> in a Markdown box and choose a page to
             insert a link such as <code>[[Roadmap]]</code>. When several pages share a title, the
             link names its section, as in <code>[[Projects/Roadmap]]</code>. Select a link to open
@@ -1235,6 +1254,22 @@
             touch device, or double-tap with two fingers to undo. Use
             <strong>Edit → Group selection</strong> when several objects should move together, and
             Ungroup selection to separate them.
+          </li>
+          <li>
+            <strong>Lock objects:</strong> select objects and choose <strong>Edit → Lock</strong>
+            to protect them from accidental edits, movement, or deletion. A locked object can still
+            be clicked to select and copy it; choose <strong>Edit → Unlock</strong> to edit it
+            again. Lasso selection skips locked objects.
+          </li>
+          <li>
+            <strong>Organize with layers:</strong> choose <strong>Layers</strong> in the canvas
+            toolbar to open the panel and select objects. Create and rename layers, move them up or
+            down, and use their visibility and lock controls. Select a layer name to make it active:
+            new objects go there, and drawing is blocked if it is hidden or locked. Select objects
+            and choose <strong>Move here</strong> on a visible, unlocked layer to move them. Hidden
+            layers are excluded from the canvas, minimap, and visual exports; locked layers protect
+            their objects. Deleting a non-default layer offers a choice to move its objects to the
+            layer below or delete them. Layer changes can be undone.
           </li>
           <li>
             <strong>Reuse work:</strong> copy and paste selected objects from the
@@ -1345,7 +1380,9 @@
           Use the fullscreen button at the end of the canvas toolbar when you want the page to fill
           the screen. Press <kbd>Escape</kbd> to leave fullscreen. In fullscreen, turn on the
           <strong>Radial toolbar</strong> toggle in the canvas toolbar for quick access to common
-          tools from the canvas itself.
+          tools from the canvas itself. Turn on <strong>Minimap</strong> for an overview in the
+          bottom-right corner, with a rectangle showing the current view. Click the map to center
+          the canvas there, or drag on it to navigate.
         </p>
         <h3>Keep another page in view</h3>
         <ol class="steps">

@@ -3,6 +3,7 @@ export * from "./canvas-elements.js";
 export * from "./shape-geometry.js";
 export * from "./canvas-spatial-index.js";
 export * from "./hierarchy.js";
+export * from "./kanban-board.js";
 export * from "./markdown-interoperability.js";
 export * from "./markdown-tasks.js";
 export * from "./notebook-organization.js";

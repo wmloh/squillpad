@@ -1,10 +1,17 @@
 import {
+  BOARD_CARD_LINE_HEIGHT,
+  BOARD_CARD_PADDING_Y,
+  BOARD_PADDING,
+  BOARD_TITLE_HEIGHT,
+  boardLayout,
   boundsOverlap,
   DEFAULT_MARKDOWN_FONT_SIZE,
+  wrapBoardCardTitle,
   elementBounds,
   shapeOutline,
   elementsByZ,
   textBoxGroupBounds,
+  type BoardCanvasRecord,
   type CanvasBounds,
   type CanvasElement,
   type ImageCanvasRecord,
@@ -259,7 +266,60 @@ function serializeElement(
   }
   if (element.kind === "image") return serializeImage(element, region, imageSources[element.asset]);
   if (element.kind === "ink") return serializeInk(element, region);
+  if (element.kind === "board") return serializeBoard(element, region);
   return serializeShape(element, region);
+}
+
+/** Draws a board from its shared layout so the export matches the canvas and the minimap. */
+function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): string {
+  const layout = boardLayout(element);
+  const x = element.position[0] - region.x;
+  const y = element.position[1] - region.y;
+  const rect = (
+    className: string,
+    box: { x: number; y: number; width: number; height: number },
+    radius: number,
+  ) =>
+    `<rect class="${className}" x="${numberValue(box.x)}" y="${numberValue(box.y)}" width="${numberValue(box.width)}" height="${numberValue(box.height)}" rx="${radius}"/>`;
+  const text = (className: string, left: number, baseline: number, value: string) =>
+    `<text class="${className}" x="${numberValue(left)}" y="${numberValue(baseline)}">${escapeXml(value)}</text>`;
+  const parts = [
+    rect("board-export", { x: 0, y: 0, width: layout.width, height: layout.height }, 10),
+    text(
+      "board-export-title",
+      BOARD_PADDING + 4,
+      BOARD_PADDING + BOARD_TITLE_HEIGHT / 2 + 6,
+      element.title,
+    ),
+  ];
+  for (const column of layout.columns) {
+    parts.push(rect("board-export-column", column, 8));
+    parts.push(text("board-export-column-name", column.x + 12, column.y + 25, column.column.name));
+    for (const card of column.cards) {
+      parts.push(rect("board-export-card", card, 6));
+      wrapBoardCardTitle(card.card.title).forEach((line, index) => {
+        parts.push(
+          text(
+            "board-export-card-title",
+            card.x + 12,
+            card.y + BOARD_CARD_PADDING_Y + 15 + index * BOARD_CARD_LINE_HEIGHT,
+            line,
+          ),
+        );
+      });
+      if (card.card.pageId !== undefined) {
+        parts.push(
+          text(
+            "board-export-card-link",
+            card.x + 12,
+            card.y + card.height - BOARD_CARD_PADDING_Y - 3,
+            "↗ Linked page",
+          ),
+        );
+      }
+    }
+  }
+  return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${parts.join("")}</g>`;
 }
 
 function serializeMarkdown(
@@ -392,7 +452,13 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
             caution: "180 35 53",
           },
         };
+  const board =
+    theme === "dark"
+      ? { surface: "#1b1d1c", column: "#252826", card: "#2f3330", border: "#3e433f" }
+      : { surface: "#f3f5f4", column: "#e7ecea", card: "#ffffff", border: "#d2dbd5" };
   return [
+    `.board-export{fill:${board.surface};stroke:${board.border}}.board-export-column{fill:${board.column}}.board-export-card{fill:${board.card};stroke:${board.border}}`,
+    `.board-export-title,.board-export-column-name,.board-export-card-title,.board-export-card-link{font-family:Inter,ui-sans-serif,system-ui,sans-serif;fill:${colors.text}}.board-export-title{font-size:16px;font-weight:650}.board-export-column-name{font-size:13px;font-weight:650}.board-export-card-title{font-size:14px}.board-export-card-link{font-size:12px;fill:${colors.link}}`,
     `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,
     ".markdown-export-content{overflow:hidden;overflow-wrap:anywhere}",
     ".markdown-export-content>:first-child{margin-top:0}.markdown-export-content>:last-child{margin-bottom:0}",

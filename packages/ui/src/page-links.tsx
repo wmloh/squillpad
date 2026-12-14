@@ -22,6 +22,11 @@ export interface PageLinkServices {
     trigger: HTMLElement,
   ) => void;
   readonly renderIcon?: (page: PageLinkTarget) => ReactNode;
+  /**
+   * Creates a page titled `title` beside the current page without opening it, resolving to its
+   * ID, or undefined when it could not be created. Absent when pages cannot be created.
+   */
+  readonly createPage?: (title: string) => Promise<string | undefined>;
   readonly hrefFor?: (page: PageLinkTarget) => string;
 }
 

@@ -2,6 +2,7 @@ import {
   serializeCanonicalJson,
   serializeCanvasJsonLines,
   validateCanvasLines,
+  validateCanvasRecord,
   DEFAULT_LAYERS,
   layerIdOf,
   type CanvasLayer,
@@ -176,6 +177,19 @@ function mergeCanvasRecord(
     let merged: CanvasRecord | undefined;
     if (sameJson(localRest, remoteRest) || sameJson(remoteRest, baseRest)) merged = localRest;
     else if (sameJson(localRest, baseRest)) merged = remoteRest;
+    if (
+      merged === undefined &&
+      baseRest?.kind === "board" &&
+      localRest?.kind === "board" &&
+      remoteRest?.kind === "board"
+    ) {
+      // Boards merge per column and card, so independent card edits from both sides survive.
+      const fieldConflicts: RepositoryMergeConflict[] = [];
+      const board = mergeJsonValue(baseRest, localRest, remoteRest, path, fieldConflicts);
+      if (fieldConflicts.length === 0 && validateCanvasRecord(board).success) {
+        merged = board as CanvasRecord;
+      }
+    }
     if (merged !== undefined && !conflictingLayers)
       return cloneJson({
         ...merged,

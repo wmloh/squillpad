@@ -278,6 +278,7 @@ export function App() {
     mutateHierarchy,
     createSection,
     createPage,
+    createPageInBackground,
     duplicateSection,
     duplicatePage,
     updateSectionColor,
@@ -432,6 +433,7 @@ export function App() {
     trashRevision: recycleBinRevision,
     onOpenPage: openLinkedPage,
     onPrompt: setPageLinkPrompt,
+    onCreatePage: createPageInBackground,
   });
   const {
     markdownBoxAppearance,

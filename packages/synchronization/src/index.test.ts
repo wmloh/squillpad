@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LAYER } from "@squillpad/core-model";
+import {
+  DEFAULT_LAYER,
+  addBoardCard,
+  boardColumnCards,
+  createBoardRecord,
+  deleteBoardColumn,
+  moveBoardCard,
+  orderedBoardColumns,
+  renameBoardCard,
+  type BoardCanvasRecord,
+} from "@squillpad/core-model";
 import * as Y from "yjs";
 
 import {
@@ -192,6 +202,62 @@ describe("page synchronization document", () => {
     expect(reconciled.markdown[MARKDOWN_ID]).toBe("Edited outside");
     expect(reconciled.canvas.find((record) => record.id === SHAPE_ID)?.position).toEqual([90, 91]);
     document.destroy();
+  });
+});
+
+describe("Kanban board synchronization", () => {
+  const BOARD_ID = "723e4567-e89b-42d3-a456-426614174007";
+  let counter = 0;
+  const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+  const boardOf = (document: Y.Doc) =>
+    materializePageDocument(document).canvas.find(
+      (record): record is BoardCanvasRecord => record.kind === "board",
+    )!;
+  const edit = (document: Y.Doc, update: (board: BoardCanvasRecord) => BoardCanvasRecord) => {
+    const content = materializePageDocument(document);
+    replacePageContent(document, {
+      ...content,
+      canvas: content.canvas.map((record) => (record.kind === "board" ? update(record) : record)),
+    });
+  };
+  const titles = (board: BoardCanvasRecord, columnId: string) =>
+    boardColumnCards(board, columnId).map(([, card]) => card.title);
+
+  it("keeps concurrent card adds, moves and renames from different collaborators", () => {
+    let board = createBoardRecord(BOARD_ID, { x: 0, y: 0 }, nextId);
+    const [todo, doing] = orderedBoardColumns(board).map(([id]) => id);
+    const [first, second] = [nextId(), nextId()];
+    board = addBoardCard(board, todo!, first, "First");
+    board = addBoardCard(board, todo!, second, "Second");
+    const [left, right] = forkPage({ canvas: [board], markdown: {} });
+
+    const [leftAdd, rightAdd] = [nextId(), nextId()];
+    edit(left, (current) => addBoardCard(current, todo!, leftAdd, "Left card"));
+    edit(left, (current) => moveBoardCard(current, first, doing!, 0));
+    edit(right, (current) => addBoardCard(current, doing!, rightAdd, "Right card"));
+    edit(right, (current) => renameBoardCard(current, second, "Second, renamed"));
+    exchange(left, right);
+
+    for (const document of [left, right]) {
+      const merged = boardOf(document);
+      expect(titles(merged, todo!)).toEqual(["Second, renamed", "Left card"]);
+      expect(titles(merged, doing!).sort()).toEqual(["First", "Right card"]);
+    }
+    expect(boardOf(left)).toEqual(boardOf(right));
+  });
+
+  it("keeps a card added to a column that another collaborator deleted", () => {
+    const board = createBoardRecord(BOARD_ID, { x: 0, y: 0 }, nextId);
+    const [todo, doing] = orderedBoardColumns(board).map(([id]) => id);
+    const [left, right] = forkPage({ canvas: [board], markdown: {} });
+    const card = nextId();
+    edit(left, (current) => deleteBoardColumn(current, doing!));
+    edit(right, (current) => addBoardCard(current, doing!, card, "Late card"));
+    exchange(left, right);
+
+    const merged = boardOf(left);
+    expect(merged.columns[doing!]).toBeUndefined();
+    expect(titles(merged, todo!)).toEqual(["Late card"]);
   });
 });
 

@@ -41,9 +41,11 @@ export function createCanvasFileCommands(getContext: () => FileCommandContext) {
   function exportMarkdownPage() {
     const context = getContext();
     try {
+      const index = context.pageLinkIndex;
       const markdown = linearizeMarkdownBlocks(
         context.markdownElements ?? context.elements,
         context.sources,
+        index === undefined ? undefined : (pageId) => index.linkTarget(pageId),
       );
       downloadExport(
         `page-${context.pageId}.md`,

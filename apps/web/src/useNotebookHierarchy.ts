@@ -249,6 +249,17 @@ export function useNotebookHierarchy({
     );
   };
 
+  /** Creates a titled page at the end of the open section without opening it. */
+  const createPageInBackground = async (title: string): Promise<string | undefined> => {
+    const sectionId = selectedSection?.manifest.id;
+    if (sectionId === undefined || clientReadOnlyRef.current) return undefined;
+    let createdId: string | undefined;
+    await command({ action: "create-page", sectionId, title }, (next) => {
+      createdId = next.createdId;
+    });
+    return createdId;
+  };
+
   const duplicateSection = (
     sectionId: string,
     targetIndex: number,
@@ -375,6 +386,7 @@ export function useNotebookHierarchy({
     mutateHierarchy,
     createSection,
     createPage,
+    createPageInBackground,
     duplicateSection,
     duplicatePage,
     updateSectionColor,

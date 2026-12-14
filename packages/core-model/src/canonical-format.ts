@@ -165,11 +165,48 @@ export interface ShapeCanvasRecord extends CanvasRecordBase {
   readonly style: ShapeStyle;
 }
 
+/** One Kanban column; `order` is a fractional key sorted by code units, then by column ID. */
+export interface BoardColumn {
+  readonly name: string;
+  readonly order: string;
+}
+
+/**
+ * One Kanban card. A card whose column no longer exists, after a concurrent column deletion, is
+ * shown in the first column.
+ */
+export interface BoardCard {
+  readonly columnId: string;
+  readonly order: string;
+  readonly title: string;
+  /** Stable ID of a linked page; the link survives page renames. */
+  readonly pageId?: string;
+}
+
+/**
+ * A Kanban board. Columns and cards are keyed by stable ID so concurrent edits merge per card.
+ * Its size is derived from its content by `boardLayout` and is not stored.
+ */
+export interface BoardCanvasRecord extends CanvasRecordBase {
+  readonly kind: "board";
+  readonly title: string;
+  readonly columns: Readonly<Record<string, BoardColumn>>;
+  readonly cards: Readonly<Record<string, BoardCard>>;
+}
+
+/** Limits that keep a board legible and its record small. */
+export const BOARD_COLUMN_MAX = 20;
+export const BOARD_CARD_MAX = 1000;
+export const BOARD_TEXT_MAX = 1000;
+export const BOARD_ORDER_KEY_MAX = 128;
+const BOARD_ORDER_KEY_PATTERN = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
+
 export type CanvasRecord =
   | MarkdownCanvasRecord
   | ImageCanvasRecord
   | InkCanvasRecord
-  | ShapeCanvasRecord;
+  | ShapeCanvasRecord
+  | BoardCanvasRecord;
 
 export interface ValidationIssue {
   readonly path: string;
@@ -300,8 +337,17 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     positiveCoordinate(value.width, "$.width", issues);
     positiveCoordinate(value.height, "$.height", issues);
     imageAsset(value.asset, "$.asset", issues);
+  } else if (value.kind === "board") {
+    exactKeys(value, ["cards", "columns", "id", "kind", "position", "title", "z"], "$", issues, [
+      "layerId",
+      "groupId",
+      "locked",
+    ]);
+    boardText(value.title, "$.title", issues);
+    boardColumns(value.columns, "$.columns", issues);
+    boardCards(value.cards, "$.cards", issues);
   } else {
-    issues.push({ path: "$.kind", message: "must be markdown, image, ink, or shape" });
+    issues.push({ path: "$.kind", message: "must be markdown, image, ink, shape, or board" });
   }
   return result<CanvasRecord>(value, issues);
 }
@@ -549,6 +595,68 @@ function shapeGeometry(value: unknown, path: string, issues: ValidationIssue[]):
       path: `${path}.kind`,
       message: "must be line, arrow, rectangle, ellipse, triangle, or table",
     });
+  }
+}
+
+function boardText(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (typeof value !== "string" || value.length > BOARD_TEXT_MAX) {
+    issues.push({ path, message: `must be a string of at most ${BOARD_TEXT_MAX} characters` });
+  }
+}
+
+function boardOrderKey(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (
+    typeof value !== "string" ||
+    value.length > BOARD_ORDER_KEY_MAX ||
+    !BOARD_ORDER_KEY_PATTERN.test(value)
+  ) {
+    issues.push({ path, message: "must be a base-62 order key without a trailing zero" });
+  }
+}
+
+function boardEntries(
+  value: unknown,
+  path: string,
+  maximum: number,
+  issues: ValidationIssue[],
+): readonly [string, Record<string, unknown> | undefined][] {
+  if (!isRecord(value)) {
+    issues.push({ path, message: "must be an object keyed by stable IDs" });
+    return [];
+  }
+  const entries = Object.entries(value);
+  if (entries.length > maximum) {
+    issues.push({ path, message: `must have at most ${maximum} entries` });
+  }
+  return entries.map(([id, item]) => {
+    stableId(id, `${path}.${id}`, issues);
+    if (!isRecord(item)) {
+      issues.push({ path: `${path}.${id}`, message: "must be an object" });
+      return [id, undefined];
+    }
+    return [id, item];
+  });
+}
+
+function boardColumns(value: unknown, path: string, issues: ValidationIssue[]): void {
+  for (const [id, column] of boardEntries(value, path, BOARD_COLUMN_MAX, issues)) {
+    if (column === undefined) continue;
+    const itemPath = `${path}.${id}`;
+    exactKeys(column, ["name", "order"], itemPath, issues);
+    boardText(column.name, `${itemPath}.name`, issues);
+    boardOrderKey(column.order, `${itemPath}.order`, issues);
+  }
+}
+
+function boardCards(value: unknown, path: string, issues: ValidationIssue[]): void {
+  for (const [id, card] of boardEntries(value, path, BOARD_CARD_MAX, issues)) {
+    if (card === undefined) continue;
+    const itemPath = `${path}.${id}`;
+    exactKeys(card, ["columnId", "order", "title"], itemPath, issues, ["pageId"]);
+    stableId(card.columnId, `${itemPath}.columnId`, issues);
+    boardOrderKey(card.order, `${itemPath}.order`, issues);
+    boardText(card.title, `${itemPath}.title`, issues);
+    if (card.pageId !== undefined) stableId(card.pageId, `${itemPath}.pageId`, issues);
   }
 }
 

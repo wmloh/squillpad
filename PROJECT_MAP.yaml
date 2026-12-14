@@ -44,10 +44,11 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
+      kanban-board.ts: Kanban board layout, card and column order keys, edits and Markdown rendering
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, spatial queries, and rotated, triangle or table shape geometry
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages
       value-normalization.ts: Shared color and numeric range checks
-      markdown-interoperability.ts: Canvas Markdown ordering and export
+      markdown-interoperability.ts: Canvas Markdown and board ordering and export
       markdown-tasks.ts: Unchecked Markdown task items and ticking
       notebook-organization.ts: Section and page icon and archive metadata
       page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion
@@ -74,6 +75,7 @@ packages/:
       "{LayersPanel.tsx,canvas-layers.ts}": Named layers, visibility, locking, and stacking
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
+      KanbanBoard.tsx: Kanban boards with inline editing, card dragging, menus and page links
       "{useCanvasCamera,canvas-camera}.ts": Camera state, transforms, and keyboard panning
       "canvas-{navigation-gesture,two-finger-tap,radial-hold,selection-gesture}.ts": Pointer navigation, two-finger undo tap, long press, and grouped selection
       "canvas-{clipboard-commands,file-commands,operation-failure}.ts": Clipboard, import, export, and retries

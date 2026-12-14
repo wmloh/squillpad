@@ -1,4 +1,5 @@
-import type { MarkdownCanvasRecord, CanvasRecord } from "./canonical-format.js";
+import type { BoardCanvasRecord, MarkdownCanvasRecord, CanvasRecord } from "./canonical-format.js";
+import { boardMarkdown } from "./kanban-board.js";
 
 /** A Markdown canvas record paired with the source held outside canvas.jsonl. */
 export interface MarkdownExportBlock {
@@ -20,13 +21,25 @@ export function orderMarkdownBlocks(
  *
  * The source of each block is kept unchanged and separated by two LF characters. Relative asset
  * links therefore remain relative links; the caller should export the file beside its assets.
+ * Kanban boards are interleaved in the same reading order as a heading with one list per column;
+ * `boardLinkTarget` names the `[[target]]` for a linked card's page.
  */
 export function linearizeMarkdownBlocks(
   elements: readonly CanvasRecord[],
   markdownSources: Readonly<Record<string, string>>,
+  boardLinkTarget?: (pageId: string) => string | undefined,
 ): string {
-  return orderMarkdownBlocks(elements)
-    .map((element) => markdownSources[element.id] ?? "")
+  return elements
+    .filter(
+      (element): element is MarkdownCanvasRecord | BoardCanvasRecord =>
+        element.kind === "markdown" || element.kind === "board",
+    )
+    .sort(compareMarkdownPosition)
+    .map((element) =>
+      element.kind === "markdown"
+        ? (markdownSources[element.id] ?? "")
+        : boardMarkdown(element, boardLinkTarget),
+    )
     .join("\n\n");
 }
 
@@ -49,7 +62,7 @@ export function markdownExportBlocks(
   }));
 }
 
-function compareMarkdownPosition(left: MarkdownCanvasRecord, right: MarkdownCanvasRecord): number {
+function compareMarkdownPosition(left: CanvasRecord, right: CanvasRecord): number {
   return (
     left.position[1] - right.position[1] ||
     left.position[0] - right.position[0] ||

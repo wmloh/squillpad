@@ -15,6 +15,7 @@ import {
   triangleFromVertices,
   triangleVertices,
 } from "./shape-geometry.js";
+import { boardLayout, remapBoardIds } from "./kanban-board.js";
 
 /** A heterogeneous object that participates in the shared page canvas model. */
 export type CanvasElement = CanvasRecord;
@@ -162,6 +163,10 @@ function calculateElementBounds(element: CanvasElement): CanvasBounds {
   }
   if (element.kind === "ink") {
     return pointBounds(element.position, element.points, element.style.width / 2);
+  }
+  if (element.kind === "board") {
+    const { width, height } = boardLayout(element);
+    return { x: element.position[0], y: element.position[1], width, height };
   }
   return shapeBounds(element);
 }
@@ -760,7 +765,7 @@ export function duplicateElements(
             duplicatedTextGroupIds.set(element.textGroupId, nextTextGroupId);
             return nextTextGroupId;
           })());
-    const copy = duplicateWithId(element, id, offset, groupId, textGroupId);
+    const copy = duplicateWithId(element, id, offset, groupId, textGroupId, createGroupId);
     result = [...insertElement(result, copy)];
     duplicatedIds.add(id);
   }
@@ -810,6 +815,7 @@ function duplicateWithId(
   offset: CanvasDelta,
   groupId: string | undefined,
   textGroupId: string | undefined,
+  createId: () => string,
 ): CanvasElement {
   // Copies start unlocked so they can be placed after pasting or duplicating.
   const { locked: _locked, ...element } = original;
@@ -821,6 +827,9 @@ function duplicateWithId(
   if (element.kind === "markdown") {
     const textGroup = textGroupId === undefined ? {} : { textGroupId };
     return { ...element, ...group, ...textGroup, id, position, source: `markdown/${id}.md` };
+  }
+  if (element.kind === "board") {
+    return { ...remapBoardIds(element, createId), ...group, id, position };
   }
   return { ...element, ...group, id, position };
 }

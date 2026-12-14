@@ -460,7 +460,7 @@ function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]
       polygon.some((point) => pointInPolygon(point, outline))
     );
   }
-  if (element.kind === "markdown" || element.kind === "image") {
+  if (element.kind === "markdown" || element.kind === "image" || element.kind === "board") {
     const bounds = elementBounds(element);
     const corners = [
       { x: bounds.x, y: bounds.y },

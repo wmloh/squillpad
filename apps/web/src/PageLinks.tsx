@@ -29,6 +29,8 @@ interface PageLinkServicesOptions {
   readonly trashRevision: number;
   readonly onOpenPage: (page: PageLinkTarget) => void;
   readonly onPrompt: (prompt: PageLinkPrompt) => void;
+  /** Creates a page without opening it, for promoting board cards. */
+  readonly onCreatePage?: (title: string) => Promise<string | undefined>;
 }
 
 /** Resolves `[[Page]]` links against the hierarchy and recycle bin for canvases. */
@@ -37,13 +39,14 @@ export function usePageLinkServices({
   trashRevision,
   onOpenPage,
   onPrompt,
+  onCreatePage,
 }: PageLinkServicesOptions): {
   readonly services: PageLinkServices | undefined;
   readonly trash: readonly TrashItem[];
 } {
   const [trash, setTrash] = useState<readonly TrashItem[]>([]);
-  const callbacks = useRef({ onOpenPage, onPrompt });
-  callbacks.current = { onOpenPage, onPrompt };
+  const callbacks = useRef({ onOpenPage, onPrompt, onCreatePage });
+  callbacks.current = { onOpenPage, onPrompt, onCreatePage };
 
   useEffect(() => {
     if (hierarchy === undefined) return;
@@ -78,6 +81,7 @@ export function usePageLinkServices({
         );
       },
       hrefFor: (page) => pageRoute(projectId, { sectionId: page.sectionId, pageId: page.pageId }),
+      createPage: (title) => callbacks.current.onCreatePage?.(title) ?? Promise.resolve(undefined),
     };
   }, [hierarchy, trash]);
   return { services, trash };

@@ -39,6 +39,7 @@ import {
 import type { Camera, Point } from "./canvas-camera";
 import { viewportToWorld } from "./canvas-camera";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { BOARD_LOW_DETAIL_ZOOM, KanbanBoard, type BoardUpdate } from "./KanbanBoard";
 import { normalizeMarkdownBlockHeight } from "./markdown-layout";
 import type { MarkdownSearchBlock, MarkdownSearchMatch } from "./markdown-search";
 import { outlineToSvgPath, renderInkPath, strokeOutline } from "./ink-engine";
@@ -136,6 +137,8 @@ export interface CanvasElementLayerProps {
   readonly addTextGroupBlock: (elementId: string) => void;
   readonly detachTextGroupBlock: (elementId: string) => void;
   readonly changeMarkdownStyle: (elementId: string, styleId: string | undefined) => void;
+  /** Applies one board edit to the latest copy of the board as one undo step. */
+  readonly updateBoard: (boardId: string, update: BoardUpdate) => void;
   readonly onMarkdownHeightChange: (
     element: MarkdownCanvasRecord,
     bounds: CanvasBounds,
@@ -250,6 +253,7 @@ export function CanvasElementLayer({
   addTextGroupBlock,
   detachTextGroupBlock,
   changeMarkdownStyle,
+  updateBoard,
   onMarkdownHeightChange,
   loadImageForCanvas,
   activeInkPreviewRef,
@@ -427,6 +431,15 @@ export function CanvasElementLayer({
                     : { textGroupId: element.textGroupId })}
                 />
               </>
+            ) : element.kind === "board" ? (
+              <KanbanBoard
+                board={element}
+                editable={!readOnly && !locked && tool === "select"}
+                navigable={readOnly || tool === "select"}
+                lowDetail={cameraZoom < BOARD_LOW_DETAIL_ZOOM}
+                onUpdate={(update) => updateBoard(element.id, update)}
+                createId={randomId}
+              />
             ) : (
               <CanvasElementView
                 element={element}
@@ -793,7 +806,7 @@ export function CanvasElementView({
   readonly loadImageAsset?: (asset: string) => Promise<Blob>;
   readonly renderTolerance?: number;
 }) {
-  if (element.kind === "markdown") return null;
+  if (element.kind === "markdown" || element.kind === "board") return null;
   if (element.kind === "image") {
     return (
       <LazyCanvasImage
