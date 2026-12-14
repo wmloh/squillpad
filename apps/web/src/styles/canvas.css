@@ -1267,25 +1267,6 @@
 .markdown-editor-popover .cm-line {
   cursor: text;
 }
-.canvas-markdown-drag-handle {
-  position: absolute;
-  z-index: 1;
-  top: -1.2rem;
-  left: 0;
-  height: 1.2rem;
-  padding: 0 0.35rem;
-  border: 1px solid var(--app-accent-border);
-  border-radius: var(--ui-radius-small) var(--ui-radius-small) 0 0;
-  color: var(--app-accent-foreground);
-  background: var(--app-surface);
-  cursor: move;
-  opacity: 0;
-}
-.canvas-element.kind-markdown:hover .canvas-markdown-drag-handle,
-.canvas-element.kind-markdown.is-selected .canvas-markdown-drag-handle,
-.canvas-markdown-drag-handle:focus-visible {
-  opacity: 1;
-}
 .canvas-resize-handle {
   position: absolute;
   z-index: 4;

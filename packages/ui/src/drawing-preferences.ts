@@ -7,7 +7,17 @@ import {
   type ProfileDrawingPreferences,
   type ProfileDrawingTool,
   type ProfileDrawingPalettes,
+  type ProfileTablePreferences,
   type ShapeStyle,
+  TABLE_CORNER_RADIUS_MAX,
+  TABLE_CORNER_RADIUS_MIN,
+  TABLE_DIMENSION_MAX,
+  TABLE_DIMENSION_MIN,
+  TABLE_GAP_MAX,
+  TABLE_GAP_MIN,
+  clampInteger,
+  isUnitInterval,
+  normalizeHexColor,
 } from "@squillpad/core-model";
 
 import {
@@ -62,7 +72,52 @@ export const DEFAULT_DRAWING_PREFERENCES: DrawingPreferences = {
   eraserMode: "stroke",
   eraserWidth: 14,
   shape: { strokeColor: "#38245f", strokeWidth: 3, fillColor: null, opacity: 1 },
+  table: {
+    strokeColor: INK_PALETTE[0],
+    strokeWidth: 2,
+    fillColor: null,
+    opacity: 1,
+    rows: 3,
+    columns: 3,
+    gap: 0,
+    border: "sharp",
+    cornerRadius: 8,
+  },
 };
+
+const DEFAULT_TABLE_PREFERENCES = DEFAULT_DRAWING_PREFERENCES.table as ProfileTablePreferences;
+
+/** Resolves table-tool settings, filling in defaults for profiles saved before tables existed. */
+export function tablePreferences(preferences: DrawingPreferences): ProfileTablePreferences {
+  return normalizeTablePreferences(preferences.table);
+}
+
+/** Returns range-clamped table-tool settings, falling back field by field to the defaults. */
+export function normalizeTablePreferences(value: unknown): ProfileTablePreferences {
+  if (!isRecord(value)) return DEFAULT_TABLE_PREFERENCES;
+  const fallback = DEFAULT_TABLE_PREFERENCES;
+  return {
+    strokeColor: normalizeHexColor(value.strokeColor, fallback.strokeColor),
+    strokeWidth: shapeWidth(value.strokeWidth, fallback.strokeWidth),
+    fillColor: optionalHexColor(value.fillColor, fallback.fillColor),
+    opacity: unit(value.opacity, fallback.opacity),
+    rows: clampInteger(value.rows, TABLE_DIMENSION_MIN, TABLE_DIMENSION_MAX, fallback.rows),
+    columns: clampInteger(
+      value.columns,
+      TABLE_DIMENSION_MIN,
+      TABLE_DIMENSION_MAX,
+      fallback.columns,
+    ),
+    gap: clampInteger(value.gap, TABLE_GAP_MIN, TABLE_GAP_MAX, fallback.gap),
+    border: value.border === "rounded" ? "rounded" : "sharp",
+    cornerRadius: clampInteger(
+      value.cornerRadius,
+      TABLE_CORNER_RADIUS_MIN,
+      TABLE_CORNER_RADIUS_MAX,
+      fallback.cornerRadius,
+    ),
+  };
+}
 
 /** Default six-slot styles used to seed and reset profile palettes. */
 export const DEFAULT_PROFILE_DRAWING_PALETTES: ProfileDrawingPalettes = {
@@ -181,6 +236,7 @@ function loadStoredDrawingPreferences(
       eraserMode: value.eraserMode === "segment" ? "segment" : "stroke",
       eraserWidth: inkWidth(value.eraserWidth, DEFAULT_DRAWING_PREFERENCES.eraserWidth, false),
       shape: shapeStyle(value.shape, DEFAULT_DRAWING_PREFERENCES.shape),
+      table: normalizeTablePreferences(value.table),
     };
   } catch {
     return DEFAULT_DRAWING_PREFERENCES;
@@ -205,7 +261,8 @@ function isDrawingTool(value: unknown): value is DrawingTool {
     value === "line" ||
     value === "arrow" ||
     value === "rectangle" ||
-    value === "ellipse"
+    value === "ellipse" ||
+    value === "table"
   );
 }
 
@@ -213,7 +270,7 @@ function inkStyle(value: unknown, fallback: InkStyle): InkStyle {
   if (!isRecord(value)) return fallback;
   return {
     ...fallback,
-    color: typeof value.color === "string" ? hexColor(value.color, fallback.color) : fallback.color,
+    color: normalizeHexColor(value.color, fallback.color),
     width: inkWidth(value.width, fallback.width, fallback.highlighter),
     opacity: unit(value.opacity, fallback.opacity),
   };
@@ -238,7 +295,7 @@ function normalizePalette(
     slots: value.slots.map((slot, index) => {
       const defaultSlot = fallback.slots[index] ?? fallback.slots[0]!;
       return {
-        color: hexColor(slot.color, defaultSlot.color),
+        color: normalizeHexColor(slot.color, defaultSlot.color),
         width: clampInkWidth(slot.width, highlighter),
         opacity: unit(slot.opacity, defaultSlot.opacity),
       };
@@ -254,7 +311,7 @@ function normalizeShapePalette(value: DrawingPalettePreferences): DrawingPalette
     slots: value.slots.map((slot, index) => {
       const defaultSlot = fallback.slots[index] ?? fallback.slots[0]!;
       return {
-        color: hexColor(slot.color, defaultSlot.color),
+        color: normalizeHexColor(slot.color, defaultSlot.color),
         width: shapeWidth(slot.width, defaultSlot.width),
         opacity: unit(slot.opacity, defaultSlot.opacity),
       };
@@ -270,17 +327,10 @@ function selectedPaletteIndex(value: number): number {
   return Number.isInteger(value) && value >= 0 && value < DRAWING_PALETTE_SLOT_COUNT ? value : 0;
 }
 
-function hexColor(value: string, fallback: string): string {
-  return /^#[0-9a-fA-F]{6}$/u.test(value) ? value.toLowerCase() : fallback;
-}
-
 function shapeStyle(value: unknown, fallback: ShapeStyle): ShapeStyle {
   if (!isRecord(value)) return fallback;
   return {
-    strokeColor:
-      typeof value.strokeColor === "string"
-        ? hexColor(value.strokeColor, fallback.strokeColor)
-        : fallback.strokeColor,
+    strokeColor: normalizeHexColor(value.strokeColor, fallback.strokeColor),
     strokeWidth: shapeWidth(value.strokeWidth, fallback.strokeWidth),
     fillColor: optionalHexColor(value.fillColor, fallback.fillColor),
     opacity: unit(value.opacity, fallback.opacity),
@@ -301,14 +351,12 @@ function optionalHexColor(value: unknown, fallback: string | null): string | nul
   return value === null
     ? null
     : typeof value === "string"
-      ? hexColor(value, fallback ?? "#38245f")
+      ? normalizeHexColor(value, fallback ?? "#38245f")
       : fallback;
 }
 
 function unit(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
-    ? value
-    : fallback;
+  return isUnitInterval(value) ? value : fallback;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

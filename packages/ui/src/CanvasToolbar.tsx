@@ -70,6 +70,12 @@ type CanvasToolAction = ReturnType<typeof canvasToolAction>;
 
 /** Tools kept one step away in the More tools menu; the summary names whichever is active. */
 const MORE_TOOLS = [
+  {
+    tool: "table",
+    label: "Table",
+    title: "Table: drag to draw a grid of cells; Shift makes square cells",
+    icon: <TableToolIcon />,
+  },
   { tool: "laser", label: "Laser", title: "Laser pointer (L)", icon: <LaserToolIcon /> },
   {
     tool: "insert-space",
@@ -459,7 +465,7 @@ export function CanvasToolbar({
             }
             title={
               activeMoreTool === undefined
-                ? "More tools: laser, space and picture in picture"
+                ? "More tools: table, laser, space and picture in picture"
                 : `More tools: ${activeMoreTool.label} selected`
             }
             onClick={(event) => {
@@ -1670,10 +1676,16 @@ function MarkdownColorStyleEditor({
         </div>
         {selected === undefined && <p>Original follows the active application theme.</p>}
         <div className="markdown-style-editor__colors">
+          {[0, 1].map((column) => (
+            <div className="markdown-style-editor__color-head" key={column} aria-hidden="true">
+              <span />
+              <span>Light</span>
+              <span>Dark</span>
+            </div>
+          ))}
           {MARKDOWN_COLOR_KEYS.map((key) => (
             <div className="markdown-style-editor__color-row" key={key}>
               <span>{MARKDOWN_COLOR_LABELS[key]}</span>
-              <span className="markdown-style-editor__color-mode-label">light/dark</span>
               <div className="markdown-style-editor__color-pair">
                 {MARKDOWN_COLOR_MODES.map((mode) => (
                   <input
@@ -1755,6 +1767,15 @@ function EllipseToolIcon() {
   return (
     <ToolIcon>
       <ellipse cx="12" cy="12" rx="7.5" ry="5.5" />
+    </ToolIcon>
+  );
+}
+
+function TableToolIcon() {
+  return (
+    <ToolIcon>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.25" />
+      <path d="M3.5 9.5h17M3.5 14.5h17M9.2 4.5v15M14.8 4.5v15" />
     </ToolIcon>
   );
 }

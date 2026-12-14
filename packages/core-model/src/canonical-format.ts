@@ -1,3 +1,5 @@
+import { isIntegerInRange } from "./value-normalization.js";
+
 /** Current canonical project schema version. */
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
 
@@ -119,8 +121,33 @@ export interface TriangleGeometry {
   readonly vertices: readonly [CanonicalPoint, CanonicalPoint, CanonicalPoint];
 }
 
+/**
+ * A page-aligned grid of cells filling a width-by-height box. With a zero gap the cells share
+ * borders; otherwise each cell is a separate box and may have rounded corners.
+ */
+export interface TableGeometry {
+  readonly kind: "table";
+  readonly width: number;
+  readonly height: number;
+  readonly rows: number;
+  readonly columns: number;
+  /** World-space distance between neighboring cells; zero draws a shared-border grid. */
+  readonly gap: number;
+  /** Cell corner radius; omitted for sharp corners and only allowed when the gap is positive. */
+  readonly cornerRadius?: number;
+}
+
 export type BoundedShapeGeometry = RectangleGeometry | EllipseGeometry;
-export type ShapeGeometry = LineGeometry | ArrowGeometry | BoundedShapeGeometry | TriangleGeometry;
+export type ShapeGeometry =
+  | LineGeometry
+  | ArrowGeometry
+  | BoundedShapeGeometry
+  | TriangleGeometry
+  | TableGeometry;
+
+/** Inclusive limits on a table's row and column counts. */
+export const TABLE_DIMENSION_MIN = 1;
+export const TABLE_DIMENSION_MAX = 20;
 
 export interface ShapeStyle {
   readonly strokeColor: string;
@@ -464,10 +491,37 @@ function shapeGeometry(value: unknown, path: string, issues: ValidationIssue[]):
         point(vertex, `${path}.vertices[${index}]`, issues),
       );
     }
+  } else if (value.kind === "table") {
+    exactKeys(value, ["columns", "gap", "height", "kind", "rows", "width"], path, issues, [
+      "cornerRadius",
+    ]);
+    positiveCoordinate(value.width, `${path}.width`, issues);
+    positiveCoordinate(value.height, `${path}.height`, issues);
+    tableDimension(value.rows, `${path}.rows`, issues);
+    tableDimension(value.columns, `${path}.columns`, issues);
+    coordinate(value.gap, `${path}.gap`, issues);
+    if (typeof value.gap === "number" && value.gap < 0) {
+      issues.push({ path: `${path}.gap`, message: "must not be negative" });
+    }
+    if (value.cornerRadius !== undefined) {
+      positiveCoordinate(value.cornerRadius, `${path}.cornerRadius`, issues);
+      if (value.gap === 0) {
+        issues.push({ path: `${path}.cornerRadius`, message: "requires a positive gap" });
+      }
+    }
   } else {
     issues.push({
       path: `${path}.kind`,
-      message: "must be line, arrow, rectangle, ellipse, or triangle",
+      message: "must be line, arrow, rectangle, ellipse, triangle, or table",
+    });
+  }
+}
+
+function tableDimension(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isIntegerInRange(value, TABLE_DIMENSION_MIN, TABLE_DIMENSION_MAX)) {
+    issues.push({
+      path,
+      message: `must be an integer from ${TABLE_DIMENSION_MIN} to ${TABLE_DIMENSION_MAX}`,
     });
   }
 }

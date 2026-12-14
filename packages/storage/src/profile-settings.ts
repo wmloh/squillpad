@@ -219,6 +219,7 @@ function mergeProfileSettings(
       pen: { ...current.drawing.pen, ...imported.drawing.pen },
       highlighter: { ...current.drawing.highlighter, ...imported.drawing.highlighter },
       shape: { ...current.drawing.shape, ...imported.drawing.shape },
+      ...optionalTable(imported.drawing.table ?? current.drawing.table),
     },
     drawingPalettes: {
       ...current.drawingPalettes,
@@ -230,6 +231,12 @@ function mergeProfileSettings(
   };
 }
 
+function optionalTable(
+  table: ProfileSettings["drawing"]["table"],
+): Pick<ProfileSettings["drawing"], "table"> {
+  return table === undefined ? {} : { table: { ...table } };
+}
+
 function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
   return {
     ...settings,
@@ -239,6 +246,7 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       pen: { ...settings.drawing.pen },
       highlighter: { ...settings.drawing.highlighter },
       shape: { ...settings.drawing.shape },
+      ...optionalTable(settings.drawing.table),
     },
     drawingPalettes: {
       pen: clonePalette(settings.drawingPalettes.pen),

@@ -8,6 +8,8 @@ import {
 import {
   boxShapeFromCenter,
   isBoxShape,
+  isTableShape,
+  resizeTableShape,
   shapeBounds,
   shapeRotation,
   triangleFromVertices,
@@ -299,6 +301,9 @@ export function resizeElement(
     if (element.kind === "markdown" || element.kind === "image") {
       return { ...element, position, width, height };
     }
+    if (isTableShape(element)) {
+      return resizeTableShape(element, { x: bounds.x, y: bounds.y, width, height });
+    }
     const current = elementBounds(element);
     if (isBoxShape(element)) {
       const rotation = shapeRotation(element.geometry);
@@ -322,7 +327,9 @@ export function resizeElement(
         canonicalCoordinate((element.position[1] + point[1] - current.y) * scaleY),
       ] as const;
     const geometry = element.geometry;
-    if (geometry.kind === "rectangle" || geometry.kind === "ellipse") return element;
+    if (geometry.kind !== "line" && geometry.kind !== "arrow" && geometry.kind !== "triangle") {
+      return element;
+    }
     if (geometry.kind === "triangle") {
       const padding = element.style.strokeWidth / 2;
       const innerScaleX =

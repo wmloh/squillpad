@@ -865,7 +865,7 @@ describe("App canvas", () => {
       "Code background",
       "Footnotes",
       "Highlight background",
-      "light/dark",
+      "LightDark",
     ]) {
       expect(root.textContent, label).toContain(label);
     }

@@ -30,7 +30,7 @@ for (const theme of ["light", "dark"] as const) {
     await block.hover();
     expect(await block.evaluate((element) => element.clientWidth)).toBe(unscrollableWidth);
     await page.getByRole("button", { name: "Select", exact: true }).click();
-    await page.getByLabel("Move Markdown block").click();
+    await block.click();
     const resize = page.getByLabel("Resize markdown element from bottom edge", {
       exact: true,
     });

@@ -1,4 +1,5 @@
 import type { CanonicalMetadata } from "./canonical-format.js";
+import { isHexColor, isUnitInterval } from "./value-normalization.js";
 
 export const SYNCHRONIZED_INK_COLORS_METADATA_KEY = "squillpad:ink-colors";
 export const MARKDOWN_BOX_APPEARANCE_METADATA_KEY = "squillpad:markdown-box-appearance";
@@ -462,14 +463,6 @@ export function withLaserPointerSettings(
 /** Checks the persisted laser pointer settings without coercing user input. */
 export function isLaserPointerSettings(value: unknown): value is LaserPointerSettings {
   return isRecord(value) && isLaserPointerDecaySeconds(value.decaySeconds);
-}
-
-function isHexColor(value: unknown): value is string {
-  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
-}
-
-function isUnitInterval(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
 function isLaserPointerDecaySeconds(value: unknown): value is number {

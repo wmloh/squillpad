@@ -58,8 +58,10 @@ import {
   type MarkdownBoxAppearance,
   type MarkdownColorStyleLibrary,
   type ProfileDrawingPalettes,
+  type ProfileTablePreferences,
   type ShapeCanvasRecord,
   type ShapeStyle,
+  type TableShapeRecord,
 } from "@squillpad/core-model";
 
 import {
@@ -83,6 +85,7 @@ import { createCanvasClipboardCommands } from "./canvas-clipboard-commands";
 import { applyClipboardBatch } from "./canvas-clipboard";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
+import { TableSettingsPanel } from "./TableSettingsPanel";
 import {
   closeAnimatedMenu,
   dismissAnimatedMenuFromInteraction,
@@ -93,11 +96,15 @@ import { clampInkWidth, clampShapeWidth } from "./drawing-limits";
 import {
   acceptsDrawingPointer,
   createShapeRecord,
+  createTableRecord,
   elementContainsSelectionPoint,
   eraseElements,
   updateSelectedInkStyle,
   updateSelectedShapeStyle,
+  updateSelectedTableGeometry,
+  updateSelectedTableStyle,
   type ShapeTool,
+  type TableGeometryPatch,
 } from "./drawing-tools";
 import {
   HIGHLIGHTER_WIDTH_MAX,
@@ -109,8 +116,10 @@ import {
   INK_WIDTH_MAX,
   INK_WIDTH_MIN,
   loadDrawingPreferences,
+  normalizeTablePreferences,
   saveDrawingPreferences,
   SHAPE_WIDTH_MAX,
+  tablePreferences,
   type DrawingPreferences,
   type DrawingPaletteKind,
   type DrawingTool,
@@ -283,7 +292,7 @@ interface ActiveSpace {
 interface ActiveShape {
   readonly id: string;
   readonly pointerId: number;
-  readonly kind: ShapeTool;
+  readonly kind: ShapeTool | "table";
   readonly start: Point;
   readonly end: Point;
   readonly constrained: boolean;
@@ -298,6 +307,7 @@ interface ActivePictureInPicture {
 }
 
 const CULLING_MARGIN_SCREEN_PX = 320;
+const TABLE_MINIMUM_DRAG_SCREEN_PX = 6;
 const MAX_LASER_TRACE_POINTS = 4096;
 const ELEMENT_DRAG_THRESHOLD_SCREEN_PX = 4;
 const ROTATION_SNAP_DEGREES = 15;
@@ -589,6 +599,7 @@ function SpatialCanvasImpl(
       fillColor: preferences.shape.fillColor === null ? null : slot.color,
     };
   }, [preferences.shape, profileDrawingPalettes]);
+  const activeTableSettings = useMemo(() => tablePreferences(preferences), [preferences]);
   const penDrawsTouchNavigates =
     controlledPenDrawsTouchNavigates ??
     controlledDrawingPreferences?.penDrawsTouchNavigates ??
@@ -1603,22 +1614,35 @@ function SpatialCanvasImpl(
     setActivePath(path);
   }, []);
 
+  const draftShapeRecord = useCallback(
+    (shape: ActiveShape, end: Point, constrained: boolean): ShapeCanvasRecord =>
+      shape.kind === "table"
+        ? createTableRecord(
+            shape.id,
+            elementsRef.current.length,
+            shape.start,
+            end,
+            activeTableSettings,
+            constrained,
+          )
+        : createShapeRecord(
+            shape.id,
+            elementsRef.current.length,
+            shape.kind,
+            shape.start,
+            end,
+            activeShapeStyle,
+            constrained,
+          ),
+    [activeShapeStyle, activeTableSettings],
+  );
+
   const updateActiveShape = useCallback(
     (shape: ActiveShape) => {
       activeShapeRef.current = shape;
-      setActiveShape(
-        createShapeRecord(
-          shape.id,
-          elementsRef.current.length,
-          shape.kind,
-          shape.start,
-          shape.end,
-          activeShapeStyle,
-          shape.constrained,
-        ),
-      );
+      setActiveShape(draftShapeRecord(shape, shape.end, shape.constrained));
     },
-    [activeShapeStyle],
+    [draftShapeRecord],
   );
 
   const beginCapturedPointer = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1885,11 +1909,8 @@ function SpatialCanvasImpl(
         ? event.target.closest<HTMLElement>("[data-canvas-element-id]")
         : null;
     const elementId = elementHost?.dataset.canvasElementId;
-    const isMarkdownDragHandle =
-      event.target instanceof Element &&
-      event.target.closest(".canvas-markdown-drag-handle") !== null;
     const element =
-      tool === "select" && !isMarkdownDragHandle
+      tool === "select"
         ? selectionElementAt(world)
         : elementsRef.current.find((candidate) => candidate.id === elementId);
     if (
@@ -1955,9 +1976,8 @@ function SpatialCanvasImpl(
             ids: nextSelection,
             pointerId: event.pointerId,
             point: world,
-            ...(isAttachableTextBox(element) &&
-            event.target instanceof Element &&
-            event.target.closest(".canvas-markdown-drag-handle") !== null
+            // A lone free text box dragged onto a text box group attaches to it on release.
+            ...(isAttachableTextBox(element) && nextSelection.size === 1
               ? { attachableMarkdownId: element.id }
               : {}),
             ...(element.kind === "markdown" && element.textGroupId !== undefined
@@ -2043,7 +2063,7 @@ function SpatialCanvasImpl(
       publishLocalLaserPointers([...localLaserPointersRef.current, pointer]);
       return;
     }
-    if (isShapeTool(tool) && drawingPointer) {
+    if ((isShapeTool(tool) || tool === "table") && drawingPointer) {
       beginCapturedPointer(event);
       setSelectedIds(new Set());
       if (event.pointerType === "pen") activePenPointerRef.current = event.pointerId;
@@ -2496,18 +2516,14 @@ function SpatialCanvasImpl(
     const shape = activeShapeRef.current;
     if (shape?.pointerId === event.pointerId) {
       const point = viewportToWorld(localPoint(event.clientX, event.clientY), cameraRef.current);
-      const record = createShapeRecord(
-        shape.id,
-        elementsRef.current.length,
-        shape.kind,
-        shape.start,
-        point,
-        activeShapeStyle,
-        event.shiftKey,
-      );
+      const record = draftShapeRecord(shape, point, event.shiftKey);
       activeShapeRef.current = undefined;
       activePenPointerRef.current = undefined;
       setActiveShape(undefined);
+      // A table needs a drag to size it; a click without one places nothing.
+      const dragDistance =
+        Math.hypot(point.x - shape.start.x, point.y - shape.start.y) * cameraRef.current.zoom;
+      if (shape.kind === "table" && dragDistance < TABLE_MINIMUM_DRAG_SCREEN_PX) return;
       onElementsChange?.(insertElement(elementsRef.current, record));
       return;
     }
@@ -2804,8 +2820,17 @@ function SpatialCanvasImpl(
     (element): element is InkCanvasRecord => element.kind === "ink",
   );
   const selectedShapes = selectedElements.filter(
-    (element): element is ShapeCanvasRecord => element.kind === "shape",
+    (element): element is ShapeCanvasRecord =>
+      element.kind === "shape" && element.geometry.kind !== "table",
   );
+  const selectedTables = selectedElements.filter(
+    (element): element is TableShapeRecord =>
+      element.kind === "shape" && element.geometry.kind === "table",
+  );
+  const tableSettingsForControls = tableControlSettings(selectedTables[0], activeTableSettings);
+  const penPaletteColors = profileDrawingPalettes.pen.custom
+    ? profileDrawingPalettes.pen.slots.map((slot) => slot.color)
+    : [...INK_PALETTE];
   const inkHighlighterForControls = selectedInk[0]?.style.highlighter ?? tool === "highlighter";
   const inkPaletteKind: DrawingPaletteKind = inkHighlighterForControls ? "highlighter" : "pen";
   const inkPaletteForControls = profileDrawingPalettes[inkPaletteKind];
@@ -2885,6 +2910,45 @@ function SpatialCanvasImpl(
         updateSelectedShapeStyle(elementsRef.current, effectiveSelectedIds, normalizedPatch),
       );
     }
+  };
+
+  const setTablePreference = (patch: Partial<ProfileTablePreferences>) => {
+    if (readOnlyRef.current) return;
+    const strokeColor = patch.strokeColor ?? tableSettingsForControls.strokeColor;
+    const filled =
+      patch.fillColor === undefined
+        ? tableSettingsForControls.fillColor !== null
+        : patch.fillColor !== null;
+    // Fill follows the border color, as it does for other shapes.
+    const normalized: Partial<ProfileTablePreferences> = {
+      ...patch,
+      ...(patch.strokeColor === undefined && patch.fillColor === undefined
+        ? {}
+        : { fillColor: filled ? strokeColor : null }),
+      ...(patch.strokeWidth === undefined
+        ? {}
+        : { strokeWidth: clampShapeWidth(patch.strokeWidth) }),
+    };
+    updatePreferences((current) => ({
+      ...current,
+      table: normalizeTablePreferences({ ...tablePreferences(current), ...normalized }),
+    }));
+    if (selectedTables.length === 0) return;
+    const ids = new Set(selectedTables.map((table) => table.id));
+    const { strokeColor: color, strokeWidth, fillColor, opacity, ...grid } = normalized;
+    const stylePatch = Object.fromEntries(
+      Object.entries({ strokeColor: color, strokeWidth, fillColor, opacity }).filter(
+        ([, value]) => value !== undefined,
+      ),
+    );
+    let next = elementsRef.current;
+    if (Object.keys(stylePatch).length > 0) {
+      next = updateSelectedTableStyle(next, ids, stylePatch);
+    }
+    if (Object.keys(grid).length > 0) {
+      next = updateSelectedTableGeometry(next, ids, grid as TableGeometryPatch);
+    }
+    if (next !== elementsRef.current) onElementsChange?.(next);
   };
 
   const positionPaletteEditor = (details: HTMLDetailsElement) => {
@@ -3106,6 +3170,17 @@ function SpatialCanvasImpl(
   };
 
   const selectPaletteColor = (color: string): boolean => {
+    if (
+      tool === "table" ||
+      (selectedTables.length > 0 && selectedShapes.length === 0 && selectedInk.length === 0)
+    ) {
+      const match = penPaletteColors.find(
+        (candidate) => candidate.toLowerCase() === color.toLowerCase(),
+      );
+      if (match === undefined) return false;
+      setTablePreference({ strokeColor: match });
+      return true;
+    }
     const inkContext =
       tool === "pen" ||
       tool === "highlighter" ||
@@ -3330,14 +3405,8 @@ function SpatialCanvasImpl(
     if (!(summary instanceof HTMLElement) || menu === undefined) return;
 
     const summaryBounds = summary.getBoundingClientRect();
-    const previousAnimation = menu.style.animation;
-    const previousTransform = menu.style.transform;
-    menu.style.animation = "none";
-    menu.style.transform = "none";
-    const menuWidth =
-      menu.getBoundingClientRect().width || Math.min(46 * 16, window.innerWidth - 24);
-    menu.style.animation = previousAnimation;
-    menu.style.transform = previousTransform;
+    // Layout width ignores the open/close scale transform, which a transition may still hold.
+    const menuWidth = menu.offsetWidth || Math.min(46 * 16, window.innerWidth - 24);
     const left = Math.max(8, Math.min(summaryBounds.left, window.innerWidth - menuWidth - 8));
     details.style.setProperty("--markdown-style-editor-left", `${left}px`);
     details.style.setProperty("--markdown-style-editor-top", `${summaryBounds.bottom + 6}px`);
@@ -3763,6 +3832,22 @@ function SpatialCanvasImpl(
           className={`canvas-screen-overlay ${fullscreen ? "is-fullscreen" : ""}`}
         >
           {!presentationOnly && (
+            <TableSettingsPanel
+              open={!readOnly && (tool === "table" || selectedTables.length > 0)}
+              heading={
+                selectedTables.length === 0
+                  ? "New table"
+                  : selectedTables.length === 1
+                    ? "Selected table"
+                    : `${selectedTables.length} selected tables`
+              }
+              settings={tableSettingsForControls}
+              colors={penPaletteColors}
+              onChange={setTablePreference}
+              onReturnFocus={() => surfaceRef.current?.focus({ preventScroll: true })}
+            />
+          )}
+          {!presentationOnly && (
             <div className="canvas-status">
               <span aria-label="Cursor world coordinates">
                 ({Math.round(cursorWorld.x)}, {Math.round(cursorWorld.y)})
@@ -4058,4 +4143,21 @@ function positionToolbarMenu(details: HTMLDetailsElement): void {
   details.style.setProperty("--canvas-tool-menu-left", `${left}px`);
   details.style.setProperty("--canvas-tool-menu-top", `${top}px`);
   details.style.setProperty("--canvas-tool-menu-max-height", `${maxHeight}px`);
+}
+
+/** Shows a selected table's own settings, or the table tool's settings when none is selected. */
+function tableControlSettings(
+  table: TableShapeRecord | undefined,
+  settings: ProfileTablePreferences,
+): ProfileTablePreferences {
+  if (table === undefined) return settings;
+  const { geometry, style } = table;
+  return {
+    ...style,
+    rows: geometry.rows,
+    columns: geometry.columns,
+    gap: geometry.gap,
+    border: geometry.cornerRadius === undefined ? "sharp" : "rounded",
+    cornerRadius: Math.round(geometry.cornerRadius ?? settings.cornerRadius),
+  };
 }

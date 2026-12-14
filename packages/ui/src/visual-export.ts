@@ -13,6 +13,7 @@ import {
 } from "@squillpad/core-model";
 
 import { renderInkPath } from "./ink-engine";
+import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import { CanvasOperationError, failAs } from "./canvas-operation-failure";
 
 /** Largest PNG edge, in pixels, that export will allocate. */
@@ -304,6 +305,17 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
     return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
   }
   const fill = style.fillColor === null ? "none" : xmlAttribute(style.fillColor);
+  if (geometry.kind === "table") {
+    // Group opacity keeps crossing borders from darkening where they overlap.
+    const parts = tableSvgParts({ ...element, geometry }, region)
+      .map((part) =>
+        part.kind === "rect"
+          ? `<rect x="${numberValue(part.x)}" y="${numberValue(part.y)}" width="${numberValue(part.width)}" height="${numberValue(part.height)}"${part.radius > 0 ? ` rx="${numberValue(part.radius)}"` : ""} fill="${fill}" fill-opacity="${TABLE_FILL_OPACITY}"/>`
+          : `<line x1="${numberValue(part.x1)}" y1="${numberValue(part.y1)}" x2="${numberValue(part.x2)}" y2="${numberValue(part.y2)}"/>`,
+      )
+      .join("");
+    return `<g stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}">${parts}</g>`;
+  }
   const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"`;
   if (geometry.kind === "triangle") {
     const points = shapeOutline(element)

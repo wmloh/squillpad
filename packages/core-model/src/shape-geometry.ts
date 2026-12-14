@@ -3,6 +3,7 @@ import {
   type CanonicalPoint,
   type ShapeCanvasRecord,
   type ShapeGeometry,
+  type TableGeometry,
   type TriangleGeometry,
 } from "./canonical-format.js";
 
@@ -25,7 +26,23 @@ export type BoxShapeRecord = ShapeCanvasRecord & {
   readonly geometry: { readonly kind: "rectangle" | "ellipse" };
 };
 
+/** Shape records whose geometry is a table grid. */
+export type TableShapeRecord = ShapeCanvasRecord & { readonly geometry: TableGeometry };
+
+/** The stroke centerlines and fill regions of a table in absolute world coordinates. */
+export interface TableLayout {
+  /** The shared outer border when the gap is zero. */
+  readonly frame?: ShapeBounds;
+  /** Inner row and column dividers when the gap is zero. */
+  readonly dividers: readonly (readonly [ShapePoint, ShapePoint])[];
+  /** Separate cell borders when the gap is positive. */
+  readonly cells: readonly ShapeBounds[];
+  /** The corner radius applied to each separate cell, already fitted to the cell size. */
+  readonly cornerRadius: number;
+}
+
 const ELLIPSE_OUTLINE_SEGMENTS = 64;
+const TABLE_CORNER_SEGMENTS = 6;
 
 /** Returns canonical clockwise degrees in (-180, 180], or undefined for no rotation. */
 export function normalizeShapeRotation(degrees: number): number | undefined {
@@ -52,6 +69,144 @@ export function rotatePoint(point: ShapePoint, center: ShapePoint, degrees: numb
   const dx = point.x - center.x;
   const dy = point.y - center.y;
   return { x: center.x + dx * cos - dy * sin, y: center.y + dx * sin + dy * cos };
+}
+
+export function isTableShape(element: ShapeCanvasRecord): element is TableShapeRecord {
+  return element.geometry.kind === "table";
+}
+
+/** Smallest table width and height that keep every cell wider than its border. */
+export function tableMinimumSize(
+  geometry: Pick<TableGeometry, "rows" | "columns" | "gap">,
+  strokeWidth: number,
+): { readonly width: number; readonly height: number } {
+  const cell = strokeWidth + 4;
+  return {
+    width: geometry.columns * cell + geometry.gap * (geometry.columns - 1),
+    height: geometry.rows * cell + geometry.gap * (geometry.rows - 1),
+  };
+}
+
+/**
+ * Lays out a table's border centerlines. Borders sit half a stroke inside the table box so the
+ * drawn table matches its bounds, as rectangles do.
+ */
+export function tableLayout(element: TableShapeRecord): TableLayout {
+  const { geometry, position, style } = element;
+  const [left, top] = position;
+  const half = style.strokeWidth / 2;
+  if (geometry.gap <= 0) {
+    const frame = {
+      x: left + half,
+      y: top + half,
+      width: Math.max(0, geometry.width - style.strokeWidth),
+      height: Math.max(0, geometry.height - style.strokeWidth),
+    };
+    const dividers: (readonly [ShapePoint, ShapePoint])[] = [];
+    for (let column = 1; column < geometry.columns; column += 1) {
+      const x = frame.x + (frame.width * column) / geometry.columns;
+      dividers.push([
+        { x, y: frame.y },
+        { x, y: frame.y + frame.height },
+      ]);
+    }
+    for (let row = 1; row < geometry.rows; row += 1) {
+      const y = frame.y + (frame.height * row) / geometry.rows;
+      dividers.push([
+        { x: frame.x, y },
+        { x: frame.x + frame.width, y },
+      ]);
+    }
+    return { frame, dividers, cells: [], cornerRadius: 0 };
+  }
+  const cellWidth = Math.max(
+    0,
+    (geometry.width - geometry.gap * (geometry.columns - 1)) / geometry.columns,
+  );
+  const cellHeight = Math.max(
+    0,
+    (geometry.height - geometry.gap * (geometry.rows - 1)) / geometry.rows,
+  );
+  const insetX = Math.min(half, cellWidth / 2);
+  const insetY = Math.min(half, cellHeight / 2);
+  const cells: ShapeBounds[] = [];
+  for (let row = 0; row < geometry.rows; row += 1) {
+    for (let column = 0; column < geometry.columns; column += 1) {
+      cells.push({
+        x: left + column * (cellWidth + geometry.gap) + insetX,
+        y: top + row * (cellHeight + geometry.gap) + insetY,
+        width: cellWidth - 2 * insetX,
+        height: cellHeight - 2 * insetY,
+      });
+    }
+  }
+  const cornerRadius = Math.max(
+    0,
+    Math.min(
+      geometry.cornerRadius ?? 0,
+      (cellWidth - 2 * insetX) / 2,
+      (cellHeight - 2 * insetY) / 2,
+    ),
+  );
+  return { dividers: [], cells, cornerRadius };
+}
+
+/**
+ * Returns a table's border centerlines as polylines: closed loops for the frame or cells, with
+ * rounded corners sampled, and two-point segments for dividers.
+ */
+export function tableStrokePaths(element: TableShapeRecord): readonly (readonly ShapePoint[])[] {
+  const layout = tableLayout(element);
+  const loops = (layout.frame === undefined ? layout.cells : [layout.frame]).map((box) =>
+    roundedBoxPath(box, layout.cornerRadius),
+  );
+  return [...loops, ...layout.dividers];
+}
+
+function roundedBoxPath(box: ShapeBounds, radius: number): readonly ShapePoint[] {
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  if (radius <= 0) {
+    return [
+      { x: box.x, y: box.y },
+      { x: right, y: box.y },
+      { x: right, y: bottom },
+      { x: box.x, y: bottom },
+      { x: box.x, y: box.y },
+    ];
+  }
+  const corners = [
+    { x: right - radius, y: box.y + radius, start: -Math.PI / 2 },
+    { x: right - radius, y: bottom - radius, start: 0 },
+    { x: box.x + radius, y: bottom - radius, start: Math.PI / 2 },
+    { x: box.x + radius, y: box.y + radius, start: Math.PI },
+  ];
+  const points: ShapePoint[] = [];
+  for (const corner of corners) {
+    for (let step = 0; step <= TABLE_CORNER_SEGMENTS; step += 1) {
+      const angle = corner.start + (step / TABLE_CORNER_SEGMENTS) * (Math.PI / 2);
+      points.push({
+        x: corner.x + radius * Math.cos(angle),
+        y: corner.y + radius * Math.sin(angle),
+      });
+    }
+  }
+  points.push(points[0] as ShapePoint);
+  return points;
+}
+
+/** Resizes a table to a new box, keeping its gap, stroke width and corner radius fixed. */
+export function resizeTableShape(element: TableShapeRecord, bounds: ShapeBounds): TableShapeRecord {
+  const minimum = tableMinimumSize(element.geometry, element.style.strokeWidth);
+  return {
+    ...element,
+    position: [canonicalCoordinate(bounds.x), canonicalCoordinate(bounds.y)],
+    geometry: {
+      ...element.geometry,
+      width: canonicalCoordinate(Math.max(minimum.width, bounds.width)),
+      height: canonicalCoordinate(Math.max(minimum.height, bounds.height)),
+    },
+  };
 }
 
 export function isBoxShape(element: ShapeCanvasRecord): element is BoxShapeRecord {
@@ -91,6 +246,18 @@ export function shapeOutline(element: ShapeCanvasRecord, inset = 0): readonly Sh
     ];
   }
   if (geometry.kind === "triangle") return triangleVertices({ ...element, geometry });
+  if (geometry.kind === "table") {
+    const left = position[0] + Math.min(inset, geometry.width / 2);
+    const top = position[1] + Math.min(inset, geometry.height / 2);
+    const right = position[0] + geometry.width - Math.min(inset, geometry.width / 2);
+    const bottom = position[1] + geometry.height - Math.min(inset, geometry.height / 2);
+    return [
+      { x: left, y: top },
+      { x: right, y: top },
+      { x: right, y: bottom },
+      { x: left, y: bottom },
+    ];
+  }
   const center = { x: position[0] + geometry.width / 2, y: position[1] + geometry.height / 2 };
   const halfWidth = Math.max(0, geometry.width / 2 - inset);
   const halfHeight = Math.max(0, geometry.height / 2 - inset);
@@ -115,6 +282,9 @@ export function shapeOutline(element: ShapeCanvasRecord, inset = 0): readonly Sh
 /** Returns axis-aligned world bounds that contain a shape and its stroke. */
 export function shapeBounds(element: ShapeCanvasRecord): ShapeBounds {
   const { geometry, position } = element;
+  if (geometry.kind === "table") {
+    return { x: position[0], y: position[1], width: geometry.width, height: geometry.height };
+  }
   if (geometry.kind === "rectangle" || geometry.kind === "ellipse") {
     const rotation = geometry.rotation ?? 0;
     if (rotation === 0) {
@@ -198,7 +368,8 @@ export function boxShapeFromCenter(
  * angle; point-based shapes rotate their points around the center of their bounds.
  */
 export function rotateShape(element: ShapeCanvasRecord, degrees: number): ShapeCanvasRecord {
-  if (!Number.isFinite(degrees) || degrees === 0) return element;
+  // Tables stay page-aligned so their rows and columns keep reading horizontally.
+  if (!Number.isFinite(degrees) || degrees === 0 || isTableShape(element)) return element;
   if (isBoxShape(element)) {
     const geometry = element.geometry as { width: number; height: number };
     return boxShapeFromCenter(

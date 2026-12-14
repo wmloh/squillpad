@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import type { ShapeCanvasRecord } from "./canonical-format.js";
+import { validateCanvasRecord, type ShapeCanvasRecord } from "./canonical-format.js";
 import { elementBounds, resizeElement } from "./canvas-elements.js";
 import {
   moveTriangleVertex,
   normalizeShapeRotation,
   resizeBoxShapeInFrame,
+  resizeTableShape,
   rotateShape,
   shapeOutline,
+  tableLayout,
+  tableStrokePaths,
   type BoxShapeRecord,
+  type TableShapeRecord,
 } from "./shape-geometry.js";
 
 const style = { strokeColor: "#000000", strokeWidth: 2, fillColor: null, opacity: 1 };
@@ -94,5 +98,93 @@ describe("shape geometry", () => {
     expect(shapeOutline(moved)[1]).toEqual({ x: 50, y: -10 });
     const scaled = resizeElement([triangle], triangle.id, { x: 9, y: 19, width: 162, height: 62 });
     expect(elementBounds(scaled[0]!)).toEqual({ x: 9, y: 19, width: 162, height: 62 });
+  });
+});
+
+const table = (gap: number, cornerRadius?: number): TableShapeRecord => ({
+  id: "323e4567-e89b-42d3-a456-426614174002",
+  kind: "shape",
+  position: [0, 0],
+  z: 0,
+  geometry: {
+    kind: "table",
+    width: 302,
+    height: 202,
+    rows: 2,
+    columns: 3,
+    gap,
+    ...(cornerRadius === undefined ? {} : { cornerRadius }),
+  },
+  style,
+});
+
+describe("table geometry", () => {
+  it("validates grid counts, gaps and corner radii", () => {
+    expect(validateCanvasRecord(table(0)).success).toBe(true);
+    expect(validateCanvasRecord(table(10, 6)).success).toBe(true);
+    const invalid = (geometry: Record<string, unknown>) =>
+      validateCanvasRecord({ ...table(0), geometry: { ...table(0).geometry, ...geometry } })
+        .success;
+    expect(invalid({ rows: 0 })).toBe(false);
+    expect(invalid({ columns: 21 })).toBe(false);
+    expect(invalid({ rows: 1.5 })).toBe(false);
+    expect(invalid({ gap: -1 })).toBe(false);
+    // Rounded corners need separate cells.
+    expect(invalid({ cornerRadius: 4 })).toBe(false);
+  });
+
+  it("lays out a shared-border grid when the gap is zero", () => {
+    const layout = tableLayout(table(0));
+    expect(layout.frame).toEqual({ x: 1, y: 1, width: 300, height: 200 });
+    expect(layout.cells).toEqual([]);
+    // Two column dividers, then one row divider, all on the frame's centerline.
+    expect(layout.dividers).toEqual([
+      [
+        { x: 101, y: 1 },
+        { x: 101, y: 201 },
+      ],
+      [
+        { x: 201, y: 1 },
+        { x: 201, y: 201 },
+      ],
+      [
+        { x: 1, y: 101 },
+        { x: 301, y: 101 },
+      ],
+    ]);
+  });
+
+  it("lays out separate cells with fitted rounded corners when the gap is positive", () => {
+    const layout = tableLayout(table(10, 200));
+    expect(layout.frame).toBeUndefined();
+    expect(layout.dividers).toEqual([]);
+    expect(layout.cells).toHaveLength(6);
+    // Cells are (302 - 20) / 3 = 94 wide and (202 - 10) / 2 = 96 tall, inset by half a stroke.
+    expect(layout.cells[0]).toEqual({ x: 1, y: 1, width: 92, height: 94 });
+    expect(layout.cells[5]).toEqual({ x: 209, y: 107, width: 92, height: 94 });
+    expect(layout.cornerRadius).toBe(46);
+    const loops = tableStrokePaths(table(10, 8));
+    expect(loops).toHaveLength(6);
+    expect(loops[0]![0]).toEqual(loops[0]![loops[0]!.length - 1]);
+  });
+
+  it("keeps the gap fixed and enforces a minimum cell size when resized", () => {
+    const resized = resizeElement([table(10)], table(10).id, {
+      x: 5,
+      y: 6,
+      width: 602,
+      height: 400,
+    })[0] as TableShapeRecord;
+    expect(resized.position).toEqual([5, 6]);
+    expect(resized.geometry).toMatchObject({ width: 602, height: 400, gap: 10 });
+    expect(resized.style.strokeWidth).toBe(2);
+    // Two rows of at least stroke + 4 = 6 px plus one 10 px gap.
+    const squashed = resizeTableShape(table(10), { x: 0, y: 0, width: 302, height: 1 });
+    expect(squashed.geometry.height).toBe(22);
+  });
+
+  it("stays page-aligned when asked to rotate", () => {
+    const grid = table(0);
+    expect(rotateShape(grid, 30)).toBe(grid);
   });
 });

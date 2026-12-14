@@ -42,6 +42,7 @@ import { normalizeMarkdownBlockHeight } from "./markdown-layout";
 import type { MarkdownSearchBlock, MarkdownSearchMatch } from "./markdown-search";
 import { outlineToSvgPath, renderInkPath, strokeOutline } from "./ink-engine";
 import { randomId } from "./random-id";
+import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import type { LaserPointer } from "./canvas-types";
 
 export type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
@@ -333,20 +334,6 @@ export function CanvasElementLayer({
           >
             {element.kind === "markdown" ? (
               <>
-                {effectiveEditingMarkdownId !== element.id && (
-                  <button
-                    type="button"
-                    className="canvas-markdown-drag-handle"
-                    aria-label="Move Markdown block"
-                    title={
-                      isAttachableTextBox(element)
-                        ? "Move Markdown block; drop on a text box group to attach"
-                        : "Move Markdown block"
-                    }
-                  >
-                    ⋮⋮
-                  </button>
-                )}
                 <MarkdownBlock
                   editorLayoutKey={`${pageId}:${element.id}`}
                   captureDoubleClickCaret={!readOnly && (tool === "select" || tool === "text")}
@@ -466,7 +453,10 @@ export function CanvasElementLayer({
                         height: bounds.height + 2 * TRIANGLE_FRAME_PADDING,
                       }
                     : { left: 0, top: 0, width: bounds.width, height: bounds.height };
-                const rotatable = geometry.kind !== "line" && geometry.kind !== "arrow";
+                const rotatable =
+                  geometry.kind !== "line" &&
+                  geometry.kind !== "arrow" &&
+                  geometry.kind !== "table";
                 return (
                   <>
                     <div className="canvas-shape-frame" style={frame}>
@@ -807,6 +797,35 @@ export function CanvasElementView({
     strokeWidth: style.strokeWidth,
     opacity: style.opacity,
   };
+  if (geometry.kind === "table") {
+    return (
+      <svg
+        className="canvas-vector"
+        viewBox={`0 0 ${bounds.width} ${bounds.height}`}
+        preserveAspectRatio="none"
+      >
+        {/* Group opacity keeps crossing borders from darkening where they overlap. */}
+        <g stroke={style.strokeColor} strokeWidth={style.strokeWidth} opacity={style.opacity}>
+          {tableSvgParts({ ...element, geometry }, bounds).map((part, index) =>
+            part.kind === "rect" ? (
+              <rect
+                key={index}
+                x={part.x}
+                y={part.y}
+                width={part.width}
+                height={part.height}
+                rx={part.radius > 0 ? part.radius : undefined}
+                fill={style.fillColor ?? "none"}
+                fillOpacity={TABLE_FILL_OPACITY}
+              />
+            ) : (
+              <line key={index} x1={part.x1} y1={part.y1} x2={part.x2} y2={part.y2} />
+            ),
+          )}
+        </g>
+      </svg>
+    );
+  }
   if (geometry.kind === "triangle") {
     return (
       <svg
@@ -1033,13 +1052,5 @@ function pointNearBounds(point: Point, bounds: CanvasBounds, padding: number): b
       height: bounds.height + padding * 2,
     },
     point,
-  );
-}
-
-function isAttachableTextBox(element: CanvasElement | undefined): boolean {
-  return (
-    element?.kind === "markdown" &&
-    element.textGroupId === undefined &&
-    element.groupId === undefined
   );
 }

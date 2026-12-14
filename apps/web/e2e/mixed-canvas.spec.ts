@@ -67,7 +67,11 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   await expect(page.locator(".canvas-selection-overlay")).toHaveCount(1);
   await (await openToolbarMenu(page, "Edit")).getByTitle("Bring to front", { exact: true }).click();
   const inkGeometry = await ink.getAttribute("style");
-  await page.getByLabel("Move Markdown block").click();
+  const markdownBox = (await markdown.boundingBox())!;
+  await page.mouse.click(
+    markdownBox.x + markdownBox.width / 2,
+    markdownBox.y + markdownBox.height - 12,
+  );
   const handle = (await page.getByLabel("Resize markdown element", { exact: true }).boundingBox())!;
   await drag(page, handle.x + handle.width / 2, handle.y + handle.height / 2, 60, 0);
   expect(await ink.getAttribute("style")).toBe(inkGeometry);
@@ -191,7 +195,11 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   await expect(page.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
   const shape = page.locator("[data-canvas-element-id].kind-shape").first();
   const shapePosition = await shape.getAttribute("style");
-  await page.locator(".canvas-markdown-drag-handle").first().click();
+  const markdownBox = (await page
+    .locator("[data-canvas-element-id].kind-markdown")
+    .first()
+    .boundingBox())!;
+  await page.mouse.click(markdownBox.x + 8, markdownBox.y + 8);
   const resize = (await page.getByLabel("Resize markdown element", { exact: true }).boundingBox())!;
   const width = await page
     .locator("[data-canvas-element-id].kind-markdown")
@@ -576,9 +584,7 @@ test("keeps the fullscreen button icon centered at custom toolbar heights", asyn
   await expect(toolbarHeight).toHaveValue("44");
 });
 
-test("keeps the Edit styles menu below its trigger and inside the viewport", async ({
-  page,
-}) => {
+test("keeps the Edit styles menu below its trigger and inside the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await page.goto("/");
   await page.getByRole("button", { name: "Text", exact: true }).click();

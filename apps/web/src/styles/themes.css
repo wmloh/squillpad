@@ -214,11 +214,6 @@
 [data-theme="dark"] .markdown-content a {
   color: var(--app-accent);
 }
-[data-theme="dark"] .canvas-markdown-drag-handle {
-  border-color: var(--app-accent-strong);
-  color: var(--app-accent-foreground);
-  background: var(--app-code-background);
-}
 [data-theme="dark"] .connection-card form button {
   border-color: var(--app-accent);
   color: var(--app-accent-contrast);

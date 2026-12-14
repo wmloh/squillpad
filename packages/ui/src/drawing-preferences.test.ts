@@ -15,6 +15,7 @@ import {
   normalizeProfileDrawingPalettes,
   SHAPE_WIDTH_MAX,
   saveDrawingPreferences,
+  tablePreferences,
 } from "./drawing-preferences";
 import { clampInkWidth, clampShapeWidth } from "./drawing-limits";
 
@@ -111,6 +112,23 @@ describe("drawing preferences", () => {
       shape: { ...DEFAULT_DRAWING_PREFERENCES.shape, strokeWidth: 1 },
     });
     expect(loadDrawingPreferences({ getItem: () => stored }).shape.strokeWidth).toBe(2);
+  });
+
+  it("clamps saved table settings and defaults them for older profiles", () => {
+    const { table: _table, ...older } = DEFAULT_DRAWING_PREFERENCES;
+    expect(tablePreferences(older)).toEqual(DEFAULT_DRAWING_PREFERENCES.table);
+    const stored = JSON.stringify({
+      ...DEFAULT_DRAWING_PREFERENCES,
+      table: { rows: 99, columns: 0, gap: 12.4, border: "rounded", cornerRadius: 1, extra: 1 },
+    });
+    expect(loadDrawingPreferences({ getItem: () => stored }).table).toEqual({
+      ...DEFAULT_DRAWING_PREFERENCES.table,
+      rows: 20,
+      columns: 1,
+      gap: 12,
+      border: "rounded",
+      cornerRadius: 2,
+    });
   });
 
   it("seeds independent profile palettes with default styles", () => {

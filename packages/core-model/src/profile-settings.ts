@@ -2,10 +2,18 @@ import {
   serializeCanonicalJson,
   type InkStyle,
   type ShapeStyle,
+  TABLE_DIMENSION_MAX,
+  TABLE_DIMENSION_MIN,
   type ValidationIssue,
   type ValidationResult,
 } from "./canonical-format.js";
 import { DRAWING_PALETTE_SLOT_COUNT, type ProfileDrawingPalettes } from "./profile-preferences.js";
+import {
+  isHexColor,
+  isIntegerInRange,
+  isPositiveFiniteNumber,
+  isUnitInterval,
+} from "./value-normalization.js";
 
 /** Version of the canonical per-profile settings record. */
 export const PROFILE_SETTINGS_SCHEMA_VERSION = 1 as const;
@@ -44,10 +52,34 @@ export type ProfileDrawingTool =
   | "line"
   | "arrow"
   | "rectangle"
-  | "ellipse";
+  | "ellipse"
+  | "table";
 
 /** The eraser behavior remembered by a profile. */
 export type ProfileEraserMode = "stroke" | "segment";
+
+/** Whether new tables draw sharp or rounded cell corners. */
+export type ProfileTableBorder = "sharp" | "rounded";
+
+/** Inclusive limits for the table tool's cell gap and rounded corner radius. */
+export const TABLE_GAP_MIN = 0;
+export const TABLE_GAP_MAX = 64;
+export const TABLE_CORNER_RADIUS_MIN = 2;
+export const TABLE_CORNER_RADIUS_MAX = 32;
+
+/** Settings applied to tables drawn with the table tool. */
+export interface ProfileTablePreferences {
+  readonly strokeColor: string;
+  readonly strokeWidth: number;
+  readonly fillColor: string | null;
+  readonly opacity: number;
+  readonly rows: number;
+  readonly columns: number;
+  readonly gap: number;
+  /** Rounded corners apply only while the gap is positive. */
+  readonly border: ProfileTableBorder;
+  readonly cornerRadius: number;
+}
 
 export interface ProfileApplicationPreferences {
   readonly theme: ProfileApplicationTheme;
@@ -65,6 +97,8 @@ export interface ProfileDrawingPreferences {
   readonly eraserMode: ProfileEraserMode;
   readonly eraserWidth: number;
   readonly shape: ShapeStyle;
+  /** Optional while reading settings written before the table tool existed. */
+  readonly table?: ProfileTablePreferences;
 }
 
 /** Complete profile preferences that may be synchronized and exported. */
@@ -114,6 +148,17 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
     eraserMode: "stroke",
     eraserWidth: 14,
     shape: { strokeColor: "#38245f", strokeWidth: 3, fillColor: null, opacity: 1 },
+    table: {
+      strokeColor: "#9ca3af",
+      strokeWidth: 2,
+      fillColor: null,
+      opacity: 1,
+      rows: 3,
+      columns: 3,
+      gap: 0,
+      border: "sharp",
+      cornerRadius: 8,
+    },
   },
   keyboardPanSpeedMultiplier: DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   toolbarHeight: 44,
@@ -337,6 +382,7 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
     ],
     path,
     issues,
+    ["table"],
   );
   if (!isDrawingTool(value.lastTool)) {
     issues.push({ path: `${path}.lastTool`, message: "must be a supported drawing tool" });
@@ -360,6 +406,65 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
     issues.push({ path: `${path}.eraserWidth`, message: "must be a positive finite number" });
   }
   validateShapeStyle(value.shape, `${path}.shape`, issues);
+  if (value.table !== undefined) validateTable(value.table, `${path}.table`, issues);
+}
+
+function validateTable(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isRecord(value)) {
+    issues.push({ path, message: "must be an object" });
+    return;
+  }
+  exactKeys(
+    value,
+    [
+      "border",
+      "columns",
+      "cornerRadius",
+      "fillColor",
+      "gap",
+      "opacity",
+      "rows",
+      "strokeColor",
+      "strokeWidth",
+    ],
+    path,
+    issues,
+  );
+  hexColor(value.strokeColor, `${path}.strokeColor`, issues);
+  if (value.fillColor !== null) hexColor(value.fillColor, `${path}.fillColor`, issues);
+  positiveFinite(value.strokeWidth, `${path}.strokeWidth`, issues);
+  unitInterval(value.opacity, `${path}.opacity`, issues);
+  integerInRange(value.rows, TABLE_DIMENSION_MIN, TABLE_DIMENSION_MAX, `${path}.rows`, issues);
+  integerInRange(
+    value.columns,
+    TABLE_DIMENSION_MIN,
+    TABLE_DIMENSION_MAX,
+    `${path}.columns`,
+    issues,
+  );
+  integerInRange(value.gap, TABLE_GAP_MIN, TABLE_GAP_MAX, `${path}.gap`, issues);
+  integerInRange(
+    value.cornerRadius,
+    TABLE_CORNER_RADIUS_MIN,
+    TABLE_CORNER_RADIUS_MAX,
+    `${path}.cornerRadius`,
+    issues,
+  );
+  if (value.border !== "sharp" && value.border !== "rounded") {
+    issues.push({ path: `${path}.border`, message: "must be sharp or rounded" });
+  }
+}
+
+function integerInRange(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  path: string,
+  issues: ValidationIssue[],
+): void {
+  if (!isIntegerInRange(value, minimum, maximum)) {
+    issues.push({ path, message: `must be an integer from ${minimum} to ${maximum}` });
+  }
 }
 
 function validateInkStyle(value: unknown, path: string, issues: ValidationIssue[]): void {
@@ -449,19 +554,19 @@ function username(value: unknown, path: string, issues: ValidationIssue[]): void
 }
 
 function hexColor(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value !== "string" || !/^#[0-9a-fA-F]{6}$/.test(value)) {
+  if (!isHexColor(value)) {
     issues.push({ path, message: "must be a six-digit hexadecimal color" });
   }
 }
 
 function positiveFinite(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+  if (!isPositiveFiniteNumber(value)) {
     issues.push({ path, message: "must be a positive finite number" });
   }
 }
 
 function unitInterval(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+  if (!isUnitInterval(value)) {
     issues.push({ path, message: "must be between zero and one" });
   }
 }
@@ -479,7 +584,8 @@ function isDrawingTool(value: unknown): value is ProfileDrawingTool {
     value === "line" ||
     value === "arrow" ||
     value === "rectangle" ||
-    value === "ellipse"
+    value === "ellipse" ||
+    value === "table"
   );
 }
 

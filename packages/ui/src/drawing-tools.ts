@@ -1,14 +1,21 @@
 import {
   canonicalCoordinate,
   elementBounds,
+  isTableShape,
   shapeOutline,
+  tableLayout,
+  tableMinimumSize,
+  tableStrokePaths,
   type CanvasElement,
   type InkCanvasRecord,
   type InkPoint,
   type InkStyle,
   type ProfileDrawingTool,
   type ProfileEraserMode,
+  type ProfileTablePreferences,
   type ShapeCanvasRecord,
+  type TableGeometry,
+  type TableShapeRecord,
   type ShapeGeometry,
   type ShapeStyle,
 } from "@squillpad/core-model";
@@ -71,6 +78,131 @@ export function createShapeRecord(
   };
 }
 
+/**
+ * Creates a table from a drag in world space. Shift-constrained drags make square cells; the
+ * table never shrinks below the size that keeps each cell wider than its border.
+ */
+export function createTableRecord(
+  id: string,
+  z: number,
+  start: Point,
+  end: Point,
+  preferences: ProfileTablePreferences,
+  squareCells = false,
+): TableShapeRecord {
+  const { rows, columns, gap } = preferences;
+  const strokeWidth = clampShapeWidth(preferences.strokeWidth);
+  const minimum = tableMinimumSize({ rows, columns, gap }, strokeWidth);
+  let width = Math.abs(end.x - start.x);
+  let height = Math.abs(end.y - start.y);
+  if (squareCells) {
+    const cell = Math.max(
+      (width - gap * (columns - 1)) / columns,
+      (height - gap * (rows - 1)) / rows,
+    );
+    width = cell * columns + gap * (columns - 1);
+    height = cell * rows + gap * (rows - 1);
+  }
+  width = canonicalCoordinate(Math.max(minimum.width, width));
+  height = canonicalCoordinate(Math.max(minimum.height, height));
+  const left = end.x < start.x ? start.x - width : start.x;
+  const top = end.y < start.y ? start.y - height : start.y;
+  return {
+    id,
+    kind: "shape",
+    position: [canonicalCoordinate(left), canonicalCoordinate(top)],
+    z,
+    geometry: tableGeometry({ width, height, rows, columns, gap }, preferences),
+    style: {
+      strokeColor: preferences.strokeColor,
+      strokeWidth,
+      fillColor: preferences.fillColor,
+      opacity: preferences.opacity,
+    },
+  };
+}
+
+/** Updates the border and fill style of selected tables only. */
+export function updateSelectedTableStyle(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  patch: Partial<Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "fillColor" | "opacity">>,
+): readonly CanvasElement[] {
+  return elements.map((element) => {
+    if (element.kind !== "shape" || !ids.has(element.id) || !isTableShape(element)) {
+      return element;
+    }
+    const style = {
+      ...element.style,
+      ...patch,
+      ...(patch.strokeWidth === undefined
+        ? {}
+        : { strokeWidth: clampShapeWidth(patch.strokeWidth) }),
+    };
+    // A thicker border can need more room per cell than the table currently has.
+    const minimum = tableMinimumSize(element.geometry, style.strokeWidth);
+    return {
+      ...element,
+      style,
+      geometry: {
+        ...element.geometry,
+        width: canonicalCoordinate(Math.max(minimum.width, element.geometry.width)),
+        height: canonicalCoordinate(Math.max(minimum.height, element.geometry.height)),
+      },
+    };
+  });
+}
+
+/** Grid settings that can be changed on an existing table. */
+export type TableGeometryPatch = Partial<
+  Pick<ProfileTablePreferences, "rows" | "columns" | "gap" | "border" | "cornerRadius">
+>;
+
+/**
+ * Applies grid settings to selected tables. The table keeps its top-left corner and grows only
+ * when the new grid needs more room than its current size.
+ */
+export function updateSelectedTableGeometry(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  patch: TableGeometryPatch,
+): readonly CanvasElement[] {
+  return elements.map((element) => {
+    if (element.kind !== "shape" || !ids.has(element.id) || !isTableShape(element)) {
+      return element;
+    }
+    const current = element.geometry;
+    const rows = patch.rows ?? current.rows;
+    const columns = patch.columns ?? current.columns;
+    const gap = canonicalCoordinate(Math.max(0, patch.gap ?? current.gap));
+    const minimum = tableMinimumSize({ rows, columns, gap }, element.style.strokeWidth);
+    const border = patch.border ?? (current.cornerRadius === undefined ? "sharp" : "rounded");
+    const geometry = tableGeometry(
+      {
+        width: canonicalCoordinate(Math.max(minimum.width, current.width)),
+        height: canonicalCoordinate(Math.max(minimum.height, current.height)),
+        rows,
+        columns,
+        gap,
+      },
+      { border, cornerRadius: patch.cornerRadius ?? current.cornerRadius ?? 8 },
+    );
+    return { ...element, geometry };
+  });
+}
+
+function tableGeometry(
+  size: Omit<TableGeometry, "kind" | "cornerRadius">,
+  corners: Pick<ProfileTablePreferences, "border" | "cornerRadius">,
+): TableGeometry {
+  const rounded = corners.border === "rounded" && size.gap > 0 && corners.cornerRadius > 0;
+  return {
+    kind: "table",
+    ...size,
+    ...(rounded ? { cornerRadius: canonicalCoordinate(corners.cornerRadius) } : {}),
+  };
+}
+
 /** Updates only selected ink records while preserving all canonical point data. */
 export function updateSelectedInkStyle(
   elements: readonly CanvasElement[],
@@ -100,7 +232,8 @@ export function updateSelectedShapeStyle(
   patch: Partial<Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "fillColor" | "opacity">>,
 ): readonly CanvasElement[] {
   return elements.map((element) => {
-    if (element.kind !== "shape" || !ids.has(element.id)) return element;
+    // Tables have their own controls; see updateSelectedTableStyle.
+    if (element.kind !== "shape" || !ids.has(element.id) || isTableShape(element)) return element;
     const applicablePatch = { ...patch };
     if (element.geometry.kind === "line" || element.geometry.kind === "arrow") {
       delete applicablePatch.fillColor;
@@ -131,6 +264,11 @@ export function eraseElements(
   const result: CanvasElement[] = [];
   for (const element of elements) {
     if (element.kind === "shape") {
+      // Tables are structure for handwriting; only explicit deletion removes them.
+      if (isTableShape(element)) {
+        result.push(element);
+        continue;
+      }
       if (
         !boundsOverlap(elementBounds(element), pathBounds) ||
         !shapeIntersectsPath(element, path, radius)
@@ -183,6 +321,14 @@ export function elementContainsSelectionPoint(
   if (element.kind === "ink") {
     const outline = selectionInkOutline(element);
     return pointInPolygon(point, outline) || pointNearPath(point, closePath(outline), tolerance);
+  }
+  if (element.kind === "shape" && isTableShape(element)) {
+    const radius = tolerance + element.style.strokeWidth / 2;
+    return (
+      tableStrokePaths(element).some((path) => pointNearPath(point, path, radius)) ||
+      (element.style.fillColor !== null &&
+        tableFillRegions(element).some((region) => pointInPolygon(point, region)))
+    );
   }
   if (element.kind === "shape") {
     const paths = selectionShapePaths(element);
@@ -311,6 +457,19 @@ function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]
       )
     );
   }
+  if (isTableShape(element)) {
+    return (
+      tableStrokePaths(element).some(
+        (path) =>
+          strokeTouchesPolygon(path, polygon) ||
+          strokeIntersectsPath(path, closePath(polygon), element.style.strokeWidth / 2),
+      ) ||
+      (element.style.fillColor !== null &&
+        tableFillRegions(element).some((region) =>
+          polygon.some((point) => pointInPolygon(point, region)),
+        ))
+    );
+  }
   return selectionShapePaths(element).some(
     (path, index) =>
       strokeTouchesPolygon(path, polygon) ||
@@ -344,6 +503,64 @@ function selectionInkOutline(element: InkCanvasRecord): readonly Point[] {
 
 function closePath(points: readonly Point[]): readonly Point[] {
   return points.length === 0 ? points : [...points, points[0] as Point];
+}
+
+/** Table cells are tinted rather than solid so handwriting inside them stays legible. */
+export const TABLE_FILL_OPACITY = 0.2;
+
+/** One SVG primitive of a rendered table, relative to a caller-chosen origin. */
+export type TableSvgPart =
+  | {
+      readonly kind: "rect";
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+      readonly radius: number;
+    }
+  | {
+      readonly kind: "line";
+      readonly x1: number;
+      readonly y1: number;
+      readonly x2: number;
+      readonly y2: number;
+    };
+
+/** Lists a table's frame or cell rectangles followed by its dividers, offset by an origin. */
+export function tableSvgParts(element: TableShapeRecord, origin: Point): readonly TableSvgPart[] {
+  const layout = tableLayout(element);
+  const boxes = layout.frame === undefined ? layout.cells : [layout.frame];
+  return [
+    ...boxes.map(
+      (box): TableSvgPart => ({
+        kind: "rect",
+        x: box.x - origin.x,
+        y: box.y - origin.y,
+        width: box.width,
+        height: box.height,
+        radius: layout.cornerRadius,
+      }),
+    ),
+    ...layout.dividers.map(
+      ([start, end]): TableSvgPart => ({
+        kind: "line",
+        x1: start.x - origin.x,
+        y1: start.y - origin.y,
+        x2: end.x - origin.x,
+        y2: end.y - origin.y,
+      }),
+    ),
+  ];
+}
+
+function tableFillRegions(element: TableShapeRecord): readonly (readonly Point[])[] {
+  const layout = tableLayout(element);
+  return (layout.frame === undefined ? layout.cells : [layout.frame]).map((box) => [
+    { x: box.x, y: box.y },
+    { x: box.x + box.width, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height },
+  ]);
 }
 
 function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Point[])[] {

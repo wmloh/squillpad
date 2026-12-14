@@ -724,10 +724,9 @@ test("attaches an ungrouped text box to a group with drop feedback", async ({ pa
 
   const group = page.locator(".canvas-text-box-group");
   const groupBounds = await group.boundingBox();
-  const dragHandle = blocks.last().locator(".canvas-markdown-drag-handle");
-  const handleBounds = await dragHandle.boundingBox();
+  const handleBounds = await blocks.last().boundingBox();
   if (groupBounds === null || handleBounds === null) {
-    throw new Error("Text box group or drag handle is unavailable");
+    throw new Error("Text box group or Markdown block is unavailable");
   }
 
   await page.mouse.move(

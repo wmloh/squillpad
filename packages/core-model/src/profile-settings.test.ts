@@ -14,6 +14,7 @@ import {
 
 type EditableSettings = Record<string, unknown> & {
   application: Record<string, unknown>;
+  drawing: Record<string, unknown> & { table?: Record<string, unknown> };
   drawingPalettes: Record<string, Record<string, unknown>>;
 };
 
@@ -62,6 +63,18 @@ describe("profile settings format", () => {
         settings.application.textScalePercent = 82;
       }),
     },
+    {
+      name: "a table with more rows than the limit",
+      settings: settingsWith((settings) => {
+        settings.drawing.table = { ...settings.drawing.table, rows: 21 };
+      }),
+    },
+    {
+      name: "an unknown table border",
+      settings: settingsWith((settings) => {
+        settings.drawing.table = { ...settings.drawing.table, border: "dashed" };
+      }),
+    },
   ])("rejects $name", ({ settings }) => {
     expect(isProfileSettings(settings)).toBe(false);
   });
@@ -77,6 +90,12 @@ describe("profile settings format", () => {
       name: "app text scale",
       settings: settingsWith((settings) => {
         delete settings.application.textScalePercent;
+      }),
+    },
+    {
+      name: "table tool",
+      settings: settingsWith((settings) => {
+        delete settings.drawing.table;
       }),
     },
   ])("accepts profiles written before the $name setting existed", ({ settings }) => {

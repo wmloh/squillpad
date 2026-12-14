@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   validateCanvasRecords,
   type CanvasElement,
+  type ProfileTablePreferences,
   type InkCanvasRecord,
   type ShapeStyle,
 } from "@squillpad/core-model";
@@ -10,6 +11,7 @@ import {
 import {
   acceptsDrawingPointer,
   createShapeRecord,
+  createTableRecord,
   elementContainsSelectionPoint,
   eraseElements,
   eraseInk,
@@ -18,6 +20,8 @@ import {
   lassoSelectInk,
   updateSelectedInkStyle,
   updateSelectedShapeStyle,
+  updateSelectedTableGeometry,
+  updateSelectedTableStyle,
 } from "./drawing-tools";
 
 const ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -514,5 +518,146 @@ describe("drawing tools", () => {
     });
     expect(updated[0]).toMatchObject({ style: { strokeColor: "#60a5fa", fillColor: "#60a5fa" } });
     expect(updated[1]).toBe(other);
+  });
+});
+
+const TABLE_SETTINGS: ProfileTablePreferences = {
+  strokeColor: "#60a5fa",
+  strokeWidth: 2,
+  fillColor: null,
+  opacity: 1,
+  rows: 2,
+  columns: 3,
+  gap: 0,
+  border: "sharp",
+  cornerRadius: 8,
+};
+const TABLE_ID = "523e4567-e89b-42d3-a456-426614174005";
+
+describe("table tool", () => {
+  it("creates a valid table from a drag in any direction", () => {
+    const table = createTableRecord(
+      TABLE_ID,
+      0,
+      { x: 300, y: 200 },
+      { x: 0, y: 0 },
+      TABLE_SETTINGS,
+    );
+    expect(table.position).toEqual([0, 0]);
+    expect(table.geometry).toEqual({
+      kind: "table",
+      width: 300,
+      height: 200,
+      rows: 2,
+      columns: 3,
+      gap: 0,
+    });
+    expect(table.style).toEqual({
+      strokeColor: "#60a5fa",
+      strokeWidth: 2,
+      fillColor: null,
+      opacity: 1,
+    });
+    expect(validateCanvasRecords([table]).success).toBe(true);
+  });
+
+  it("makes square cells with Shift and drops rounded corners without a gap", () => {
+    const square = createTableRecord(
+      TABLE_ID,
+      0,
+      { x: 0, y: 0 },
+      { x: 100, y: 300 },
+      { ...TABLE_SETTINGS, gap: 10, border: "rounded" },
+      true,
+    );
+    // Rows set the cell size: (300 - 10) / 2 = 145, so columns span 3 * 145 + 2 * 10.
+    expect(square.geometry).toMatchObject({ width: 455, height: 300, cornerRadius: 8 });
+    const sharp = createTableRecord(
+      TABLE_ID,
+      0,
+      { x: 0, y: 0 },
+      { x: 100, y: 100 },
+      { ...TABLE_SETTINGS, border: "rounded" },
+    );
+    expect(sharp.geometry.cornerRadius).toBeUndefined();
+  });
+
+  it("selects tables by their borders and is never erased", () => {
+    const table = createTableRecord(
+      TABLE_ID,
+      0,
+      { x: 0, y: 0 },
+      { x: 300, y: 200 },
+      TABLE_SETTINGS,
+    );
+    expect(elementContainsSelectionPoint(table, { x: 100, y: 60 }, 2)).toBe(true);
+    expect(elementContainsSelectionPoint(table, { x: 50, y: 50 }, 2)).toBe(false);
+    const filled = { ...table, style: { ...table.style, fillColor: "#60a5fa" } };
+    expect(elementContainsSelectionPoint(filled, { x: 50, y: 50 }, 2)).toBe(true);
+    const separate = createTableRecord(
+      TABLE_ID,
+      0,
+      { x: 0, y: 0 },
+      { x: 320, y: 200 },
+      { ...TABLE_SETTINGS, gap: 10 },
+    );
+    // The gap between the first two cells is empty canvas.
+    expect(elementContainsSelectionPoint(separate, { x: 105, y: 50 }, 1)).toBe(false);
+    expect(
+      lassoSelectElements(
+        [table],
+        [
+          { x: 90, y: 40 },
+          { x: 110, y: 40 },
+          { x: 110, y: 60 },
+          { x: 90, y: 60 },
+        ],
+      ),
+    ).toEqual(new Set([TABLE_ID]));
+    // Crosses both the table's top border and the ink stroke.
+    const crossing = [
+      { x: -10, y: 0 },
+      { x: 310, y: 0 },
+    ];
+    expect(eraseElements([table, ink], crossing, 20, "stroke")).toEqual([table]);
+  });
+
+  it("edits selected tables without changing other shapes", () => {
+    const table = createTableRecord(TABLE_ID, 0, { x: 0, y: 0 }, { x: 40, y: 40 }, TABLE_SETTINGS);
+    const rectangle = createShapeRecord(
+      ID,
+      1,
+      "rectangle",
+      { x: 0, y: 0 },
+      { x: 40, y: 40 },
+      SHAPE_STYLE,
+    );
+    const ids = new Set([TABLE_ID, ID]);
+    const [restyled, untouched] = updateSelectedTableStyle([table, rectangle], ids, {
+      strokeColor: "#f87171",
+      strokeWidth: 10,
+    });
+    expect(untouched).toBe(rectangle);
+    // Three columns of 10 + 4 px cells no longer fit in 40 px.
+    expect(restyled).toMatchObject({
+      style: { strokeColor: "#f87171", strokeWidth: 10 },
+      geometry: { width: 42, height: 40 },
+    });
+    expect(updateSelectedShapeStyle([table], ids, { strokeColor: "#000000" })[0]).toBe(table);
+    const [regridded] = updateSelectedTableGeometry([table], ids, {
+      rows: 5,
+      gap: 4,
+      border: "rounded",
+      cornerRadius: 3,
+    });
+    expect(regridded).toMatchObject({
+      position: [0, 0],
+      geometry: { rows: 5, columns: 3, gap: 4, cornerRadius: 3, width: 40, height: 46 },
+    });
+    const [flattened] = updateSelectedTableGeometry([regridded!], ids, { gap: 0 });
+    expect(flattened).toMatchObject({ geometry: { gap: 0 } });
+    expect((flattened as typeof table).geometry.cornerRadius).toBeUndefined();
+    expect(validateCanvasRecords([regridded]).success).toBe(true);
+    expect(validateCanvasRecords([flattened]).success).toBe(true);
   });
 });

@@ -1,3 +1,5 @@
+import { isHexColor, isPositiveFiniteNumber, isUnitInterval } from "./value-normalization.js";
+
 /** The fixed number of slots shown in each customizable drawing palette. */
 export const DRAWING_PALETTE_SLOT_COUNT = 6;
 
@@ -55,18 +57,6 @@ function isDrawingPaletteSlot(value: unknown): value is DrawingPaletteSlot {
     isPositiveFiniteNumber(value.width) &&
     isUnitInterval(value.opacity)
   );
-}
-
-function isHexColor(value: unknown): value is string {
-  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
-}
-
-function isPositiveFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-
-function isUnitInterval(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
