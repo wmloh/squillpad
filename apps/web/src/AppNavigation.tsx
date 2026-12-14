@@ -223,10 +223,13 @@ export function AppNavigation({
   const [clipboard, setClipboard] = useState<HierarchyClipboard>();
   const [contextMenu, setContextMenu] = useState<ContextMenuState>();
   contextMenuStateRef.current = contextMenu;
+  const contextMenuKey = contextMenu?.key;
+  const contextMenuPhase = contextMenu?.phase;
+  const contextMenuOpen = contextMenu !== undefined;
 
   const captureContextMenuReversal = useMotionSettle(
     contextMenuElementRef,
-    contextMenu?.phase,
+    contextMenuPhase,
     (settled) => {
       if (settled === "opening") {
         setContextMenu((current) =>
@@ -239,7 +242,7 @@ export function AppNavigation({
       if (trigger?.isConnected === true) trigger.focus({ preventScroll: true });
       contextMenuTriggerRef.current = undefined;
     },
-    { identity: contextMenu?.key },
+    { identity: contextMenuKey },
   );
 
   const closeContextMenu = useCallback(() => {
@@ -305,12 +308,12 @@ export function AppNavigation({
   }, []);
 
   useLayoutEffect(() => {
-    if (contextMenu === undefined) return;
+    if (contextMenuKey === undefined) return;
     repositionContextMenu();
-  }, [contextMenu?.key, repositionContextMenu]);
+  }, [contextMenuKey, repositionContextMenu]);
 
   useEffect(() => {
-    if (contextMenu === undefined) return;
+    if (!contextMenuOpen) return;
     const handleResize = () => repositionContextMenu();
     window.addEventListener("resize", handleResize);
     window.visualViewport?.addEventListener("resize", handleResize);
@@ -318,10 +321,10 @@ export function AppNavigation({
       window.removeEventListener("resize", handleResize);
       window.visualViewport?.removeEventListener("resize", handleResize);
     };
-  }, [contextMenu !== undefined, repositionContextMenu]);
+  }, [contextMenuOpen, repositionContextMenu]);
 
   useEffect(() => {
-    if (contextMenu === undefined) return;
+    if (!contextMenuOpen) return;
     const handlePointerDown = (event: globalThis.PointerEvent) => {
       if (event.target instanceof Node && contextMenuElementRef.current?.contains(event.target)) {
         return;
@@ -347,17 +350,17 @@ export function AppNavigation({
       document.removeEventListener("focusin", handleFocusIn);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [contextMenu !== undefined, closeContextMenu]);
+  }, [contextMenuOpen, closeContextMenu]);
 
   useEffect(() => {
-    if (contextMenu === undefined) return;
+    if (contextMenuKey === undefined) return;
     const frame = window.requestAnimationFrame(() => {
       contextMenuElementRef.current
         ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
         ?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [contextMenu?.key, contextMenu?.phase]);
+  }, [contextMenuKey, contextMenuPhase]);
 
   useEffect(() => {
     if (navigationOpen) return;

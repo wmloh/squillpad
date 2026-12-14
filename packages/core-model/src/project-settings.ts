@@ -68,8 +68,7 @@ export function createProjectSettingsExport(settings: NotebookSettings): Project
         readMarkdownColorStyles(settings.metadata) ?? EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
       laserPointerSettings:
         readLaserPointerSettings(settings.metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
-      lanSharingDefault:
-        readLanSharingDefault(settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED,
+      lanSharingDefault: readLanSharingDefault(settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED,
       passwordsRequired: readPasswordsRequired(settings.metadata),
       autosaveIntervalSeconds:
         readAutosaveIntervalSeconds(settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
@@ -240,7 +239,9 @@ function hasExactKeys(
   optional: readonly string[] = [],
 ): boolean {
   const allowed = new Set([...required, ...optional]);
-  return required.every((key) => key in value) && Object.keys(value).every((key) => allowed.has(key));
+  return (
+    required.every((key) => key in value) && Object.keys(value).every((key) => allowed.has(key))
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -4,7 +4,7 @@ SquillPad is a browser-based spatial notebook for keeping Markdown notes, diagra
 ink together on one canvas. A Node.js host keeps the project folder on local disk; browsers connect
 to that host locally or over a trusted local network.
 
-*Important note: SquillPad is a personal project. The code produced by this project is entirely by AI-assisted tools. Development may be intermittent, and support, bug fixes, releases, issue responses, and pull-request reviews are not guaranteed. Use at your own risk.*
+_Important note: SquillPad is a personal project. The code produced by this project is entirely by AI-assisted tools. Development may be intermittent, and support, bug fixes, releases, issue responses, and pull-request reviews are not guaranteed. Use at your own risk._
 
 ## Features
 

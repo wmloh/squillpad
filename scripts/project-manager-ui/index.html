@@ -14,9 +14,7 @@
         <div>
           <p class="eyebrow">SquillPad</p>
           <h1>Your projects</h1>
-          <p class="lede">
-            Open a notebook you already use, or create a new one on this host.
-          </p>
+          <p class="lede">Open a notebook you already use, or create a new one on this host.</p>
         </div>
         <button
           class="icon-button"
@@ -29,13 +27,7 @@
         </button>
       </header>
 
-      <div
-        id="notice"
-        class="notice"
-        role="status"
-        aria-live="polite"
-        hidden
-      ></div>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
       <section class="workspace" aria-label="SquillPad project manager">
         <section class="catalog" aria-labelledby="catalog-heading">
@@ -44,16 +36,9 @@
               <p class="eyebrow">On this host</p>
               <h2 id="catalog-heading">Existing projects</h2>
             </div>
-            <button class="quiet-button" id="refresh-projects" type="button">
-              Refresh
-            </button>
+            <button class="quiet-button" id="refresh-projects" type="button">Refresh</button>
           </div>
-          <div
-            id="project-list"
-            class="project-list"
-            aria-live="polite"
-            aria-busy="true"
-          ></div>
+          <div id="project-list" class="project-list" aria-live="polite" aria-busy="true"></div>
         </section>
 
         <aside class="create-panel" aria-labelledby="create-heading">
@@ -61,8 +46,8 @@
             <p class="eyebrow">New notebook</p>
             <h2 id="create-heading">Create a project</h2>
             <p class="supporting">
-              The folder may be absolute, start with <code>~/</code>, or be
-              relative to this repository.
+              The folder may be absolute, start with <code>~/</code>, or be relative to this
+              repository.
             </p>
             <form id="create-form">
               <label>
@@ -100,8 +85,7 @@
                   required
                 />
                 <span class="field-help"
-                  >Use 0 to let the operating system choose on every
-                  launch.</span
+                  >Use 0 to let the operating system choose on every launch.</span
                 >
               </label>
               <label class="checkbox-field">
@@ -145,9 +129,7 @@
             <h2>Project created</h2>
             <p id="creation-summary" class="supporting"></p>
             <div class="button-row">
-              <button class="primary-button" id="open-created" type="button">
-                Open project
-              </button>
+              <button class="primary-button" id="open-created" type="button">Open project</button>
               <button class="quiet-button" id="back-to-projects" type="button">
                 Back to projects
               </button>
@@ -170,9 +152,7 @@
           <span class="legacy-note" hidden>Legacy launcher</span>
         </div>
         <p class="project-problem" hidden></p>
-        <button class="primary-button open-project" type="button">
-          Open project
-        </button>
+        <button class="primary-button open-project" type="button">Open project</button>
       </article>
     </template>
   </body>

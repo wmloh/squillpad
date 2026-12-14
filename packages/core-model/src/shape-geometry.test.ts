@@ -26,7 +26,14 @@ const triangle: ShapeCanvasRecord = {
   kind: "shape",
   position: [10, 20],
   z: 0,
-  geometry: { kind: "triangle", vertices: [[0, 60], [40, 0], [80, 60]] },
+  geometry: {
+    kind: "triangle",
+    vertices: [
+      [0, 60],
+      [40, 0],
+      [80, 60],
+    ],
+  },
   style,
 };
 
@@ -55,7 +62,12 @@ describe("shape geometry", () => {
   it("rotates boxes in place, and triangles by moving their vertices", () => {
     const rotated = rotateShape(box("rectangle", 170), 20);
     expect(rotated.position).toEqual([100, 100]);
-    expect(rotated.geometry).toEqual({ kind: "rectangle", width: 200, height: 100, rotation: -170 });
+    expect(rotated.geometry).toEqual({
+      kind: "rectangle",
+      width: 200,
+      height: 100,
+      rotation: -170,
+    });
     expect(rotateShape(rotateShape(box("ellipse"), 30), -30).geometry).toEqual(
       box("ellipse").geometry,
     );

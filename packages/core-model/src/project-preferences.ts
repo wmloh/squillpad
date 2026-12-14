@@ -306,9 +306,7 @@ export function withMarkdownColorStyles(
   return {
     ...metadata,
     [MARKDOWN_COLOR_STYLES_METADATA_KEY]: {
-      ...(library.defaultStyleId === undefined
-        ? {}
-        : { defaultStyleId: library.defaultStyleId }),
+      ...(library.defaultStyleId === undefined ? {} : { defaultStyleId: library.defaultStyleId }),
       styles: library.styles.map((style) => ({
         id: style.id,
         name: style.name,
@@ -335,8 +333,10 @@ export function isMarkdownColorStyleLibrary(value: unknown): value is MarkdownCo
     ids.add(style.id);
     names.add(normalizedName);
   }
-  return value.defaultStyleId === undefined ||
-    (isMarkdownStyleId(value.defaultStyleId) && ids.has(value.defaultStyleId));
+  return (
+    value.defaultStyleId === undefined ||
+    (isMarkdownStyleId(value.defaultStyleId) && ids.has(value.defaultStyleId))
+  );
 }
 
 function isMarkdownColors(value: unknown): value is MarkdownColors {
@@ -433,9 +433,7 @@ function migrateLegacyMarkdownColors(value: unknown): MarkdownColors | undefined
 function isMarkdownStyleId(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-      value,
-    )
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
   );
 }
 

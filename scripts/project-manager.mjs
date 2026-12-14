@@ -27,10 +27,9 @@ const contentTypes = {
 export function parseLauncherHeader(source, launcherFile) {
   const values = new Map();
   for (const line of source.split(/\r?\n/, 24)) {
-    const match =
-      /^# (Project name|Resolved project directory|Default host port): (.*)$/.exec(
-        line,
-      );
+    const match = /^# (Project name|Resolved project directory|Default host port): (.*)$/.exec(
+      line,
+    );
     if (match !== null) values.set(match[1], match[2]);
   }
   const name = values.get("Project name");
@@ -59,21 +58,14 @@ export function validateLauncherMetadata(value, expectedLauncher) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Metadata must be a JSON object.");
   }
-  const { schemaVersion, launcher, name, projectDirectory, defaultPort } =
-    value;
+  const { schemaVersion, launcher, name, projectDirectory, defaultPort } = value;
   if (schemaVersion !== 1) throw new Error("Unsupported metadata version.");
-  if (launcher !== expectedLauncher)
-    throw new Error("Metadata does not match its launcher.");
-  if (typeof name !== "string" || name.trim() === "")
-    throw new Error("Project name is missing.");
+  if (launcher !== expectedLauncher) throw new Error("Metadata does not match its launcher.");
+  if (typeof name !== "string" || name.trim() === "") throw new Error("Project name is missing.");
   if (typeof projectDirectory !== "string" || !isAbsolute(projectDirectory)) {
     throw new Error("Project path must be absolute.");
   }
-  if (
-    !Number.isInteger(defaultPort) ||
-    defaultPort < 0 ||
-    defaultPort > 65535
-  ) {
+  if (!Number.isInteger(defaultPort) || defaultPort < 0 || defaultPort > 65535) {
     throw new Error("Default port is invalid.");
   }
   return { schemaVersion, launcher, name, projectDirectory, defaultPort };
@@ -91,8 +83,7 @@ async function isRealFile(path) {
 async function inspectProject(metadata) {
   const launcherPath = join(launcherDirectory, metadata.launcher);
   const problems = [];
-  if (!(await isRealFile(launcherPath)))
-    problems.push("Launcher file is missing or unsafe.");
+  if (!(await isRealFile(launcherPath))) problems.push("Launcher file is missing or unsafe.");
   else {
     try {
       await access(launcherPath, fsConstants.X_OK);
@@ -104,9 +95,7 @@ async function inspectProject(metadata) {
     const projectStats = await lstat(metadata.projectDirectory);
     if (!projectStats.isDirectory() || projectStats.isSymbolicLink()) {
       problems.push("Project path is not a real directory.");
-    } else if (
-      !(await isRealFile(join(metadata.projectDirectory, "notebook.json")))
-    ) {
+    } else if (!(await isRealFile(join(metadata.projectDirectory, "notebook.json")))) {
       problems.push("Project does not contain a regular notebook.json file.");
     }
   } catch {
@@ -124,10 +113,7 @@ async function inspectProject(metadata) {
 }
 
 async function loadProject(launcherFile) {
-  const metadataFile = join(
-    launcherDirectory,
-    `${basename(launcherFile, ".sh")}.launcher.json`,
-  );
+  const metadataFile = join(launcherDirectory, `${basename(launcherFile, ".sh")}.launcher.json`);
   let metadata;
   if (await isRealFile(metadataFile)) {
     try {
@@ -143,10 +129,7 @@ async function loadProject(launcherFile) {
         defaultPort: 0,
         available: false,
         legacyMetadata: false,
-        problem:
-          error instanceof Error
-            ? error.message
-            : "Launcher metadata is invalid.",
+        problem: error instanceof Error ? error.message : "Launcher metadata is invalid.",
       };
     }
   } else {
@@ -162,8 +145,7 @@ async function loadProject(launcherFile) {
         defaultPort: 0,
         available: false,
         legacyMetadata: true,
-        problem:
-          "Launcher metadata is missing. Regenerate this launcher to repair it.",
+        problem: "Launcher metadata is missing. Regenerate this launcher to repair it.",
       };
     }
   }
@@ -181,9 +163,7 @@ export async function listProjects() {
   const launcherFiles = entries
     .filter(
       (entry) =>
-        entry.isFile() &&
-        !entry.isSymbolicLink() &&
-        /^[a-z0-9][a-z0-9-]*\.sh$/.test(entry.name),
+        entry.isFile() && !entry.isSymbolicLink() && /^[a-z0-9][a-z0-9-]*\.sh$/.test(entry.name),
     )
     .map((entry) => entry.name);
   const projects = await Promise.all(launcherFiles.map(loadProject));
@@ -196,15 +176,12 @@ async function portIsAvailable(port) {
     const probe = createNetServer();
     probe.unref();
     probe.once("error", () => resolveAvailability(false));
-    probe.listen(port, "127.0.0.1", () =>
-      probe.close(() => resolveAvailability(true)),
-    );
+    probe.listen(port, "127.0.0.1", () => probe.close(() => resolveAvailability(true)));
   });
 }
 
 export async function chooseLaunchPort(configuredPort) {
-  if (await portIsAvailable(configuredPort))
-    return { port: configuredPort, overridden: false };
+  if (await portIsAvailable(configuredPort)) return { port: configuredPort, overridden: false };
   return new Promise((resolvePort, rejectPort) => {
     const probe = createNetServer();
     probe.once("error", rejectPort);
@@ -313,9 +290,7 @@ function redactCredentials(text) {
 function runCommand(command, args, options = {}) {
   return new Promise((resolveCommand, rejectCommand) => {
     const pipeOutput =
-      !options.inherit ||
-      options.onStdout !== undefined ||
-      options.onStderr !== undefined;
+      !options.inherit || options.onStdout !== undefined || options.onStderr !== undefined;
     const child = spawn(command, args, {
       cwd: repositoryRoot,
       env: options.env ?? process.env,
@@ -346,8 +321,7 @@ function validateCreateRequest(body) {
   if (body === null || typeof body !== "object" || Array.isArray(body))
     throw new Error("Invalid request.");
   const { name, directory, port, passwordsRequired = false, lanHostingEnabled = true } = body;
-  if (typeof name !== "string" || name.trim() === "")
-    throw new Error("Project name is required.");
+  if (typeof name !== "string" || name.trim() === "") throw new Error("Project name is required.");
   if (name.includes("\n") || name.includes("\r"))
     throw new Error("Project name cannot contain a line break.");
   if (typeof directory !== "string" || directory === "")
@@ -366,19 +340,10 @@ function validateCreateRequest(body) {
 async function openBrowser(url) {
   let command;
   let args;
-  const isWsl =
-    process.env.WSL_INTEROP !== undefined ||
-    process.env.WSL_DISTRO_NAME !== undefined;
+  const isWsl = process.env.WSL_INTEROP !== undefined || process.env.WSL_DISTRO_NAME !== undefined;
   if (isWsl) {
     command = "powershell.exe";
-    args = [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "Start-Process",
-      "-FilePath",
-      url,
-    ];
+    args = ["-NoProfile", "-NonInteractive", "-Command", "Start-Process", "-FilePath", url];
   } else if (process.platform === "darwin") {
     command = "open";
     args = [url];
@@ -391,9 +356,7 @@ async function openBrowser(url) {
   }
   const child = spawn(command, args, { stdio: "ignore", detached: true });
   child.once("error", () => {
-    console.error(
-      `Could not open a browser automatically. Open this URL manually: ${url}`,
-    );
+    console.error(`Could not open a browser automatically. Open this URL manually: ${url}`);
   });
   child.unref();
 }
@@ -404,9 +367,7 @@ function parseHostAnnouncement(line) {
   if (match === null) return undefined;
   try {
     const url = new URL(match[1]);
-    return url.protocol === "http:" || url.protocol === "https:"
-      ? match[1]
-      : undefined;
+    return url.protocol === "http:" || url.protocol === "https:" ? match[1] : undefined;
   } catch {
     return undefined;
   }
@@ -440,10 +401,7 @@ export function startProjectLauncher(command, args, options = {}) {
     diagnostics.clear();
     resolveHostUrl(url);
   };
-  const framers = [
-    createLineFramer(observeLine),
-    createLineFramer(observeLine),
-  ];
+  const framers = [createLineFramer(observeLine), createLineFramer(observeLine)];
   const forward = (target, framer) => (text) => {
     target.write(text);
     if (hostUrl === undefined) framer.push(text);
@@ -487,10 +445,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
   const server = createServer(async (request, response) => {
     try {
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
-      if (
-        request.method === "GET" &&
-        contentTypes[requestUrl.pathname] !== undefined
-      ) {
+      if (request.method === "GET" && contentTypes[requestUrl.pathname] !== undefined) {
         const [file, contentType] = contentTypes[requestUrl.pathname];
         const body = await readFile(join(uiDirectory, file));
         response.writeHead(200, {
@@ -538,8 +493,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
             return;
           }
           const projects = await listProjects();
-          const created =
-            projects.find((project) => project.name === details.name) ?? null;
+          const created = projects.find((project) => project.name === details.name) ?? null;
           sendJson(response, 201, {
             project: created,
             output: result.output.trim(),
@@ -557,16 +511,14 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
           throw new Error("Project id is required.");
         const projects = await listProjects();
         const project = projects.find((candidate) => candidate.id === body.id);
-        if (project === undefined)
-          throw new Error("Project launcher was not found.");
-        if (!project.available)
-          throw new Error(project.problem ?? "Project is unavailable.");
+        if (project === undefined) throw new Error("Project launcher was not found.");
+        if (!project.available) throw new Error(project.problem ?? "Project is unavailable.");
         const launchPort = await chooseLaunchPort(project.defaultPort);
         handoffStarted = true;
-        const launch = startProjectLauncher(
-          join(launcherDirectory, `${project.id}.sh`),
-          ["--port", String(launchPort.port)],
-        );
+        const launch = startProjectLauncher(join(launcherDirectory, `${project.id}.sh`), [
+          "--port",
+          String(launchPort.port),
+        ]);
         pendingLaunch = { project, launchPort, command: launch.command };
         try {
           const hostUrl = await launch.hostUrlReady;
@@ -589,9 +541,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
       });
     }
   });
-  server.on("clientError", (_error, socket) =>
-    socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"),
-  );
+  server.on("clientError", (_error, socket) => socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"));
   await new Promise((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
     server.listen(0, "127.0.0.1", resolveListen);
@@ -615,8 +565,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
   return { url };
 }
 
-const isMain =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === modulePath;
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === modulePath;
 if (isMain) {
   await startProjectManager({
     openBrowserWindow: process.env.SQUILLPAD_MANAGER_NO_BROWSER !== "1",

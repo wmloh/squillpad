@@ -12,10 +12,7 @@ import {
 import type { Point } from "./canvas-camera";
 import { clampShapeWidth } from "./drawing-limits";
 import { createShapeRecord } from "./drawing-tools";
-import {
-  recognizeInkShape,
-  type RecognizedInkShape,
-} from "./ink-shape-recognition";
+import { recognizeInkShape, type RecognizedInkShape } from "./ink-shape-recognition";
 
 export const INK_SHAPE_HOLD_MS = 650;
 export const INK_SHAPE_HOLD_JITTER_PX = 8;
@@ -76,20 +73,13 @@ export class InkShapeGesture {
   private adjustment: ShapeAdjustment | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(
-    private readonly onPreview: (shape: InkShapePreview | undefined) => void,
-  ) {}
+  constructor(private readonly onPreview: (shape: InkShapePreview | undefined) => void) {}
 
   get recognized(): boolean {
     return this.adjustment !== undefined;
   }
 
-  begin(
-    stroke: InkShapeStroke,
-    screen: Point,
-    world: Point,
-    screenScale: number,
-  ): void {
+  begin(stroke: InkShapeStroke, screen: Point, world: Point, screenScale: number): void {
     this.cancel();
     this.pending = {
       stroke,
@@ -101,12 +91,7 @@ export class InkShapeGesture {
     this.schedule();
   }
 
-  move(
-    stroke: InkShapeStroke,
-    screen: Point,
-    world: Point,
-    screenScale: number,
-  ): void {
+  move(stroke: InkShapeStroke, screen: Point, world: Point, screenScale: number): void {
     const pending = this.pending;
     if (pending?.stroke.pointerId !== stroke.pointerId) return;
     if (this.adjustment !== undefined) {
@@ -118,10 +103,8 @@ export class InkShapeGesture {
     pending.world = world;
     pending.screenScale = screenScale;
     if (
-      Math.hypot(
-        screen.x - pending.screenAnchor.x,
-        screen.y - pending.screenAnchor.y,
-      ) > INK_SHAPE_HOLD_JITTER_PX
+      Math.hypot(screen.x - pending.screenAnchor.x, screen.y - pending.screenAnchor.y) >
+      INK_SHAPE_HOLD_JITTER_PX
     ) {
       pending.screenAnchor = screen;
       pending.anchorSampleCount = stroke.samples.length;
@@ -139,8 +122,7 @@ export class InkShapeGesture {
   }
 
   cancel(pointerId?: number): void {
-    if (pointerId !== undefined && this.pending?.stroke.pointerId !== pointerId)
-      return;
+    if (pointerId !== undefined && this.pending?.stroke.pointerId !== pointerId) return;
     this.clearTimer();
     this.pending = undefined;
     const hadPreview = this.adjustment !== undefined;

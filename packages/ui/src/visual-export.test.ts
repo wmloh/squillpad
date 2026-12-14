@@ -83,7 +83,14 @@ describe("visual export", () => {
           id: INK_ID,
           position: [100, 0],
           z: 1,
-          geometry: { kind: "triangle", vertices: [[0, 60], [30, 0], [60, 60]] },
+          geometry: {
+            kind: "triangle",
+            vertices: [
+              [0, 60],
+              [30, 0],
+              [60, 60],
+            ],
+          },
           style,
         },
       ],

@@ -64,6 +64,7 @@ it("starts on localhost by default and reports the OS-assigned port", async () =
   expect(url.hash).toBe("");
   expect(output).not.toContain("LAN sharing:");
   expect(await (await fetch(new URL("/api/sharing", url))).json()).toEqual({
+    available: false,
     enabled: false,
     connections: [],
   });

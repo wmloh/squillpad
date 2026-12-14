@@ -71,7 +71,13 @@ describe("hold-to-shape gesture", () => {
     const preview = vi.fn();
     const gesture = new InkShapeGesture(preview);
     const samples: InkShapeStroke["samples"] = [
-      [0, 60], [11, 39], [24, 1], [32, 26], [47, 64], [28, 62], [2, 60],
+      [0, 60],
+      [11, 39],
+      [24, 1],
+      [32, 26],
+      [47, 64],
+      [28, 62],
+      [2, 60],
     ];
     gesture.begin({ ...stroke, samples }, { x: 2, y: 60 }, { x: 2, y: 60 }, 1);
     let current = samples;
@@ -111,10 +117,10 @@ describe("hold-to-shape gesture", () => {
   it("resizes a rotated box along its own axes while keeping the opposite corner", () => {
     const angle = (30 * Math.PI) / 180;
     const turn = ([x, y]: readonly number[]) =>
-      [x! * Math.cos(angle) - y! * Math.sin(angle), x! * Math.sin(angle) + y! * Math.cos(angle)] as [
-        number,
-        number,
-      ];
+      [
+        x! * Math.cos(angle) - y! * Math.sin(angle),
+        x! * Math.sin(angle) + y! * Math.cos(angle),
+      ] as [number, number];
     const tilted = {
       ...stroke,
       samples: Array.from({ length: 121 }, (_, index) => {
@@ -201,30 +207,21 @@ describe("hold-to-shape gesture", () => {
     expect(shape.end.y).toBeCloseTo(70);
   });
 
-  it.each(["finish", "cancel", "dispose"] as const)(
-    "clears a pending hold on %s",
-    (operation) => {
-      const preview = vi.fn();
-      const gesture = new InkShapeGesture(preview);
-      gesture.begin(stroke, { x: 0, y: 0 }, { x: 0, y: 0 }, 1);
-      if (operation === "finish")
-        expect(gesture.finish(7, { x: 0, y: 0 })).toBeUndefined();
-      else gesture[operation]();
-      vi.advanceTimersByTime(INK_SHAPE_HOLD_MS * 2);
-      expect(preview).not.toHaveBeenCalled();
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
+  it.each(["finish", "cancel", "dispose"] as const)("clears a pending hold on %s", (operation) => {
+    const preview = vi.fn();
+    const gesture = new InkShapeGesture(preview);
+    gesture.begin(stroke, { x: 0, y: 0 }, { x: 0, y: 0 }, 1);
+    if (operation === "finish") expect(gesture.finish(7, { x: 0, y: 0 })).toBeUndefined();
+    else gesture[operation]();
+    vi.advanceTimersByTime(INK_SHAPE_HOLD_MS * 2);
+    expect(preview).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("ignores moves, releases and cancellations from a different pointer", () => {
     const gesture = new InkShapeGesture(vi.fn());
     gesture.begin(stroke, { x: 0, y: 0 }, { x: 0, y: 0 }, 1);
-    gesture.move(
-      { ...stroke, pointerId: 8 },
-      { x: 200, y: 200 },
-      { x: 200, y: 200 },
-      1,
-    );
+    gesture.move({ ...stroke, pointerId: 8 }, { x: 200, y: 200 }, { x: 200, y: 200 }, 1);
     expect(gesture.finish(8, { x: 200, y: 200 })).toBeUndefined();
     gesture.cancel(8);
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
@@ -233,12 +230,7 @@ describe("hold-to-shape gesture", () => {
 
   it("can retry an unrecognized stroke after drawing continues", () => {
     const gesture = new InkShapeGesture(vi.fn());
-    gesture.begin(
-      { ...stroke, samples: [[0, 0]] },
-      { x: 0, y: 0 },
-      { x: 0, y: 0 },
-      1,
-    );
+    gesture.begin({ ...stroke, samples: [[0, 0]] }, { x: 0, y: 0 }, { x: 0, y: 0 }, 1);
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
     expect(gesture.recognized).toBe(false);
     gesture.move(stroke, { x: 5, y: 0 }, { x: 5, y: 0 }, 1);
@@ -256,8 +248,6 @@ describe("hold-to-shape gesture", () => {
       1,
     );
     vi.advanceTimersByTime(INK_SHAPE_HOLD_MS);
-    expect((preview.mock.lastCall?.[0] as InkShapePreview | undefined)?.style.strokeWidth).toBe(
-      30,
-    );
+    expect((preview.mock.lastCall?.[0] as InkShapePreview | undefined)?.style.strokeWidth).toBe(30);
   });
 });

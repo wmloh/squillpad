@@ -24,8 +24,12 @@ import {
 
 afterEach(releaseTestResources);
 
-async function fixture(token: string | undefined = createAccessToken(), authenticated = false) {
-  const project = await disposableProject();
+async function fixture(
+  token: string | undefined = createAccessToken(),
+  authenticated = false,
+  projectOptions: Parameters<typeof disposableProject>[0] = {},
+) {
+  const project = await disposableProject(projectOptions);
   const { directory, hierarchy, projectId, sectionId, pageId } = project;
   const synchronization = await hostSynchronization(project);
   const webRoot = join(directory, "web");
@@ -400,7 +404,7 @@ it("scopes invitations to registration and keeps administration local", async ()
 });
 
 it("lets only the host change password policy and enforces it for LAN profiles", async () => {
-  const f = await fixture(createAccessToken(), true);
+  const f = await fixture(createAccessToken(), true, { passwordsRequired: true });
   const auth = f.authentication!;
   const host = { authorization: `Bearer ${f.token}`, "content-type": "application/json" };
   const invite = { authorization: `Bearer ${auth.invitationToken}` };

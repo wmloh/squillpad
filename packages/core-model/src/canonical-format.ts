@@ -120,11 +120,7 @@ export interface TriangleGeometry {
 }
 
 export type BoundedShapeGeometry = RectangleGeometry | EllipseGeometry;
-export type ShapeGeometry =
-  | LineGeometry
-  | ArrowGeometry
-  | BoundedShapeGeometry
-  | TriangleGeometry;
+export type ShapeGeometry = LineGeometry | ArrowGeometry | BoundedShapeGeometry | TriangleGeometry;
 
 export interface ShapeStyle {
   readonly strokeColor: string;

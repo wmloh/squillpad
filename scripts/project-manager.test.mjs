@@ -178,14 +178,10 @@ function createSink() {
 
 // Runs a Node.js script as a stand-in for a project launcher.
 function simulateLauncher(script, sinks = {}) {
-  return startProjectLauncher(
-    process.execPath,
-    ["--input-type=module", "-e", script],
-    {
-      stdout: sinks.stdout ?? createSink(),
-      stderr: sinks.stderr ?? createSink(),
-    },
-  );
+  return startProjectLauncher(process.execPath, ["--input-type=module", "-e", script], {
+    stdout: sinks.stdout ?? createSink(),
+    stderr: sinks.stderr ?? createSink(),
+  });
 }
 
 const writeHelpers = `
@@ -220,10 +216,7 @@ test("parses metadata from a generated legacy launcher header", () => {
 });
 
 test("rejects incomplete launcher headers", () => {
-  assert.equal(
-    parseLauncherHeader("# Project name: Incomplete", "incomplete.sh"),
-    undefined,
-  );
+  assert.equal(parseLauncherHeader("# Project name: Incomplete", "incomplete.sh"), undefined);
 });
 
 test("validates machine-readable launcher metadata", () => {
@@ -285,12 +278,8 @@ test("chooses a temporary override when a configured port is occupied", async (c
 
 test("frames lines across chunks, CRLF and overlong input", () => {
   const lines = [];
-  const framer = createLineFramer(
-    (line, truncated) => lines.push([line, truncated]),
-    8,
-  );
-  for (const chunk of ["ab", "c\r", "\nde\n", "0123456789", "xyz\nok", ""])
-    framer.push(chunk);
+  const framer = createLineFramer((line, truncated) => lines.push([line, truncated]), 8);
+  for (const chunk of ["ab", "c\r", "\nde\n", "0123456789", "xyz\nok", ""]) framer.push(chunk);
   framer.end();
 
   assert.deepEqual(lines, [
@@ -302,8 +291,7 @@ test("frames lines across chunks, CRLF and overlong input", () => {
 });
 
 test("waits for a complete host announcement split across chunks", async () => {
-  const announcement =
-    "SquillPad host: http://127.0.0.1:4173/#access_token=fragmented\r\n";
+  const announcement = "SquillPad host: http://127.0.0.1:4173/#access_token=fragmented\r\n";
   const stdout = createSink();
   const stderr = createSink();
   const launch = simulateLauncher(
@@ -317,10 +305,7 @@ for (const byte of bytes) {
     { stdout, stderr },
   );
 
-  assert.equal(
-    await launch.hostUrlReady,
-    "http://127.0.0.1:4173/#access_token=fragmented",
-  );
+  assert.equal(await launch.hostUrlReady, "http://127.0.0.1:4173/#access_token=fragmented");
   const result = await launch.command;
   assert.equal(result.code, 0);
   assert.equal(stdout.text, `caf\u00e9 ready?\n${announcement}`);

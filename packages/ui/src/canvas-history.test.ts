@@ -7,11 +7,7 @@ import {
   type CanvasElement,
   type MarkdownColors,
 } from "@squillpad/core-model";
-import {
-  CanvasHistory,
-  type CanvasHistorySnapshot,
-  type PageSnapshot,
-} from "./canvas-history";
+import { CanvasHistory, type CanvasHistorySnapshot, type PageSnapshot } from "./canvas-history";
 import { createInkRecord, DEFAULT_INK_STYLE } from "./ink-engine";
 import { createShapeRecord } from "./drawing-tools";
 import { DEFAULT_PROFILE_DRAWING_PALETTES } from "./drawing-preferences";
@@ -92,7 +88,9 @@ describe("canvas history", () => {
       replaced,
       canvasSnapshot({ elements: [image("b", "assets/c.png")], sources: {} }),
     );
-    expect(history.imageAssets()).toEqual(new Set(["assets/a.png", "assets/b.png", "assets/c.png"]));
+    expect(history.imageAssets()).toEqual(
+      new Set(["assets/a.png", "assets/b.png", "assets/c.png"]),
+    );
     history.clear();
     expect(history.imageAssets()).toEqual(new Set());
   });

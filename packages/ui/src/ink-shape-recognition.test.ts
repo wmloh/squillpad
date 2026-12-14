@@ -20,12 +20,8 @@ function rectangle(): InkPoint[] {
 function ellipse(start = 0, direction = 1): InkPoint[] {
   return Array.from({ length: 65 }, (_, index) => {
     const angle = start + (direction * index * Math.PI) / 32;
-    const jitter =
-      index === 0 || index === 64 ? 0 : Math.sin(index * 1.7) * 1.5;
-    return [
-      80 + (80 + jitter) * Math.cos(angle),
-      40 + (40 + jitter) * Math.sin(angle),
-    ];
+    const jitter = index === 0 || index === 64 ? 0 : Math.sin(index * 1.7) * 1.5;
+    return [80 + (80 + jitter) * Math.cos(angle), 40 + (40 + jitter) * Math.sin(angle)];
   });
 }
 
@@ -34,9 +30,7 @@ describe("single-stroke shape recognition", () => {
     "recognizes a rough rectangle in either direction (reversed: %s)",
     (reverse) => {
       const points = rectangle();
-      expect(recognizeInkShape(reverse ? points.reverse() : points)?.kind).toBe(
-        "rectangle",
-      );
+      expect(recognizeInkShape(reverse ? points.reverse() : points)?.kind).toBe("rectangle");
     },
   );
 
@@ -57,55 +51,40 @@ describe("single-stroke shape recognition", () => {
     [0, 1],
     [1.3, -1],
     [Math.PI / 2, 1],
-  ])(
-    "recognizes a rough ellipse from angle %s in direction %s",
-    (start, direction) => {
-      expect(recognizeInkShape(ellipse(start, direction))?.kind).toBe(
-        "ellipse",
-      );
-    },
-  );
-
-  it("recognizes circles as ellipses", () => {
-    expect(recognizeInkShape(ellipse().map(([x, y]) => [x, y * 2]))?.kind).toBe(
-      "ellipse",
-    );
+  ])("recognizes a rough ellipse from angle %s in direction %s", (start, direction) => {
+    expect(recognizeInkShape(ellipse(start, direction))?.kind).toBe("ellipse");
   });
 
-  it.each([0, Math.PI / 2, 0.7, 2.4])(
-    "fits rough lines at angle %s",
-    (angle) => {
-      const points: InkPoint[] = Array.from({ length: 20 }, (_, index) => {
-        const along = index * 6;
-        const jitter = Math.sin(index * 2) * 1.1;
-        return [
-          along * Math.cos(angle) - jitter * Math.sin(angle),
-          along * Math.sin(angle) + jitter * Math.cos(angle),
-        ];
-      });
-      expect(recognizeInkShape(points)?.kind).toBe("line");
-      expect(recognizeInkShape([...points].reverse())?.kind).toBe("line");
-    },
-  );
+  it("recognizes circles as ellipses", () => {
+    expect(recognizeInkShape(ellipse().map(([x, y]) => [x, y * 2]))?.kind).toBe("ellipse");
+  });
 
-  it.each([0.25, 1, 4])(
-    "uses screen-size thresholds consistently at zoom %s",
-    (zoom) => {
-      const points = rectangle().map(
-        ([x, y]): InkPoint => [x / zoom + 300, y / zoom - 200],
-      );
-      expect(recognizeInkShape(points, zoom)?.kind).toBe("rectangle");
-      expect(
-        recognizeInkShape(
-          [
-            [0, 0],
-            [10 / zoom, 0],
-          ],
-          zoom,
-        ),
-      ).toBeUndefined();
-    },
-  );
+  it.each([0, Math.PI / 2, 0.7, 2.4])("fits rough lines at angle %s", (angle) => {
+    const points: InkPoint[] = Array.from({ length: 20 }, (_, index) => {
+      const along = index * 6;
+      const jitter = Math.sin(index * 2) * 1.1;
+      return [
+        along * Math.cos(angle) - jitter * Math.sin(angle),
+        along * Math.sin(angle) + jitter * Math.cos(angle),
+      ];
+    });
+    expect(recognizeInkShape(points)?.kind).toBe("line");
+    expect(recognizeInkShape([...points].reverse())?.kind).toBe("line");
+  });
+
+  it.each([0.25, 1, 4])("uses screen-size thresholds consistently at zoom %s", (zoom) => {
+    const points = rectangle().map(([x, y]): InkPoint => [x / zoom + 300, y / zoom - 200]);
+    expect(recognizeInkShape(points, zoom)?.kind).toBe("rectangle");
+    expect(
+      recognizeInkShape(
+        [
+          [0, 0],
+          [10 / zoom, 0],
+        ],
+        zoom,
+      ),
+    ).toBeUndefined();
+  });
 
   it("ignores duplicate samples and uneven sampling without mutating ink", () => {
     const points = rectangle();
@@ -181,9 +160,7 @@ describe("single-stroke shape recognition", () => {
       ],
     },
   ])("leaves $name as ink", ({ points }) => {
-    expect(
-      recognizeInkShape(points.map(([x, y]): InkPoint => [x!, y!])),
-    ).toBeUndefined();
+    expect(recognizeInkShape(points.map(([x, y]): InkPoint => [x!, y!]))).toBeUndefined();
   });
 
   it("rejects multiple laps around an ellipse", () => {
@@ -327,10 +304,49 @@ describe("tolerant and rotated shape fitting", () => {
   });
 
   it.each([
-    ["right", [[0, 0], [100, 80], [0, 80]], 0, 1],
-    ["equilateral and wobbly", [[0, 120], [70, 0], [140, 120]], 2, 1],
-    ["tilted and overlapping", rotate([[0, 120], [60, 0], [150, 110]], 25), 0, 1.12],
-    ["left open", [[0, 120], [70, 0], [140, 120]], 0, 0.94],
+    [
+      "right",
+      [
+        [0, 0],
+        [100, 80],
+        [0, 80],
+      ],
+      0,
+      1,
+    ],
+    [
+      "equilateral and wobbly",
+      [
+        [0, 120],
+        [70, 0],
+        [140, 120],
+      ],
+      2,
+      1,
+    ],
+    [
+      "tilted and overlapping",
+      rotate(
+        [
+          [0, 120],
+          [60, 0],
+          [150, 110],
+        ],
+        25,
+      ),
+      0,
+      1.12,
+    ],
+    [
+      "left open",
+      [
+        [0, 120],
+        [70, 0],
+        [140, 120],
+      ],
+      0,
+      0.94,
+    ],
   ] as const)("recognizes a %s triangle", (_name, vertices, wobble, turns) => {
     const shape = recognizeInkShape(tracedTriangle(vertices as InkPoint[], wobble, turns));
     expect(shape?.kind).toBe("triangle");
@@ -344,28 +360,97 @@ describe("tolerant and rotated shape fitting", () => {
 
 describe("hand-drawn outlines", () => {
   const rectangle: InkPoint[] = [
-    [38, 5], [53, 2], [69, 9], [93, 11], [118, 5], [140, 8],
-    [151, 15], [160, 31], [157, 48], [150, 62], [148, 83],
-    [142, 94], [130, 99], [105, 96], [86, 86], [65, 86],
-    [42, 89], [26, 92], [13, 84], [9, 72], [16, 54], [6, 33],
-    [9, 21], [14, 12], [25, 8], [43, 10], [57, 8],
+    [38, 5],
+    [53, 2],
+    [69, 9],
+    [93, 11],
+    [118, 5],
+    [140, 8],
+    [151, 15],
+    [160, 31],
+    [157, 48],
+    [150, 62],
+    [148, 83],
+    [142, 94],
+    [130, 99],
+    [105, 96],
+    [86, 86],
+    [65, 86],
+    [42, 89],
+    [26, 92],
+    [13, 84],
+    [9, 72],
+    [16, 54],
+    [6, 33],
+    [9, 21],
+    [14, 12],
+    [25, 8],
+    [43, 10],
+    [57, 8],
   ];
   const triangle: InkPoint[] = [
-    [15, 116], [21, 105], [33, 93], [39, 78], [54, 65],
-    [57, 56], [67, 42], [75, 25], [84, 13], [90, 12], [97, 17],
-    [104, 31], [117, 44], [122, 58], [138, 75], [143, 87],
-    [156, 102], [157, 109], [149, 114], [130, 112], [113, 118],
-    [87, 118], [66, 123], [53, 120], [38, 122],
+    [15, 116],
+    [21, 105],
+    [33, 93],
+    [39, 78],
+    [54, 65],
+    [57, 56],
+    [67, 42],
+    [75, 25],
+    [84, 13],
+    [90, 12],
+    [97, 17],
+    [104, 31],
+    [117, 44],
+    [122, 58],
+    [138, 75],
+    [143, 87],
+    [156, 102],
+    [157, 109],
+    [149, 114],
+    [130, 112],
+    [113, 118],
+    [87, 118],
+    [66, 123],
+    [53, 120],
+    [38, 122],
   ];
   const line: InkPoint[] = [
-    [4, 16], [12, 11], [26, 6], [41, 9], [55, 21], [66, 29],
-    [80, 27], [96, 38], [112, 29], [127, 24], [142, 33],
+    [4, 16],
+    [12, 11],
+    [26, 6],
+    [41, 9],
+    [55, 21],
+    [66, 29],
+    [80, 27],
+    [96, 38],
+    [112, 29],
+    [127, 24],
+    [142, 33],
   ];
   const oval: InkPoint[] = [
-    [155, 52], [152, 61], [144, 72], [124, 81], [102, 81],
-    [88, 90], [65, 83], [47, 85], [27, 77], [9, 66], [3, 54],
-    [7, 48], [12, 38], [21, 26], [37, 23], [55, 18], [68, 20],
-    [92, 13], [116, 19], [134, 22], [146, 33], [154, 42],
+    [155, 52],
+    [152, 61],
+    [144, 72],
+    [124, 81],
+    [102, 81],
+    [88, 90],
+    [65, 83],
+    [47, 85],
+    [27, 77],
+    [9, 66],
+    [3, 54],
+    [7, 48],
+    [12, 38],
+    [21, 26],
+    [37, 23],
+    [55, 18],
+    [68, 20],
+    [92, 13],
+    [116, 19],
+    [134, 22],
+    [146, 33],
+    [154, 42],
   ];
 
   it.each([
@@ -379,39 +464,115 @@ describe("hand-drawn outlines", () => {
   });
 
   it("leaves a wobbly check mark as ink", () => {
-    expect(recognizeInkShape([
-      [0, 35], [8, 38], [17, 48], [28, 62], [34, 65],
-      [41, 54], [54, 40], [68, 31], [82, 17], [100, 5],
-    ])).toBeUndefined();
+    expect(
+      recognizeInkShape([
+        [0, 35],
+        [8, 38],
+        [17, 48],
+        [28, 62],
+        [34, 65],
+        [41, 54],
+        [54, 40],
+        [68, 31],
+        [82, 17],
+        [100, 5],
+      ]),
+    ).toBeUndefined();
   });
 
   it.each([
-    ["a large gap across a corner", [
-      [38, 69], [53, 60], [61, 41], [79, 21], [91, 10], [99, 12],
-      [113, 22], [128, 42], [138, 66], [158, 84], [173, 105],
-      [169, 114], [155, 119], [128, 126], [101, 123], [77, 133],
-      [48, 129],
-    ]],
-    ["strongly bowed sides and rounded corners", [
-      [13, 107], [28, 92], [52, 79], [59, 65], [74, 53], [79, 32],
-      [83, 19], [94, 12], [104, 17], [119, 34], [131, 39], [147, 52],
-      [157, 71], [166, 85], [176, 103], [171, 115], [152, 121],
-      [130, 113], [105, 106], [74, 111], [54, 119], [30, 120], [15, 114],
-    ]],
-    ["a long narrow tip", [
-      [8, 38], [24, 30], [35, 33], [53, 24], [83, 25], [113, 16],
-      [147, 11], [175, 7], [196, 7], [174, 18], [152, 26],
-      [130, 32], [100, 45], [76, 54], [53, 60], [31, 51], [12, 45],
-    ]],
+    [
+      "a large gap across a corner",
+      [
+        [38, 69],
+        [53, 60],
+        [61, 41],
+        [79, 21],
+        [91, 10],
+        [99, 12],
+        [113, 22],
+        [128, 42],
+        [138, 66],
+        [158, 84],
+        [173, 105],
+        [169, 114],
+        [155, 119],
+        [128, 126],
+        [101, 123],
+        [77, 133],
+        [48, 129],
+      ],
+    ],
+    [
+      "strongly bowed sides and rounded corners",
+      [
+        [13, 107],
+        [28, 92],
+        [52, 79],
+        [59, 65],
+        [74, 53],
+        [79, 32],
+        [83, 19],
+        [94, 12],
+        [104, 17],
+        [119, 34],
+        [131, 39],
+        [147, 52],
+        [157, 71],
+        [166, 85],
+        [176, 103],
+        [171, 115],
+        [152, 121],
+        [130, 113],
+        [105, 106],
+        [74, 111],
+        [54, 119],
+        [30, 120],
+        [15, 114],
+      ],
+    ],
+    [
+      "a long narrow tip",
+      [
+        [8, 38],
+        [24, 30],
+        [35, 33],
+        [53, 24],
+        [83, 25],
+        [113, 16],
+        [147, 11],
+        [175, 7],
+        [196, 7],
+        [174, 18],
+        [152, 26],
+        [130, 32],
+        [100, 45],
+        [76, 54],
+        [53, 60],
+        [31, 51],
+        [12, 45],
+      ],
+    ],
   ] as const)("recognizes a rough triangle with %s", (_name, points) => {
     expect(recognizeInkShape(points)?.kind).toBe("triangle");
     expect(recognizeInkShape([...points].reverse())?.kind).toBe("triangle");
   });
 
   it("leaves two wobbly sides of an open triangle as ink", () => {
-    expect(recognizeInkShape([
-      [8, 115], [31, 82], [54, 60], [66, 36], [86, 12], [92, 11],
-      [112, 33], [123, 50], [138, 80], [163, 104], [170, 118],
-    ])).toBeUndefined();
+    expect(
+      recognizeInkShape([
+        [8, 115],
+        [31, 82],
+        [54, 60],
+        [66, 36],
+        [86, 12],
+        [92, 11],
+        [112, 33],
+        [123, 50],
+        [138, 80],
+        [163, 104],
+        [170, 118],
+      ]),
+    ).toBeUndefined();
   });
 });

@@ -62,7 +62,14 @@ describe("canonical repository merge", () => {
       kind: "shape",
       position: [200, 30],
       z: 1,
-      geometry: { kind: "triangle", vertices: [[0, 60], [40, 0], [80, 60]] },
+      geometry: {
+        kind: "triangle",
+        vertices: [
+          [0, 60],
+          [40, 0],
+          [80, 60],
+        ],
+      },
       style,
     };
     const rotated: CanvasRecord = {
@@ -71,7 +78,14 @@ describe("canonical repository merge", () => {
     };
     const moved: CanvasRecord = {
       ...triangle,
-      geometry: { kind: "triangle", vertices: [[0, 60], [50, 0], [80, 60]] },
+      geometry: {
+        kind: "triangle",
+        vertices: [
+          [0, 60],
+          [50, 0],
+          [80, 60],
+        ],
+      },
     };
     const files = (...records: CanvasRecord[]) =>
       new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines(records))]]);
@@ -168,10 +182,7 @@ describe("canonical repository merge", () => {
     expect(result.conflicts).toEqual([]);
     expect(JSON.parse(result.files.get(sectionPath)!.toString("utf8"))).toMatchObject({
       title: "Remote section",
-      pageIds: [
-        "323e4567-e89b-42d3-a456-426614174002",
-        "223e4567-e89b-42d3-a456-426614174004",
-      ],
+      pageIds: ["323e4567-e89b-42d3-a456-426614174002", "223e4567-e89b-42d3-a456-426614174004"],
       metadata: {
         "remote-setting": true,
         "squillpad:section-color": "#ef4444",

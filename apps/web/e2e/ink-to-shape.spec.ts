@@ -35,9 +35,7 @@ async function freshPage(page: Page) {
 }
 
 async function drawHeld(page: Page, points = rectangle, offset = { x: 140, y: 100 }) {
-  const bounds = (await page
-    .getByLabel("Infinite page canvas", { exact: true })
-    .boundingBox())!;
+  const bounds = (await page.getByLabel("Infinite page canvas", { exact: true }).boundingBox())!;
   const origin = { x: bounds.x + offset.x, y: bounds.y + offset.y };
   await page.mouse.move(origin.x + points[0]![0]!, origin.y + points[0]![1]!);
   await page.mouse.down();
@@ -53,7 +51,11 @@ async function drawHeld(page: Page, points = rectangle, offset = { x: 140, y: 10
 /** Returns the screen point midway along a rotated box record's top edge. */
 async function outlinePoint(
   page: Page,
-  record: { id: string; position: number[]; geometry: { width: number; height: number; rotation?: number } },
+  record: {
+    id: string;
+    position: number[];
+    geometry: { width: number; height: number; rotation?: number };
+  },
 ): Promise<[number, number]> {
   const element = page.locator(`[data-canvas-element-id="${record.id}"]`);
   const box = (await element.boundingBox())!;
@@ -87,9 +89,7 @@ async function records(page: Page) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`holds, resizes and persists one editable rectangle in ${theme} mode`, async ({
-    page,
-  }) => {
+  test(`holds, resizes and persists one editable rectangle in ${theme} mode`, async ({ page }) => {
     if (theme === "dark") {
       await page.setViewportSize({ width: 1100, height: 900 });
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -98,9 +98,7 @@ for (const theme of ["light", "dark"] as const) {
     page.on("pageerror", (error) => errors.push(error.message));
     const canvas = await freshPage(page);
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) {
-      await page
-        .getByRole("button", { name: `Switch to ${theme} mode` })
-        .click();
+      await page.getByRole("button", { name: `Switch to ${theme} mode` }).click();
     }
     const tip = await drawHeld(page);
     const preview = page.locator(".canvas-shape-preview");
@@ -114,24 +112,18 @@ for (const theme of ["light", "dark"] as const) {
     expect(resized.width).toBeCloseTo(initial.width + 35, 0);
     expect(resized.height).toBeCloseTo(initial.height + 20, 0);
     expect(resized.x + resized.width).toBeCloseTo(initial.x + initial.width, 0);
-    expect(resized.y + resized.height).toBeCloseTo(
-      initial.y + initial.height,
-      0,
-    );
+    expect(resized.y + resized.height).toBeCloseTo(initial.y + initial.height, 0);
     await page.screenshot({
       path: `../../.squillpad-runtime/ink-shape-preview-${theme}.png`,
     });
     await page.mouse.up();
     await expect(preview).toHaveCount(0);
-    await expect(
-      page.locator("[data-canvas-element-id].kind-shape rect"),
-    ).toBeVisible();
-    await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(
-      0,
+    await expect(page.locator("[data-canvas-element-id].kind-shape rect")).toBeVisible();
+    await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Pen", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
     );
-    await expect(
-      page.getByRole("button", { name: "Pen", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
     await expect.poll(async () => (await records(page)).length).toBe(1);
     const canonical = await records(page);
     expect(canonical[0].geometry.kind).toBe("rectangle");
@@ -140,38 +132,26 @@ for (const theme of ["light", "dark"] as const) {
     await page.keyboard.press("Control+z");
     await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
     await page.keyboard.press("Control+Shift+z");
-    await expect(
-      page.locator("[data-canvas-element-id].kind-shape"),
-    ).toHaveCount(1);
+    await expect(page.locator("[data-canvas-element-id].kind-shape")).toHaveCount(1);
     await expect.poll(() => records(page)).toEqual(canonical);
     await page.reload();
-    await expect(
-      page.locator("[data-canvas-element-id].kind-shape rect"),
-    ).toBeVisible();
+    await expect(page.locator("[data-canvas-element-id].kind-shape rect")).toBeVisible();
     expect(await records(page)).toEqual(canonical);
     await page.getByRole("button", { name: "Select", exact: true }).click();
-    await page
-      .locator("[data-canvas-element-id].kind-shape")
-      .click({ position: { x: 25, y: 2 } });
+    await page.locator("[data-canvas-element-id].kind-shape").click({ position: { x: 25, y: 2 } });
     await expect(page.locator(".canvas-selection-overlay")).toHaveCount(1);
     const strokeWidth = page.getByLabel("Shape thickness", { exact: true });
-    await expect(strokeWidth).toHaveValue(
-      String(canonical[0].style.strokeWidth),
-    );
+    await expect(strokeWidth).toHaveValue(String(canonical[0].style.strokeWidth));
     await strokeWidth.evaluate((input) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "6");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await expect
-      .poll(async () => (await records(page))[0]?.style.strokeWidth)
-      .toBe(6);
+    await expect.poll(async () => (await records(page))[0]?.style.strokeWidth).toBe(6);
     await canvas.focus();
     await page.keyboard.press("Control+z");
     await expect.poll(() => records(page)).toEqual(canonical);
     await page.locator("[data-canvas-element-id].kind-shape").click({ position: { x: 25, y: 2 } });
-    await expect(strokeWidth).toHaveValue(
-      String(canonical[0].style.strokeWidth),
-    );
+    await expect(strokeWidth).toHaveValue(String(canonical[0].style.strokeWidth));
     await page.screenshot({
       path: `../../.squillpad-runtime/ink-shape-committed-${theme}.png`,
     });
@@ -186,10 +166,7 @@ test("recognizes and resizes an ellipse starting away from a bounding-box corner
   const points = Array.from({ length: 49 }, (_, index) => {
     const angle = Math.PI / 3 + (index * Math.PI) / 24;
     const jitter = Math.sin(index * 1.7) * 1.5;
-    return [
-      100 + (95 + jitter) * Math.cos(angle),
-      60 + (55 + jitter) * Math.sin(angle),
-    ];
+    return [100 + (95 + jitter) * Math.cos(angle), 60 + (55 + jitter) * Math.sin(angle)];
   });
   const tip = await drawHeld(page, points);
   const preview = page.locator(".canvas-shape-preview");
@@ -200,14 +177,10 @@ test("recognizes and resizes an ellipse starting away from a bounding-box corner
   expect(adjusted.width).toBeCloseTo(initial.width + 30, 0);
   expect(adjusted.height).toBeCloseTo(initial.height + 20, 0);
   await page.mouse.up();
-  await expect(
-    page.locator("[data-canvas-element-id].kind-shape ellipse"),
-  ).toBeVisible();
+  await expect(page.locator("[data-canvas-element-id].kind-shape ellipse")).toBeVisible();
 });
 
-test("recognizes a stylus line and adjusts its endpoint before release", async ({
-  page,
-}) => {
+test("recognizes a stylus line and adjusts its endpoint before release", async ({ page }) => {
   const canvas = await freshPage(page);
   const bounds = (await canvas.boundingBox())!;
   const client = await page.context().newCDPSession(page);
@@ -240,10 +213,7 @@ test("recognizes a stylus line and adjusts its endpoint before release", async (
     buttons: 1,
     pointerType: "pen",
   });
-  expect([
-    await line.getAttribute("x1"),
-    await line.getAttribute("y1"),
-  ]).toEqual(start);
+  expect([await line.getAttribute("x1"), await line.getAttribute("y1")]).toEqual(start);
   await client.send("Input.dispatchMouseEvent", {
     type: "mouseReleased",
     x: x + 195,
@@ -252,9 +222,7 @@ test("recognizes a stylus line and adjusts its endpoint before release", async (
     buttons: 0,
     pointerType: "pen",
   });
-  await expect(
-    page.locator("[data-canvas-element-id].kind-shape line"),
-  ).toBeVisible();
+  await expect(page.locator("[data-canvas-element-id].kind-shape line")).toBeVisible();
   await client.detach();
 });
 
@@ -318,31 +286,86 @@ const imperfectMouseShapes = [
     name: "wobbly rectangle with rounded corners and a closure overshoot",
     element: "rect",
     points: [
-      [38, 5], [53, 2], [69, 9], [93, 11], [118, 5], [140, 8],
-      [151, 15], [160, 31], [157, 48], [150, 62], [148, 83],
-      [142, 94], [130, 99], [105, 96], [86, 86], [65, 86],
-      [42, 89], [26, 92], [13, 84], [9, 72], [16, 54], [6, 33],
-      [9, 21], [14, 12], [25, 8], [43, 10], [57, 8],
+      [38, 5],
+      [53, 2],
+      [69, 9],
+      [93, 11],
+      [118, 5],
+      [140, 8],
+      [151, 15],
+      [160, 31],
+      [157, 48],
+      [150, 62],
+      [148, 83],
+      [142, 94],
+      [130, 99],
+      [105, 96],
+      [86, 86],
+      [65, 86],
+      [42, 89],
+      [26, 92],
+      [13, 84],
+      [9, 72],
+      [16, 54],
+      [6, 33],
+      [9, 21],
+      [14, 12],
+      [25, 8],
+      [43, 10],
+      [57, 8],
     ],
   },
   {
     name: "wobbly triangle with a closure gap",
     element: "polygon",
     points: [
-      [38, 122], [53, 120], [66, 123], [87, 118], [113, 118],
-      [130, 112], [149, 114], [157, 109], [156, 102], [143, 87],
-      [138, 75], [122, 58], [117, 44], [104, 31], [97, 17],
-      [90, 12], [84, 13], [75, 25], [67, 42], [57, 56],
-      [54, 65], [39, 78], [33, 93], [21, 105], [15, 116],
+      [38, 122],
+      [53, 120],
+      [66, 123],
+      [87, 118],
+      [113, 118],
+      [130, 112],
+      [149, 114],
+      [157, 109],
+      [156, 102],
+      [143, 87],
+      [138, 75],
+      [122, 58],
+      [117, 44],
+      [104, 31],
+      [97, 17],
+      [90, 12],
+      [84, 13],
+      [75, 25],
+      [67, 42],
+      [57, 56],
+      [54, 65],
+      [39, 78],
+      [33, 93],
+      [21, 105],
+      [15, 116],
     ],
   },
   {
     name: "rough triangle with an unfinished corner",
     element: "polygon",
     points: [
-      [38, 69], [53, 60], [61, 41], [79, 21], [91, 10], [99, 12],
-      [113, 22], [128, 42], [138, 66], [158, 84], [173, 105],
-      [169, 114], [155, 119], [128, 126], [101, 123], [77, 133],
+      [38, 69],
+      [53, 60],
+      [61, 41],
+      [79, 21],
+      [91, 10],
+      [99, 12],
+      [113, 22],
+      [128, 42],
+      [138, 66],
+      [158, 84],
+      [173, 105],
+      [169, 114],
+      [155, 119],
+      [128, 126],
+      [101, 123],
+      [77, 133],
       [48, 129],
     ],
   },
@@ -351,10 +374,11 @@ const imperfectMouseShapes = [
 for (const shape of imperfectMouseShapes) {
   test(`recognizes a mouse-drawn ${shape.name}`, async ({ page }) => {
     await freshPage(page);
-    await drawHeld(page, shape.points.map((point) => [...point]));
-    await expect(
-      page.locator(`.canvas-shape-preview ${shape.element}`),
-    ).toBeVisible();
+    await drawHeld(
+      page,
+      shape.points.map((point) => [...point]),
+    );
+    await expect(page.locator(`.canvas-shape-preview ${shape.element}`)).toBeVisible();
     await page.mouse.up();
     await expect(
       page.locator(`[data-canvas-element-id].kind-shape ${shape.element}`),
@@ -366,7 +390,13 @@ for (const shape of imperfectMouseShapes) {
 test("recognizes a mouse-drawn triangle while the held pointer wobbles", async ({ page }) => {
   await freshPage(page);
   const tip = await drawHeld(page, [
-    [0, 60], [11, 39], [24, 1], [32, 26], [47, 64], [28, 62], [2, 60],
+    [0, 60],
+    [11, 39],
+    [24, 1],
+    [32, 26],
+    [47, 64],
+    [28, 62],
+    [2, 60],
   ]);
   for (const dx of [-6, 6, -6, 6, -6, 6, -6]) {
     await page.mouse.move(tip.x + dx, tip.y);
@@ -377,7 +407,9 @@ test("recognizes a mouse-drawn triangle while the held pointer wobbles", async (
   await expect(page.locator("[data-canvas-element-id].kind-shape polygon")).toBeVisible();
 });
 
-test("recognizes a tilted stylus rectangle and leaves held handwriting as ink", async ({ page }) => {
+test("recognizes a tilted stylus rectangle and leaves held handwriting as ink", async ({
+  page,
+}) => {
   const canvas = await freshPage(page);
   const bounds = (await canvas.boundingBox())!;
   const client = await page.context().newCDPSession(page);
@@ -400,10 +432,7 @@ test("recognizes a tilted stylus rectangle and leaves held handwriting as ink", 
       });
     }
   }
-  await expect(page.locator(".canvas-shape-preview rect")).toHaveAttribute(
-    "transform",
-    /rotate\(/,
-  );
+  await expect(page.locator(".canvas-shape-preview rect")).toHaveAttribute("transform", /rotate\(/);
   await client.send("Input.dispatchMouseEvent", {
     type: "mouseReleased",
     ...at(tilted[tilted.length - 1]!),
@@ -435,7 +464,10 @@ test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen an
   const peer = await openFreshClient(browser, page.url());
   try {
     const preview = page.locator(".canvas-shape-preview");
-    await drawHeld(page, imperfectMouseShapes[0].points.map((point) => [...point]));
+    await drawHeld(
+      page,
+      imperfectMouseShapes[0].points.map((point) => [...point]),
+    );
     await expect(preview.locator("rect")).toBeVisible();
     await page.mouse.up();
     const triangle = imperfectMouseShapes[4].points.map((point) => [...point]);
@@ -446,8 +478,12 @@ test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen an
     const shapes = async () => {
       const canvas = await records(page);
       return {
-        box: canvas.find((record: { geometry: { kind: string } }) => record.geometry.kind === "rectangle"),
-        triangle: canvas.find((record: { geometry: { kind: string } }) => record.geometry.kind === "triangle"),
+        box: canvas.find(
+          (record: { geometry: { kind: string } }) => record.geometry.kind === "rectangle",
+        ),
+        triangle: canvas.find(
+          (record: { geometry: { kind: string } }) => record.geometry.kind === "triangle",
+        ),
       };
     };
     const initial = await shapes();
@@ -463,7 +499,9 @@ test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen an
     await page.screenshot({ path: "../../.squillpad-runtime/rotated-shape-handles.png" });
 
     // Turning the handle about the shape center with Shift snaps to a 15 degree step.
-    const box = (await page.locator("[data-canvas-element-id].kind-shape.is-rotated").boundingBox())!;
+    const box = (await page
+      .locator("[data-canvas-element-id].kind-shape.is-rotated")
+      .boundingBox())!;
     const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const handle = (await rotate.boundingBox())!;
     const start = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
@@ -474,7 +512,10 @@ test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen an
     await page.keyboard.down("Shift");
     for (const step of [1, 2, 3]) {
       const angle = startAngle + (step * 27 * Math.PI) / 180 / 3;
-      await page.mouse.move(center.x + radius * Math.cos(angle), center.y + radius * Math.sin(angle));
+      await page.mouse.move(
+        center.x + radius * Math.cos(angle),
+        center.y + radius * Math.sin(angle),
+      );
     }
     await page.mouse.up();
     await page.keyboard.up("Shift");
@@ -490,14 +531,18 @@ test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen an
     await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
     await page.mouse.down();
     await page.keyboard.down("Shift");
-    await page.mouse.move(corner.x + corner.width / 2 + along.x, corner.y + corner.height / 2 + along.y, {
-      steps: 4,
-    });
+    await page.mouse.move(
+      corner.x + corner.width / 2 + along.x,
+      corner.y + corner.height / 2 + along.y,
+      {
+        steps: 4,
+      },
+    );
     await page.mouse.up();
     await page.keyboard.up("Shift");
-    await expect.poll(async () => (await shapes()).box.geometry.width).toBeGreaterThan(
-      rotated.geometry.width + 20,
-    );
+    await expect
+      .poll(async () => (await shapes()).box.geometry.width)
+      .toBeGreaterThan(rotated.geometry.width + 20);
     const resized = (await shapes()).box;
     expect(resized.geometry.rotation).toBe(45);
     expect(resized.geometry.width / resized.geometry.height).toBeCloseTo(
@@ -568,9 +613,7 @@ for (const scenario of ["release early", "arrow", "highlighter"] as const) {
   test(`keeps ${scenario} strokes as ordinary ink`, async ({ page }) => {
     await freshPage(page);
     if (scenario === "highlighter")
-      await page
-        .getByRole("button", { name: "Highlighter", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Highlighter", exact: true }).click();
     await drawHeld(
       page,
       scenario === "arrow"
@@ -586,24 +629,17 @@ for (const scenario of ["release early", "arrow", "highlighter"] as const) {
     if (scenario !== "release early") await page.waitForTimeout(HOLD_WAIT_MS);
     await expect(page.locator(".canvas-shape-preview")).toHaveCount(0);
     await page.mouse.up();
-    await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(
-      1,
-    );
+    await expect(page.locator("[data-canvas-element-id].kind-ink")).toHaveCount(1);
     await page.waitForTimeout(HOLD_WAIT_MS);
-    await expect(
-      page.locator("[data-canvas-element-id].kind-shape"),
-    ).toHaveCount(0);
+    await expect(page.locator("[data-canvas-element-id].kind-shape")).toHaveCount(0);
   });
 }
 
 for (const phase of ["pending", "recognized"] as const) {
-  test(`Escape cancels a ${phase} stroke without creating an object`, async ({
-    page,
-  }) => {
+  test(`Escape cancels a ${phase} stroke without creating an object`, async ({ page }) => {
     await freshPage(page);
     await drawHeld(page);
-    if (phase === "recognized")
-      await expect(page.locator(".canvas-shape-preview")).toBeVisible();
+    if (phase === "recognized") await expect(page.locator(".canvas-shape-preview")).toBeVisible();
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await page.waitForTimeout(HOLD_WAIT_MS);
@@ -624,9 +660,7 @@ test("tool and page changes clear the preview and cannot commit the old stroke",
   await expect(page.locator("[data-canvas-element-id]")).toHaveCount(0);
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await drawHeld(page);
-  await page
-    .getByRole("button", { name: "New page", exact: true })
-    .press("Enter");
+  await page.getByRole("button", { name: "New page", exact: true }).press("Enter");
   await page.locator(".page-list > li > .page-select").last().press("Enter");
   await page.mouse.up();
   await page.waitForTimeout(HOLD_WAIT_MS);
@@ -651,9 +685,7 @@ test("tool changes discard an unfinished shape and leave no history entry", asyn
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
 });
 
-test("pointer cancellation and lost capture discard recognized shapes", async ({
-  page,
-}) => {
+test("pointer cancellation and lost capture discard recognized shapes", async ({ page }) => {
   const canvas = await freshPage(page);
   for (const event of ["pointercancel", "lostpointercapture"]) {
     await drawHeld(page);
@@ -673,14 +705,9 @@ test("fullscreen initial hold opens the radial menu, while a drawn stroke conver
   page,
 }) => {
   const canvas = await freshPage(page);
-  await page
-    .getByRole("button", { name: "Enter fullscreen", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(canvas).toHaveClass(/is-fullscreen/);
-  await expect(page.locator(".notebook-app")).toHaveAttribute(
-    "data-fullscreen-phase",
-    "open",
-  );
+  await expect(page.locator(".notebook-app")).toHaveAttribute("data-fullscreen-phase", "open");
   const bounds = (await canvas.boundingBox())!;
   await page.mouse.move(bounds.x + 200, bounds.y + 180);
   await page.mouse.down();
@@ -697,9 +724,7 @@ test("fullscreen initial hold opens the radial menu, while a drawn stroke conver
       exact: true,
     }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Choose pen tool in radial toolbar" })
-    .click();
+  await page.getByRole("button", { name: "Choose pen tool in radial toolbar" }).click();
   await expect(
     page.getByRole("dialog", {
       name: "Long-press radial toolbar",
@@ -720,14 +745,10 @@ test("fullscreen initial hold opens the radial menu, while a drawn stroke conver
   });
   await page.mouse.up();
   await expect(canvas).toHaveClass(/is-fullscreen/);
-  await expect(
-    page.locator("[data-canvas-element-id].kind-shape rect"),
-  ).toBeVisible();
+  await expect(page.locator("[data-canvas-element-id].kind-shape rect")).toBeVisible();
 });
 
-test("hold recognition follows the visible stroke at a changed zoom level", async ({
-  page,
-}) => {
+test("hold recognition follows the visible stroke at a changed zoom level", async ({ page }) => {
   const canvas = await freshPage(page);
   const bounds = (await canvas.boundingBox())!;
   await canvas.dispatchEvent("wheel", {
@@ -740,9 +761,7 @@ test("hold recognition follows the visible stroke at a changed zoom level", asyn
   await drawHeld(page);
   await expect(page.locator(".canvas-shape-preview rect")).toBeVisible();
   await page.mouse.up();
-  await expect(
-    page.locator("[data-canvas-element-id].kind-shape rect"),
-  ).toBeVisible();
+  await expect(page.locator("[data-canvas-element-id].kind-shape rect")).toBeVisible();
 });
 
 test.describe("touch drawing preference", () => {
@@ -783,9 +802,9 @@ test.describe("touch drawing preference", () => {
         type: "touchEnd",
         touchPoints: [],
       });
-      await expect(
-        page.locator("[data-canvas-element-id].kind-shape"),
-      ).toHaveCount(navigates ? 0 : 1);
+      await expect(page.locator("[data-canvas-element-id].kind-shape")).toHaveCount(
+        navigates ? 0 : 1,
+      );
       await client.detach();
     });
   }

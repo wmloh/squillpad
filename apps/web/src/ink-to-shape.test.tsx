@@ -2,15 +2,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  DEFAULT_DRAWING_PREFERENCES,
-  SpatialCanvas,
-  type SpatialCanvasProps,
-} from "@squillpad/ui";
+import { DEFAULT_DRAWING_PREFERENCES, SpatialCanvas, type SpatialCanvasProps } from "@squillpad/ui";
 
-(
-  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true;
 
 let root: Root;
 let container: HTMLDivElement;
@@ -124,9 +119,7 @@ describe("canvas ink-to-shape boundaries", () => {
         act(() => {
           vi.advanceTimersByTime(650);
         });
-        expect(
-          container.querySelector(".canvas-shape-preview rect"),
-        ).not.toBeNull();
+        expect(container.querySelector(".canvas-shape-preview rect")).not.toBeNull();
       }
       render({ readOnly: true, onElementsChange: changes });
       act(() => {
@@ -145,9 +138,7 @@ describe("canvas ink-to-shape boundaries", () => {
     act(() => {
       vi.advanceTimersByTime(650);
     });
-    expect(
-      container.querySelector(".canvas-shape-preview rect"),
-    ).not.toBeNull();
+    expect(container.querySelector(".canvas-shape-preview rect")).not.toBeNull();
     render({ pageId: "page-b", onElementsChange: changes });
     pointer("pointerup", 100, 100);
     expect(container.querySelector(".canvas-shape-preview")).toBeNull();
@@ -191,13 +182,9 @@ describe("canvas ink-to-shape boundaries", () => {
     act(() => {
       vi.advanceTimersByTime(650);
     });
-    expect(
-      container.querySelector(".canvas-shape-preview rect"),
-    ).not.toBeNull();
+    expect(container.querySelector(".canvas-shape-preview rect")).not.toBeNull();
     act(() => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
-      );
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
     });
     pointer("pointerup", 100, 100);
     expect(container.querySelector(".canvas-shape-preview")).toBeNull();

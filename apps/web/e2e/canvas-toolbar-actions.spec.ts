@@ -14,9 +14,7 @@ for (const theme of ["light", "dark"] as const) {
     const canvas = page.getByLabel("Infinite page canvas", { exact: true });
     await expect(canvas).toBeVisible();
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) {
-      await page
-        .getByRole("button", { name: `Switch to ${theme} mode` })
-        .click();
+      await page.getByRole("button", { name: `Switch to ${theme} mode` }).click();
     }
     await openNewPage(page);
     await page.getByRole("button", { name: "Pen", exact: true }).click();
@@ -55,72 +53,57 @@ for (const theme of ["light", "dark"] as const) {
     });
     // Toolbar density settles a couple of frames after a resize, so wait for the settled origin.
     const assertOrigin = async () => {
-      const originError = () => menu.evaluate((details) => {
-        const summary = details
-          .querySelector("summary")!
-          .getBoundingClientRect();
-        const panel = details.querySelector<HTMLElement>(
-          "[data-animated-menu]",
-        )!;
-        const bounds = panel.getBoundingClientRect();
-        const style = getComputedStyle(panel);
-        return Math.max(
-          Math.abs(
-            bounds.x +
-              bounds.width / 2 +
-              parseFloat(style.getPropertyValue("--menu-origin-x")) -
-              summary.x -
-              summary.width / 2,
-          ),
-          Math.abs(
-            bounds.y +
-              bounds.height / 2 +
-              parseFloat(style.getPropertyValue("--menu-origin-y")) -
-              summary.y -
-              summary.height / 2,
-          ),
-        );
-      });
+      const originError = () =>
+        menu.evaluate((details) => {
+          const summary = details.querySelector("summary")!.getBoundingClientRect();
+          const panel = details.querySelector<HTMLElement>("[data-animated-menu]")!;
+          const bounds = panel.getBoundingClientRect();
+          const style = getComputedStyle(panel);
+          return Math.max(
+            Math.abs(
+              bounds.x +
+                bounds.width / 2 +
+                parseFloat(style.getPropertyValue("--menu-origin-x")) -
+                summary.x -
+                summary.width / 2,
+            ),
+            Math.abs(
+              bounds.y +
+                bounds.height / 2 +
+                parseFloat(style.getPropertyValue("--menu-origin-y")) -
+                summary.y -
+                summary.height / 2,
+            ),
+          );
+        });
       await expect.poll(originError).toBeLessThan(1);
     };
     for (const percentage of [10, 25, 50, 100, 75]) {
       await trigger.click();
       await expect(menu).toHaveAttribute("data-menu-phase", "open");
-      await expect(options.getByRole("button")).toHaveText([
-        "10%",
-        "25%",
-        "50%",
-        "75%",
-        "100%",
-      ]);
+      await expect(options.getByRole("button")).toHaveText(["10%", "25%", "50%", "75%", "100%"]);
       await assertOrigin();
-      await options
-        .getByRole("button", { name: `${percentage}%`, exact: true })
-        .click();
+      await options.getByRole("button", { name: `${percentage}%`, exact: true }).click();
       await expect(menu).not.toHaveAttribute("open", "");
       await expect(trigger).toHaveText(`Opacity ${percentage}%`);
       await expect(trigger).toBeFocused();
     }
     await trigger.press("Enter");
     await expect(menu).toHaveAttribute("data-menu-phase", "open");
-    await expect(
-      options.getByRole("button", { name: "75%", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+    await expect(options.getByRole("button", { name: "75%", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await trigger.press("Tab");
-    await expect(
-      options.getByRole("button", { name: "10%", exact: true }),
-    ).toBeFocused();
+    await expect(options.getByRole("button", { name: "10%", exact: true })).toBeFocused();
     expect(
-      await page
-        .locator(":focus-visible")
-        .evaluate((el) => getComputedStyle(el).outlineStyle),
+      await page.locator(":focus-visible").evaluate((el) => getComputedStyle(el).outlineStyle),
     ).toBe("solid");
     await page.screenshot({
       path: testInfo.outputPath(`opacity-${theme}.png`),
     });
     await page.keyboard.press("Escape");
-    if (theme === "light")
-      await expect(menu).toHaveAttribute("data-menu-phase", "closing");
+    if (theme === "light") await expect(menu).toHaveAttribute("data-menu-phase", "closing");
     await expect(menu).not.toHaveAttribute("open", "");
     await expect(trigger).toBeFocused();
     await trigger.press("Enter");
@@ -139,18 +122,12 @@ for (const theme of ["light", "dark"] as const) {
     await page.mouse.up();
     const route = new URL(page.url()).hash.split("/");
     const readShape = async () =>
-      (
-        await (
-          await page.request.get(`/api/pages/${route[4]}/${route[6]}`)
-        ).json()
-      ).canvas[0];
+      (await (await page.request.get(`/api/pages/${route[4]}/${route[6]}`)).json()).canvas[0];
     await expect
       .poll(async () => (await readShape())?.style)
       .toMatchObject({ strokeWidth: 30, opacity: 0.75 });
     await page.getByRole("button", { name: "Select", exact: true }).click();
-    await page
-      .locator("[data-canvas-element-id].kind-shape")
-      .click({ position: { x: 25, y: 2 } });
+    await page.locator("[data-canvas-element-id].kind-shape").click({ position: { x: 25, y: 2 } });
     await thickness.focus();
     await thickness.press("Home");
     await expect(thickness).toHaveValue("2");
@@ -167,9 +144,7 @@ for (const theme of ["light", "dark"] as const) {
     await trigger.press("Escape");
     await expect(menu).not.toHaveAttribute("open", "");
     await page.setViewportSize({ width: 800, height: 700 });
-    await page
-      .getByRole("button", { name: "Enter fullscreen", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
     await expect(page.locator(".canvas-toolbar.is-fullscreen")).toBeVisible();
     await trigger.click();
     await expect(menu).toHaveAttribute("data-menu-phase", "open");
@@ -191,9 +166,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect.poll(async () => (await readShape())?.style.opacity).toBe(0.5);
   });
 
-  test(`supports shape fill and touch deletion in ${theme} mode`, async ({
-    page,
-  }, testInfo) => {
+  test(`supports shape fill and touch deletion in ${theme} mode`, async ({ page }, testInfo) => {
     if (theme === "dark") {
       await page.setViewportSize({ width: 1100, height: 900 });
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -202,9 +175,7 @@ for (const theme of ["light", "dark"] as const) {
     const canvas = page.getByLabel("Infinite page canvas", { exact: true });
     await expect(canvas).toBeVisible();
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) {
-      await page
-        .getByRole("button", { name: `Switch to ${theme} mode` })
-        .click();
+      await page.getByRole("button", { name: `Switch to ${theme} mode` }).click();
     }
     await openNewPage(page);
     const objects = page.locator("[data-canvas-element-id]");
@@ -216,25 +187,15 @@ for (const theme of ["light", "dark"] as const) {
     await openToolbarMenu(page, "Edit");
     await expect(deleteButton).toBeDisabled();
     await expect(
-      page
-        .getByRole("button", { name: "Paste objects", exact: true })
-        .locator("+ button"),
+      page.getByRole("button", { name: "Paste objects", exact: true }).locator("+ button"),
     ).toHaveAttribute("aria-label", "Delete selected objects");
     await page.keyboard.press("Escape");
 
     const fill = page.getByRole("checkbox", { name: "Fill", exact: true });
-    for (const [index, tool] of [
-      "Line",
-      "Arrow",
-      "Rectangle",
-      "Ellipse",
-    ].entries()) {
+    for (const [index, tool] of ["Line", "Arrow", "Rectangle", "Ellipse"].entries()) {
       await shapesMenuTrigger(page).click();
       await page.getByTitle(`${tool} tool`, { exact: true }).click();
-      await expect(page.locator(".canvas-shape-menu")).not.toHaveAttribute(
-        "open",
-        "",
-      );
+      await expect(page.locator(".canvas-shape-menu")).not.toHaveAttribute("open", "");
       if (index < 2) {
         await expect(fill).toHaveCount(0);
       } else {
@@ -278,13 +239,10 @@ for (const theme of ["light", "dark"] as const) {
     await fill.check();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     const route = new URL(page.url()).hash.split("/");
-    const records = await (
-      await page.request.get(`/api/pages/${route[4]}/${route[6]}`)
-    ).json();
+    const records = await (await page.request.get(`/api/pages/${route[4]}/${route[6]}`)).json();
     for (const shape of records.canvas) {
       expect(shape.style.fillColor !== null).toBe(
-        shape.geometry.kind === "rectangle" ||
-          shape.geometry.kind === "ellipse",
+        shape.geometry.kind === "rectangle" || shape.geometry.kind === "ellipse",
       );
     }
 
@@ -301,9 +259,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Undo", exact: true }).tap();
     await expect(objects).toHaveCount(4);
 
-    await page
-      .getByRole("button", { name: "Enter fullscreen", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
     await expect(page.locator(".canvas-toolbar.is-fullscreen")).toBeVisible();
     await canvas.focus();
     await page.keyboard.press("Control+a");

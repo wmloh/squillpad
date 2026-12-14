@@ -369,7 +369,9 @@ function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Poi
     return [shaft, closePath(head)];
   }
   // Match the inset stroke centerline used by CanvasElementView; triangles stroke their vertices.
-  return [closePath(shapeOutline(element, geometry.kind === "triangle" ? 0 : style.strokeWidth / 2))];
+  return [
+    closePath(shapeOutline(element, geometry.kind === "triangle" ? 0 : style.strokeWidth / 2)),
+  ];
 }
 
 function shapeIntersectsPath(

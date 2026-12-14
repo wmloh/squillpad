@@ -40,7 +40,7 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
   await expect(canvas).toBeFocused();
-  const markdown = page.locator('[data-canvas-element-id].kind-markdown');
+  const markdown = page.locator("[data-canvas-element-id].kind-markdown");
   await expect(markdown).toContainText("Ink belongs over this text.");
   await page.keyboard.press("Control+z");
   await expect(markdown).toHaveCount(1);
@@ -50,7 +50,7 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   const box = (await markdown.boundingBox())!;
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await drag(page, box.x + 40, box.y + 35, 180, 15);
-  const ink = page.locator('[data-canvas-element-id].kind-ink');
+  const ink = page.locator("[data-canvas-element-id].kind-ink");
   await expect(ink).toHaveCount(1);
   await expect(editor).toHaveCount(0);
   await canvas.focus();
@@ -60,16 +60,12 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   await expect(ink).toHaveCount(1);
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await ink.click();
-  await (await openToolbarMenu(page, "Edit"))
-    .getByTitle("Send to back", { exact: true })
-    .click();
+  await (await openToolbarMenu(page, "Edit")).getByTitle("Send to back", { exact: true }).click();
   expect(Number(await ink.evaluate((el) => (el as HTMLElement).style.zIndex))).toBeLessThan(
     Number(await markdown.evaluate((el) => (el as HTMLElement).style.zIndex)),
   );
   await expect(page.locator(".canvas-selection-overlay")).toHaveCount(1);
-  await (await openToolbarMenu(page, "Edit"))
-    .getByTitle("Bring to front", { exact: true })
-    .click();
+  await (await openToolbarMenu(page, "Edit")).getByTitle("Bring to front", { exact: true }).click();
   const inkGeometry = await ink.getAttribute("style");
   await page.getByLabel("Move Markdown block").click();
   const handle = (await page.getByLabel("Resize markdown element", { exact: true }).boundingBox())!;
@@ -80,38 +76,32 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
   expect(await ink.getAttribute("style")).toBe(inkGeometry);
   await canvas.focus();
   await page.keyboard.press("Control+a");
-  const before = await page
-    .locator("[data-canvas-element-id]")
-    .evaluateAll((items) =>
-      items.map((item) => ({
-        id: item.getAttribute("data-canvas-element-id"),
-        left: (item as HTMLElement).style.left,
-        top: (item as HTMLElement).style.top,
-      })),
-    );
+  const before = await page.locator("[data-canvas-element-id]").evaluateAll((items) =>
+    items.map((item) => ({
+      id: item.getAttribute("data-canvas-element-id"),
+      left: (item as HTMLElement).style.left,
+      top: (item as HTMLElement).style.top,
+    })),
+  );
   const ib = (await ink.boundingBox())!;
   await drag(page, ib.x + ib.width / 2, ib.y + ib.height / 2, 60, 50);
-  const moved = await page
-    .locator("[data-canvas-element-id]")
-    .evaluateAll((items) =>
-      items.map((item) => ({
-        id: item.getAttribute("data-canvas-element-id"),
-        left: (item as HTMLElement).style.left,
-        top: (item as HTMLElement).style.top,
-      })),
-    );
+  const moved = await page.locator("[data-canvas-element-id]").evaluateAll((items) =>
+    items.map((item) => ({
+      id: item.getAttribute("data-canvas-element-id"),
+      left: (item as HTMLElement).style.left,
+      top: (item as HTMLElement).style.top,
+    })),
+  );
   expect(moved).not.toEqual(before);
   await page.keyboard.press("Control+z");
   expect(
-    await page
-      .locator("[data-canvas-element-id]")
-      .evaluateAll((items) =>
-        items.map((item) => ({
-          id: item.getAttribute("data-canvas-element-id"),
-          left: (item as HTMLElement).style.left,
-          top: (item as HTMLElement).style.top,
-        })),
-      ),
+    await page.locator("[data-canvas-element-id]").evaluateAll((items) =>
+      items.map((item) => ({
+        id: item.getAttribute("data-canvas-element-id"),
+        left: (item as HTMLElement).style.left,
+        top: (item as HTMLElement).style.top,
+      })),
+    ),
   ).toEqual(before);
   await page.keyboard.press("Control+Shift+z");
   const geometry = (target: Page) =>
@@ -165,7 +155,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   await page.keyboard.press("Control+c");
   await page.keyboard.press("Control+v");
   await expect(objects).toHaveCount(4);
-  await expect(page.locator('[data-canvas-element-id].kind-markdown').last()).toContainText(
+  await expect(page.locator("[data-canvas-element-id].kind-markdown").last()).toContainText(
     "Clipboard source",
   );
   const ids = await objects.evaluateAll((items) =>
@@ -181,7 +171,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   await expect(objects).toHaveCount(0);
   await page.keyboard.press("Control+z");
   await expect(objects).toHaveCount(4);
-  await expect(page.locator('[data-canvas-element-id].kind-markdown').first()).toContainText(
+  await expect(page.locator("[data-canvas-element-id].kind-markdown").first()).toContainText(
     "Clipboard source",
   );
   await canvas.focus();
@@ -199,12 +189,12 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   }, originalRoute);
   await expect(objects).toHaveCount(4);
   await expect(page.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
-  const shape = page.locator('[data-canvas-element-id].kind-shape').first();
+  const shape = page.locator("[data-canvas-element-id].kind-shape").first();
   const shapePosition = await shape.getAttribute("style");
   await page.locator(".canvas-markdown-drag-handle").first().click();
   const resize = (await page.getByLabel("Resize markdown element", { exact: true }).boundingBox())!;
   const width = await page
-    .locator('[data-canvas-element-id].kind-markdown')
+    .locator("[data-canvas-element-id].kind-markdown")
     .first()
     .evaluate((el) => (el as HTMLElement).style.width);
   await drag(page, resize.x + resize.width / 2, resize.y + resize.height / 2, 80, 0);
@@ -213,7 +203,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   await page.keyboard.press("Control+z");
   expect(
     await page
-      .locator('[data-canvas-element-id].kind-markdown')
+      .locator("[data-canvas-element-id].kind-markdown")
       .first()
       .evaluate((el) => (el as HTMLElement).style.width),
   ).toBe(width);
@@ -257,7 +247,9 @@ test("undoes and redoes custom palette and Markdown style edits", async ({ page 
     page.getByRole("button", { name: "Use ink color #9ca3af", exact: true }),
   ).toBeVisible();
   await redo.click();
-  await expect(page.getByRole("button", { name: "Use ink color #dc2626", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Use ink color #dc2626", exact: true }),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.getByText("Edit styles", { exact: true }).click();
@@ -330,7 +322,10 @@ test("pastes, copies, moves, and groups embedded clipboard images", async ({ pag
   await page.keyboard.press("Escape");
 
   const beforeMove = await images.evaluateAll((items) =>
-    items.map((item) => ({ left: (item as HTMLElement).style.left, top: (item as HTMLElement).style.top })),
+    items.map((item) => ({
+      left: (item as HTMLElement).style.left,
+      top: (item as HTMLElement).style.top,
+    })),
   );
   const imageBounds = (await images.first().boundingBox())!;
   await drag(
@@ -341,7 +336,10 @@ test("pastes, copies, moves, and groups embedded clipboard images", async ({ pag
     24,
   );
   const afterMove = await images.evaluateAll((items) =>
-    items.map((item) => ({ left: (item as HTMLElement).style.left, top: (item as HTMLElement).style.top })),
+    items.map((item) => ({
+      left: (item as HTMLElement).style.left,
+      top: (item as HTMLElement).style.top,
+    })),
   );
   expect(afterMove).not.toEqual(beforeMove);
 });
@@ -472,16 +470,14 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
     await expect(edit.getByRole("button", { name, exact: true }), name).toBeVisible();
   }
   await expect(edit.getByRole("button", { name: "Undo", exact: true })).toBeHidden();
-  await expect(
-    page.getByRole("button", { name: "Duplicate selection", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Duplicate selection", exact: true })).toHaveCount(
+    0,
+  );
   await page.keyboard.press("Escape");
   await expect(edit).not.toHaveAttribute("open", "");
 
   await page.evaluate(() => {
-    const menu = document.querySelector(
-      ".canvas-shape-menu .canvas-tool-menu__content",
-    );
+    const menu = document.querySelector(".canvas-shape-menu .canvas-tool-menu__content");
     if (!(menu instanceof HTMLElement)) throw new Error("Shape menu is missing");
     const openingOrigins: string[] = [];
     menu.addEventListener("animationstart", (event) => {
@@ -493,9 +489,7 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
       openingOrigins;
   });
   await shapesMenuTrigger(page).click();
-  const shapeMenu = page.locator(
-    ".canvas-shape-menu .canvas-tool-menu__content",
-  );
+  const shapeMenu = page.locator(".canvas-shape-menu .canvas-tool-menu__content");
   await expect(shapeMenu).toBeVisible();
   await expect
     .poll(() =>
@@ -720,7 +714,7 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
   const radialX = bounds.x + bounds.width / 2;
   const radialY = bounds.y + bounds.height / 2;
-  const ink = page.locator('[data-canvas-element-id].kind-ink');
+  const ink = page.locator("[data-canvas-element-id].kind-ink");
   const inkCount = await ink.count();
   await drag(page, radialX - 140, radialY - 82, 280, 0);
   await expect(ink).toHaveCount(inkCount + 1);

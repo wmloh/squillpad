@@ -272,11 +272,9 @@ function roundCappedOutline(
     const angle = (index / ROUND_CAP_SEGMENTS) * Math.PI;
     outline.push({
       x:
-        start[0] +
-        (-startNormal.x * Math.cos(angle) - startDirection.x * Math.sin(angle)) * radius,
+        start[0] + (-startNormal.x * Math.cos(angle) - startDirection.x * Math.sin(angle)) * radius,
       y:
-        start[1] +
-        (-startNormal.y * Math.cos(angle) - startDirection.y * Math.sin(angle)) * radius,
+        start[1] + (-startNormal.y * Math.cos(angle) - startDirection.y * Math.sin(angle)) * radius,
     });
   }
   return outline;

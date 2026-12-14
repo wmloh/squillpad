@@ -183,9 +183,7 @@ export class CanvasHistory {
     } else {
       this.future = this.future.filter(
         (entry) =>
-          !entry.changes.some(
-            (change) => change.pageId === undefined || change.pageId === pageId,
-          ),
+          !entry.changes.some((change) => change.pageId === undefined || change.pageId === pageId),
       );
     }
   }

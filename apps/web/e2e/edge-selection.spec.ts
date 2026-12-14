@@ -72,8 +72,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator(".canvas-element.is-hovered")).toHaveCount(0);
     await clickInside(110, 120);
     await expect(page.locator(".canvas-element.is-selected")).toHaveCount(0);
-      await clickInside(150, 1);
-      await expect(shape).toHaveClass(/is-selected/);
+    await clickInside(150, 1);
+    await expect(shape).toHaveClass(/is-selected/);
 
     // Starting a lasso inside both bounding boxes must not begin an element drag.
     await strokeInside([

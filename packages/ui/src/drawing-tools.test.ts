@@ -306,18 +306,30 @@ describe("drawing tools", () => {
     const top = { x: 50, y: 50 - 50 * Math.SQRT2 + 1 };
     expect(elementContainsSelectionPoint(rotated, top, 1)).toBe(true);
     expect(elementContainsSelectionPoint(rotated, { x: 0, y: 0 }, 1)).toBe(false);
-    expect(lassoSelectElements([rotated], [
-      { x: -30, y: -30 },
-      { x: 10, y: -30 },
-      { x: 10, y: 10 },
-      { x: -30, y: 10 },
-    ]).size).toBe(0);
+    expect(
+      lassoSelectElements(
+        [rotated],
+        [
+          { x: -30, y: -30 },
+          { x: 10, y: -30 },
+          { x: 10, y: 10 },
+          { x: -30, y: 10 },
+        ],
+      ).size,
+    ).toBe(0);
     const triangle: CanvasElement = {
       id: ID,
       kind: "shape",
       position: [0, 0],
       z: 0,
-      geometry: { kind: "triangle", vertices: [[0, 100], [50, 0], [100, 100]] },
+      geometry: {
+        kind: "triangle",
+        vertices: [
+          [0, 100],
+          [50, 0],
+          [100, 100],
+        ],
+      },
       style: { ...SHAPE_STYLE, fillColor: "#ffffff" },
     };
     expect(elementContainsSelectionPoint(triangle, { x: 75, y: 50 }, 1)).toBe(true);
@@ -458,7 +470,12 @@ describe("drawing tools", () => {
   it("fills only closed shapes in a mixed selection while updating every stroke", () => {
     const shapes = (["line", "arrow", "rectangle", "ellipse"] as const).map((kind, index) =>
       createShapeRecord(
-        `${ID.slice(0, -1)}${index}`, index, kind, { x: 0, y: 0 }, { x: 30, y: 20 }, SHAPE_STYLE,
+        `${ID.slice(0, -1)}${index}`,
+        index,
+        kind,
+        { x: 0, y: 0 },
+        { x: 30, y: 20 },
+        SHAPE_STYLE,
       ),
     );
     const ids = new Set(shapes.map((shape) => shape.id));
@@ -470,7 +487,8 @@ describe("drawing tools", () => {
       { style: { fillColor: "#60a5fa" } },
     ]);
     const recolored = updateSelectedShapeStyle(shapes, ids, {
-      strokeColor: "#60a5fa", fillColor: "#60a5fa",
+      strokeColor: "#60a5fa",
+      fillColor: "#60a5fa",
     });
     expect(recolored).toMatchObject([
       { style: { strokeColor: "#60a5fa", fillColor: null } },

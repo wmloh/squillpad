@@ -37,8 +37,7 @@ export function recognizeInkShape(
   samples: readonly InkPoint[],
   screenScale = 1,
 ): RecognizedInkShape | undefined {
-  if (samples.length < 2 || !Number.isFinite(screenScale) || screenScale <= 0)
-    return;
+  if (samples.length < 2 || !Number.isFinite(screenScale) || screenScale <= 0) return;
   const points: Point[] = [];
   for (const [x, y] of samples) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -63,10 +62,7 @@ export function recognizeInkShape(
   const width = right - left;
   const height = bottom - top;
   // A wide gap is usually a line, but an overshooting loop also ends far from its start.
-  if (
-    distance(points[0]!, points[points.length - 1]!) >
-    Math.hypot(width, height) * 0.3
-  ) {
+  if (distance(points[0]!, points[points.length - 1]!) > Math.hypot(width, height) * 0.3) {
     const line = fitLine(sampled, length, screenScale);
     if (line !== undefined) return line;
   }
@@ -156,18 +152,14 @@ function fitLine(
   const errors = points.map((point) =>
     Math.abs((point.x - center.x) * axis.y - (point.y - center.y) * axis.x),
   );
-  if (rms(errors) > extent * 0.05 || Math.max(...errors) > extent * 0.1)
-    return;
+  if (rms(errors) > extent * 0.05 || Math.max(...errors) > extent * 0.1) return;
   const startProjection = projections[0]!;
   const endProjection = projections[projections.length - 1]!;
   if (Math.abs(endProjection - startProjection) < extent * 0.85) return;
   const direction = Math.sign(endProjection - startProjection);
   let backtracking = 0;
   for (let index = 1; index < projections.length; index++) {
-    backtracking += Math.max(
-      0,
-      direction * (projections[index - 1]! - projections[index]!),
-    );
+    backtracking += Math.max(0, direction * (projections[index - 1]! - projections[index]!));
   }
   if (backtracking > extent * 0.12) return;
   return {
@@ -199,18 +191,15 @@ function singleLoop(points: readonly Point[]) {
     sectors.add(Math.floor(((angle + Math.PI) / FULL_TURN) * 16) % 16);
     if (index === 0) continue;
     const previous = points[index - 1]!;
-    const delta =
-      angle - Math.atan2(previous.y - center.y, previous.x - center.x);
+    const delta = angle - Math.atan2(previous.y - center.y, previous.x - center.x);
     const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
     winding += turn;
     travel += Math.abs(turn);
-    if (end === points.length && Math.abs(winding) >= FULL_TURN)
-      end = index + 1;
+    if (end === points.length && Math.abs(winding) >= FULL_TURN) end = index + 1;
   }
   const total = Math.abs(winding);
   const backtracking = travel - total;
-  if (total < FULL_TURN * 0.6 || total > MAX_WINDING || backtracking > 1.8)
-    return;
+  if (total < FULL_TURN * 0.6 || total > MAX_WINDING || backtracking > 1.8) return;
   return {
     points: points.slice(0, end),
     winding: total,
@@ -266,26 +255,23 @@ function fitBox(
   const errors = local.map((point) => {
     if (kind === "ellipse") {
       const radius = Math.hypot(point.x / a, point.y / b);
-      return radius === 0 ? Math.min(a, b) : Math.abs(1 - 1 / radius) * Math.hypot(point.x, point.y);
+      return radius === 0
+        ? Math.min(a, b)
+        : Math.abs(1 - 1 / radius) * Math.hypot(point.x, point.y);
     }
     const dx = Math.abs(point.x) - a;
     const dy = Math.abs(point.y) - b;
-    return dx < 0 && dy < 0
-      ? Math.min(-dx, -dy)
-      : Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
+    return dx < 0 && dy < 0 ? Math.min(-dx, -dy) : Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
   });
   const error = rms(errors);
   if (kind === "rectangle") {
     // Rounded corners can miss the hull box's corners while still tracing all four sides.
     const cornersCovered = [-1, 1].every((x) =>
       [-1, 1].every((y) =>
-        local.some(
-          (point) => Math.hypot(point.x / a - x, point.y / b - y) < 0.47,
-        ),
+        local.some((point) => Math.hypot(point.x / a - x, point.y / b - y) < 0.47),
       ),
     );
-    if (!cornersCovered || error > scale * 0.075 || Math.max(...errors) > scale * 0.19)
-      return;
+    if (!cornersCovered || error > scale * 0.075 || Math.max(...errors) > scale * 0.19) return;
   } else if (error > scale * 0.06 || Math.max(...errors) > scale * 0.16) {
     return;
   }
@@ -342,12 +328,9 @@ function fitTriangle(
     }
   }
   // Three corners should explain most of the outline even when the sides bow.
-  if (best === undefined || bestArea < hullArea * (allowRough ? 0.6 : 0.7))
-    return;
+  if (best === undefined || bestArea < hullArea * (allowRough ? 0.6 : 0.7)) return;
   const vertices = best;
-  const minimumAngle = allowRough
-    ? MIN_ROUGH_TRIANGLE_ANGLE_DEGREES
-    : MIN_TRIANGLE_ANGLE_DEGREES;
+  const minimumAngle = allowRough ? MIN_ROUGH_TRIANGLE_ANGLE_DEGREES : MIN_TRIANGLE_ANGLE_DEGREES;
   const scale = Math.sqrt(hullArea);
   for (let index = 0; index < 3; index++) {
     const vertex = vertices[index]!;
@@ -355,15 +338,14 @@ function fitTriangle(
     const next = vertices[(index + 1) % 3]!;
     const angle = Math.abs(
       Math.atan2(
-        (previous.x - vertex.x) * (next.y - vertex.y) - (previous.y - vertex.y) * (next.x - vertex.x),
-        (previous.x - vertex.x) * (next.x - vertex.x) + (previous.y - vertex.y) * (next.y - vertex.y),
+        (previous.x - vertex.x) * (next.y - vertex.y) -
+          (previous.y - vertex.y) * (next.x - vertex.x),
+        (previous.x - vertex.x) * (next.x - vertex.x) +
+          (previous.y - vertex.y) * (next.y - vertex.y),
       ),
     );
     if ((angle * 180) / Math.PI < minimumAngle) return;
-    if (
-      allowRough &&
-      !tracesTriangleSide(outline, vertex, next, bestArea, scale, gapCorner)
-    )
+    if (allowRough && !tracesTriangleSide(outline, vertex, next, bestArea, scale, gapCorner))
       return;
   }
   const errors = outline.map((point) =>
@@ -376,8 +358,7 @@ function fitTriangle(
   const error = rms(errors);
   const rmsLimit = allowRough ? 0.15 : 0.075;
   const peakLimit = allowRough ? 0.32 : 0.18;
-  if (error > scale * rmsLimit || Math.max(...errors) > scale * peakLimit)
-    return;
+  if (error > scale * rmsLimit || Math.max(...errors) > scale * peakLimit) return;
   return { shape: { kind: "triangle", vertices }, rms: error };
 }
 
@@ -394,9 +375,7 @@ function tracesTriangleSide(
   const tolerance = Math.min(scale * 0.24, altitude * 0.3);
   // Sample further from an inferred corner where the adjoining edges end early.
   const fractions =
-    start === gapCorner ? [0.55, 0.75]
-    : end === gapCorner ? [0.25, 0.45]
-    : [1 / 3, 2 / 3];
+    start === gapCorner ? [0.55, 0.75] : end === gapCorner ? [0.25, 0.45] : [1 / 3, 2 / 3];
   return fractions.every((fraction) => {
     const target = {
       x: start.x + (end.x - start.x) * fraction,
@@ -481,17 +460,12 @@ function perimeter(points: readonly Point[], closed: boolean): number {
   let total = 0;
   for (let index = 1; index < points.length; index++)
     total += distance(points[index - 1]!, points[index]!);
-  if (closed && points.length > 1)
-    total += distance(points[points.length - 1]!, points[0]!);
+  if (closed && points.length > 1) total += distance(points[points.length - 1]!, points[0]!);
   return total;
 }
 
 /** Equal arc-length sampling prevents drawing speed and stationary jitter from biasing a fit. */
-function resample(
-  input: readonly Point[],
-  count: number,
-  closed: boolean,
-): Point[] {
+function resample(input: readonly Point[], count: number, closed: boolean): Point[] {
   const points = closed ? [...input, input[0]!] : input;
   const length = perimeter(points, false);
   const result: Point[] = [points[0]!];
@@ -549,7 +523,5 @@ function distance(a: Point, b: Point): number {
 }
 
 function rms(errors: readonly number[]): number {
-  return Math.sqrt(
-    errors.reduce((sum, error) => sum + error * error, 0) / errors.length,
-  );
+  return Math.sqrt(errors.reduce((sum, error) => sum + error * error, 0) / errors.length);
 }

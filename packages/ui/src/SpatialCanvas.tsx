@@ -545,6 +545,11 @@ function SpatialCanvasImpl(
     },
     [onMarkdownSearchActiveIndexChange],
   );
+  // The page-reset effect clears search through these so new parent callbacks do not rerun it.
+  const setMarkdownSearchQueryRef = useRef(setMarkdownSearchQuery);
+  setMarkdownSearchQueryRef.current = setMarkdownSearchQuery;
+  const setActiveMarkdownSearchIndexRef = useRef(setActiveMarkdownSearchIndex);
+  setActiveMarkdownSearchIndexRef.current = setActiveMarkdownSearchIndex;
   const activeInkStyle = useMemo(() => {
     const key = tool === "highlighter" ? "highlighter" : "pen";
     const palette = profileDrawingPalettes[key];
@@ -663,41 +668,44 @@ function SpatialCanvasImpl(
       mountedRef.current = false;
     };
   }, []);
-  const renderActiveInkPreview = useCallback((stroke: ActiveInkStroke | undefined) => {
-    const container = activeInkPreviewRef.current;
-    const svg = activeInkPreviewSvgRef.current;
-    const path = activeInkPreviewPathRef.current;
-    if (container === null || svg === null || path === null) return;
-    if (stroke === undefined) {
-      container.hidden = true;
-      return;
-    }
-    if (stroke.style.highlighter && stroke.samples.length < 2) {
-      container.hidden = true;
-      return;
-    }
+  const renderActiveInkPreview = useCallback(
+    (stroke: ActiveInkStroke | undefined) => {
+      const container = activeInkPreviewRef.current;
+      const svg = activeInkPreviewSvgRef.current;
+      const path = activeInkPreviewPathRef.current;
+      if (container === null || svg === null || path === null) return;
+      if (stroke === undefined) {
+        container.hidden = true;
+        return;
+      }
+      if (stroke.style.highlighter && stroke.samples.length < 2) {
+        container.hidden = true;
+        return;
+      }
 
-    const record = createInkRecord(
-      stroke.id,
-      elementsRef.current.length,
-      stroke.samples,
-      stroke.style,
-    );
-    const bounds = elementBounds(record);
-    container.hidden = false;
-    container.style.left = `${bounds.x}px`;
-    container.style.top = `${bounds.y}px`;
-    container.style.width = `${Math.max(1, bounds.width)}px`;
-    container.style.height = `${Math.max(1, bounds.height)}px`;
-    container.style.zIndex = String(record.z);
-    svg.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
-    path.setAttribute(
-      "d",
-      renderInkPath(record, bounds, 0.15 / Math.max(0.1, cameraRef.current.zoom)),
-    );
-    path.setAttribute("fill", record.style.color);
-    path.setAttribute("opacity", String(record.style.opacity));
-  }, [cameraRef]);
+      const record = createInkRecord(
+        stroke.id,
+        elementsRef.current.length,
+        stroke.samples,
+        stroke.style,
+      );
+      const bounds = elementBounds(record);
+      container.hidden = false;
+      container.style.left = `${bounds.x}px`;
+      container.style.top = `${bounds.y}px`;
+      container.style.width = `${Math.max(1, bounds.width)}px`;
+      container.style.height = `${Math.max(1, bounds.height)}px`;
+      container.style.zIndex = String(record.z);
+      svg.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
+      path.setAttribute(
+        "d",
+        renderInkPath(record, bounds, 0.15 / Math.max(0.1, cameraRef.current.zoom)),
+      );
+      path.setAttribute("fill", record.style.color);
+      path.setAttribute("opacity", String(record.style.opacity));
+    },
+    [cameraRef],
+  );
   const clearRadialHold = useCallback(
     (pointerId?: number) => radialHold.cancel(pointerId),
     [radialHold],
@@ -707,9 +715,7 @@ function SpatialCanvasImpl(
       new InkShapeGesture((shape) => {
         if (shape !== undefined) renderActiveInkPreview(undefined);
         setActiveShape(
-          shape === undefined
-            ? undefined
-            : inkShapeRecord(shape, elementsRef.current.length),
+          shape === undefined ? undefined : inkShapeRecord(shape, elementsRef.current.length),
         );
       }),
     [renderActiveInkPreview],
@@ -791,13 +797,7 @@ function SpatialCanvasImpl(
     if (next.profileDrawingPalettes !== undefined) {
       updateProfileDrawingPalettes(next.profileDrawingPalettes);
     }
-    canvasHistory.record(
-      pageId,
-      before,
-      snapshot(),
-      group,
-      group === undefined ? Date.now() : 0,
-    );
+    canvasHistory.record(pageId, before, snapshot(), group, group === undefined ? Date.now() : 0);
     if (next.elements !== undefined) emitElements?.(next.elements);
   };
   const onElementsChange = (next: readonly CanvasElement[]) => {
@@ -990,9 +990,7 @@ function SpatialCanvasImpl(
   /** Applies one history step to the latest canvas state. */
   const applyHistoryStep = (redo: boolean) => {
     const before = snapshot();
-    const next = redo
-      ? canvasHistory.redo(pageId, before)
-      : canvasHistory.undo(pageId, before);
+    const next = redo ? canvasHistory.redo(pageId, before) : canvasHistory.undo(pageId, before);
     const stylesChanged =
       JSON.stringify(before.markdownColorStyles) !== JSON.stringify(next.markdownColorStyles);
     const palettesChanged =
@@ -1134,8 +1132,8 @@ function SpatialCanvasImpl(
     setHoveredId(undefined);
     setSelectedIds(new Set());
     setEditingMarkdownId(undefined);
-    setMarkdownSearchQuery("");
-    setActiveMarkdownSearchIndex(0);
+    setMarkdownSearchQueryRef.current("");
+    setActiveMarkdownSearchIndexRef.current(0);
     renderActiveInkPreview(undefined);
     setActivePath(undefined);
     setActiveShape(undefined);
@@ -1203,7 +1201,10 @@ function SpatialCanvasImpl(
   }, [effectiveEditingMarkdownId, stopKeyboardPan]);
 
   useEffect(() => {
-    if (readOnly && (tool === "picture-in-picture" || !canUseCanvasTool(tool, readOnly, allowLaserPointer))) {
+    if (
+      readOnly &&
+      (tool === "picture-in-picture" || !canUseCanvasTool(tool, readOnly, allowLaserPointer))
+    ) {
       setTool("pan");
     }
   }, [allowLaserPointer, readOnly, setTool, tool]);
@@ -1255,7 +1256,7 @@ function SpatialCanvasImpl(
       preferences,
       typeof window === "undefined" ? undefined : window.localStorage,
     );
-  }, [preferences]);
+  }, [controlledDrawingPreferences, preferences]);
 
   useEffect(() => {
     if (
@@ -1277,9 +1278,7 @@ function SpatialCanvasImpl(
       const command = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       const canTravelHistoryFromControl =
-        command &&
-        (key === "z" || key === "y") &&
-        isCanvasHistoryControl(event.target);
+        command && (key === "z" || key === "y") && isCanvasHistoryControl(event.target);
       if (
         (isEditableTarget(event.target) && !canTravelHistoryFromControl) ||
         event.defaultPrevented
@@ -1389,12 +1388,15 @@ function SpatialCanvasImpl(
     };
   }, []);
 
-  const updateCursor = useCallback((point: Point, pointerType?: string) => {
-    if (pointerType === "touch") return;
-    setCursorViewport(point);
-    setCursorWorld(viewportToWorld(point, cameraRef.current));
-    setCursorVisible(true);
-  }, [cameraRef]);
+  const updateCursor = useCallback(
+    (point: Point, pointerType?: string) => {
+      if (pointerType === "touch") return;
+      setCursorViewport(point);
+      setCursorWorld(viewportToWorld(point, cameraRef.current));
+      setCursorVisible(true);
+    },
+    [cameraRef],
+  );
 
   const handleReadOnlyPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (allowLaserPointer && tool === "laser" && !spaceHeldRef.current) {
@@ -1502,9 +1504,7 @@ function SpatialCanvasImpl(
     const before = snapshot();
     const styles = currentLibrary.styles.filter((style) => style.id !== styleId);
     const nextLibrary =
-      currentLibrary.defaultStyleId === styleId
-        ? { styles }
-        : { ...currentLibrary, styles };
+      currentLibrary.defaultStyleId === styleId ? { styles } : { ...currentLibrary, styles };
     const nextElements = elementsRef.current.map((element) => {
       if (element.kind !== "markdown" || element.markdownStyleId !== styleId) return element;
       const { markdownStyleId: _removed, ...original } = element;
@@ -2154,7 +2154,11 @@ function SpatialCanvasImpl(
       const rotated = resizeDrag.rotatedShape;
       if (rotated !== undefined) {
         // Rotated boxes resize along their own axes so the opposite handle stays still.
-        const { width, height, rotation = 0 } = rotated.geometry as {
+        const {
+          width,
+          height,
+          rotation = 0,
+        } = rotated.geometry as {
           width: number;
           height: number;
           rotation?: number;
@@ -2203,7 +2207,8 @@ function SpatialCanvasImpl(
       if (event.shiftKey) {
         // Box shapes snap their absolute angle; triangles snap the turn applied to them.
         const current = shapeRotation(shapeEdit.element.geometry);
-        delta = Math.round((current + delta) / ROTATION_SNAP_DEGREES) * ROTATION_SNAP_DEGREES - current;
+        delta =
+          Math.round((current + delta) / ROTATION_SNAP_DEGREES) * ROTATION_SNAP_DEGREES - current;
       }
       updateShapePreview(rotateShape(shapeEdit.element, delta));
       return;
@@ -2623,6 +2628,10 @@ function SpatialCanvasImpl(
   const activeMarkdownSearchMatch =
     markdownSearch.matches[activeMarkdownSearchIndex] ?? markdownSearch.matches[0];
   const activeMarkdownSearchElementId = activeMarkdownSearchMatch?.elementId;
+  const activeMarkdownSearchMatchIndex = activeMarkdownSearchMatch?.index;
+  // Recentre only when the active match changes, not when an edit rebuilds the match objects.
+  const activeMarkdownSearchMatchRef = useRef(activeMarkdownSearchMatch);
+  activeMarkdownSearchMatchRef.current = activeMarkdownSearchMatch;
   const markdownSearchBlocks = useMemo(
     () => new Map(markdownSearch.blocks.map((block) => [block.elementId, block])),
     [markdownSearch.blocks],
@@ -2636,8 +2645,8 @@ function SpatialCanvasImpl(
   }, [activeMarkdownSearchIndex, markdownSearch.matches.length, setActiveMarkdownSearchIndex]);
   useEffect(() => {
     if (markdownSearchQuery.trim().length === 0) return;
-    centerMarkdownSearchMatch(activeMarkdownSearchMatch);
-  }, [activeMarkdownSearchMatch?.index, centerMarkdownSearchMatch, markdownSearchQuery]);
+    centerMarkdownSearchMatch(activeMarkdownSearchMatchRef.current);
+  }, [activeMarkdownSearchMatchIndex, centerMarkdownSearchMatch, markdownSearchQuery]);
   const displayElements = useMemo(
     () =>
       applyGeometryPreviews(elements, [
@@ -3011,13 +3020,10 @@ function SpatialCanvasImpl(
       nextElements = elementsForDefaultPaletteColor(kind, defaultSlot.color);
       closePaletteEditorMenu(kind);
     }
-    commitCanvasChange(
-      before,
-      {
-        profileDrawingPalettes: nextPalettes,
-        ...(nextElements === undefined ? {} : { elements: nextElements }),
-      },
-    );
+    commitCanvasChange(before, {
+      profileDrawingPalettes: nextPalettes,
+      ...(nextElements === undefined ? {} : { elements: nextElements }),
+    });
   };
 
   const setPaletteCustom = (kind: DrawingPaletteKind, custom: boolean) => {
@@ -3041,13 +3047,10 @@ function SpatialCanvasImpl(
       updatePreferenceForDefaultPaletteColor(kind, defaultSlot.color);
       nextElements = elementsForDefaultPaletteColor(kind, defaultSlot.color);
     }
-    commitCanvasChange(
-      before,
-      {
-        profileDrawingPalettes: nextPalettes,
-        ...(nextElements === undefined ? {} : { elements: nextElements }),
-      },
-    );
+    commitCanvasChange(before, {
+      profileDrawingPalettes: nextPalettes,
+      ...(nextElements === undefined ? {} : { elements: nextElements }),
+    });
   };
 
   const selectPaletteColor = (color: string): boolean => {
@@ -3215,7 +3218,8 @@ function SpatialCanvasImpl(
         event.defaultPrevented ||
         isBehindModalDialog(surfaceRef.current) ||
         isEditableTarget(event.target)
-      ) return;
+      )
+        return;
       clipboardCommands.handlePaste(event);
     };
     window.addEventListener("paste", handleWindowPaste);
@@ -3424,274 +3428,287 @@ function SpatialCanvasImpl(
         />
       )}
       <div className="canvas-viewport">
-      <div
-        ref={surfaceRef}
-        className={`spatial-canvas page-background-${pageBackground} ${fullscreen ? "is-fullscreen" : ""} ${isPanning ? "is-panning" : ""} ${radialMenu !== undefined ? "is-radial-menu-open" : ""} ${palmRejectionActive ? "is-palm-rejection" : ""} ${palmRejectionActive && touchOverrideHeld ? "is-touch-unlocked" : ""} ${readOnly ? `read-only ${tool === "laser" ? "tool-laser" : "tool-pan"}` : `tool-${tool}`}`}
-        style={{
-          backgroundPosition:
-            pageBackground === "ruled" ? `0 ${camera.y}px` : `${camera.x}px ${camera.y}px`,
-          ...(backgroundSize === undefined ? {} : { backgroundSize }),
-        }}
-        tabIndex={presentationOnly ? -1 : 0}
-        aria-label={
-          presentationOnly
-            ? "Picture-in-picture canvas view"
-            : readOnly
-              ? "Read-only page canvas"
-              : "Infinite page canvas"
-        }
-        onKeyDown={(event) => {
-          if (readOnlyRef.current || isEditableTarget(event.target)) return;
-          const command = event.ctrlKey || event.metaKey;
-          const key = event.key.toLowerCase();
-          if (command && ["z", "y", "a"].includes(key)) {
-            event.preventDefault();
-            if (key === "z" || key === "y") travelHistory(key === "y" || event.shiftKey);
-            if (key === "a")
-              setSelectedIds(new Set(elementsRef.current.map((element) => element.id)));
-            return;
+        <div
+          ref={surfaceRef}
+          className={`spatial-canvas page-background-${pageBackground} ${fullscreen ? "is-fullscreen" : ""} ${isPanning ? "is-panning" : ""} ${radialMenu !== undefined ? "is-radial-menu-open" : ""} ${palmRejectionActive ? "is-palm-rejection" : ""} ${palmRejectionActive && touchOverrideHeld ? "is-touch-unlocked" : ""} ${readOnly ? `read-only ${tool === "laser" ? "tool-laser" : "tool-pan"}` : `tool-${tool}`}`}
+          style={{
+            backgroundPosition:
+              pageBackground === "ruled" ? `0 ${camera.y}px` : `${camera.x}px ${camera.y}px`,
+            ...(backgroundSize === undefined ? {} : { backgroundSize }),
+          }}
+          tabIndex={presentationOnly ? -1 : 0}
+          aria-label={
+            presentationOnly
+              ? "Picture-in-picture canvas view"
+              : readOnly
+                ? "Read-only page canvas"
+                : "Infinite page canvas"
           }
-          const selectedId =
-            effectiveSelectedIds.size === 1 ? [...effectiveSelectedIds][0] : undefined;
-          const selected = elementsRef.current.find((element) => element.id === selectedId);
-          if (event.key === "Enter" && selected?.kind === "markdown") {
-            event.preventDefault();
-            setEditingMarkdownId(selected.id);
-          } else if (
-            (event.key === "Delete" || event.key === "Backspace") &&
-            effectiveSelectedIds.size > 0
-          ) {
-            event.preventDefault();
-            deleteSelection();
-          } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
-            event.preventDefault();
-            clipboardCommands.duplicateSelection();
-          }
-        }}
-        onCopy={(event) => {
-          if (isEditableTarget(event.target) || effectiveSelectedIds.size === 0) return;
-          event.preventDefault();
-          clipboardCommands.copyToSystemClipboard();
-        }}
-        onCut={(event) => {
-          if (
-            readOnlyRef.current ||
-            isEditableTarget(event.target) ||
-            effectiveSelectedIds.size === 0
-          )
-            return;
-          event.preventDefault();
-          void clipboardCommands.cutToSystemClipboard();
-        }}
-        onPaste={(event) => {
-          if (!isEditableTarget(event.target)) clipboardCommands.handlePaste(event.nativeEvent);
-        }}
-        onContextMenu={(event) => {
-          event.preventDefault();
-        }}
-        onDragStart={(event) => {
-          if (!isEditableTarget(event.target)) event.preventDefault();
-        }}
-        onGotPointerCapture={(event) => markCanvasGesture(event, true)}
-        onLostPointerCapture={(event) => {
-          markCanvasGesture(event, false);
-          handlePointerCancel(event);
-        }}
-        onPointerCancel={handlePointerCancel}
-        onPointerDownCapture={handleBlockedTouchCapture}
-        onPointerDown={handlePointerDown}
-        onPointerEnter={(event) => {
-          updateCursor(localPoint(event.clientX, event.clientY), event.pointerType);
-        }}
-        onPointerLeave={() => {
-          setCursorVisible(false);
-          setHoveredId(undefined);
-        }}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onClick={handleMarkdownFragmentClick}
-        onWheel={(event) => {
-          if (isEditableTarget(event.target)) return;
-          const textBox =
-            event.target instanceof Element ? event.target.closest(".markdown-block") : null;
-          if (
-            !spaceHeldRef.current &&
-            textBox !== null &&
-            (textBox.scrollHeight > textBox.clientHeight ||
-              textBox.scrollWidth > textBox.clientWidth)
-          )
-            return;
-          event.preventDefault();
-          if (spaceHeldRef.current) {
-            const horizontalWheelDelta = event.shiftKey
-              ? event.deltaX || event.deltaY
-              : event.deltaX;
-            const deltaX = horizontalWheelDelta *
-              (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientWidth : 1);
-            const deltaY = (event.shiftKey ? 0 : event.deltaY) *
-              (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1);
-            setCamera((value) => panCamera(value, { x: -deltaX, y: -deltaY }));
-            return;
-          }
-          const point = localPoint(event.clientX, event.clientY);
-          setCamera((value) =>
-            zoomCameraAt(value, point, value.zoom * Math.exp(-event.deltaY * 0.0015)),
-          );
-          updateCursor(point);
-        }}
-      >
-        <div className="canvas-interaction-plane" aria-hidden="true" />
-        <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
-        {activePictureInPicture !== undefined && (
-          <svg
-            className="canvas-picture-in-picture-preview"
-            style={{ transform, transformOrigin: "0 0" }}
-            aria-hidden="true"
-          >
-            <rect
-              {...normalizedBounds(activePictureInPicture.start, activePictureInPicture.end)}
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-        )}
-        <CanvasElementLayer
-          pageId={pageId}
-          transform={transform}
-          visibleTextBoxGroups={visibleTextBoxGroups}
-          visibleElements={visibleElements}
-          visibleSelectedElements={visibleSelectedElements}
-          selectedElements={selectedElements}
-          displayElements={displayElements}
-          effectiveSelectedIds={effectiveSelectedIds}
-          selectedTextGroupId={selectedTextGroupId}
-          cursorVisible={cursorVisible}
-          cursorWorld={cursorWorld}
-          textGroupDropTargetId={textGroupDropTargetId}
-          selectionZIndex={selectionZIndex}
-          readOnly={readOnly}
-          dimmedElementIds={dimmedElementIds}
-          tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
-          hoveredId={hoveredId}
-          effectiveEditingMarkdownId={effectiveEditingMarkdownId}
-          markdownSearchBlocks={markdownSearchBlocks}
-          activeMarkdownSearchElementId={activeMarkdownSearchElementId}
-          activeMarkdownSearchMatch={activeMarkdownSearchMatch}
-          markdownSearchQuery={markdownSearchQuery}
-          effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
-          effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
-          theme={theme}
-          markdownSources={markdownSources}
-          surfaceRef={surfaceRef}
-          editorOverlayRef={editorOverlayRef}
-          elementsRef={elementsRef}
-          cameraRef={cameraRef}
-          gestureHistoryRef={gestureHistoryRef}
-          resizeDragRef={resizeDragRef}
-          shapeEditDragRef={shapeEditDragRef}
-          elementDragRef={elementDragRef}
-          localPoint={localPoint}
-          setSelectedTextGroupId={setSelectedTextGroupId}
-          setSelectedIds={setSelectedIds}
-          setHoveredId={setHoveredId}
-          setEditingMarkdownId={setEditingMarkdownId}
-          sourcesRef={sourcesRef}
-          onMarkdownSourceChange={onMarkdownSourceChange}
-          commitMarkdown={commitMarkdown}
-          removeMarkdown={removeMarkdown}
-          beginMarkdownEditing={beginMarkdownEditing}
-          createTextGroup={createTextGroup}
-          addTextGroupBlock={addTextGroupBlock}
-          detachTextGroupBlock={detachTextGroupBlock}
-          changeMarkdownStyle={changeMarkdownStyle}
-          onMarkdownHeightChange={handleMarkdownHeightChange}
-          {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
-          activeInkPreviewRef={activeInkPreviewRef}
-          activeInkPreviewSvgRef={activeInkPreviewSvgRef}
-          activeInkPreviewPathRef={activeInkPreviewPathRef}
-          activeShape={activeShape}
-          activePath={activePath}
-          activeSpace={activeSpace}
-          visibleWorldBounds={visibleWorldBounds}
-          cameraZoom={camera.zoom}
-          remoteLaserPointers={remoteLaserPointers}
-          localLaserPointers={localLaserPointers}
-          laserPointerDecaySeconds={laserPointerDecaySeconds}
-          laserZIndex={laserZIndex}
-        >
-          {children}
-        </CanvasElementLayer>
-        {activePath?.kind === "eraser" && (
-          <svg
-            className="canvas-path-preview canvas-eraser-trace kind-eraser"
-            style={{ transform, transformOrigin: "0 0", zIndex: laserZIndex + 1 }}
-            aria-hidden="true"
-          >
-            <path
-              d={canvasPointsToSvgPath(activePath.points, false)}
-              fill="none"
-              stroke="var(--app-accent)"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={effectiveEraserWidth}
-            />
-          </svg>
-        )}
-        {(tool === "pen" || tool === "highlighter" || tool === "eraser" || tool === "laser") && (
-          <CanvasInkToolCursor
-            position={cursorViewport}
-            style={activeInkStyle}
-            tool={tool}
-            visible={cursorVisible}
-            zoom={camera.zoom}
-            zIndex={laserZIndex + 1}
-            eraserWidth={effectiveEraserWidth}
-          />
-        )}
-        {palmRejectionActive && (
-          <button
-            className={
-              touchOverrideHeld ? "canvas-touch-override is-held" : "canvas-touch-override"
-            }
-            type="button"
-            aria-label="Hold to enable canvas touch interactions"
-            aria-pressed={touchOverrideHeld}
-            title="Hold to enable canvas touch interactions for panning or zooming"
-            onPointerCancel={handleTouchOverridePointerEnd}
-            onPointerDown={handleTouchOverridePointerDown}
-            onPointerMove={(event) => {
+          onKeyDown={(event) => {
+            if (readOnlyRef.current || isEditableTarget(event.target)) return;
+            const command = event.ctrlKey || event.metaKey;
+            const key = event.key.toLowerCase();
+            if (command && ["z", "y", "a"].includes(key)) {
               event.preventDefault();
-              event.stopPropagation();
-            }}
-            onPointerUp={handleTouchOverridePointerEnd}
-            onLostPointerCapture={handleTouchOverridePointerEnd}
-            onKeyDown={handleTouchOverrideKeyDown}
-            onKeyUp={handleTouchOverrideKeyUp}
-            onBlur={() => {
-              if (touchOverridePointerIdRef.current === undefined) releaseTouchOverride();
-            }}
-            onMouseDown={preventTouchOverrideSelection}
-            onTouchStart={handleTouchOverrideTouchStart}
-            onTouchMove={preventTouchOverrideSelection}
-            onTouchEnd={handleTouchOverrideTouchEnd}
-            onContextMenu={preventTouchOverrideSelection}
-            onDragStart={preventTouchOverrideSelection}
-            onSelect={preventTouchOverrideSelection}
-            draggable={false}
-          />
-        )}
-        {radialMenuOverlay}
-      </div>
-      <div ref={editorOverlayRef} className={`canvas-screen-overlay ${fullscreen ? "is-fullscreen" : ""}`}>
-        {!presentationOnly && (
-          <div className="canvas-status">
-            <span aria-label="Cursor world coordinates">
-              ({Math.round(cursorWorld.x)}, {Math.round(cursorWorld.y)})
-            </span>
-            <span aria-hidden="true"> | </span>
-            <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
-          </div>
-        )}
-      </div>
+              if (key === "z" || key === "y") travelHistory(key === "y" || event.shiftKey);
+              if (key === "a")
+                setSelectedIds(new Set(elementsRef.current.map((element) => element.id)));
+              return;
+            }
+            const selectedId =
+              effectiveSelectedIds.size === 1 ? [...effectiveSelectedIds][0] : undefined;
+            const selected = elementsRef.current.find((element) => element.id === selectedId);
+            if (event.key === "Enter" && selected?.kind === "markdown") {
+              event.preventDefault();
+              setEditingMarkdownId(selected.id);
+            } else if (
+              (event.key === "Delete" || event.key === "Backspace") &&
+              effectiveSelectedIds.size > 0
+            ) {
+              event.preventDefault();
+              deleteSelection();
+            } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
+              event.preventDefault();
+              clipboardCommands.duplicateSelection();
+            }
+          }}
+          onCopy={(event) => {
+            if (isEditableTarget(event.target) || effectiveSelectedIds.size === 0) return;
+            event.preventDefault();
+            clipboardCommands.copyToSystemClipboard();
+          }}
+          onCut={(event) => {
+            if (
+              readOnlyRef.current ||
+              isEditableTarget(event.target) ||
+              effectiveSelectedIds.size === 0
+            )
+              return;
+            event.preventDefault();
+            void clipboardCommands.cutToSystemClipboard();
+          }}
+          onPaste={(event) => {
+            if (!isEditableTarget(event.target)) clipboardCommands.handlePaste(event.nativeEvent);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+          }}
+          onDragStart={(event) => {
+            if (!isEditableTarget(event.target)) event.preventDefault();
+          }}
+          onGotPointerCapture={(event) => markCanvasGesture(event, true)}
+          onLostPointerCapture={(event) => {
+            markCanvasGesture(event, false);
+            handlePointerCancel(event);
+          }}
+          onPointerCancel={handlePointerCancel}
+          onPointerDownCapture={handleBlockedTouchCapture}
+          onPointerDown={handlePointerDown}
+          onPointerEnter={(event) => {
+            updateCursor(localPoint(event.clientX, event.clientY), event.pointerType);
+          }}
+          onPointerLeave={() => {
+            setCursorVisible(false);
+            setHoveredId(undefined);
+          }}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onClick={handleMarkdownFragmentClick}
+          onWheel={(event) => {
+            if (isEditableTarget(event.target)) return;
+            const textBox =
+              event.target instanceof Element ? event.target.closest(".markdown-block") : null;
+            if (
+              !spaceHeldRef.current &&
+              textBox !== null &&
+              (textBox.scrollHeight > textBox.clientHeight ||
+                textBox.scrollWidth > textBox.clientWidth)
+            )
+              return;
+            event.preventDefault();
+            if (spaceHeldRef.current) {
+              const horizontalWheelDelta = event.shiftKey
+                ? event.deltaX || event.deltaY
+                : event.deltaX;
+              const deltaX =
+                horizontalWheelDelta *
+                (event.deltaMode === 1
+                  ? 16
+                  : event.deltaMode === 2
+                    ? event.currentTarget.clientWidth
+                    : 1);
+              const deltaY =
+                (event.shiftKey ? 0 : event.deltaY) *
+                (event.deltaMode === 1
+                  ? 16
+                  : event.deltaMode === 2
+                    ? event.currentTarget.clientHeight
+                    : 1);
+              setCamera((value) => panCamera(value, { x: -deltaX, y: -deltaY }));
+              return;
+            }
+            const point = localPoint(event.clientX, event.clientY);
+            setCamera((value) =>
+              zoomCameraAt(value, point, value.zoom * Math.exp(-event.deltaY * 0.0015)),
+            );
+            updateCursor(point);
+          }}
+        >
+          <div className="canvas-interaction-plane" aria-hidden="true" />
+          <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
+          {activePictureInPicture !== undefined && (
+            <svg
+              className="canvas-picture-in-picture-preview"
+              style={{ transform, transformOrigin: "0 0" }}
+              aria-hidden="true"
+            >
+              <rect
+                {...normalizedBounds(activePictureInPicture.start, activePictureInPicture.end)}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          )}
+          <CanvasElementLayer
+            pageId={pageId}
+            transform={transform}
+            visibleTextBoxGroups={visibleTextBoxGroups}
+            visibleElements={visibleElements}
+            visibleSelectedElements={visibleSelectedElements}
+            selectedElements={selectedElements}
+            displayElements={displayElements}
+            effectiveSelectedIds={effectiveSelectedIds}
+            selectedTextGroupId={selectedTextGroupId}
+            cursorVisible={cursorVisible}
+            cursorWorld={cursorWorld}
+            textGroupDropTargetId={textGroupDropTargetId}
+            selectionZIndex={selectionZIndex}
+            readOnly={readOnly}
+            dimmedElementIds={dimmedElementIds}
+            tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
+            hoveredId={hoveredId}
+            effectiveEditingMarkdownId={effectiveEditingMarkdownId}
+            markdownSearchBlocks={markdownSearchBlocks}
+            activeMarkdownSearchElementId={activeMarkdownSearchElementId}
+            activeMarkdownSearchMatch={activeMarkdownSearchMatch}
+            markdownSearchQuery={markdownSearchQuery}
+            effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
+            effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
+            theme={theme}
+            markdownSources={markdownSources}
+            surfaceRef={surfaceRef}
+            editorOverlayRef={editorOverlayRef}
+            elementsRef={elementsRef}
+            cameraRef={cameraRef}
+            gestureHistoryRef={gestureHistoryRef}
+            resizeDragRef={resizeDragRef}
+            shapeEditDragRef={shapeEditDragRef}
+            elementDragRef={elementDragRef}
+            localPoint={localPoint}
+            setSelectedTextGroupId={setSelectedTextGroupId}
+            setSelectedIds={setSelectedIds}
+            setHoveredId={setHoveredId}
+            setEditingMarkdownId={setEditingMarkdownId}
+            sourcesRef={sourcesRef}
+            onMarkdownSourceChange={onMarkdownSourceChange}
+            commitMarkdown={commitMarkdown}
+            removeMarkdown={removeMarkdown}
+            beginMarkdownEditing={beginMarkdownEditing}
+            createTextGroup={createTextGroup}
+            addTextGroupBlock={addTextGroupBlock}
+            detachTextGroupBlock={detachTextGroupBlock}
+            changeMarkdownStyle={changeMarkdownStyle}
+            onMarkdownHeightChange={handleMarkdownHeightChange}
+            {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
+            activeInkPreviewRef={activeInkPreviewRef}
+            activeInkPreviewSvgRef={activeInkPreviewSvgRef}
+            activeInkPreviewPathRef={activeInkPreviewPathRef}
+            activeShape={activeShape}
+            activePath={activePath}
+            activeSpace={activeSpace}
+            visibleWorldBounds={visibleWorldBounds}
+            cameraZoom={camera.zoom}
+            remoteLaserPointers={remoteLaserPointers}
+            localLaserPointers={localLaserPointers}
+            laserPointerDecaySeconds={laserPointerDecaySeconds}
+            laserZIndex={laserZIndex}
+          >
+            {children}
+          </CanvasElementLayer>
+          {activePath?.kind === "eraser" && (
+            <svg
+              className="canvas-path-preview canvas-eraser-trace kind-eraser"
+              style={{ transform, transformOrigin: "0 0", zIndex: laserZIndex + 1 }}
+              aria-hidden="true"
+            >
+              <path
+                d={canvasPointsToSvgPath(activePath.points, false)}
+                fill="none"
+                stroke="var(--app-accent)"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={effectiveEraserWidth}
+              />
+            </svg>
+          )}
+          {(tool === "pen" || tool === "highlighter" || tool === "eraser" || tool === "laser") && (
+            <CanvasInkToolCursor
+              position={cursorViewport}
+              style={activeInkStyle}
+              tool={tool}
+              visible={cursorVisible}
+              zoom={camera.zoom}
+              zIndex={laserZIndex + 1}
+              eraserWidth={effectiveEraserWidth}
+            />
+          )}
+          {palmRejectionActive && (
+            <button
+              className={
+                touchOverrideHeld ? "canvas-touch-override is-held" : "canvas-touch-override"
+              }
+              type="button"
+              aria-label="Hold to enable canvas touch interactions"
+              aria-pressed={touchOverrideHeld}
+              title="Hold to enable canvas touch interactions for panning or zooming"
+              onPointerCancel={handleTouchOverridePointerEnd}
+              onPointerDown={handleTouchOverridePointerDown}
+              onPointerMove={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onPointerUp={handleTouchOverridePointerEnd}
+              onLostPointerCapture={handleTouchOverridePointerEnd}
+              onKeyDown={handleTouchOverrideKeyDown}
+              onKeyUp={handleTouchOverrideKeyUp}
+              onBlur={() => {
+                if (touchOverridePointerIdRef.current === undefined) releaseTouchOverride();
+              }}
+              onMouseDown={preventTouchOverrideSelection}
+              onTouchStart={handleTouchOverrideTouchStart}
+              onTouchMove={preventTouchOverrideSelection}
+              onTouchEnd={handleTouchOverrideTouchEnd}
+              onContextMenu={preventTouchOverrideSelection}
+              onDragStart={preventTouchOverrideSelection}
+              onSelect={preventTouchOverrideSelection}
+              draggable={false}
+            />
+          )}
+          {radialMenuOverlay}
+        </div>
+        <div
+          ref={editorOverlayRef}
+          className={`canvas-screen-overlay ${fullscreen ? "is-fullscreen" : ""}`}
+        >
+          {!presentationOnly && (
+            <div className="canvas-status">
+              <span aria-label="Cursor world coordinates">
+                ({Math.round(cursorWorld.x)}, {Math.round(cursorWorld.y)})
+              </span>
+              <span aria-hidden="true"> | </span>
+              <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -3788,7 +3805,6 @@ function combinedBounds(elements: readonly CanvasElement[]): Bounds | undefined 
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-
 function isAttachableTextBox(element: CanvasElement | undefined): boolean {
   return (
     element?.kind === "markdown" &&
@@ -3813,7 +3829,12 @@ function resizeBoundsForHandle(
 ): CanvasBounds {
   const minimumWidth = 24;
   if (keepAspect && bounds.width > 0 && bounds.height > 0) {
-    return proportionalBoundsForHandle(bounds, handle, delta, Math.max(minimumWidth, minimumHeight));
+    return proportionalBoundsForHandle(
+      bounds,
+      handle,
+      delta,
+      Math.max(minimumWidth, minimumHeight),
+    );
   }
   let x = bounds.x;
   let y = bounds.y;
@@ -3850,7 +3871,10 @@ function proportionalBoundsForHandle(
   const scaleX = horizontal === 0 ? 0 : (bounds.width + horizontal * delta.x) / bounds.width;
   const scaleY = vertical === 0 ? 0 : (bounds.height + vertical * delta.y) / bounds.height;
   const minimumScale = minimumSize / Math.min(bounds.width, bounds.height);
-  const scale = Math.max(minimumScale, horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY);
+  const scale = Math.max(
+    minimumScale,
+    horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY,
+  );
   const width = bounds.width * scale;
   const height = bounds.height * scale;
   const x =

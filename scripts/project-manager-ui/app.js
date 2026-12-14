@@ -34,8 +34,7 @@ function renderProjects(projects) {
   if (projects.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.innerHTML =
-      "<h3>No projects yet</h3><p>Create your first project using the form.</p>";
+    empty.innerHTML = "<h3>No projects yet</h3><p>Create your first project using the form.</p>";
     projectList.append(empty);
     return;
   }
@@ -45,9 +44,7 @@ function renderProjects(projects) {
     card.querySelector(".project-name").textContent = project.name;
     card.querySelector(".project-path").textContent = project.projectDirectory;
     card.querySelector(".project-port").textContent =
-      project.defaultPort === 0
-        ? "Automatic port"
-        : `Port ${project.defaultPort}`;
+      project.defaultPort === 0 ? "Automatic port" : `Port ${project.defaultPort}`;
     const badge = card.querySelector(".status-badge");
     badge.textContent = project.available ? "Ready" : "Unavailable";
     badge.dataset.status = project.available ? "ready" : "problem";
@@ -60,9 +57,7 @@ function renderProjects(projects) {
     openButton.title = project.available
       ? `Open ${project.name}`
       : (project.problem ?? "Project unavailable");
-    openButton.addEventListener("click", () =>
-      openProject(project, openButton),
-    );
+    openButton.addEventListener("click", () => openProject(project, openButton));
     projectList.append(card);
   }
 }
@@ -94,12 +89,8 @@ async function openProject(project, button) {
     const portMessage = result.overridden
       ? ` Port ${project.defaultPort} was busy, so this run will use port ${result.port}.`
       : ` This run will use port ${result.port}.`;
-    setNotice(
-      `Opening ${project.name}.${portMessage} This chooser can now be closed.`,
-    );
-    document
-      .querySelectorAll("button, input")
-      .forEach((control) => (control.disabled = true));
+    setNotice(`Opening ${project.name}.${portMessage} This chooser can now be closed.`);
+    document.querySelectorAll("button, input").forEach((control) => (control.disabled = true));
     window.location.replace(result.url);
   } catch (error) {
     setNotice(error.message, "error");
@@ -120,9 +111,7 @@ createForm.addEventListener("submit", async (event) => {
   };
   submitButton.disabled = true;
   submitButton.textContent = "Creating and building…";
-  setNotice(
-    "Creating the project and preparing the SquillPad runtime. This can take a moment.",
-  );
+  setNotice("Creating the project and preparing the SquillPad runtime. This can take a moment.");
   try {
     const result = await request("/api/create", {
       method: "POST",
@@ -130,9 +119,7 @@ createForm.addEventListener("submit", async (event) => {
     });
     createdProject = result.project;
     if (createdProject === null)
-      throw new Error(
-        "The project was created, but its launcher could not be found.",
-      );
+      throw new Error("The project was created, but its launcher could not be found.");
     creationSummary.textContent = `${createdProject.name} is ready at ${createdProject.projectDirectory}.`;
     createFormView.hidden = true;
     successView.hidden = false;
@@ -147,8 +134,7 @@ createForm.addEventListener("submit", async (event) => {
 });
 
 openCreatedButton.addEventListener("click", () => {
-  if (createdProject !== null)
-    void openProject(createdProject, openCreatedButton);
+  if (createdProject !== null) void openProject(createdProject, openCreatedButton);
 });
 
 document.querySelector("#back-to-projects").addEventListener("click", () => {
@@ -175,6 +161,5 @@ themeButton.addEventListener("click", () => {
   localStorage.setItem("squillpad-manager-theme", next);
 });
 
-if (token === "")
-  setNotice("This project manager URL is missing its session token.", "error");
+if (token === "") setNotice("This project manager URL is missing its session token.", "error");
 else void loadProjects();

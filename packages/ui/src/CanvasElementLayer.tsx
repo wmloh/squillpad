@@ -534,13 +534,13 @@ export function CanvasElementLayer({
                 height: bounds.height + 2 * TRIANGLE_FRAME_PADDING,
               }
             : rotation === 0 || element.kind !== "shape"
-            ? bounds
-            : {
-                x: element.position[0],
-                y: element.position[1],
-                width: (element.geometry as { width: number }).width,
-                height: (element.geometry as { height: number }).height,
-              };
+              ? bounds
+              : {
+                  x: element.position[0],
+                  y: element.position[1],
+                  width: (element.geometry as { width: number }).width,
+                  height: (element.geometry as { height: number }).height,
+                };
         return (
           <div
             key={`selection-${element.id}`}

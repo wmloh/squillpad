@@ -1,6 +1,8 @@
 import { expect, openNewPage, test } from "./support";
 
-test("keeps a customized Markdown editor fixed to the visible canvas after pan and zoom", async ({ page }) => {
+test("keeps a customized Markdown editor fixed to the visible canvas after pan and zoom", async ({
+  page,
+}) => {
   await page.goto("/");
   await openNewPage(page);
 
@@ -9,7 +11,9 @@ test("keeps a customized Markdown editor fixed to the visible canvas after pan a
   if (surface === null) throw new Error("Canvas bounds are unavailable");
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.mouse.click(surface.x + 300, surface.y + 200);
-  await page.keyboard.insertText(Array.from({ length: 35 }, (_, index) => `Line ${index + 1}`).join("\n\n"));
+  await page.keyboard.insertText(
+    Array.from({ length: 35 }, (_, index) => `Line ${index + 1}`).join("\n\n"),
+  );
   const editor = page.locator(".markdown-editor-popover.is-open");
   await expect(editor).toBeVisible();
   const handle = page.getByRole("button", { name: "Move Markdown editor" });
@@ -20,26 +24,28 @@ test("keeps a customized Markdown editor fixed to the visible canvas after pan a
   await page.mouse.move(handleBounds.x + 140, handleBounds.y + 76, { steps: 8 });
   await page.mouse.up();
 
-  const geometry = () => canvas.evaluate((element) => {
-    const overlay = element.parentElement?.querySelector<HTMLElement>(".canvas-screen-overlay");
-    const editorElement = overlay?.querySelector<HTMLElement>(".markdown-editor-popover");
-    const status = overlay?.querySelector<HTMLElement>(".canvas-status");
-    if (editorElement === null || status === null) throw new Error("Canvas overlays are unavailable");
-    const canvasRect = element.getBoundingClientRect();
-    const editorRect = editorElement.getBoundingClientRect();
-    const statusRect = status.getBoundingClientRect();
-    return {
-      editorX: editorRect.left - canvasRect.left,
-      editorY: editorRect.top - canvasRect.top,
-      statusBottom: canvasRect.bottom - statusRect.bottom,
-      scrollLeft: element.scrollLeft,
-      scrollTop: element.scrollTop,
-      width: editorRect.width,
-      height: editorRect.height,
-      surfaceWidth: canvasRect.width,
-      surfaceHeight: canvasRect.height,
-    };
-  });
+  const geometry = () =>
+    canvas.evaluate((element) => {
+      const overlay = element.parentElement?.querySelector<HTMLElement>(".canvas-screen-overlay");
+      const editorElement = overlay?.querySelector<HTMLElement>(".markdown-editor-popover");
+      const status = overlay?.querySelector<HTMLElement>(".canvas-status");
+      if (editorElement === null || status === null)
+        throw new Error("Canvas overlays are unavailable");
+      const canvasRect = element.getBoundingClientRect();
+      const editorRect = editorElement.getBoundingClientRect();
+      const statusRect = status.getBoundingClientRect();
+      return {
+        editorX: editorRect.left - canvasRect.left,
+        editorY: editorRect.top - canvasRect.top,
+        statusBottom: canvasRect.bottom - statusRect.bottom,
+        scrollLeft: element.scrollLeft,
+        scrollTop: element.scrollTop,
+        width: editorRect.width,
+        height: editorRect.height,
+        surfaceWidth: canvasRect.width,
+        surfaceHeight: canvasRect.height,
+      };
+    });
   const before = await geometry();
   const gridBefore = await canvas.evaluate((element) => element.style.backgroundPosition);
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
