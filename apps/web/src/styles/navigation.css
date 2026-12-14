@@ -9,7 +9,7 @@
   /* Size containment keeps long lists scrolling inside the column instead of growing the page.
      It does not create a containing block, so the collapsed footer can still float. */
   contain: size;
-  border-right: 1px solid var(--app-glass-border-color);
+  border-right: 1px solid var(--app-neutral-border-color);
   transition: border-color var(--ui-motion-layout) ease;
 }
 /* Settings extends over the docked toolbar and page heading. */
@@ -45,7 +45,7 @@
 .section-rail,
 .page-sidebar {
   position: relative;
-  /* Keeps the glass blur layer from interactions.css behind each list's own content. */
+  /* Own stacking context so list drag feedback stays inside each panel. */
   z-index: 0;
   display: flex;
   flex-direction: column;
@@ -195,25 +195,28 @@
   display: grid;
   flex: none;
   align-items: center;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--ui-space-3);
   padding: var(--ui-space-5) var(--ui-space-sidebar-inline) var(--ui-space-6);
-  background: var(--app-surface-muted);
+  border-top: 1px solid var(--app-neutral-border-color);
+  background: var(--app-background);
 }
-/* Collapsed docked navigation keeps settings and theme in a small floating group. */
+/* Collapsed navigation keeps settings, theme and the panel toggle in a small floating group. */
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-footer {
   position: fixed;
   z-index: 6;
   bottom: var(--ui-space-6);
   left: var(--ui-space-6);
-  grid-template-columns: repeat(2, 2.5rem);
+}
+.notebook-layout.navigation-collapsed .navigation-footer {
+  grid-template-columns: repeat(3, 2.5rem);
   padding: var(--ui-space-2);
-  border: 1px solid var(--app-glass-border-color);
+  border: 1px solid var(--app-neutral-border-color);
   border-radius: var(--ui-radius-popover);
   background: var(--app-glass-surface);
   box-shadow: var(--app-glass-shadow);
 }
-.notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-footer::before {
+.notebook-layout.navigation-collapsed .navigation-footer::before {
   position: absolute;
   z-index: -1;
   inset: 0;
@@ -228,7 +231,8 @@
   flex: none;
 }
 .navigation-footer .section-settings > summary,
-.navigation-footer .theme-toggle {
+.navigation-footer .theme-toggle,
+.navigation-footer .navigation-toggle {
   display: inline-grid;
   width: 100%;
   height: 2.5rem;
@@ -241,14 +245,28 @@
   color: var(--app-text);
   background: transparent;
 }
+/* Footer buttons: no edge at rest, a neutral fill and accent edge on hover, stronger when open. */
 .navigation-footer .section-settings > summary:hover,
 .navigation-footer .section-settings > summary:focus-visible,
-.navigation-footer .section-settings[open] > summary,
 .navigation-footer .theme-toggle:hover,
-.navigation-footer .theme-toggle:focus-visible {
-  border-color: var(--app-accent);
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
+.navigation-footer .theme-toggle:focus-visible,
+.navigation-footer .navigation-toggle:hover,
+.navigation-footer .navigation-toggle:focus-visible {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
+}
+.navigation-footer .section-settings[open] > summary {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill-strong);
+}
+.navigation-footer .navigation-toggle {
+  border: var(--ui-control-border-width) solid transparent;
+}
+.navigation-footer .navigation-toggle .topbar-icon {
+  width: 1.15rem;
+  height: 1.15rem;
 }
 
 /* Narrow layouts: the sidebar is a leading glass overlay above the canvas. */
@@ -303,6 +321,23 @@
 .is-navigation-overlay .page-sidebar::before {
   display: none;
 }
+/* The hidden overlay slides offscreen, so its footer cancels that offset to rest in the corner,
+   and fades in once the slide ends rather than travelling with it. */
+.is-navigation-overlay.navigation-collapsed .navigation-footer {
+  position: absolute;
+  bottom: var(--ui-space-6);
+  left: calc(100% + 1.5rem + var(--ui-space-6));
+  visibility: visible;
+  animation: navigation-footer-in var(--ui-motion-layout) ease var(--ui-motion-layout) both;
+}
+@keyframes navigation-footer-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .navigation-scrim {
   position: absolute;
   z-index: 35;
@@ -330,10 +365,12 @@
   /* Touch scrolls the list vertically; mouse and pen drags reorder. */
   touch-action: pan-y;
 }
+/* Selection is a neutral fill with an accent bar, as selected rows are in floating menus. */
 .section-list li.is-active,
 .page-list li.is-active {
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
+  color: var(--app-text);
+  background: var(--floating-control-fill-strong);
+  box-shadow: inset 3px 0 0 var(--app-accent);
 }
 .section-select,
 .page-select {
@@ -363,7 +400,9 @@
   color: var(--app-muted);
   transition: color var(--ui-motion-feedback) ease;
 }
-.section-list li:hover .section-bookmark,
+.section-list li:hover .section-bookmark {
+  color: var(--app-text);
+}
 .section-list li.is-active .section-bookmark {
   color: var(--app-accent);
 }
@@ -400,9 +439,9 @@
 .hierarchy-context-trigger:not(:disabled):hover,
 .hierarchy-context-trigger:not(:disabled):active,
 .hierarchy-context-trigger:not(:disabled):focus-visible {
-  border-color: color-mix(in srgb, var(--app-accent) 54%, transparent);
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
 }
 .reorder-drop-indicator {
   display: block !important;
@@ -449,12 +488,12 @@
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--ui-radius-action);
-  color: var(--app-accent);
+  color: var(--app-muted);
   background: transparent;
 }
 .new-navigation-button:not(:disabled):hover,
 .new-navigation-button:focus-visible {
-  border-color: color-mix(in srgb, var(--app-accent) 54%, transparent);
+  border-color: var(--app-accent-border);
 }
 .navigation-plus-icon {
   width: 1.15rem;

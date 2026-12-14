@@ -147,7 +147,9 @@ export interface CanvasElementLayerProps {
   readonly activePath:
     | { readonly kind: "eraser" | "lasso"; readonly points: readonly Point[] }
     | undefined;
-  readonly activeSpace: { readonly cutY: number; readonly distance: number } | undefined;
+  readonly activeSpace:
+    | { readonly origin: Point; readonly vector: Point; readonly remove: boolean }
+    | undefined;
   readonly visibleWorldBounds: CanvasBounds;
   readonly cameraZoom: number;
   readonly children?: ReactNode;
@@ -158,6 +160,43 @@ export interface CanvasElementLayerProps {
 }
 
 const LASER_POINTER_TIP_RADIUS = 5;
+
+/**
+ * Shades the band between the cut through the drag start and the cut through the pointer. Both
+ * cuts run perpendicular to the drag and span the visible canvas.
+ */
+function InsertSpacePreview({
+  space,
+  visibleWorldBounds,
+  cameraZoom,
+}: {
+  readonly space: { readonly origin: Point; readonly vector: Point; readonly remove: boolean };
+  readonly visibleWorldBounds: CanvasBounds;
+  readonly cameraZoom: number;
+}) {
+  const { origin, vector } = space;
+  const length = Math.hypot(vector.x, vector.y);
+  // A drag that has not moved yet shows a horizontal cut, as a downward drag would.
+  const angle = length === 0 ? Math.PI / 2 : Math.atan2(vector.y, vector.x);
+  const thickness = Math.max(2 / cameraZoom, length);
+  // Long enough to cross the visible canvas from any point within it at any angle.
+  const span = 2 * Math.hypot(visibleWorldBounds.width, visibleWorldBounds.height);
+  const centerX = origin.x + vector.x / 2;
+  const centerY = origin.y + vector.y / 2;
+  return (
+    <div
+      className={`canvas-insert-space-preview${space.remove ? " is-removing" : ""}`}
+      aria-hidden="true"
+      style={{
+        left: centerX - thickness / 2,
+        top: centerY - span / 2,
+        width: thickness,
+        height: span,
+        transform: `rotate(${angle}rad)`,
+      }}
+    />
+  );
+}
 const TRIANGLE_FRAME_PADDING = 14;
 
 export function CanvasElementLayer({
@@ -585,15 +624,10 @@ export function CanvasElementLayer({
         </svg>
       )}
       {activeSpace !== undefined && (
-        <div
-          className="canvas-insert-space-preview"
-          aria-hidden="true"
-          style={{
-            left: visibleWorldBounds.x,
-            top: Math.min(activeSpace.cutY, activeSpace.cutY + activeSpace.distance),
-            width: visibleWorldBounds.width,
-            height: Math.max(2 / cameraZoom, Math.abs(activeSpace.distance)),
-          }}
+        <InsertSpacePreview
+          space={activeSpace}
+          visibleWorldBounds={visibleWorldBounds}
+          cameraZoom={cameraZoom}
         />
       )}
       {children}

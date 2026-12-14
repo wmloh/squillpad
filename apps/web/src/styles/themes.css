@@ -5,7 +5,7 @@
   --ui-depth-2: 0 4px 14px rgb(0 0 0 / 26%);
   --ui-depth-3: 0 14px 36px rgb(0 0 0 / 40%);
   --ui-depth-4: 0 24px 64px rgb(0 0 0 / 52%);
-  --app-background: #151616;
+  --app-background: #1b1c1d;
   --app-surface: #222322;
   --app-surface-muted: #1b1c1b;
   --app-rail: #101111;
@@ -23,15 +23,14 @@
   --app-positive: #86d9a8;
   --app-positive-soft: #1f3529;
   --app-positive-on-chrome: #86d9a8;
-  --app-topbar: #0b0f0d;
+  --app-status-neutral: rgb(255 255 255 / 72%);
+  --app-status-warning: #fefcbf;
+  --app-status-error: #fed7d7;
+  --app-topbar: var(--app-background);
   --app-topbar-text: #eceeea;
   --app-topbar-focus: var(--app-accent);
-  --app-topbar-surface: linear-gradient(
-    180deg,
-    rgb(23 29 26 / var(--app-glass-alpha-floating)),
-    rgb(12 16 14 / var(--app-glass-alpha-floating))
-  );
-  --app-topbar-edge: inset 0 1px 0 rgb(255 255 255 / 7%), inset 0 -1px 0 rgb(255 255 255 / 7%);
+  --app-topbar-surface: var(--app-background);
+  --app-topbar-edge: inset 0 -1px 0 var(--app-neutral-border-color);
   --app-toolbar-surface: rgb(29 33 31 / 94%);
   --app-control-track: #56625a;
   --app-code-background: #262b28;
@@ -67,17 +66,12 @@
   color: var(--app-text);
   background: var(--app-background);
 }
-[data-theme="dark"] .page-workspace,
 [data-theme="dark"] .connection-card {
   background: var(--app-surface-muted);
 }
 [data-theme="dark"] .section-rail,
 [data-theme="dark"] .page-sidebar {
   border-color: var(--app-border);
-}
-[data-theme="dark"] .section-list li.is-active,
-[data-theme="dark"] .page-list li.is-active {
-  background: var(--app-accent-soft);
 }
 [data-theme="dark"] .rail-heading,
 [data-theme="dark"] .empty-message,
@@ -89,8 +83,6 @@
   color: var(--app-muted);
 }
 [data-theme="dark"] .page-heading select,
-[data-theme="dark"] .settings-number-control input,
-[data-theme="dark"] .settings-select-control select,
 [data-theme="dark"] .tool-style select,
 [data-theme="dark"] .tool-group select,
 [data-theme="dark"] .markdown-editor-heading button,
@@ -113,18 +105,6 @@
   border-color: var(--app-accent-strong);
   color: var(--app-accent-foreground);
   background: var(--app-accent-soft);
-}
-[data-theme="dark"] .section-settings > summary:hover,
-[data-theme="dark"] .section-settings > summary:focus-visible,
-[data-theme="dark"] .section-settings[open] > summary,
-[data-theme="dark"] .navigation-footer .theme-toggle:hover,
-[data-theme="dark"] .navigation-footer .theme-toggle:focus-visible {
-  border-color: var(--app-accent-strong);
-  color: var(--app-accent-foreground);
-  background: var(--app-accent-soft);
-}
-[data-theme="dark"] .new-navigation-button {
-  color: var(--app-accent);
 }
 [data-theme="dark"] .editable-title:hover,
 [data-theme="dark"] .editable-title:focus,

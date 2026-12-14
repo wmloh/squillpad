@@ -1,8 +1,9 @@
 :root {
   color-scheme: light;
 
-  /* Theme roles */
-  --app-background: #f4f6f4;
+  /* Theme roles. The background is the one neutral frame color shared by the header, sidebar,
+     workspace and docked canvas toolbar; hairlines separate them and the canvas stands apart. */
+  --app-background: #f4f5f6;
   --app-surface: #ffffff;
   --app-surface-muted: #f9faf9;
   --app-rail: #eef2ef;
@@ -21,13 +22,13 @@
   --app-control-track: #b4c1b8;
   --app-danger: #8a1830;
   --app-danger-background: #fbe9ed;
-  --app-topbar: #1f3329;
-  --app-topbar-text: #ffffff;
-  --app-topbar-control-border: rgb(255 255 255 / 35%);
-  --app-topbar-control-surface: rgb(255 255 255 / 10%);
-  --app-topbar-control-hover: rgb(255 255 255 / 20%);
-  --app-topbar-control-hover-border: rgb(255 255 255 / 42%);
-  --app-topbar-focus: #bfe3cc;
+  --app-topbar: var(--app-background);
+  --app-topbar-text: var(--app-text);
+  --app-topbar-control-border: var(--app-neutral-border-color);
+  --app-topbar-control-surface: color-mix(in srgb, var(--app-text) 6%, transparent);
+  --app-topbar-control-hover: color-mix(in srgb, var(--app-text) 10%, transparent);
+  --app-topbar-control-hover-border: var(--app-accent-border);
+  --app-topbar-focus: var(--app-accent);
   --app-overlay: rgb(9 16 12 / 62%);
   --app-overlay-soft: rgb(9 16 12 / 24%);
   --app-overlay-backdrop: blur(5px);
@@ -73,6 +74,7 @@
     rgb(var(--app-glass-floating-highlight) / var(--app-glass-highlight-alpha-dense)),
     rgb(var(--app-glass-floating-tint) / var(--app-glass-alpha-dense))
   );
+  --app-neutral-border-color: color-mix(in srgb, var(--app-text) 12%, transparent);
   --app-glass-chrome-surface: linear-gradient(
     180deg,
     rgb(var(--app-glass-highlight) / var(--app-glass-highlight-alpha-chrome)),
@@ -84,12 +86,8 @@
   --app-frosted-surface: var(--app-glass-surface);
   --app-frosted-shadow: var(--ui-depth-3), var(--app-glass-edge);
   --app-frosted-backdrop: var(--app-glass-backdrop);
-  --app-topbar-surface: linear-gradient(
-    180deg,
-    rgb(38 64 51 / var(--app-glass-alpha-floating)),
-    rgb(27 48 38 / var(--app-glass-alpha-floating))
-  );
-  --app-topbar-edge: inset 0 1px 0 rgb(255 255 255 / 12%), inset 0 -1px 0 rgb(255 255 255 / 8%);
+  --app-topbar-surface: var(--app-background);
+  --app-topbar-edge: inset 0 -1px 0 var(--app-neutral-border-color);
   --app-shadow: var(--ui-depth-2);
   --app-shadow-card: var(--ui-depth-3);
   --app-shadow-floating: var(--ui-depth-3);
@@ -111,11 +109,11 @@
   /* Positive status is green in both themes; pair it with text or a symbol. */
   --app-positive: #1d7a4c;
   --app-positive-soft: #e3f4ea;
-  --app-positive-on-chrome: #7fe0a8;
-  --app-status-neutral: rgb(255 255 255 / 72%);
+  --app-positive-on-chrome: #2f9b62;
+  --app-status-neutral: var(--app-muted);
   --app-status-success: var(--app-positive-on-chrome);
-  --app-status-warning: #fefcbf;
-  --app-status-error: #fed7d7;
+  --app-status-warning: #c27c0e;
+  --app-status-error: #c53030;
   --app-diff-add: #008000;
   --app-diff-delete: #800000;
 

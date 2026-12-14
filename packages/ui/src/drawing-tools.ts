@@ -380,21 +380,38 @@ export function lassoSelectElements(
   );
 }
 
-/** Inserts or removes vertical space by moving every object crossing or below the cut. */
-export function insertVerticalSpace(
+/**
+ * Inserts or removes space along a drag from `origin` by `vector`, with cuts perpendicular to the
+ * drag. Inserting moves every object with any part past the cut through `origin` by `vector`.
+ * Removing collapses the swept band: every object with any part past the cut through the drag end
+ * moves back by `vector`.
+ */
+export function insertSpace(
   elements: readonly CanvasElement[],
-  cutY: number,
-  distance: number,
+  origin: Point,
+  vector: Point,
+  remove = false,
 ): readonly CanvasElement[] {
-  if (!Number.isFinite(distance) || distance === 0) return elements;
-  const offset = canonicalCoordinate(distance);
-  if (offset === 0) return elements;
+  const length = Math.hypot(vector.x, vector.y);
+  if (!Number.isFinite(length) || length === 0) return elements;
+  const offsetX = canonicalCoordinate(remove ? -vector.x : vector.x);
+  const offsetY = canonicalCoordinate(remove ? -vector.y : vector.y);
+  if (offsetX === 0 && offsetY === 0) return elements;
+  const normalX = vector.x / length;
+  const normalY = vector.y / length;
+  const cut = remove ? { x: origin.x + vector.x, y: origin.y + vector.y } : origin;
   return elements.map((element) => {
     const bounds = elementBounds(element);
-    if (bounds.y + bounds.height < cutY) return element;
+    // The bounds corner farthest along the drag decides whether any part reaches the drag side.
+    const farX = normalX >= 0 ? bounds.x + bounds.width : bounds.x;
+    const farY = normalY >= 0 ? bounds.y + bounds.height : bounds.y;
+    if ((farX - cut.x) * normalX + (farY - cut.y) * normalY < 0) return element;
     return {
       ...element,
-      position: [element.position[0], canonicalCoordinate(element.position[1] + offset)],
+      position: [
+        canonicalCoordinate(element.position[0] + offsetX),
+        canonicalCoordinate(element.position[1] + offsetY),
+      ],
     };
   });
 }

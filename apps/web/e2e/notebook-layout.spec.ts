@@ -45,7 +45,7 @@ test("keeps the workspace beside docked navigation as it resizes and collapses a
   const layout = page.locator(".notebook-layout");
   const sidebar = page.locator(".navigation-sidebar");
   const workspace = page.locator(".page-workspace");
-  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
   await expect(layout).not.toHaveClass(/\bis-navigation-overlay\b/u);
 
   await page.getByRole("button", { name: "Pen", exact: true }).click();
@@ -80,12 +80,22 @@ test("keeps the workspace beside docked navigation as it resizes and collapses a
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(pageElements(page)).toHaveCount(1);
 
+  // The reopened page settles its camera after the switch, so compare settled offsets only.
+  let previousOffset: number | undefined;
+  await expect
+    .poll(async () => {
+      const current = await inkOffset();
+      const settled = previousOffset !== undefined && Math.abs(current - previousOffset) < 0.5;
+      previousOffset = current;
+      return settled;
+    })
+    .toBe(true);
   const docked = await box(canvas);
   const reopenedOffset = await inkOffset();
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => (await box(canvas)).width).toBeGreaterThan(docked.width + 180);
-  expect(await inkOffset()).toBeCloseTo(reopenedOffset, 0);
+  await expect.poll(inkOffset).toBeCloseTo(reopenedOffset, 0);
 
   // Collapsed, Settings still opens from the floating footer inside the viewport.
   const settings = page.locator(".section-settings");
@@ -193,7 +203,7 @@ test("settles navigation, Settings and the Markdown editor at once with reduced 
   await page.goto("/");
   const canvas = await openNewPage(page);
   const sidebar = page.locator(".navigation-sidebar");
-  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
 
   await toggle.click();
   await settleFrames(page);
@@ -234,7 +244,9 @@ test.describe("without a saved theme", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const canvas = await openNewPage(page);
     await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
-    await expect(page.getByRole("button", { name: "Switch to light mode", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Switch to light mode", exact: true }),
+    ).toBeVisible();
 
     const bounds = await canvas.boundingBox();
     if (bounds === null) throw new Error("Canvas bounds are unavailable");

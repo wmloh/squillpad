@@ -10,7 +10,7 @@ import {
 } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
-import { insertVerticalSpace } from "./drawing-tools";
+import { insertSpace } from "./drawing-tools";
 
 export type GeometryPreview =
   | {
@@ -36,9 +36,11 @@ export type GeometryPreview =
       readonly deltaY: number;
     }
   | {
-      readonly kind: "vertical-space";
-      readonly cutY: number;
-      readonly distance: number;
+      /** Inserts or removes space along a drag from `origin` by `vector`. */
+      readonly kind: "space";
+      readonly origin: Point;
+      readonly vector: Point;
+      readonly remove: boolean;
     };
 
 /** Applies transient geometry previews without changing canonical page state. */
@@ -63,7 +65,7 @@ export function applyGeometryPreviews(
     if (preview.kind === "text-group-move") {
       return moveTextBoxGroupBlock(current, preview.elementId, preview.deltaY);
     }
-    return insertVerticalSpace(current, preview.cutY, preview.distance);
+    return insertSpace(current, preview.origin, preview.vector, preview.remove);
   }, elements);
 }
 
@@ -107,9 +109,16 @@ export function parseGeometryPreview(value: unknown): GeometryPreview | undefine
     if (typeof value.elementId !== "string" || !isFiniteNumber(value.deltaY)) return undefined;
     return { kind: "text-group-move", elementId: value.elementId, deltaY: value.deltaY };
   }
-  if (value.kind === "vertical-space") {
-    if (!isFiniteNumber(value.cutY) || !isFiniteNumber(value.distance)) return undefined;
-    return { kind: "vertical-space", cutY: value.cutY, distance: value.distance };
+  if (value.kind === "space") {
+    if (!isPoint(value.origin) || !isPoint(value.vector) || typeof value.remove !== "boolean") {
+      return undefined;
+    }
+    return {
+      kind: "space",
+      origin: { x: value.origin.x, y: value.origin.y },
+      vector: { x: value.vector.x, y: value.vector.y },
+      remove: value.remove,
+    };
   }
   return undefined;
 }

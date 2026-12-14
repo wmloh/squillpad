@@ -84,15 +84,23 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  border-color: var(--app-neutral-border-color);
   background: var(--app-glass-dense-surface);
+  gap: var(--ui-space-9);
 }
+/* Each storage scope: a heading with its persistence note, titled cards, then transfer buttons. */
 .settings-scope {
   display: grid;
-  gap: var(--ui-space-5);
+  gap: var(--ui-space-6);
 }
 .settings-scope + .settings-scope,
 .settings-help {
-  padding-top: var(--ui-space-7);
+  padding-top: var(--ui-space-8);
+  border-top: 1px solid var(--app-neutral-border-color);
+}
+.settings-scope__header {
+  display: grid;
+  gap: var(--ui-space-2);
 }
 .settings-scope__heading {
   margin: 0;
@@ -101,13 +109,32 @@
   font-weight: var(--type-weight-strong);
   line-height: var(--type-secondary-leading);
 }
-.settings-scope__heading + .settings-fineprint {
-  margin: calc(var(--ui-space-4) * -1) 0 0;
+.settings-scope__header .settings-fineprint {
+  margin: 0;
 }
 .settings-group {
   display: grid;
-  gap: var(--ui-space-5);
+  gap: var(--ui-space-3);
 }
+.settings-group__heading {
+  margin: 0;
+  padding-inline: var(--ui-space-2);
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-caption-leading);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.settings-group__card {
+  display: grid;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-6) var(--ui-space-7);
+  border: 1px solid var(--app-neutral-border-color);
+  border-radius: var(--ui-radius-action);
+  background: var(--floating-control-fill);
+}
+/* Sliders: label and value share the first row; the track spans the card beneath them. */
 .settings-range-control {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -119,12 +146,12 @@
 }
 .settings-range-control input[type="range"] {
   width: 100%;
-  grid-column: 1;
-  accent-color: var(--app-accent);
+  grid-row: 2;
+  grid-column: 1 / -1;
 }
 .settings-range-control output {
+  grid-row: 1;
   grid-column: 2;
-  grid-row: 2;
   min-width: 2.75rem;
   color: var(--app-muted);
   font-variant-numeric: tabular-nums;
@@ -133,10 +160,18 @@
 .settings-range-control .settings-fineprint {
   grid-column: 1 / -1;
 }
+/* Settings switches put the label first and the switch at the row end, like other controls. */
 .settings-toggle {
+  display: flex;
+  min-height: var(--ui-control-height-menu);
+  flex-direction: row-reverse;
+  justify-content: space-between;
   font-size: var(--type-label-size);
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
+}
+.settings-toggle + .settings-fineprint {
+  margin-top: calc(var(--ui-space-5) * -1);
 }
 .toggle-switch {
   display: inline-flex;
@@ -201,8 +236,10 @@
   opacity: 0.5;
 }
 .settings-number-control {
-  display: grid;
-  gap: var(--ui-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
   font-size: var(--type-label-size);
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
@@ -212,12 +249,33 @@
 .settings-number-control > span {
   color: var(--app-muted);
 }
-.settings-number-control input {
-  width: 6rem;
-  min-height: var(--ui-control-height);
-  padding: var(--ui-control-padding-block) var(--ui-control-padding-inline);
-  border: var(--ui-control-border-width) solid var(--app-control-border);
+.settings-number-control__field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  color: var(--app-muted);
+}
+/* Inputs and selects share one neutral field style within Settings. */
+.settings-number-control input,
+.settings-select-control select {
+  min-height: var(--ui-control-height-menu);
+  padding: var(--ui-space-2) var(--ui-control-padding-inline);
+  border: var(--ui-control-border-width) solid var(--app-neutral-border-color);
   border-radius: var(--ui-control-radius);
+  color: var(--app-text);
+  font: inherit;
+  background: var(--floating-control-fill);
+}
+.settings-number-control input {
+  width: 4.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.settings-number-control input:not(:disabled):hover,
+.settings-select-control select:not(:disabled):hover {
+  border-color: var(--app-accent-border);
+}
+.settings-select-control select option {
   color: var(--app-text);
   background: var(--app-surface);
 }
@@ -231,13 +289,7 @@
   line-height: var(--type-label-leading);
 }
 .settings-select-control select {
-  min-height: var(--ui-control-height);
   max-width: 9rem;
-  padding: var(--ui-control-padding-block) var(--ui-control-padding-inline);
-  border: var(--ui-control-border-width) solid var(--app-control-border);
-  border-radius: var(--ui-control-radius);
-  color: var(--app-text);
-  background: var(--app-surface);
 }
 .settings-fineprint {
   color: var(--app-muted);
@@ -245,18 +297,55 @@
   font-weight: var(--type-caption-weight);
   line-height: var(--type-caption-leading);
 }
+/* Transfer buttons sit side by side at equal width; the Guide spans the footer. */
 .settings-action-row {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-  gap: var(--ui-space-3);
-  flex-wrap: wrap;
-}
-.settings-action-row > * {
-  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-4);
 }
 .settings-action-row button,
-.section-settings .settings-guide-link,
+.section-settings .settings-guide-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-4);
+  min-height: var(--ui-control-height-menu);
+  padding: var(--ui-space-2) var(--ui-space-6);
+  border: var(--ui-control-border-width) solid var(--app-neutral-border-color);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  white-space: nowrap;
+  background: var(--floating-control-fill);
+}
+.section-settings .settings-guide-link {
+  width: 100%;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+.settings-action-row button:not(:disabled):hover,
+.settings-action-row button:focus-visible,
+.section-settings .settings-guide-link:hover,
+.section-settings .settings-guide-link:focus-visible {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill-strong);
+}
+.settings-action-row button:disabled {
+  opacity: 0.5;
+}
+.settings-button-icon {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
 .canvas-export-menu__content button,
 .canvas-export-menu__content select {
   display: inline-flex;
@@ -272,14 +361,6 @@
   background: transparent;
   white-space: nowrap;
 }
-.section-settings .settings-guide-link {
-  width: fit-content;
-  text-decoration: none;
-}
-.settings-action-row button:not(:disabled):hover,
-.settings-action-row button:focus-visible,
-.section-settings .settings-guide-link:hover,
-.section-settings .settings-guide-link:focus-visible,
 .canvas-export-menu__content button:not(:disabled):hover,
 .canvas-export-menu__content button:focus-visible,
 .canvas-export-menu__content select:not(:disabled):hover,
@@ -287,28 +368,6 @@
   border-color: var(--app-accent);
   color: var(--app-accent);
   background: var(--app-accent-soft);
-}
-/* Leading header toggle; it keeps one position whether navigation is open or collapsed. */
-.navigation-toggle {
-  display: inline-grid;
-  width: var(--ui-control-height);
-  height: var(--ui-control-height);
-  flex: none;
-  place-items: center;
-  padding: 0;
-  border: var(--ui-control-border-width) solid transparent;
-  border-radius: var(--ui-control-radius);
-  color: var(--app-topbar-text);
-  background: transparent;
-}
-.navigation-toggle[aria-expanded="true"] {
-  color: var(--app-topbar-focus);
-  background: var(--app-topbar-control-surface);
-}
-.navigation-toggle:hover,
-.navigation-toggle:focus-visible {
-  border-color: var(--app-topbar-control-hover-border);
-  background: var(--app-topbar-control-hover);
 }
 .status-control {
   position: relative;

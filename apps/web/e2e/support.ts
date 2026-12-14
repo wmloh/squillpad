@@ -59,7 +59,7 @@ export function canvasOf(page: Page): Locator {
 
 /** Opens the navigation sidebar, which starts closed as an overlay on narrow screens. */
 export async function openNavigation(page: Page): Promise<void> {
-  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
   await expect(toggle).toBeVisible();
   // After a viewport change, wait for the layout mode to follow before reading the toggle state.
   const overlay = await page.evaluate(() => matchMedia("(max-width: 900px)").matches);
@@ -85,7 +85,7 @@ export async function openNewPage(page: Page): Promise<Locator> {
   // page there to move focus off the title and let canvas shortcuts reach the canvas; an overlay
   // closes on creation instead.
   await expect(page.locator(".page-list > li").last()).toHaveClass(/is-active/u);
-  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
   if ((await toggle.getAttribute("aria-expanded")) === "true") await pages.last().click();
   await expect(canvasOf(page)).toBeVisible();
   await expect(pageElements(page)).toHaveCount(0);

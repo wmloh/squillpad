@@ -22,50 +22,29 @@ a,
   background: color-mix(in srgb, var(--app-accent) 18%, var(--app-accent-soft));
 }
 
-/* Docked glass chrome: translucent tint, top highlight and one fine edge. Blur sits on a
-   pseudo-element so these surfaces do not isolate the backdrop of glass menus inside them. */
+/* Docked chrome shares the one neutral frame color with the header and workspace; hairlines
+   separate regions and the accent marks state only. */
 .section-rail,
-.page-sidebar,
-.canvas-toolbar {
-  box-shadow: var(--app-glass-edge);
-}
-.section-rail {
-  border-right-color: var(--app-glass-border-color);
-  background: var(--app-glass-chrome-surface), color-mix(in srgb, var(--app-rail) 55%, transparent);
-}
 .page-sidebar {
-  border-right-color: var(--app-glass-border-color);
-  background:
-    var(--app-glass-chrome-surface), color-mix(in srgb, var(--app-surface-muted) 40%, transparent);
+  border-right-color: var(--app-neutral-border-color);
+  background: var(--app-background);
 }
 .canvas-toolbar {
-  border-bottom-color: var(--app-glass-border-color);
-  background:
-    var(--app-glass-chrome-surface), color-mix(in srgb, var(--app-surface) 50%, transparent);
-}
-.section-rail::before,
-.page-sidebar::before,
-.canvas-toolbar::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  content: "";
-  pointer-events: none;
-  -webkit-backdrop-filter: var(--app-glass-chrome-backdrop);
-  backdrop-filter: var(--app-glass-chrome-backdrop);
+  border-bottom-color: var(--app-neutral-border-color);
+  background: var(--app-background);
 }
 
 .section-list li:hover,
 .page-list li:hover {
-  background: var(--app-accent-soft);
+  background: var(--floating-control-fill);
 }
 .section-list li.is-active .section-select,
 .page-list li.is-active .page-select {
   font-weight: var(--type-weight-medium);
 }
 .new-navigation-button:not(:disabled):hover {
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
 }
 .page-heading {
   flex-wrap: wrap;
@@ -155,7 +134,8 @@ a,
 /* Floating panels: neutral gray fills; the accent marks state with lines and thumbs, never fills. */
 .markdown-style-editor,
 .table-settings-panel,
-.markdown-editor-popover {
+.markdown-editor-popover,
+.navigation-sidebar {
   --floating-control-fill: color-mix(in srgb, var(--app-text) 7%, transparent);
   --floating-control-fill-strong: color-mix(in srgb, var(--app-text) 13%, transparent);
   --floating-control-track: color-mix(in srgb, var(--app-text) 20%, transparent);
@@ -174,11 +154,13 @@ a,
   color: var(--app-text);
   background: var(--floating-control-fill-strong);
 }
-.markdown-style-editor .toggle-switch__input:checked + .toggle-switch__track {
+.markdown-style-editor .toggle-switch__input:checked + .toggle-switch__track,
+.section-settings__menu .toggle-switch__input:checked + .toggle-switch__track {
   border-color: var(--app-accent-border);
   background: var(--floating-control-fill-strong);
 }
 .markdown-style-editor .toggle-switch__input:checked + .toggle-switch__track .toggle-switch__thumb,
+.section-settings__menu .toggle-switch__input:checked + .toggle-switch__track .toggle-switch__thumb,
 .table-settings-panel
   .radial-toolbar-toggle
   input:checked
@@ -189,28 +171,36 @@ a,
 .table-settings-panel .radial-toolbar-toggle__track {
   background: var(--floating-control-track);
 }
+.section-settings__menu .toggle-switch__track {
+  border-color: var(--app-neutral-border-color);
+  background: var(--floating-control-track);
+}
 .table-settings-panel .radial-toolbar-toggle input:checked + .radial-toolbar-toggle__track {
   background: var(--floating-control-fill-strong);
   box-shadow: inset 0 0 0 1px var(--app-accent-border);
 }
-.table-settings-panel input[type="range"] {
+.table-settings-panel input[type="range"],
+.section-settings__menu input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   height: 1.1rem;
   background: transparent;
   cursor: pointer;
 }
-.table-settings-panel input[type="range"]::-webkit-slider-runnable-track {
+.table-settings-panel input[type="range"]::-webkit-slider-runnable-track,
+.section-settings__menu input[type="range"]::-webkit-slider-runnable-track {
   height: 0.25rem;
   border-radius: var(--ui-radius-pill);
   background: var(--floating-control-track);
 }
-.table-settings-panel input[type="range"]::-moz-range-track {
+.table-settings-panel input[type="range"]::-moz-range-track,
+.section-settings__menu input[type="range"]::-moz-range-track {
   height: 0.25rem;
   border-radius: var(--ui-radius-pill);
   background: var(--floating-control-track);
 }
-.table-settings-panel input[type="range"]::-webkit-slider-thumb {
+.table-settings-panel input[type="range"]::-webkit-slider-thumb,
+.section-settings__menu input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 0.9rem;
@@ -221,7 +211,8 @@ a,
   background: var(--app-accent);
   box-shadow: var(--app-shadow-thumb);
 }
-.table-settings-panel input[type="range"]::-moz-range-thumb {
+.table-settings-panel input[type="range"]::-moz-range-thumb,
+.section-settings__menu input[type="range"]::-moz-range-thumb {
   width: 0.9rem;
   height: 0.9rem;
   border: 0;
@@ -229,7 +220,8 @@ a,
   background: var(--app-accent);
   box-shadow: var(--app-shadow-thumb);
 }
-.table-settings-panel input[type="range"]:disabled {
+.table-settings-panel input[type="range"]:disabled,
+.section-settings__menu input[type="range"]:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }

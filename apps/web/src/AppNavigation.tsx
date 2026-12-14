@@ -19,7 +19,7 @@ import {
   type PageManifest,
 } from "@squillpad/core-model";
 
-import { EditableTitle, MoonIcon, SunIcon } from "./AppChrome";
+import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import type { Selection } from "./app-types";
 import { navigateToPage } from "./page-routing";
@@ -134,6 +134,9 @@ export interface AppNavigationProps {
   readonly selectedSection: NotebookSection | undefined;
   readonly selectedPage: PageManifest | undefined;
   readonly navigationOpen: boolean;
+  /** Footer control that hides or shows the section and page lists; focus returns here. */
+  readonly navigationToggleRef: RefObject<HTMLButtonElement | null>;
+  readonly onToggleNavigation: () => void;
   readonly mutationDisabled: boolean;
   readonly navigationDisabled: boolean;
   readonly theme: "light" | "dark";
@@ -171,6 +174,8 @@ export function AppNavigation({
   selectedSection,
   selectedPage,
   navigationOpen,
+  navigationToggleRef,
+  onToggleNavigation,
   mutationDisabled,
   navigationDisabled,
   theme,
@@ -756,7 +761,9 @@ export function AppNavigation({
     if (!overlayOpen) return;
     const frame = window.requestAnimationFrame(() => {
       const sidebar = sidebarRef.current;
-      if (sidebar === null || sidebar.contains(document.activeElement)) return;
+      // The footer toggle stays focused after opening, so only focus already in the lists counts.
+      const lists = sidebar?.querySelector(".navigation-lists");
+      if (sidebar === null || lists?.contains(document.activeElement)) return;
       const target =
         sidebar.querySelector<HTMLButtonElement>(".page-list li.is-active .page-select") ??
         sidebar.querySelector<HTMLButtonElement>(".section-list li.is-active .section-select") ??
@@ -1175,6 +1182,18 @@ export function AppNavigation({
               onClick={onToggleTheme}
             >
               {theme === "light" ? <MoonIcon /> : <SunIcon />}
+            </button>
+            <button
+              ref={navigationToggleRef}
+              className="navigation-toggle"
+              type="button"
+              aria-controls="notebook-navigation-sections notebook-navigation-pages"
+              aria-expanded={navigationOpen}
+              aria-label={navigationOpen ? "Hide sections and pages" : "Show sections and pages"}
+              title={navigationOpen ? "Hide sections and pages" : "Show sections and pages"}
+              onClick={onToggleNavigation}
+            >
+              <PanelsIcon />
             </button>
           </div>
           {navigationOpen && !navigationOverlay && (

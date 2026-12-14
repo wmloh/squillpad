@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { ChangeEvent, RefObject } from "react";
+import type { ChangeEvent, ReactNode, RefObject } from "react";
 
 import {
   AUTOSAVE_INTERVAL_SECONDS,
@@ -159,34 +159,23 @@ export function AppSettings({
         aria-label="Settings"
       >
         {/*
-         * Settings are grouped by where they are stored, each scope with one persistence note.
-         * Within a scope keep the order sliders, dropdowns, toggles, numeric fields, then
-         * transfer buttons.
+         * Settings are grouped by where they are stored, each scope with one persistence note,
+         * then into titled cards by topic. Every row puts its label at the start and its control
+         * at the end; sliders put their value there and run full width beneath. Each scope ends
+         * with its transfer buttons.
          */}
         <section className="settings-scope" aria-labelledby="settings-profile-heading">
-          <h2 id="settings-profile-heading" className="settings-scope__heading">
-            Your preferences
-          </h2>
-          <p className="settings-fineprint">
-            {authenticatedUsername === undefined
-              ? "Saved in this browser. Sign in to keep them with a profile."
-              : `Saved to the ${authenticatedUsername} profile on this host.`}
-          </p>
-          <div className="settings-group">
-            <label className="settings-range-control">
-              <span>Arrow key panning speed</span>
-              <input
-                aria-label="Arrow key panning speed"
-                type="range"
-                min={KEYBOARD_PAN_SPEED_MULTIPLIER_MIN}
-                max={KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}
-                step={KEYBOARD_PAN_SPEED_MULTIPLIER_STEP}
-                value={keyboardPanSpeedMultiplier}
-                disabled={clientReadOnly}
-                onChange={(event) => onKeyboardPanSpeedMultiplierChange(Number(event.target.value))}
-              />
-              <output>{formatKeyboardPanSpeedMultiplier(keyboardPanSpeedMultiplier)}</output>
-            </label>
+          <header className="settings-scope__header">
+            <h2 id="settings-profile-heading" className="settings-scope__heading">
+              Your preferences
+            </h2>
+            <p className="settings-fineprint">
+              {authenticatedUsername === undefined
+                ? "Saved in this browser. Sign in to keep them with a profile."
+                : `Saved to the ${authenticatedUsername} profile on this host.`}
+            </p>
+          </header>
+          <SettingsGroup id="settings-profile-canvas" title="Canvas">
             <label className="settings-select-control">
               <span>Page background</span>
               <select
@@ -206,6 +195,42 @@ export function AppSettings({
                 <option value="grid">Grid</option>
               </select>
             </label>
+            <label className="settings-number-control">
+              <span>Toolbar height</span>
+              <span className="settings-number-control__field">
+                <input
+                  aria-label="Canvas toolbar height"
+                  type="number"
+                  min={CANVAS_TOOLBAR_HEIGHT_MIN}
+                  max={CANVAS_TOOLBAR_HEIGHT_MAX}
+                  step="1"
+                  value={canvasToolbarHeightDraft}
+                  disabled={clientReadOnly}
+                  onChange={(event) => onCanvasToolbarHeightDraftChange(event.target.value)}
+                  onBlur={onCanvasToolbarHeightCommit}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                />
+                <span aria-hidden="true">px</span>
+              </span>
+            </label>
+            <label className="settings-range-control">
+              <span>Arrow key panning speed</span>
+              <input
+                aria-label="Arrow key panning speed"
+                type="range"
+                min={KEYBOARD_PAN_SPEED_MULTIPLIER_MIN}
+                max={KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}
+                step={KEYBOARD_PAN_SPEED_MULTIPLIER_STEP}
+                value={keyboardPanSpeedMultiplier}
+                disabled={clientReadOnly}
+                onChange={(event) => onKeyboardPanSpeedMultiplierChange(Number(event.target.value))}
+              />
+              <output>{formatKeyboardPanSpeedMultiplier(keyboardPanSpeedMultiplier)}</output>
+            </label>
+          </SettingsGroup>
+          <SettingsGroup id="settings-profile-input" title="Pen and touch">
             <ToggleSwitch
               className="settings-toggle"
               checked={drawingPreferences.penDrawsTouchNavigates}
@@ -221,59 +246,49 @@ export function AppSettings({
               title="Touch input is blocked on the fullscreen canvas to prevent accidental touches. Hold the patterned circle in the bottom-right corner to temporarily enable touch for panning or zooming."
               onChange={onPalmRejectionChange}
             />
-            <label className="settings-number-control">
-              <span>Canvas toolbar height (px)</span>
-              <input
-                aria-label="Canvas toolbar height"
-                type="number"
-                min={CANVAS_TOOLBAR_HEIGHT_MIN}
-                max={CANVAS_TOOLBAR_HEIGHT_MAX}
-                step="1"
-                value={canvasToolbarHeightDraft}
-                disabled={clientReadOnly}
-                onChange={(event) => onCanvasToolbarHeightDraftChange(event.target.value)}
-                onBlur={onCanvasToolbarHeightCommit}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
-                }}
-              />
-            </label>
-            {authenticatedUsername !== undefined && (
-              <div
-                className="settings-action-row"
-                role="group"
-                aria-label="Transfer profile settings"
-                title="Settings only; passwords, sessions, and access tokens are never included."
+          </SettingsGroup>
+          {authenticatedUsername !== undefined && (
+            <div
+              className="settings-action-row"
+              role="group"
+              aria-label="Transfer profile settings"
+              title="Settings only; passwords, sessions, and access tokens are never included."
+            >
+              <button
+                type="button"
+                aria-label="Export profile settings"
+                onClick={onExportProfileSettings}
               >
-                <button type="button" onClick={onExportProfileSettings}>
-                  Export profile settings
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || clientReadOnly}
-                  onClick={() => profileSettingsImportRef.current?.click()}
-                >
-                  Import profile settings
-                </button>
-                <input
-                  ref={profileSettingsImportRef}
-                  type="file"
-                  accept="application/json,.json"
-                  hidden
-                  onChange={onImportProfileSettings}
-                />
-              </div>
-            )}
-          </div>
+                <ExportIcon /> Export
+              </button>
+              <button
+                type="button"
+                aria-label="Import profile settings"
+                disabled={busy || clientReadOnly}
+                onClick={() => profileSettingsImportRef.current?.click()}
+              >
+                <ImportIcon /> Import
+              </button>
+              <input
+                ref={profileSettingsImportRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={onImportProfileSettings}
+              />
+            </div>
+          )}
         </section>
         <section className="settings-scope" aria-labelledby="settings-project-heading">
-          <h2 id="settings-project-heading" className="settings-scope__heading">
-            This project
-          </h2>
-          <p className="settings-fineprint">Shared with everyone who opens this project.</p>
-          <div className="settings-group">
+          <header className="settings-scope__header">
+            <h2 id="settings-project-heading" className="settings-scope__heading">
+              This project
+            </h2>
+            <p className="settings-fineprint">Shared with everyone who opens this project.</p>
+          </header>
+          <SettingsGroup id="settings-project-markdown" title="Markdown">
             <label className="settings-range-control">
-              <span>Markdown box opacity</span>
+              <span>Box opacity</span>
               <input
                 aria-label="Markdown box opacity"
                 type="range"
@@ -292,7 +307,7 @@ export function AppSettings({
               <output>{Math.round(markdownBoxAppearance.opacity * 100)}%</output>
             </label>
             <label className="settings-range-control">
-              <span>Rendered Markdown font size</span>
+              <span>Rendered font size</span>
               <input
                 aria-label="Rendered Markdown font size"
                 type="range"
@@ -310,8 +325,10 @@ export function AppSettings({
               />
               <output>{markdownBoxAppearance.fontSize}px</output>
             </label>
+          </SettingsGroup>
+          <SettingsGroup id="settings-project-laser" title="Laser pointer">
             <label className="settings-range-control">
-              <span>Laser trace decay</span>
+              <span>Trace decay</span>
               <input
                 aria-label="Laser trace decay"
                 type="range"
@@ -326,10 +343,12 @@ export function AppSettings({
               />
               <output>{laserPointerSettings.decaySeconds.toFixed(1)}s</output>
             </label>
-            {hostSession && (
-              <>
+          </SettingsGroup>
+          {hostSession && (
+            <>
+              <SettingsGroup id="settings-project-hosting" title="Saving and access">
                 <label className="settings-select-control">
-                  <span>Autosave frequency</span>
+                  <span>Autosave</span>
                   <select
                     aria-label="Autosave frequency"
                     aria-describedby="settings-autosave-note"
@@ -367,41 +386,43 @@ export function AppSettings({
                   description="Applies after restarting the notebook host."
                   onChange={onLanHostingEnabledChange}
                 />
-                <div
-                  className="settings-action-row"
-                  role="group"
-                  aria-label="Transfer project settings"
-                  title="Project preferences only; hierarchy, names, pages, and content are never included."
+              </SettingsGroup>
+              <div
+                className="settings-action-row"
+                role="group"
+                aria-label="Transfer project settings"
+                title="Project preferences only; hierarchy, names, pages, and content are never included."
+              >
+                <button
+                  type="button"
+                  aria-label="Export project settings"
+                  disabled={busy || clientReadOnly}
+                  onClick={onExportProjectSettings}
                 >
-                  <button
-                    type="button"
-                    disabled={busy || clientReadOnly}
-                    onClick={onExportProjectSettings}
-                  >
-                    Export project settings
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || clientReadOnly}
-                    onClick={() => projectSettingsImportRef.current?.click()}
-                  >
-                    Import project settings
-                  </button>
-                  <input
-                    ref={projectSettingsImportRef}
-                    type="file"
-                    accept="application/json,.json"
-                    hidden
-                    onChange={onImportProjectSettings}
-                  />
-                </div>
-              </>
-            )}
-          </div>
+                  <ExportIcon /> Export
+                </button>
+                <button
+                  type="button"
+                  aria-label="Import project settings"
+                  disabled={busy || clientReadOnly}
+                  onClick={() => projectSettingsImportRef.current?.click()}
+                >
+                  <ImportIcon /> Import
+                </button>
+                <input
+                  ref={projectSettingsImportRef}
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={onImportProjectSettings}
+                />
+              </div>
+            </>
+          )}
         </section>
-        <div className="settings-help">
+        <footer className="settings-help">
           <HelpGuides />
-        </div>
+        </footer>
       </div>
     </details>
   );
@@ -452,6 +473,26 @@ function formatKeyboardPanSpeedMultiplier(value: number): string {
   return `${value}×`;
 }
 
+/** A titled card of related settings within one storage scope. */
+function SettingsGroup({
+  id,
+  title,
+  children,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="settings-group" role="group" aria-labelledby={id}>
+      <h3 id={id} className="settings-group__heading">
+        {title}
+      </h3>
+      <div className="settings-group__card">{children}</div>
+    </div>
+  );
+}
+
 export function HelpGuides() {
   return (
     <a
@@ -461,8 +502,34 @@ export function HelpGuides() {
       rel="noopener noreferrer"
       title="Open the full guide in a new tab"
     >
-      Guide
+      <GuideIcon />
+      <span>Guide</span>
     </a>
+  );
+}
+
+function ExportIcon() {
+  return (
+    <svg className="settings-button-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 15V4m-4 4 4-4 4 4M5 14v5h14v-5" />
+    </svg>
+  );
+}
+
+function ImportIcon() {
+  return (
+    <svg className="settings-button-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 4v11m-4-4 4 4 4-4M5 14v5h14v-5" />
+    </svg>
+  );
+}
+
+function GuideIcon() {
+  return (
+    <svg className="settings-button-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5v13c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z" />
+      <path d="M12 6v13" />
+    </svg>
   );
 }
 

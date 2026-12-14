@@ -73,10 +73,16 @@ describe("geometry previews", () => {
       parseGeometryPreview({ ...rotated, geometry: { kind: "triangle", vertices: [[0, 0]] } }),
     ).toBe(undefined);
     expect(applyGeometryPreviews([markdown], [parseGeometryPreview(rotated)!])).toEqual([markdown]);
-    expect(parseGeometryPreview({ kind: "vertical-space", cutY: 120, distance: -24 })).toEqual({
-      kind: "vertical-space",
-      cutY: 120,
-      distance: -24,
-    });
+    const space = {
+      kind: "space",
+      origin: { x: 10, y: 120 },
+      vector: { x: 16, y: -24 },
+      remove: true,
+    } as const;
+    expect(parseGeometryPreview(space)).toEqual(space);
+    expect(parseGeometryPreview({ ...space, remove: "yes" })).toBe(undefined);
+    expect(parseGeometryPreview({ kind: "vertical-space", cutY: 120, distance: -24 })).toBe(
+      undefined,
+    );
   });
 });

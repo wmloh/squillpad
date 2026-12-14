@@ -80,7 +80,7 @@ const MORE_TOOLS = [
   {
     tool: "insert-space",
     label: "Insert space",
-    title: "Insert or remove vertical space",
+    title: "Insert space: drag in any direction to push content away; Alt removes space",
     icon: <InsertSpaceIcon />,
   },
   {
@@ -118,6 +118,9 @@ export interface CanvasToolbarProps {
   readonly inkDimensionLabel: string;
   readonly inkDimensionAriaLabel: string;
   readonly eraserWidthForControls: number;
+  /** Whether insert-space drags remove space; Alt flips it for one drag. */
+  readonly spaceRemove: boolean;
+  readonly onSetSpaceRemove: (remove: boolean) => void;
   readonly hasGroupedSelection: boolean;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
   readonly markdownSearchControlled: boolean;
@@ -210,6 +213,8 @@ export function CanvasToolbar({
   inkDimensionLabel,
   inkDimensionAriaLabel,
   eraserWidthForControls,
+  spaceRemove,
+  onSetSpaceRemove,
   hasGroupedSelection,
   markdownColorStyles,
   markdownSearchControlled,
@@ -836,6 +841,22 @@ export function CanvasToolbar({
             <option value="stroke">Whole stroke</option>
             <option value="segment">Segment</option>
           </select>
+        </div>
+      )}
+      {tool === "insert-space" && (
+        <div
+          className="tool-group"
+          role="group"
+          aria-label="Insert space mode"
+          title="Insert pushes content away along the drag; Remove closes the gap you drag across. Alt flips for one drag."
+        >
+          <ToolbarToggle
+            label={spaceRemove ? "Remove" : "Insert"}
+            ariaLabel="Remove space instead of inserting it"
+            checked={spaceRemove}
+            disabled={readOnly}
+            onChange={onSetSpaceRemove}
+          />
         </div>
       )}
       {(isShapeTool(tool) || selectedShapes.length > 0) && (

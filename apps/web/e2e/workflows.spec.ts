@@ -799,12 +799,24 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
   await page.keyboard.press("Control+z");
   expect(Number.parseFloat(await shape.evaluate((node) => node.style.top))).toBe(topBeforeSpace);
 
-  await drag(page, bounds.x + 350, shapeBounds.y - 5, 0, -60);
+  // Alt flips the drag to remove the swept space; content past the release slides back.
+  await page.keyboard.down("Alt");
+  await drag(page, bounds.x + 350, shapeBounds.y - 70, 0, 60);
+  await page.keyboard.up("Alt");
   const topAfterRemoval = Number.parseFloat(await shape.evaluate((node) => node.style.top));
   expect(topAfterRemoval).toBeLessThan(topBeforeSpace - 50);
   await canvas.focus();
   await page.keyboard.press("Control+z");
   expect(Number.parseFloat(await shape.evaluate((node) => node.style.top))).toBe(topBeforeSpace);
+
+  // A sideways drag inserts horizontal space instead.
+  const leftBeforeSpace = Number.parseFloat(await shape.evaluate((node) => node.style.left));
+  await drag(page, shapeBounds.x - 5, shapeBounds.y + 5, 60, 0);
+  const leftAfterSpace = Number.parseFloat(await shape.evaluate((node) => node.style.left));
+  expect(leftAfterSpace).toBeGreaterThan(leftBeforeSpace + 50);
+  expect(Number.parseFloat(await shape.evaluate((node) => node.style.top))).toBe(topBeforeSpace);
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
 
   await chooseMoreTool(page, "Laser");
   await page.mouse.move(bounds.x + 300, bounds.y + 180);
@@ -824,7 +836,7 @@ test("distinguishes resting, hovered, focused and active notebook controls", asy
   const select = page.getByRole("button", { name: "Select", exact: true });
   for (const control of [
     page.locator(".navigation-footer .theme-toggle"),
-    page.locator(".topbar .navigation-toggle"),
+    page.locator(".navigation-footer .navigation-toggle"),
     hand,
   ]) {
     await expect(control).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
@@ -1053,9 +1065,7 @@ test("shows host project-settings controls and imports a portable setting", asyn
     .toBe(1.75);
 });
 
-test("keeps the Settings menu beside its trigger and inside the viewport", async ({
-  page,
-}) => {
+test("keeps the Settings menu beside its trigger and inside the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openNavigation(page);
@@ -1105,11 +1115,13 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
   await expect(guide).toBeVisible();
   await expect(guide).toHaveAttribute("target", "_blank");
   await expect(page.locator(".settings-guide-link")).toHaveCount(1);
-  await expect(guide).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await expect(guide).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  // Settings buttons are neutral; hovering adds the accent edge and a stronger gray fill.
+  const restingGuideFill = await guide.evaluate((node) => getComputedStyle(node).backgroundColor);
   await guide.hover();
-  await expect(guide).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
-  await expect(guide).toHaveCSS("background-color", "rgb(228, 239, 232)");
+  await expect(guide).toHaveCSS("border-top-color", "rgb(111, 154, 131)");
+  await expect
+    .poll(() => guide.evaluate((node) => getComputedStyle(node).backgroundColor))
+    .not.toBe(restingGuideFill);
 
   const guidePagePromise = page.waitForEvent("popup");
   await guide.click();
@@ -1140,8 +1152,7 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
   expect(darkSettingsGlassStyle.backgroundImage).toContain("linear-gradient");
   const darkGuide = page.getByRole("link", { name: "Guide", exact: true });
   await darkGuide.hover();
-  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
-  await expect(darkGuide).toHaveCSS("background-color", "rgb(31, 53, 41)");
+  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(118, 181, 142)");
 });
 
 test("keeps canvas tool icons and code highlighting theme-aware", async ({ page }) => {
@@ -1519,7 +1530,9 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
   await openNavigation(page);
   await draggedPage.locator(".hierarchy-context-trigger").click();
   const resizedPageMenu = page.getByRole("menu", { name: /page actions$/u });
-  await resizedPageMenu.getByRole("menuitem", { name: "Move page to section", exact: true }).hover();
+  await resizedPageMenu
+    .getByRole("menuitem", { name: "Move page to section", exact: true })
+    .hover();
   const resizedMoveMenu = page.getByRole("menu", { name: "Move page to section", exact: true });
   await expect(resizedMoveMenu).toBeVisible();
   await page.keyboard.press("Escape");
@@ -1690,7 +1703,7 @@ test("stacks sections and pages in one resizable sidebar", async ({ page }) => {
   await expect(pageItems.first()).toHaveAttribute("data-reorder-id", firstId ?? "");
 
   // Collapsing keeps the toggle in place and settings and theme reachable.
-  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
   const toggleBefore = await box(toggle);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");

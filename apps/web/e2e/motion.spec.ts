@@ -56,7 +56,7 @@ test("keeps layout still while a canvas gesture is held", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await page.goto("/");
   const canvas = await openNewPage(page);
-  const toggle = page.locator(".topbar .navigation-toggle");
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
   const app = page.locator(".notebook-app");
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   const box = (await canvas.boundingBox())!;

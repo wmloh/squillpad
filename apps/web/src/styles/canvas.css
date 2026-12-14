@@ -626,12 +626,18 @@
   transform-origin: 0 0;
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--app-accent) 82%, white));
 }
+/* Drawn along the drag and rotated; its left and right edges are the two cuts. */
 .canvas-insert-space-preview {
   position: absolute;
-  border-top: 2px solid var(--app-accent-strong);
-  border-bottom: 2px solid var(--app-accent-strong);
+  border-right: 2px solid var(--app-accent-strong);
+  border-left: 2px solid var(--app-accent-strong);
   background: color-mix(in srgb, var(--app-accent-strong) 8%, transparent);
   box-sizing: border-box;
+  transform-origin: center;
+}
+.canvas-insert-space-preview.is-removing {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--app-danger) 10%, transparent);
 }
 .canvas-laser-trail {
   position: absolute;

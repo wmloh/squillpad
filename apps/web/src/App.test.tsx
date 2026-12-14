@@ -169,9 +169,6 @@ function controlNames(root: ParentNode): string[] {
 function appChromeProps(hostSession: boolean): AppChromeProps {
   return {
     theme: "light",
-    navigationOpen: true,
-    navigationToggleRef: { current: null },
-    onToggleNavigation: () => undefined,
     projectTitle: "Test",
     projectTitleDisabled: false,
     onProjectTitleCommit: () => undefined,
@@ -278,8 +275,8 @@ describe("App session and chrome", () => {
       render: (host: boolean) => staticDom(<AppSettings {...appSettingsProps(host)} />),
       present: (root: HTMLElement) => [
         root.querySelector('[aria-label="Transfer project settings"]') !== null,
-        buttonWithText(root, "Export project settings") !== undefined,
-        buttonWithText(root, "Import project settings") !== undefined,
+        root.querySelector('button[aria-label="Export project settings"]') !== null,
+        root.querySelector('button[aria-label="Import project settings"]') !== null,
       ],
     },
     {
@@ -751,7 +748,7 @@ describe("App canvas", () => {
       ]),
     );
     for (const title of [
-      "Insert or remove vertical space",
+      "Insert space: drag in any direction to push content away; Alt removes space",
       "Line tool",
       "Arrow tool",
       "Rectangle tool",

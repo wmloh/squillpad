@@ -56,7 +56,7 @@ export {
   createShapeRecord,
   eraseElements,
   eraseInk,
-  insertVerticalSpace,
+  insertSpace,
   lassoSelectElements,
   lassoSelectInk,
   updateSelectedInkStyle,

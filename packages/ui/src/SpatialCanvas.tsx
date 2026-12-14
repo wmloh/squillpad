@@ -284,8 +284,9 @@ interface ActivePath {
 }
 
 interface ActiveSpace {
-  readonly cutY: number;
-  readonly distance: number;
+  readonly origin: Point;
+  readonly vector: Point;
+  readonly remove: boolean;
   readonly pointerId: number;
 }
 
@@ -400,6 +401,9 @@ function SpatialCanvasImpl(
   const activeShapeRef = useRef<ActiveShape | undefined>(undefined);
   const activePictureInPictureRef = useRef<ActivePictureInPicture | undefined>(undefined);
   const activeSpaceRef = useRef<ActiveSpace | undefined>(undefined);
+  const [spaceRemove, setSpaceRemove] = useState(false);
+  const spaceRemoveRef = useRef(spaceRemove);
+  spaceRemoveRef.current = spaceRemove;
   const activeLaserRef = useRef<LaserPointer | undefined>(undefined);
   const activeLaserPointerIdRef = useRef<number | undefined>(undefined);
   const laserClearTimersRef = useRef(new Map<string, number>());
@@ -2040,8 +2044,9 @@ function SpatialCanvasImpl(
     if (tool === "insert-space" && event.button === 0 && event.isPrimary && !spaceHeldRef.current) {
       beginCapturedPointer(event);
       const space = {
-        cutY: world.y,
-        distance: 0,
+        origin: world,
+        vector: { x: 0, y: 0 },
+        remove: spaceRemoveRef.current !== event.altKey,
         pointerId: event.pointerId,
       };
       gestureHistoryRef.current = randomId();
@@ -2169,13 +2174,18 @@ function SpatialCanvasImpl(
     const space = activeSpaceRef.current;
     if (space?.pointerId === event.pointerId) {
       event.preventDefault();
-      const next = { ...space, distance: world.y - space.cutY };
+      const next = {
+        ...space,
+        vector: { x: world.x - space.origin.x, y: world.y - space.origin.y },
+        remove: spaceRemoveRef.current !== event.altKey,
+      };
       activeSpaceRef.current = next;
       setActiveSpace(next);
       updateGeometryPreview({
-        kind: "vertical-space",
-        cutY: space.cutY,
-        distance: next.distance,
+        kind: "space",
+        origin: next.origin,
+        vector: next.vector,
+        remove: next.remove,
       });
       return;
     }
@@ -2412,9 +2422,10 @@ function SpatialCanvasImpl(
     if (space?.pointerId === event.pointerId) {
       const world = viewportToWorld(localPoint(event.clientX, event.clientY), cameraRef.current);
       updateGeometryPreview({
-        kind: "vertical-space",
-        cutY: space.cutY,
-        distance: world.y - space.cutY,
+        kind: "space",
+        origin: space.origin,
+        vector: { x: world.x - space.origin.x, y: world.y - space.origin.y },
+        remove: spaceRemoveRef.current !== event.altKey,
       });
       commitGeometryPreview();
       activeSpaceRef.current = undefined;
@@ -3497,6 +3508,8 @@ function SpatialCanvasImpl(
           inkDimensionLabel={inkDimensionLabel}
           inkDimensionAriaLabel={inkDimensionAriaLabel}
           eraserWidthForControls={effectiveEraserWidth}
+          spaceRemove={spaceRemove}
+          onSetSpaceRemove={setSpaceRemove}
           hasGroupedSelection={hasGroupedSelection}
           markdownColorStyles={effectiveMarkdownColorStyles}
           markdownSearchControlled={controlledMarkdownSearchQuery !== undefined}

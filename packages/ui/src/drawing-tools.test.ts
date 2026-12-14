@@ -15,7 +15,7 @@ import {
   elementContainsSelectionPoint,
   eraseElements,
   eraseInk,
-  insertVerticalSpace,
+  insertSpace,
   lassoSelectElements,
   lassoSelectInk,
   updateSelectedInkStyle,
@@ -441,7 +441,7 @@ describe("drawing tools", () => {
     expect(lassoSelectElements([groupedMarkdown], polygon)).toEqual(new Set([groupedMarkdown.id]));
   });
 
-  it("inserts space by moving whole crossing and lower objects", () => {
+  it("inserts and removes space on the drag side of a cut through the drag start", () => {
     const above = { ...ink, id: "b23e4567-e89b-42d3-a456-426614174010" };
     const crossing = {
       ...ink,
@@ -453,14 +453,40 @@ describe("drawing tools", () => {
       id: "d23e4567-e89b-42d3-a456-426614174012",
       position: [0, 40] as const,
     };
-    const moved = insertVerticalSpace([above, crossing, below], 20, 30);
-    expect(moved[0]).toBe(above);
-    expect(moved[1]?.position[1]).toBe(48);
-    expect(moved[2]?.position[1]).toBe(70);
-    const compacted = insertVerticalSpace([above, crossing, below], 20, -10);
+    const elements = [above, crossing, below];
+    const down = insertSpace(elements, { x: 0, y: 20 }, { x: 0, y: 30 });
+    expect(down[0]).toBe(above);
+    expect(down[1]?.position).toEqual([0, 48]);
+    expect(down[2]?.position).toEqual([0, 70]);
+    // Removing collapses the swept band from y 10 to 20, so only objects reaching y 20 move.
+    const compacted = insertSpace(elements, { x: 0, y: 10 }, { x: 0, y: 10 }, true);
     expect(compacted[0]).toBe(above);
-    expect(compacted[1]?.position[1]).toBe(8);
-    expect(compacted[2]?.position[1]).toBe(30);
+    expect(compacted[1]?.position).toEqual([0, 8]);
+    expect(compacted[2]?.position).toEqual([0, 30]);
+    // Dragging up pushes the objects above the cut instead.
+    const up = insertSpace(elements, { x: 0, y: 30 }, { x: 0, y: -10 });
+    expect(up[0]?.position).toEqual([0, -10]);
+    expect(up[2]).toBe(below);
+  });
+
+  it("inserts space horizontally and diagonally", () => {
+    const left = {
+      ...ink,
+      id: "e23e4567-e89b-42d3-a456-426614174013",
+      position: [-200, 0] as const,
+    };
+    const right = {
+      ...ink,
+      id: "f23e4567-e89b-42d3-a456-426614174014",
+      position: [200, 0] as const,
+    };
+    const sideways = insertSpace([left, right], { x: 100, y: 0 }, { x: 25, y: 0 });
+    expect(sideways[0]).toBe(left);
+    expect(sideways[1]?.position).toEqual([225, 0]);
+    const diagonal = insertSpace([left, right], { x: 100, y: 100 }, { x: 10, y: 10 });
+    expect(diagonal[0]).toBe(left);
+    expect(diagonal[1]?.position).toEqual([210, 10]);
+    expect(insertSpace([left, right], { x: 0, y: 0 }, { x: 0, y: 0 })).toEqual([left, right]);
   });
 
   it("recolors and resizes only selected ink", () => {

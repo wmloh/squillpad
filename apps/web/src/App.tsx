@@ -1001,9 +1001,6 @@ export function App() {
     >
       <AppChrome
         theme={applicationPreferences.theme}
-        navigationOpen={navigationOpen}
-        navigationToggleRef={navigationToggleRef}
-        onToggleNavigation={toggleNavigation}
         projectTitle={hierarchy.notebook.title}
         projectTitleDisabled={mutationDisabled}
         onProjectTitleCommit={(title) => void command({ action: "rename-project", title })}
@@ -1049,6 +1046,8 @@ export function App() {
         selectedSection={selectedSection}
         selectedPage={selectedPage}
         navigationOpen={navigationOpen}
+        navigationToggleRef={navigationToggleRef}
+        onToggleNavigation={toggleNavigation}
         mutationDisabled={mutationDisabled}
         navigationDisabled={navigationDisabled}
         theme={applicationPreferences.theme}
