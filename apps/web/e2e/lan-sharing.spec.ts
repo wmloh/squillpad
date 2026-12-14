@@ -1,7 +1,7 @@
-import { expect, HOST, openNavigation, test } from "./support";
+import { gotoStarterPage, expect, HOST, openNavigation, test } from "./support";
 
 test("configures the host-only client limit from the Sharing panel", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
 
   const sharingSummary = page.locator(".lan-sharing > summary");
@@ -37,7 +37,7 @@ test("applies the LAN hosting setting when the notebook host reopens", async ({ 
   const hosting = page.getByRole("checkbox", { name: "Allow LAN hosting" });
   const liveSharing = page.getByRole("checkbox", { name: "LAN sharing", exact: true });
 
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(sharing).toHaveAccessibleName("LAN sharing on");
   await settingsTrigger.click();
   await expect(settings).toHaveAttribute("data-menu-phase", "open");

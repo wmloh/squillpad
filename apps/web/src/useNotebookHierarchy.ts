@@ -114,7 +114,13 @@ export function useNotebookHierarchy({
         return;
       }
       const route = parsePageRoute(location.hash);
-      if (route.projectId === current.notebook.projectId && !containsRoute(current, route)) return;
+      if (
+        route.projectId === current.notebook.projectId &&
+        route.home !== true &&
+        !containsRoute(current, route)
+      ) {
+        return;
+      }
       setSelection(resolveSelection(current, route));
     };
     window.addEventListener("hashchange", navigate);

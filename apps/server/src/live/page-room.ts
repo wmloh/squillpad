@@ -36,6 +36,8 @@ export interface HostPageRoom extends RuntimeFiles {
   canonicalBlocked: boolean;
   deletionState?: "pending" | "retired";
   idleTimer?: ReturnType<typeof setTimeout> | undefined;
+  /** The profile behind the latest client or host edit; null for the host or anonymous clients. */
+  lastEditor?: string | null;
   /** Set once an idle room has left the room map; a joining client must load a fresh room. */
   released?: boolean;
 }

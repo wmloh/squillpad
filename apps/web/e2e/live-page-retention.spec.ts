@@ -1,4 +1,4 @@
-import { expect, expectSaved, HOST, test, type Page } from "./support";
+import { gotoStarterPage, expect, expectSaved, HOST, test, type Page } from "./support";
 
 interface SyncStatus {
   readonly activeRooms: number;
@@ -32,7 +32,7 @@ test("releases inactive pages to a stable count and delivers a pinned offline ed
   const peer = await peerContext.newPage();
   const openSockets = trackSyncSockets(left);
   try {
-    await left.goto("/");
+    await gotoStarterPage(left);
     await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     const pages = left.locator(".page-list > li > .page-select");
     const firstNew = await pages.count();
@@ -111,7 +111,7 @@ test("retries after releasing the warm page that holds the only host slot", asyn
   expect((await page.request.post(`${HOST}/api/sharing`, { data: { clientLimit: 1 } })).ok()).toBe(
     true,
   );
-  await page.goto("/");
+  await gotoStarterPage(page);
   const synchronized = page.getByText("Synced", { exact: true });
   await expect(synchronized).toBeVisible();
   const firstPage = page.url();

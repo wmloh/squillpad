@@ -235,6 +235,8 @@ export const CANVAS_TOOLBAR_HEIGHT_MIN = 24;
 export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
 export interface SpatialCanvasHandle {
+  /** Centers an element after the page's opening fit, for example a block opened from a list. */
+  readonly centerElement: (elementId: string) => void;
   readonly exportMarkdownPage: () => void;
   readonly exportPng: () => Promise<void>;
   readonly exportSvg: () => void;
@@ -3344,6 +3346,16 @@ function SpatialCanvasImpl(
   useImperativeHandle(
     ref,
     () => ({
+      centerElement: (elementId: string) => {
+        // The opening fit runs on the next frame; center after it.
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() =>
+            centerCanvasElement(
+              elementsRef.current.find((candidate) => candidate.id === elementId),
+            ),
+          ),
+        );
+      },
       exportMarkdownPage: fileCommands.exportMarkdownPage,
       exportPng: fileCommands.exportPng,
       exportSvg: fileCommands.exportSvg,
@@ -3351,7 +3363,7 @@ function SpatialCanvasImpl(
         if (!readOnlyRef.current) markdownImportRef.current?.click();
       },
     }),
-    [fileCommands],
+    [centerCanvasElement, fileCommands],
   );
   useEffect(() => {
     const handleWindowPaste = (event: ClipboardEvent) => {

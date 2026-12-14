@@ -214,6 +214,28 @@ export async function reopenHost(request: APIRequestContext) {
   expect(await request.get(`${HOST}/e2e/reopen`)).toBeOK();
 }
 
+/**
+ * Loads the notebook on its starter page through the page route. A fresh tab otherwise opens on
+ * Home, which shows no canvas.
+ */
+export async function gotoStarterPage(page: Page): Promise<void> {
+  const response = await page.request.get("/api/hierarchy");
+  expect(response).toBeOK();
+  const hierarchy = (await response.json()) as {
+    readonly notebook: { readonly projectId: string };
+    readonly sections: readonly {
+      readonly manifest: { readonly id: string };
+      readonly pages: readonly { readonly id: string }[];
+    }[];
+  };
+  const section = hierarchy.sections[0];
+  const starter = section?.pages[0];
+  if (section === undefined || starter === undefined) throw new Error("Missing starter page");
+  await page.goto(
+    `/#/projects/${hierarchy.notebook.projectId}/sections/${section.manifest.id}/pages/${starter.id}`,
+  );
+}
+
 /** Opens `url` in a new browser context that has no cached pages or IndexedDB state. */
 export async function openFreshClient(
   browser: Browser,

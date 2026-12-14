@@ -1,4 +1,4 @@
-import { expect, openNewPage, test, type Page } from "./support";
+import { gotoStarterPage, expect, openNewPage, test, type Page } from "./support";
 
 const DRAWING_PREFERENCES_KEY = "squillpad:drawing-preferences:v1";
 
@@ -26,7 +26,7 @@ test("draws with touch in fullscreen when touch navigation is disabled", async (
   await page.addInitScript((key) => {
     window.localStorage.setItem(key, JSON.stringify({ penDrawsTouchNavigates: false }));
   }, DRAWING_PREFERENCES_KEY);
-  await page.goto("/");
+  await gotoStarterPage(page);
   const canvas = await openNewPage(page);
   await page.getByRole("button", { name: "Pen", exact: true }).click();
 
@@ -74,7 +74,7 @@ test.describe("two-finger double tap", () => {
   test("undoes with a ripple on the focused canvas and leaves two-finger panning alone", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoStarterPage(page);
     const canvas = await openNewPage(page);
     await page.getByRole("button", { name: "Pen", exact: true }).click();
     const bounds = await canvas.boundingBox();

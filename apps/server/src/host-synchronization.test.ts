@@ -541,6 +541,85 @@ describe("host synchronization", () => {
     });
   });
 
+  it("lists open tasks from live and saved pages and ticks them through either", async () => {
+    const fixture = await startHost(undefined, { materializeDelayMs: 0 });
+    const { sectionId, pageId: livePageId } = fixture;
+    const closedId = (await fixture.hierarchy.createPage(sectionId, "Closed")).createdId;
+    const archivedId = (await fixture.hierarchy.createPage(sectionId, "Archived")).createdId;
+    await fixture.hierarchy.savePageContent(sectionId, closedId, [markdownRecord()], {
+      [MARKDOWN_ID]: "- [x] Done\n- [ ] Closed task",
+    });
+    await fixture.hierarchy.savePageContent(sectionId, archivedId, [markdownRecord()], {
+      [MARKDOWN_ID]: "- [ ] Hidden task",
+    });
+    await fixture.hierarchy.updatePageArchived(sectionId, archivedId, true);
+    const live = client(fixture.url, fixture.projectId, livePageId);
+    await synced(live);
+    // Unsaved live edits count: the room is read rather than the canonical files.
+    replacePageContent(live.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "Notes\n- [ ] Live task" },
+    });
+    const http = (path: string) => new URL(path, fixture.url.replace("ws:", "http:"));
+    const tasks = async () =>
+      ((await (await fetch(http("/api/hierarchy/tasks"))).json()) as { tasks: unknown[] }).tasks;
+    const check = async (task: Record<string, unknown>) => {
+      const response = await fetch(http("/api/hierarchy/tasks/check"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(task),
+      });
+      expect(response.ok).toBe(true);
+      return ((await response.json()) as { checked: boolean }).checked;
+    };
+    const liveTask = {
+      sectionId,
+      pageId: livePageId,
+      objectId: MARKDOWN_ID,
+      line: 1,
+      text: "Live task",
+    };
+    const closedTask = {
+      sectionId,
+      pageId: closedId,
+      objectId: MARKDOWN_ID,
+      line: 1,
+      text: "Closed task",
+    };
+    await eventually(async () => (await tasks()).length === 2);
+    expect(await tasks()).toEqual([liveTask, closedTask]);
+
+    expect(await check(closedTask)).toBe(true);
+    expect(await check(closedTask)).toBe(false);
+    expect((await fixture.hierarchy.loadPage(sectionId, closedId)).markdown).toEqual({
+      [MARKDOWN_ID]: "- [x] Done\n- [x] Closed task",
+    });
+    expect(await check({ ...liveTask, text: "Edited elsewhere" })).toBe(false);
+    expect(await check(liveTask)).toBe(true);
+    await eventually(
+      () =>
+        materializePageDocument(live.document).markdown[MARKDOWN_ID] === "Notes\n- [x] Live task",
+    );
+    expect(await tasks()).toEqual([]);
+
+    // Both saves are in the activity index, newest first, without a profile on this host.
+    await eventually(async () => {
+      const saved = await fixture.hierarchy.loadPage(sectionId, livePageId);
+      return saved.markdown[MARKDOWN_ID] === "Notes\n- [x] Live task";
+    });
+    await eventually(async () => {
+      const { pages } = (await (await fetch(http("/api/hierarchy/activity"))).json()) as {
+        pages: { pageId: string; editor: string | null }[];
+      };
+      return pages[0]?.pageId === livePageId && pages.length === 3;
+    });
+    await fixture.synchronization.pageActivity.settled();
+    const stored = JSON.parse(
+      await readFile(join(fixture.root, ".squillpad-runtime", "page-activity.json"), "utf8"),
+    ) as { pages: Record<string, { editor: string | null }> };
+    expect(stored.pages[closedId]?.editor).toBeNull();
+  });
+
   it("rejects manual saves when the page has no synchronization room", async () => {
     const fixture = await startHost();
     const missing = client(fixture.url, fixture.projectId, MARKDOWN_ID);

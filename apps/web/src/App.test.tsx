@@ -454,16 +454,30 @@ describe("App session and chrome", () => {
     expect(
       parsePageRoute(`#/projects/${PROJECT_ID}/sections/${SECTION_ID}/pages/${PAGE_ID}`),
     ).toEqual({ projectId: PROJECT_ID, sectionId: SECTION_ID, pageId: PAGE_ID });
+    expect(parsePageRoute(`#/projects/${PROJECT_ID}/home`)).toEqual({
+      projectId: PROJECT_ID,
+      home: true,
+    });
     expect(parsePageRoute("#/settings")).toEqual({});
   });
 
-  it("resolves invalid transient selection to canonical first entries", () => {
+  it("opens Home when no route or stored selection names a page", () => {
     history.replaceState(null, "", "#/settings");
     sessionStorage.clear();
     expect(resolveSelection(hierarchy, { sectionId: "missing", pageId: "missing" })).toEqual({
       sectionId: SECTION_ID,
+      home: true,
+    });
+    expect(resolveSelection(hierarchy, { sectionId: SECTION_ID, pageId: "missing" })).toEqual({
+      sectionId: SECTION_ID,
       pageId: PAGE_ID,
     });
+    history.replaceState(null, "", `#/projects/${PROJECT_ID}/home`);
+    expect(resolveSelection(hierarchy, { sectionId: SECTION_ID, pageId: PAGE_ID })).toEqual({
+      sectionId: SECTION_ID,
+      home: true,
+    });
+    history.replaceState(null, "", "#/");
   });
 
   it("moves ordered IDs without mutating the source", () => {

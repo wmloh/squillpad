@@ -59,6 +59,8 @@ import { EXTERNAL_CANONICAL_ORIGIN, PagePersistenceScheduler } from "./live/page
 
 /** Origin of host edits that keep `[[Page]]` links pointing at renamed or moved pages. */
 const PAGE_LINK_REWRITE_ORIGIN = "page-link-rewrite";
+/** Origin of host edits made for a client outside the page, such as ticking a dashboard task. */
+const HOST_MARKDOWN_EDIT_ORIGIN = "host-markdown-edit";
 import {
   clearIdleTimer,
   disposeRoom,
@@ -92,6 +94,7 @@ import {
   writeSynchronizationGeneration,
 } from "./live/runtime-page-store.js";
 import { consoleLogger, type StructuredLogger } from "./logging.js";
+import { PageActivityIndex } from "./page-activity.js";
 import { isLoopbackAddress } from "./security.js";
 
 export type { CanonicalMaterializationStatus } from "./live/page-room.js";
@@ -146,6 +149,8 @@ export interface HostSynchronizationOptions {
  * save, release room documents, then close the WebSocket server.
  */
 export class HostSynchronizationService {
+  /** Page modification times and last editors, updated by every canonical page save. */
+  readonly pageActivity: PageActivityIndex;
   readonly #options: HostSynchronizationOptions;
   readonly #logger: StructuredLogger;
   readonly #rooms = new Map<string, Promise<HostPageRoom>>();
@@ -173,6 +178,8 @@ export class HostSynchronizationService {
   #notifyClientsOnClose = false;
   #connectedClients = 0;
   readonly #manualSaves = new WeakSet<WebSocket>();
+  /** The signed-in profile of each client socket, or null for the host or an anonymous client. */
+  readonly #clientEditors = new WeakMap<WebSocket, string | null>();
   #localClientCount = 0;
   #clientLimit: number;
   #sharingEnabled: boolean;
@@ -183,6 +190,7 @@ export class HostSynchronizationService {
 
   constructor(options: HostSynchronizationOptions) {
     this.#options = options;
+    this.pageActivity = new PageActivityIndex(options.projectRoot);
     this.#projectId = options.projectId;
     this.#logger = options.logger ?? consoleLogger;
     this.#sharingEnabled = options.sharingEnabled ?? true;
@@ -286,6 +294,7 @@ export class HostSynchronizationService {
         return;
       }
       this.#webSockets.handleUpgrade(request, socket, head, (client) => {
+        this.#clientEditors.set(client, authentication?.status(request).username ?? null);
         const authorized = () => authentication?.acceptsRequest(request, true) ?? true;
         const hostAuthorized = () =>
           localClient && (authentication?.isHostRequest(request, true) ?? true);
@@ -480,6 +489,61 @@ export class HostSynchronizationService {
     return pageIds;
   }
 
+  /** Returns the current content of loaded pages, keyed by page ID. */
+  async loadedPageContent(): Promise<ReadonlyMap<string, SynchronizedPageContent>> {
+    const result = new Map<string, SynchronizedPageContent>();
+    for (const room of await this.#loadedRooms()) {
+      if (room.deletionState !== undefined) continue;
+      try {
+        result.set(room.identity.pageId, materializePageDocument(room.document));
+      } catch {
+        // An unreadable room is skipped; its page is read from canonical files instead.
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Edits one Markdown block for `editor`: through the page's live room when it is loaded, so
+   * clients receive the change and autosave persists it, otherwise in the canonical files.
+   * Returns false when `edit` declines the current source.
+   */
+  editPageMarkdown(
+    sectionId: string,
+    pageId: string,
+    objectId: string,
+    edit: (source: string) => string | undefined,
+    editor: string | null,
+  ): Promise<boolean> {
+    return this.#serializeCanonicalOperation(async () => {
+      if (this.#closed || this.#repositoryOperationActive) {
+        throw new Error("The host is stopping or busy with a repository snapshot");
+      }
+      const room = (await this.#loadedRooms()).find(
+        (candidate) =>
+          candidate.identity.pageId === pageId && candidate.deletionState === undefined,
+      );
+      if (room !== undefined) {
+        const source = materializePageDocument(room.document).markdown[objectId];
+        const next = source === undefined ? undefined : edit(source);
+        if (next === undefined) return false;
+        room.lastEditor = editor;
+        updateMarkdownSource(room.document, objectId, next, HOST_MARKDOWN_EDIT_ORIGIN);
+        return true;
+      }
+      const stored = await this.#options.hierarchy.loadPage(sectionId, pageId);
+      const source = stored.markdown[objectId];
+      const next = source === undefined ? undefined : edit(source);
+      if (next === undefined) return false;
+      await this.#options.hierarchy.savePageContent(sectionId, pageId, stored.canvas, {
+        ...stored.markdown,
+        [objectId]: next,
+      });
+      this.pageActivity.record(pageId, editor);
+      return true;
+    });
+  }
+
   /**
    * Duplicates pages from one capture of their loaded rooms without flushing or marking them saved.
    * Each receipt is a room revision a client observed after sending its edits on that page's socket.
@@ -562,6 +626,7 @@ export class HostSynchronizationService {
     this.#presence.clear();
     this.#pageStatuses.clear();
     this.#canonicalErrors.clear();
+    this.pageActivity.reset();
     this.#projectId = projectId;
     this.#hierarchyRevision += 1;
     await cleanupRuntimeCache(this.#options.projectRoot);
@@ -874,6 +939,7 @@ export class HostSynchronizationService {
     if (this.#sharingEnabled || reconciled) await this.#persistence.compact(room);
     this.#publishRoomStatus(room);
     document.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin instanceof WebSocket) room.lastEditor = this.#clientEditors.get(origin) ?? null;
       const message = syncUpdateMessage(update);
       for (const client of this.#broadcastClients(room)) {
         if (client !== origin) send(client, message);
@@ -1029,6 +1095,7 @@ export class HostSynchronizationService {
       throw error;
     }
     this.#watcher.completeWrites(expected, true);
+    this.pageActivity.record(room.identity.pageId, room.lastEditor);
   }
 
   #disconnect(room: HostPageRoom, client: WebSocket): void {

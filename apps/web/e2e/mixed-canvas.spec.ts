@@ -1,5 +1,6 @@
 import type { WebSocketRoute } from "@playwright/test";
 import {
+  gotoStarterPage,
   canonicalPage,
   chooseRectangle,
   drag,
@@ -25,7 +26,7 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
 }) => {
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
-  await page.goto("/");
+  await gotoStarterPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   await expect(canvas).toBeVisible();
   const bounds = (await canvas.boundingBox())!;
@@ -139,7 +140,7 @@ test("mixed content shares layers, gestures, history and canonical reopening", a
 test("clipboard and page history preserve sources, IDs, and independent geometry", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
   await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
@@ -218,7 +219,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
 });
 
 test("undoes and redoes custom palette and Markdown style edits", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
   await openNewPage(page);
   await page.getByRole("button", { name: "Pen", exact: true }).click();
@@ -278,7 +279,7 @@ test("undoes and redoes custom palette and Markdown style edits", async ({ page 
 });
 
 test("pastes, copies, moves, and groups embedded clipboard images", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
   await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
@@ -355,7 +356,7 @@ test("pastes, copies, moves, and groups embedded clipboard images", async ({ pag
 test("docks primary tools in one row and keeps other commands in labeled menus", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await page.getByRole("button", { name: "Text", exact: true }).click();
   const toolbar = page.locator(".canvas-toolbar:not(.is-fullscreen)");
   await expect(toolbar).toHaveAttribute("data-density", "full");
@@ -532,7 +533,7 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
 });
 
 test("keeps the fullscreen button icon centered at custom toolbar heights", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
 
   const measureIconOffset = async () =>
@@ -586,7 +587,7 @@ test("keeps the fullscreen button icon centered at custom toolbar heights", asyn
 
 test("keeps the Edit styles menu below its trigger and inside the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
-  await page.goto("/");
+  await gotoStarterPage(page);
   await page.getByRole("button", { name: "Text", exact: true }).click();
 
   const trigger = page.locator(".markdown-style-menu > summary");
@@ -626,7 +627,7 @@ test("keeps the Edit styles menu below its trigger and inside the viewport", asy
 });
 
 test("animates the custom palette editor below its palette in fullscreen", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
   await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
@@ -691,7 +692,7 @@ test("animates the custom palette editor below its palette in fullscreen", async
 test("opens the fullscreen radial toolbar after a long press and blocks context menus", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   await expect(canvas).toBeVisible();
   await expect(
@@ -876,7 +877,7 @@ test("commits delayed clipboard pastes on top of concurrent edits", async ({ bro
   const errors: Error[] = [];
   left.on("pageerror", (error) => errors.push(error));
   try {
-    await left.goto("/");
+    await gotoStarterPage(left);
     await expect(left.getByText("Synced", { exact: true })).toBeVisible();
     await openNewPage(left);
     await expect(left.getByText("Synced", { exact: true })).toBeVisible();
@@ -1005,7 +1006,7 @@ test("abandons a delayed paste when the client becomes read-only", async ({ page
     server.onMessage((frame) => socket.send(frame));
   });
   const holdUploads = await controlUploads(page);
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");

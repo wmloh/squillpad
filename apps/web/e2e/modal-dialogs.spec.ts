@@ -1,4 +1,4 @@
-import { expect, openNewPage, test, type Locator, type Page } from "./support";
+import { gotoStarterPage, expect, openNewPage, test, type Locator, type Page } from "./support";
 
 const pageItems = (page: Page) => page.locator(".page-list > li[data-reorder-id]");
 
@@ -22,7 +22,7 @@ const isModal = (dialog: Locator) =>
 test("keeps destructive confirmation modal and returns focus to a surviving control", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const target = pageItems(page).last();
@@ -101,7 +101,7 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
     }
     return json({ error: "Not available in this test" }, 503);
   });
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const syncButton = page.getByRole("button", { name: "GitHub snapshots", exact: true });

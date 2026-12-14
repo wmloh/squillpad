@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import {
+  gotoStarterPage,
   canonicalPage,
   expect,
   HOST,
@@ -36,7 +37,7 @@ test("restores an image removed by cleanup for undo and redo in an open session"
 }) => {
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.getByLabel("Infinite page canvas");

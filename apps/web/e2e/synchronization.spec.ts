@@ -1,4 +1,5 @@
 import {
+  gotoStarterPage,
   drag,
   expect,
   expectSaved,
@@ -14,7 +15,7 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
   const left = await leftContext.newPage();
   const right = await rightContext.newPage();
   try {
-    await Promise.all([left.goto("/"), right.goto("/")]);
+    await Promise.all([gotoStarterPage(left), gotoStarterPage(right)]);
     await Promise.all([
       expect(left.getByText("Synced", { exact: true })).toBeVisible(),
       expect(right.getByText("Synced", { exact: true })).toBeVisible(),

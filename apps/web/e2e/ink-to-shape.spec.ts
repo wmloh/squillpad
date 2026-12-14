@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import {
+  gotoStarterPage,
   expect,
   expectSaved,
   openFreshClient,
@@ -26,7 +27,7 @@ const rectangle = [
 ];
 
 async function freshPage(page: Page) {
-  await page.goto("/");
+  await gotoStarterPage(page);
   const canvas = page.getByLabel("Infinite page canvas", { exact: true });
   await expect(canvas).toBeVisible();
   await openNewPage(page);

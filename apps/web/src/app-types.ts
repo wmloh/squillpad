@@ -12,9 +12,14 @@ export type HierarchyCommand = Readonly<Record<string, unknown>> & { readonly ac
 /** A hierarchy command response; create and duplicate commands also name the item they added. */
 export type HierarchyCommandResult = NotebookHierarchy & { readonly createdId?: string };
 
+/**
+ * The open section and page. `home` opens the notebook dashboard instead of a page; its section
+ * stays selected in the sidebar so pages can still be created there.
+ */
 export interface Selection {
   readonly sectionId?: string;
   readonly pageId?: string;
+  readonly home?: true;
 }
 
 export interface PageRoute extends Selection {
@@ -85,3 +90,29 @@ export interface ProjectPresenceResponse {
 }
 
 export type CanvasFullscreenPhase = "closed" | "opening" | "open" | "closing";
+
+/** When a page last changed and who changed it, from the host's activity index. */
+export interface PageActivityEntry {
+  readonly pageId: string;
+  readonly modifiedAt: string;
+  readonly editor: string | null;
+}
+
+export interface PageActivityResponse {
+  readonly revision: number;
+  readonly pages: readonly PageActivityEntry[];
+}
+
+/** An unchecked task item in a Markdown block, as the host lists it. */
+export interface NotebookTask {
+  readonly sectionId: string;
+  readonly pageId: string;
+  readonly objectId: string;
+  readonly line: number;
+  readonly text: string;
+}
+
+export interface NotebookTasksResponse {
+  readonly tasks: readonly NotebookTask[];
+  readonly truncated: boolean;
+}

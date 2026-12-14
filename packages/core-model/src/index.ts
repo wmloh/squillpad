@@ -4,6 +4,7 @@ export * from "./shape-geometry.js";
 export * from "./canvas-spatial-index.js";
 export * from "./hierarchy.js";
 export * from "./markdown-interoperability.js";
+export * from "./markdown-tasks.js";
 export * from "./notebook-organization.js";
 export * from "./page-links.js";
 export * from "./profile-preferences.js";

@@ -1,4 +1,12 @@
-import { expect, openNewPage, openToolbarMenu, shapesMenuTrigger, stroke, test } from "./support";
+import {
+  gotoStarterPage,
+  expect,
+  openNewPage,
+  openToolbarMenu,
+  shapesMenuTrigger,
+  stroke,
+  test,
+} from "./support";
 
 for (const theme of ["light", "dark"] as const) {
   test(`selects nested ink through filled and selected shape interiors in ${theme} mode`, async ({
@@ -10,7 +18,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 2560, height: 1440 });
       await page.emulateMedia({ reducedMotion: "reduce" });
     }
-    await page.goto("/");
+    await gotoStarterPage(page);
     const canvas = page.getByLabel("Infinite page canvas", { exact: true });
     await expect(canvas).toBeVisible();
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) {

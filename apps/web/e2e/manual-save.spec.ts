@@ -5,6 +5,7 @@ import {
   type PagePersistenceResponse,
 } from "@squillpad/synchronization";
 import {
+  gotoStarterPage,
   canonicalPage,
   drag,
   expect,
@@ -73,7 +74,7 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
 
   await setAutosave(0);
   await setSharing(false);
-  await page.goto("/");
+  await gotoStarterPage(page);
   const canvas = page.getByLabel("Infinite page canvas");
   const saveNow = page.getByRole("button", {
     name: "Save status: Save now",
@@ -192,7 +193,7 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
 });
 
 test("a failed save never satisfies the saved-page check", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   const canvas = await openNewPage(page);
   const bounds = (await canvas.boundingBox())!;
   await page.getByRole("button", { name: "Pen", exact: true }).click();

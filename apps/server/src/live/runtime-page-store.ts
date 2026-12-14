@@ -119,6 +119,29 @@ export async function writeSynchronizationGeneration(
   await atomicWrite(path, new TextEncoder().encode(`${generation}\n`));
 }
 
+/** Reads a file directly under `.squillpad-runtime`, or undefined when it does not exist. */
+export async function readRuntimeFile(
+  projectRoot: string,
+  name: string,
+): Promise<Uint8Array | undefined> {
+  const path = join(projectRoot, ".squillpad-runtime", name);
+  await assertRuntimePath(projectRoot, path);
+  return readOptional(path);
+}
+
+/** Atomically replaces a file directly under `.squillpad-runtime`. */
+export async function writeRuntimeFile(
+  projectRoot: string,
+  name: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  const path = join(projectRoot, ".squillpad-runtime", name);
+  await assertRuntimePath(projectRoot, path);
+  await mkdir(join(projectRoot, ".squillpad-runtime"), { recursive: true });
+  await assertRuntimePath(projectRoot, path);
+  await atomicWrite(path, bytes);
+}
+
 function synchronizationGenerationPath(projectRoot: string): string {
   return join(projectRoot, ".squillpad-runtime", "synchronization-generation");
 }

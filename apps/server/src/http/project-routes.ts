@@ -30,6 +30,7 @@ import {
 
 import { AuthenticationError, type AuthenticationService } from "../authentication.js";
 import type { HostSynchronizationService } from "../host-synchronization.js";
+import { checkOpenTask, collectOpenTasks } from "../notebook-tasks.js";
 import { PAGE_LINK_REWRITING_ACTIONS, rewritePageLinksAfterChange } from "../page-link-rewrite.js";
 import {
   requireProjectSettingsHostAuthorization,
@@ -95,7 +96,13 @@ export const pageRoutes: HostRoute = {
   matches: (url) => url.startsWith("/api/pages/"),
   pausedDuringSnapshot: always,
   handle: (request, response, { options }) =>
-    handlePageRequest(request, response, options.hierarchy),
+    handlePageRequest(
+      request,
+      response,
+      options.hierarchy,
+      options.synchronization,
+      options.authentication,
+    ),
 };
 
 async function handleProjectSettingsRequest(
@@ -145,6 +152,8 @@ async function handlePageRequest(
   request: IncomingMessage,
   response: ServerResponse,
   hierarchy: ProjectHierarchyService | undefined,
+  synchronization: HostSynchronizationService | undefined,
+  authentication: AuthenticationService | undefined,
 ): Promise<void> {
   if (hierarchy === undefined) {
     sendJson(response, 503, { error: NO_PROJECT_MESSAGE });
@@ -200,7 +209,9 @@ async function handlePageRequest(
       // Storage validates the records and their Markdown sources before writing.
       const canvas = requiredArray(body, "canvas") as unknown as readonly CanvasRecord[];
       const markdown = requiredStringRecord(body, "markdown");
-      sendJson(response, 200, await hierarchy.savePageContent(sectionId, pageId, canvas, markdown));
+      const saved = await hierarchy.savePageContent(sectionId, pageId, canvas, markdown);
+      synchronization?.pageActivity.record(pageId, authentication?.status(request).username);
+      sendJson(response, 200, saved);
       return;
     }
     sendJson(response, 405, { error: "Method not allowed" });
@@ -239,6 +250,43 @@ async function handleHierarchyRequest(
       sendJson(response, 200, {
         items: await hierarchy.loadTrash(),
         canPurge: hostPurgeAuthorized(authentication, request),
+      });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/api/hierarchy/activity") {
+      const current = await hierarchy.load();
+      sendJson(
+        response,
+        200,
+        synchronization === undefined
+          ? { revision: 0, pages: [] }
+          : {
+              revision: synchronization.pageActivity.revision,
+              pages: await synchronization.pageActivity.list(current),
+            },
+      );
+      return;
+    }
+    if (request.method === "GET" && request.url === "/api/hierarchy/tasks") {
+      sendJson(response, 200, await collectOpenTasks(hierarchy, synchronization));
+      return;
+    }
+    if (request.method === "POST" && request.url === "/api/hierarchy/tasks/check") {
+      const body = await readJsonObject(request);
+      const task = {
+        sectionId: requiredString(body, "sectionId"),
+        pageId: requiredString(body, "pageId"),
+        objectId: requiredString(body, "objectId"),
+        line: optionalInteger(body, "line") ?? -1,
+        text: requiredString(body, "text"),
+      };
+      assertId(task.sectionId);
+      assertId(task.pageId);
+      assertId(task.objectId);
+      if (task.line < 0) throw new Error("line must be a whole number");
+      const editor = authentication?.status(request).username ?? null;
+      sendJson(response, 200, {
+        checked: await checkOpenTask(hierarchy, synchronization, task, editor),
       });
       return;
     }

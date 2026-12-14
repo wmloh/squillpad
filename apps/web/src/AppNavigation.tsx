@@ -177,6 +177,9 @@ export interface AppNavigationProps {
   readonly settings: AppSettingsProps;
   readonly recycleBin: RecycleBinProps;
   readonly pageShortcuts: PageShortcutsState;
+  /** True while the notebook dashboard is shown instead of a page. */
+  readonly homeActive: boolean;
+  readonly onOpenHome: () => void;
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
   readonly onRenameSection: (title: string) => void;
@@ -232,6 +235,8 @@ export function AppNavigation({
   pageShortcuts,
   onCreateSection,
   onCreatePage,
+  homeActive,
+  onOpenHome,
   onRenameSection,
   onSectionColorChange,
   onSetIcon,
@@ -1006,6 +1011,27 @@ export function AppNavigation({
           className="navigation-sidebar"
           onContextMenu={(event) => event.preventDefault()}
         >
+          <div className="navigation-home" aria-hidden={!navigationOpen} inert={!navigationOpen}>
+            <button
+              className={["navigation-home__button", homeActive ? "is-active" : ""]
+                .filter(Boolean)
+                .join(" ")}
+              type="button"
+              aria-current={homeActive ? "page" : undefined}
+              disabled={navigationDisabled}
+              title="Notebook home: tasks, recent changes and shortcuts"
+              onClick={() => {
+                onOpenHome();
+                if (navigationOverlay) onCloseNavigation({ restoreFocus: true });
+              }}
+            >
+              <NotebookIconGlyph
+                icon={{ kind: "built-in", name: "home" }}
+                className="navigation-home__icon"
+              />
+              Home
+            </button>
+          </div>
           <PageShortcuts
             favorites={pageShortcuts.favorites}
             recent={pageShortcuts.recent}

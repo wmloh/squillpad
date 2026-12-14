@@ -1,4 +1,4 @@
-import { expect, openNewPage, test, type Page } from "./support";
+import { gotoStarterPage, expect, openNewPage, test, type Page } from "./support";
 
 test.setTimeout(60_000);
 
@@ -12,7 +12,7 @@ async function drag(page: Page, start: { x: number; y: number }, end: { x: numbe
 test("keeps a live, movable, proportional reference view across page navigation", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   const sourceCanvas = await openNewPage(page);
   const sourceCanvasBounds = await sourceCanvas.boundingBox();
   if (sourceCanvasBounds === null) throw new Error("Source canvas bounds are unavailable");
@@ -142,7 +142,7 @@ test("a peer releases a deleted page and its reference while the surviving page 
   page,
   browser,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   const survivorUrl = page.url();
   await openNewPage(page);

@@ -1,4 +1,4 @@
-import { expect, openNewPage, pasteImage, test, type Page } from "./support";
+import { gotoStarterPage, expect, openNewPage, pasteImage, test, type Page } from "./support";
 
 const notification = (page: Page) => page.locator(".operation-failure-notification");
 
@@ -9,7 +9,7 @@ async function openFileMenu(page: Page) {
 test("reports a failed image upload once and retries without partial objects or extra history", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.locator(".page-workspace .spatial-canvas");
@@ -65,7 +65,7 @@ test("reports a failed image upload once and retries without partial objects or 
 test("keeps import cancellation quiet and explains unsupported Markdown files", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const input = page.locator('input[type="file"][accept*=".md"]');
@@ -96,7 +96,7 @@ test("keeps import cancellation quiet and explains unsupported Markdown files", 
 test("shows export failures in fullscreen and retries the export for the same page", async ({
   page,
 }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await openNewPage(page);
   const canvas = page.locator(".page-workspace .spatial-canvas");
