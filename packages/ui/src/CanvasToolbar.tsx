@@ -66,7 +66,12 @@ const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
 };
 
 import { canvasToolAction, type CanvasTool } from "./canvas-tool-actions";
-import { shortcutAria, titleWithShortcut, useShortcutBindings } from "./keyboard-shortcut-context";
+import {
+  shortcutAria,
+  shortcutHint,
+  titleWithShortcut,
+  useShortcutBindings,
+} from "./keyboard-shortcut-context";
 
 type CanvasToolAction = ReturnType<typeof canvasToolAction>;
 
@@ -93,7 +98,7 @@ const MORE_TOOLS = [
   },
 ] as const;
 
-/** Roomiest first: labels drop to icons, then Undo and Redo move into the Edit menu. */
+/** Roomiest first: buttons tighten, then Undo and Redo move into the Edit menu. */
 const TOOLBAR_DENSITIES = ["full", "compact", "minimal"] as const;
 
 export interface CanvasToolbarProps {
@@ -383,7 +388,7 @@ export function CanvasToolbar({
         <ToolButton
           action={{ ...getToolAction("select"), active: !layersOpen && tool === "select" }}
           label="Select"
-          title={titleWithShortcut("Select or lasso", shortcuts, "tool.select")}
+          shortcut={shortcutHint(shortcuts, "tool.select")}
           icon={<SelectToolIcon />}
         />
         <button
@@ -393,18 +398,18 @@ export function CanvasToolbar({
           aria-label="Layers"
           aria-pressed={layersOpen}
           aria-expanded={layersOpen}
-          title="Layers"
           onClick={onLayers}
         >
           <ToolIcon>
             <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
           </ToolIcon>
           <span className="canvas-toolbar-label">Layers</span>
+          <ToolbarTooltip label="Layers" />
         </button>
         <ToolButton
           action={{ ...getToolAction("pan"), active: !layersOpen && tool === "pan" }}
           label="Hand"
-          title={`${titleWithShortcut("Hand", shortcuts, "tool.pan")}; hold Space to drag or scroll; add Shift to scroll sideways`}
+          shortcut={shortcutHint(shortcuts, "tool.pan")}
           icon={<HandToolIcon />}
         />
       </div>
@@ -417,25 +422,25 @@ export function CanvasToolbar({
         <ToolButton
           action={getToolAction("text")}
           label="Text"
-          title={titleWithShortcut("Text", shortcuts, "tool.text")}
+          shortcut={shortcutHint(shortcuts, "tool.text")}
           icon={<TextToolIcon />}
         />
         <ToolButton
           action={getToolAction("pen")}
           label="Pen"
-          title={titleWithShortcut("Pen", shortcuts, "tool.pen")}
+          shortcut={shortcutHint(shortcuts, "tool.pen")}
           icon={<PenToolIcon />}
         />
         <ToolButton
           action={getToolAction("highlighter")}
           label="Highlighter"
-          title={titleWithShortcut("Highlighter", shortcuts, "tool.highlighter")}
+          shortcut={shortcutHint(shortcuts, "tool.highlighter")}
           icon={<HighlighterToolIcon />}
         />
         <ToolButton
           action={getToolAction("eraser")}
           label="Erase"
-          title={titleWithShortcut("Erase", shortcuts, "tool.eraser")}
+          shortcut={shortcutHint(shortcuts, "tool.eraser")}
           icon={<EraserToolIcon />}
         />
         <details
@@ -456,11 +461,6 @@ export function CanvasToolbar({
           <summary
             className={activeShapeTool !== undefined ? "is-active" : ""}
             aria-disabled={readOnly}
-            title={
-              activeShapeTool === undefined
-                ? "Choose a shape tool"
-                : `Shapes: ${SHAPE_TOOL_LABELS[activeShapeTool]} tool selected`
-            }
             onClick={(event) => {
               if (readOnly) {
                 event.preventDefault();
@@ -473,6 +473,13 @@ export function CanvasToolbar({
           >
             <ShapeToolIcon shapeTool={activeShapeTool ?? "rectangle"} />
             <span className="canvas-toolbar-label">Shapes</span>
+            <ToolbarTooltip
+              label={
+                activeShapeTool === undefined
+                  ? "Shapes"
+                  : `Shapes: ${SHAPE_TOOL_LABELS[activeShapeTool]}`
+              }
+            />
           </summary>
           <div
             className="canvas-tool-menu__content"
@@ -510,11 +517,6 @@ export function CanvasToolbar({
             aria-label={
               activeMoreTool === undefined ? "More tools" : `More tools: ${activeMoreTool.label}`
             }
-            title={
-              activeMoreTool === undefined
-                ? "More tools: board, template, table, laser, space and picture in picture"
-                : `More tools: ${activeMoreTool.label} selected`
-            }
             onClick={(event) => {
               const details = event.currentTarget.parentElement;
               if (details instanceof HTMLDetailsElement) onPositionMiscellaneousMenu(details);
@@ -523,6 +525,12 @@ export function CanvasToolbar({
           >
             {activeMoreTool?.icon ?? <MoreToolsIcon />}
             <span className="canvas-toolbar-label">{activeMoreTool?.label ?? "More tools"}</span>
+            <ToolbarTooltip
+              label={activeMoreTool?.label ?? "More tools"}
+              shortcut={
+                activeMoreTool?.tool === "laser" ? shortcutHint(shortcuts, "tool.laser") : undefined
+              }
+            />
           </summary>
           <div
             className="canvas-tool-menu__content"
@@ -585,7 +593,6 @@ export function CanvasToolbar({
         >
           <summary
             aria-label="Edit"
-            title="Edit: clipboard, layer order, grouping and locking"
             onClick={(event) => {
               const details = event.currentTarget.parentElement;
               if (details instanceof HTMLDetailsElement) onPositionMiscellaneousMenu(details);
@@ -594,6 +601,7 @@ export function CanvasToolbar({
           >
             <EditMenuIcon />
             <span className="canvas-toolbar-label">Edit</span>
+            <ToolbarTooltip label="Edit" />
           </summary>
           <div
             className="canvas-tool-menu__content"
@@ -718,21 +726,21 @@ export function CanvasToolbar({
           className="canvas-toolbar-button"
           aria-keyshortcuts={shortcutAria(shortcuts, "edit.undo")}
           disabled={undo.disabled}
-          title={titleWithShortcut("Undo", shortcuts, "edit.undo")}
           onClick={undo.onClick}
         >
           <UndoIcon />
           <span className="canvas-toolbar-label">Undo</span>
+          <ToolbarTooltip label="Undo" shortcut={shortcutHint(shortcuts, "edit.undo")} />
         </button>
         <button
           className="canvas-toolbar-button"
           aria-keyshortcuts={shortcutAria(shortcuts, "edit.redo")}
           disabled={redo.disabled}
-          title={titleWithShortcut("Redo", shortcuts, "edit.redo")}
           onClick={redo.onClick}
         >
           <RedoIcon />
           <span className="canvas-toolbar-label">Redo</span>
+          <ToolbarTooltip label="Redo" shortcut={shortcutHint(shortcuts, "edit.redo")} />
         </button>
       </div>
       {fullscreen && (
@@ -1127,10 +1135,13 @@ export function CanvasToolbar({
         data-toolbar-primary
         aria-pressed={fullscreen}
         aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-        title={fullscreen ? "Exit fullscreen (Escape)" : "Enter fullscreen"}
         onClick={() => onFullscreenChange(!fullscreen)}
       >
         {fullscreen ? <FullscreenExitIcon /> : <FullscreenEnterIcon />}
+        <ToolbarTooltip
+          label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          shortcut={fullscreen ? "Escape" : undefined}
+        />
       </button>
     </div>
   );
@@ -1199,12 +1210,12 @@ function closeToolbarMenuOnEscape(event: KeyboardEvent<HTMLDetailsElement>) {
 function ToolButton({
   action,
   label,
-  title,
+  shortcut,
   icon,
 }: {
   readonly action: CanvasToolAction;
   readonly label: string;
-  readonly title: string;
+  readonly shortcut: string | undefined;
   readonly icon: ReactNode;
 }) {
   return (
@@ -1213,12 +1224,31 @@ function ToolButton({
       disabled={action.disabled}
       aria-pressed={action.active}
       aria-keyshortcuts={action.shortcut}
-      title={title}
       onClick={action.select}
     >
       {icon}
       <span className="canvas-toolbar-label">{label}</span>
+      <ToolbarTooltip label={label} shortcut={shortcut} />
     </button>
+  );
+}
+
+/**
+ * The hover and focus tooltip under an icon-only toolbar control. It repeats the control's
+ * accessible name, so assistive technology skips it.
+ */
+function ToolbarTooltip({
+  label,
+  shortcut,
+}: {
+  readonly label: string;
+  readonly shortcut?: string | undefined;
+}) {
+  return (
+    <span className="canvas-toolbar-tooltip" aria-hidden="true">
+      {label}
+      {shortcut !== undefined && <kbd className="canvas-toolbar-tooltip__shortcut">{shortcut}</kbd>}
+    </span>
   );
 }
 

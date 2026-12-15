@@ -177,12 +177,19 @@ function canvasWithTool(tool: string, node: ReactNode = <SpatialCanvas pageId={P
 }
 
 /** Accessible names and visible labels of every interactive control. */
+/** A control's text without decorations hidden from assistive technology, such as tooltips. */
+function accessibleText(control: Element): string | undefined {
+  const copy = control.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent?.trim();
+}
+
 function controlNames(root: ParentNode): string[] {
   return [...root.querySelectorAll("button, summary, input, select, a")].flatMap((control) =>
     [
       control.getAttribute("aria-label"),
       control.getAttribute("title"),
-      control.textContent?.trim(),
+      accessibleText(control),
     ].filter((name): name is string => name !== null && name !== undefined && name !== ""),
   );
 }
@@ -781,7 +788,6 @@ describe("App canvas", () => {
         "Select",
         "Layers",
         "Hand",
-        "Pen (P)",
         "Pen",
         "Highlighter",
         "Erase",
@@ -821,7 +827,7 @@ describe("App canvas", () => {
           ".canvas-toolbar > [data-toolbar-primary] > details > summary",
         ].join(", "),
       ),
-    ].map((control) => control.textContent?.trim());
+    ].map(accessibleText);
     expect(docked).toEqual([
       "Select",
       "Layers",
@@ -836,6 +842,13 @@ describe("App canvas", () => {
       "Undo",
       "Redo",
     ]);
+    // Docked controls are icon-only; a styled tooltip replaces the native title.
+    const pen = [...toolbar.querySelectorAll(".canvas-toolbar-button")].find(
+      (control) => accessibleText(control) === "Pen",
+    );
+    expect(pen?.hasAttribute("title")).toBe(false);
+    expect(pen?.querySelector(".canvas-toolbar-tooltip")?.firstChild?.textContent).toBe("Pen");
+    expect(pen?.querySelector(".canvas-toolbar-tooltip__shortcut")?.textContent).toBe("P");
     const moreTools = toolbar.querySelector(".canvas-more-tools-menu");
     for (const name of ["Laser", "Insert space", "Picture in picture"]) {
       expect(moreTools?.textContent, name).toContain(name);

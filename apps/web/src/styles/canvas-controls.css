@@ -266,7 +266,7 @@
 .markdown-style-editor__color-pair input[type="color"]:disabled {
   cursor: default;
 }
-/* Docked commands: icon plus label, grouped so each group adapts as one unit. */
+/* Docked commands: icon buttons grouped so each group adapts as one unit. */
 .canvas-toolbar .canvas-toolbar-group {
   flex-wrap: nowrap;
   align-items: center;
@@ -291,8 +291,8 @@
   gap: var(--ui-space-2);
   padding-inline: var(--ui-space-2);
 }
-.canvas-toolbar[data-density="compact"] .canvas-toolbar-label,
-.canvas-toolbar[data-density="minimal"] .canvas-toolbar-label {
+/* Docked commands show only icons; the label stays as the accessible name. */
+.canvas-toolbar .canvas-toolbar-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -303,6 +303,90 @@
 .canvas-toolbar[data-density="compact"] .canvas-toolbar-button,
 .canvas-toolbar[data-density="minimal"] .canvas-toolbar-button {
   padding-inline: var(--ui-space-3);
+}
+/* Name and shortcut under a docked icon control, shown after a short hover or on keyboard focus. */
+.canvas-toolbar .canvas-toolbar-button,
+.canvas-toolbar-group > .canvas-tool-menu > summary {
+  position: relative;
+}
+.canvas-toolbar-tooltip {
+  position: absolute;
+  top: calc(100% + var(--ui-space-4));
+  left: 50%;
+  z-index: 30;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) var(--ui-space-5);
+  visibility: hidden;
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-secondary-leading);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--app-surface);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-frosted-shadow);
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  transform: translate(-50%, -0.2rem) scale(0.96);
+  transform-origin: top center;
+  transition:
+    opacity var(--ui-motion-menu-out) var(--ui-motion-exit),
+    transform var(--ui-motion-menu-out) var(--ui-motion-exit),
+    visibility 0s linear var(--ui-motion-menu-out);
+}
+.canvas-toolbar-tooltip__shortcut {
+  color: var(--app-muted);
+  font-family: inherit;
+  font-size: 0.85em;
+  font-weight: var(--type-secondary-weight);
+}
+.canvas-toolbar :is(button, summary):hover > .canvas-toolbar-tooltip,
+.canvas-toolbar :is(button, summary):focus-visible > .canvas-toolbar-tooltip {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity var(--ui-motion-menu-in) var(--ui-motion-snappy) 350ms,
+    transform var(--ui-motion-menu-in) var(--ui-motion-snappy) 350ms,
+    visibility 0s linear 350ms;
+}
+/* An open menu already names its trigger, so its tooltip would only cover the panel. */
+.canvas-toolbar .canvas-tool-menu[open] > summary > .canvas-toolbar-tooltip {
+  display: none;
+}
+/* Keep the tooltips at the toolbar's ends inside the clipped canvas frame. */
+.canvas-toolbar > [data-toolbar-primary]:first-child > :first-child > .canvas-toolbar-tooltip {
+  left: 0;
+  transform: translate(0, -0.2rem) scale(0.96);
+  transform-origin: top left;
+}
+.canvas-toolbar
+  > [data-toolbar-primary]:first-child
+  > :first-child:is(:hover, :focus-visible)
+  > .canvas-toolbar-tooltip {
+  transform: translate(0, 0) scale(1);
+}
+.canvas-toolbar .canvas-fullscreen-button > .canvas-toolbar-tooltip {
+  right: 0;
+  left: auto;
+  transform: translate(0, -0.2rem) scale(0.96);
+  transform-origin: top right;
+}
+.canvas-toolbar .canvas-fullscreen-button:is(:hover, :focus-visible) > .canvas-toolbar-tooltip {
+  transform: translate(0, 0) scale(1);
+}
+/* Dim a disabled control's icon rather than the whole button, so its tooltip stays legible. */
+.canvas-toolbar button:disabled:has(> .canvas-toolbar-tooltip) {
+  opacity: 1;
+}
+.canvas-toolbar button:disabled > :not(.canvas-toolbar-tooltip) {
+  opacity: 0.5;
 }
 .canvas-toolbar[data-density="minimal"] .canvas-history-group {
   display: none;

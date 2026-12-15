@@ -1,4 +1,4 @@
-import { autocompletion } from "@codemirror/autocomplete";
+import { autocompletion, completionStatus } from "@codemirror/autocomplete";
 import {
   defaultKeymap,
   history,
@@ -10,7 +10,7 @@ import {
 } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Prec } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -157,6 +157,21 @@ export function useMarkdownEditor({
         extensions: [
           MARKDOWN_EDITOR_SETUP,
           markdown(),
+          // Ahead of the completion keymap, which would otherwise spend Escape on cancelling a
+          // suggestion query that has not shown a menu yet, leaving the editor open.
+          Prec.highest(
+            keymap.of([
+              {
+                key: "Escape",
+                run: (currentView) => {
+                  if (completionStatus(currentView.state) === "active") return false;
+                  callbacksRef.current.onCommit(currentView.state.doc.toString());
+                  callbacksRef.current.onFinishEditing();
+                  return true;
+                },
+              },
+            ]),
+          ),
           autocompletion({
             override: [
               pageLinkCompletionSource(() => pageLinksRef.current?.index),
@@ -211,10 +226,7 @@ export function useMarkdownEditor({
               return false;
             },
             keydown: (event, currentView) => {
-              if (
-                event.key === "Escape" ||
-                (event.key === "Enter" && (event.metaKey || event.ctrlKey))
-              ) {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
                 callbacksRef.current.onCommit(currentView.state.doc.toString());
                 callbacksRef.current.onFinishEditing();

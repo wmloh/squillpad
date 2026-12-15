@@ -561,12 +561,12 @@ test("keeps the fullscreen button icon centered at custom toolbar heights", asyn
 
   for (const height of [24, 120]) {
     await expect(page.getByRole("button", { name: "Enter fullscreen", exact: true })).toBeVisible();
-    await page.locator(".topbar-settings > summary").click();
+    await page.locator(".section-settings > summary").click();
     const toolbarHeight = page.getByLabel("Canvas toolbar height", { exact: true });
     await toolbarHeight.fill(String(height));
     await toolbarHeight.blur();
     await expect(toolbarHeight).toHaveValue(String(height));
-    await page.locator(".topbar-settings > summary").click();
+    await page.locator(".section-settings > summary").click();
     await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
     await expect(page.locator(".canvas-toolbar.is-fullscreen")).toBeVisible();
     await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
@@ -578,7 +578,7 @@ test("keeps the fullscreen button icon centered at custom toolbar heights", asyn
     await expect(page.locator(".canvas-toolbar:not(.is-fullscreen)")).toBeVisible();
   }
 
-  await page.locator(".topbar-settings > summary").click();
+  await page.locator(".section-settings > summary").click();
   const toolbarHeight = page.getByLabel("Canvas toolbar height", { exact: true });
   await toolbarHeight.fill("44");
   await toolbarHeight.blur();
@@ -706,13 +706,13 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   });
   expect(contextMenuWasPrevented).toBe(true);
 
+  // The radial toolbar is a setting that starts enabled.
+  const settings = page.locator(".section-settings > summary");
+  await settings.click();
+  await expect(page.getByRole("checkbox", { name: "Radial toolbar", exact: true })).toBeChecked();
+  await settings.click();
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
-  const radialToggle = page.getByRole("checkbox", {
-    name: "Enable long-press radial toolbar",
-    exact: true,
-  });
-  await expect(radialToggle).toBeChecked();
   await page.getByRole("button", { name: "Pen", exact: true }).click();
   await page.getByRole("button", { name: "Use ink color #fb923c", exact: true }).click();
   await page.getByLabel("Ink thickness", { exact: true }).fill("30");
@@ -811,7 +811,15 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   await penSector.click();
   await expect(page.getByRole("button", { name: "Pen", exact: true })).toHaveClass(/is-active/);
 
-  await radialToggle.uncheck();
+  // Disabling the setting stops the long-press from opening the radial toolbar.
+  await page.getByRole("button", { name: "Exit fullscreen", exact: true }).click();
+  await settings.click();
+  const radialSetting = page.getByRole("checkbox", { name: "Radial toolbar", exact: true });
+  await radialSetting.press("Space");
+  await expect(radialSetting).not.toBeChecked();
+  await settings.click();
+  await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
+  await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
   await expect(radialMenu).toHaveCount(0);
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
