@@ -1,5 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { hostname } from "node:os";
 import { join } from "node:path";
 
 import { startHostService, type HostServiceOptions } from "./host-service.js";
@@ -84,6 +86,48 @@ it("uses the project sharing default and toggles remote access without stopping 
     clientLimit: 5,
     clientSlotsUsed: 1,
   });
+});
+
+it("answers the unauthenticated hello only while LAN sharing is enabled", async () => {
+  const { root, session, hierarchy } = await disposableProject({
+    title: "Studio notes",
+    passwordsRequired: true,
+  });
+  await hierarchy.updateLanSharingDefault(false);
+  await session.close();
+  const service = await startService({ port: 0, projectPath: root });
+  const helloUrl = `${service.origin}/api/host/hello`;
+  const remoteHello = () =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      // A non-127.0.0.1 loopback source counts as a remote client.
+      const request = httpRequest(helloUrl, { localAddress: "127.0.0.2" }, (response) => {
+        let body = "";
+        response.on("data", (chunk) => (body += String(chunk)));
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+      });
+      request.on("error", reject);
+      request.end();
+    });
+
+  expect((await fetch(helloUrl)).status).toBe(404);
+  expect((await remoteHello()).status).toBe(403);
+
+  const enabled = await postJson(
+    `${service.origin}/api/sharing`,
+    { enabled: true },
+    { authorization: `Bearer ${service.accessToken}` },
+  );
+  expect(enabled.status).toBe(200);
+  const shared = await remoteHello();
+  expect(shared.status).toBe(200);
+  expect(JSON.parse(shared.body)).toEqual({
+    service: "squillpad",
+    version: 1,
+    projectName: "Studio notes",
+    machineName: hostname(),
+    passwordsRequired: true,
+  });
+  expect((await fetch(helloUrl, { method: "POST" })).status).toBe(401);
 });
 
 it("applies a host-only client limit in memory and resets it on relaunch", async () => {

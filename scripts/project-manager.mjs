@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
 
+import { createNetworkHostStore, defaultProbePorts } from "./network-hosts.mjs";
+
 const modulePath = fileURLToPath(import.meta.url);
 const scriptsDirectory = dirname(modulePath);
 const repositoryRoot = resolve(scriptsDirectory, "..");
@@ -17,6 +19,7 @@ const maximumBodyBytes = 16 * 1024;
 const maximumLineLength = 8 * 1024;
 const commandOutputLimit = 64 * 1024;
 const launcherDiagnosticLimit = 16 * 1024;
+const networkHostsFile = join(launcherDirectory, "network-hosts.json");
 
 const contentTypes = {
   "/": ["index.html", "text/html; charset=utf-8"],
@@ -437,11 +440,40 @@ export function startProjectLauncher(command, args, options = {}) {
   };
 }
 
+async function handleNetworkHostRequest(request, response, pathname, networkHosts) {
+  if (request.method === "GET" && pathname === "/api/network-hosts") {
+    sendJson(response, 200, { hosts: await networkHosts.list() });
+    return;
+  }
+  if (request.method === "POST" && pathname === "/api/network-hosts") {
+    const body = await readJson(request);
+    if (body === null || typeof body !== "object") throw new Error("Invalid request.");
+    sendJson(response, 201, await networkHosts.add({ address: body.address, port: body.port }));
+    return;
+  }
+  if (request.method === "POST" && pathname === "/api/network-hosts/refresh") {
+    sendJson(response, 200, { hosts: await networkHosts.refresh() });
+    return;
+  }
+  if (request.method === "POST" && pathname === "/api/network-hosts/remove") {
+    const body = await readJson(request);
+    if (body === null || typeof body.id !== "string")
+      throw new Error("Network host id is required.");
+    sendJson(response, 200, { hosts: await networkHosts.remove(body.id) });
+    return;
+  }
+  sendJson(response, 404, { error: "Not found." });
+}
+
 export async function startProjectManager({ openBrowserWindow = true } = {}) {
   const token = randomBytes(24).toString("base64url");
   let handoffStarted = false;
   let creationInProgress = false;
   let pendingLaunch;
+  const networkHosts = createNetworkHostStore(networkHostsFile, {
+    ports: async () =>
+      defaultProbePorts((await listProjects()).map((project) => project.defaultPort)),
+  });
   const server = createServer(async (request, response) => {
     try {
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -468,6 +500,10 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
       }
       if (request.method === "GET" && requestUrl.pathname === "/api/projects") {
         sendJson(response, 200, { projects: await listProjects() });
+        return;
+      }
+      if (requestUrl.pathname.startsWith("/api/network-hosts")) {
+        await handleNetworkHostRequest(request, response, requestUrl.pathname, networkHosts);
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/create") {

@@ -53,6 +53,16 @@ export const sharingRoute: HostRoute = {
   },
 };
 
+/** Unauthenticated identification for project managers probing the LAN while sharing is on. */
+export const helloRoute: HostRoute = {
+  matches: (url, method) => method === "GET" && url === "/api/host/hello",
+  handle: (_request, response, { options }) => {
+    const hello = options.hello?.();
+    if (hello === undefined) sendJson(response, 404, { error: "Not found" });
+    else sendJson(response, 200, hello);
+  },
+};
+
 export const healthRoute: HostRoute = {
   matches: (url, method) => method === "GET" && url === "/health",
   handle: (_request, response) => {

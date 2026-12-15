@@ -33,7 +33,7 @@ apps/:
     src/:
       main.ts: Node host entry point
       index.ts: Host service public exports
-      host-service.ts: Host and project lifecycle, including the LAN or loopback listen address
+      host-service.ts: Host and project lifecycle, including the LAN or loopback listen address and the LAN hello identification
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups including templates, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
@@ -102,8 +102,9 @@ packages/:
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
-  project-manager.mjs: Local project discovery, creation with access settings, and launching
-  project-manager-ui/: Project manager browser interface
+  project-manager.mjs: Local project discovery, creation with access settings, launching, and network host routes
+  network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
+  project-manager-ui/: Project manager browser interface with local projects and network hosts
   "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
   check-package-boundaries.mjs: Workspace dependency and source import checks
 launchers/: Local project launchers

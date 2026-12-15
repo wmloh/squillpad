@@ -16,10 +16,21 @@ import type { HostSynchronizationService } from "../host-synchronization.js";
 import type { RepositorySynchronizationService } from "../repository-synchronization.js";
 import type { HostSecurityOptions } from "../security.js";
 
+/** Public identification for project managers on the LAN; never includes credentials. */
+export interface HostHello {
+  readonly service: "squillpad";
+  readonly version: 1;
+  readonly projectName: string;
+  readonly machineName: string;
+  readonly passwordsRequired: boolean;
+}
+
 export interface HostServerOptions extends HostSecurityOptions {
   readonly cleanupRuntimeCache?: () => Promise<RuntimeCacheCleanupResult>;
   readonly authentication?: AuthenticationService;
   readonly sharing?: () => unknown;
+  /** Unauthenticated host identification; undefined while LAN sharing is off. */
+  readonly hello?: () => HostHello | undefined;
   readonly setSharingEnabled?: (enabled: boolean) => Promise<void>;
   readonly setClientLimit?: (limit: number) => Promise<void>;
   readonly onHierarchyMutation?: (

@@ -1,4 +1,4 @@
-import { networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -90,6 +90,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       ? (readLanSharingDefault(notebook!.settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED)
       : false;
     token = projectOpen ? createAccessToken() : undefined;
+    let projectName = notebook?.title ?? "";
     let sharing: HostSharing = lanHostingAvailable
       ? {
           available: true,
@@ -134,6 +135,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             cleanupOrphanImageAssets: () => projectSession.cleanupOrphanImageAssets(),
             reloadCanonical: async (projectId) => {
               const restored = await projectSession.loadNotebook();
+              projectName = restored.title;
               await authentication?.updatePasswordPolicy(
                 readPasswordsRequired(restored.settings.metadata),
                 () => Promise.resolve(),
@@ -236,6 +238,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     };
     const onHierarchyMutation = (action: string, next: NotebookManifest | undefined): void => {
       if (next === undefined) return;
+      projectName = next.title;
       if (
         lanHostingAvailable &&
         (action === "update-lan-sharing-default" || action === "import-project-settings")
@@ -277,6 +280,16 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           }),
       allowedOrigins,
       sharing: currentSharing,
+      hello: () =>
+        sharing.enabled && authentication !== undefined
+          ? {
+              service: "squillpad",
+              version: 1,
+              projectName,
+              machineName: hostname(),
+              passwordsRequired: authentication.passwordsRequired,
+            }
+          : undefined,
       ...(projectOpen
         ? {
             sharingEnabled: () => sharing.enabled,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -37,7 +38,7 @@ async function creationFixture(context) {
   ]) {
     await mkdir(directory, { recursive: true });
   }
-  for (const filename of ["create-new-project.sh", "project-manager.mjs"]) {
+  for (const filename of ["create-new-project.sh", "project-manager.mjs", "network-hosts.mjs"]) {
     await copyFile(new URL(filename, import.meta.url), join(scripts, filename));
   }
 
@@ -126,18 +127,27 @@ test("creation script writes default and explicit access choices to the notebook
   );
 });
 
-test("project manager validates access choices and passes default and explicit flags", async (context) => {
-  const { root, manager, env } = await creationFixture(context);
+/** Starts the project manager from a fixture and returns its URL and session token. */
+async function launchManager(context, manager, env) {
   const child = spawn(process.execPath, [manager], { env, stdio: ["ignore", "pipe", "inherit"] });
   const exited = once(child, "exit");
-  try {
-    const lines = createInterface({ input: child.stdout });
-    const [announcement] = await Promise.race([
-      once(lines, "line"),
-      exited.then(() => assert.fail("Project manager exited before announcing its URL.")),
-    ]);
-    const url = new URL(announcement.slice("SquillPad project manager: ".length));
-    const token = new URLSearchParams(url.hash.slice(1)).get("token");
+  context.after(async () => {
+    child.kill();
+    await exited;
+  });
+  const lines = createInterface({ input: child.stdout });
+  const [announcement] = await Promise.race([
+    once(lines, "line"),
+    exited.then(() => assert.fail("Project manager exited before announcing its URL.")),
+  ]);
+  const url = new URL(announcement.slice("SquillPad project manager: ".length));
+  return { url, token: new URLSearchParams(url.hash.slice(1)).get("token") };
+}
+
+test("project manager validates access choices and passes default and explicit flags", async (context) => {
+  const { root, manager, env } = await creationFixture(context);
+  const { url, token } = await launchManager(context, manager, env);
+  {
     const create = (name, choices = {}) =>
       fetch(new URL("/api/create", url), {
         method: "POST",
@@ -161,10 +171,66 @@ test("project manager validates access choices and passes default and explicit f
     assert.equal(explicitResponse.status, 201);
     assert.equal((await explicitResponse.json()).project.name, "explicit");
     await assertCreation(root, "explicit", true, false);
-  } finally {
-    child.kill();
-    await exited;
   }
+});
+
+test("project manager adds, refreshes, opens and removes a network host", async (context) => {
+  const { root, manager, env } = await creationFixture(context);
+  const { url, token } = await launchManager(context, manager, env);
+  const call = async (path, body) => {
+    const response = await fetch(new URL(path, url), {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", "X-SquillPad-Manager-Token": token },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const hello = {
+    service: "squillpad",
+    version: 1,
+    machineName: "studio",
+    passwordsRequired: true,
+  };
+  const host = createHttpServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ ...hello, projectName: "Studio notes" }));
+  });
+  host.listen(0, "127.0.0.1");
+  await once(host, "listening");
+  context.after(() => host.close());
+  const { port } = host.address();
+
+  assert.deepEqual((await call("/api/network-hosts")).body, { hosts: [] });
+  const rejected = await call("/api/network-hosts", { address: "8.8.8.8", port });
+  assert.equal(rejected.status, 400);
+  assert.match(rejected.body.error, /not a private network address/);
+
+  const added = await call("/api/network-hosts", { address: `127.0.0.1:${port}`, port: null });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.host.url, `http://127.0.0.1:${port}/`);
+  assert.equal(added.body.host.online, true);
+  assert.equal(added.body.host.projectName, "Studio notes");
+  const saved = JSON.parse(await readFile(join(root, "launchers/network-hosts.json"), "utf8"));
+  assert.equal(saved.hosts.length, 1);
+  assert.equal(saved.hosts[0].url, undefined);
+  assert.equal(saved.hosts[0].online, undefined);
+
+  // Adding the same host again updates it instead of duplicating it.
+  assert.equal(
+    (await call("/api/network-hosts", { address: "127.0.0.1", port })).body.hosts.length,
+    1,
+  );
+
+  host.closeAllConnections();
+  await new Promise((resolve) => host.close(resolve));
+  const offline = await call("/api/network-hosts/refresh", {});
+  assert.equal(offline.body.hosts[0].online, false);
+  assert.ok(offline.body.hosts[0].problem);
+  assert.equal(offline.body.hosts[0].projectName, "Studio notes");
+
+  const id = offline.body.hosts[0].id;
+  assert.deepEqual((await call("/api/network-hosts/remove", { id })).body, { hosts: [] });
+  assert.equal((await call("/api/network-hosts/remove", { id })).status, 400);
 });
 
 function createSink() {

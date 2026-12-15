@@ -30,16 +30,60 @@
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
       <section class="workspace" aria-label="SquillPad project manager">
-        <section class="catalog" aria-labelledby="catalog-heading">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">On this host</p>
-              <h2 id="catalog-heading">Existing projects</h2>
+        <div class="catalog-column">
+          <section class="catalog" aria-labelledby="catalog-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">On this host</p>
+                <h2 id="catalog-heading">Existing projects</h2>
+              </div>
+              <button class="quiet-button" id="refresh-projects" type="button">Refresh</button>
             </div>
-            <button class="quiet-button" id="refresh-projects" type="button">Refresh</button>
-          </div>
-          <div id="project-list" class="project-list" aria-live="polite" aria-busy="true"></div>
-        </section>
+            <div id="project-list" class="project-list" aria-live="polite" aria-busy="true"></div>
+          </section>
+
+          <section class="catalog" aria-labelledby="network-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">On your network</p>
+                <h2 id="network-heading">Network hosts</h2>
+              </div>
+              <button class="quiet-button" id="refresh-hosts" type="button">Refresh</button>
+            </div>
+            <p class="supporting">
+              Add a SquillPad host on this network that has LAN sharing turned on. Leave the port
+              empty to try the usual ports.
+            </p>
+            <form id="host-form" class="host-form">
+              <label>
+                IP address or hostname
+                <input
+                  id="host-address"
+                  name="address"
+                  type="text"
+                  maxlength="260"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="192.168.1.20 or studio.local"
+                  required
+                />
+              </label>
+              <label>
+                Port
+                <input
+                  id="host-port"
+                  name="port"
+                  type="number"
+                  min="1"
+                  max="65535"
+                  placeholder="Auto"
+                />
+              </label>
+              <button class="primary-button" id="add-host" type="submit">Add host</button>
+            </form>
+            <div id="host-list" class="host-list" aria-live="polite" aria-busy="true"></div>
+          </section>
+        </div>
 
         <aside class="create-panel" aria-labelledby="create-heading">
           <div id="create-form-view">
@@ -153,6 +197,22 @@
         </div>
         <p class="project-problem" hidden></p>
         <button class="primary-button open-project" type="button">Open project</button>
+      </article>
+    </template>
+    <template id="host-template">
+      <article class="host-row">
+        <div class="host-details">
+          <div class="host-title">
+            <h3 class="host-project"></h3>
+            <span class="status-badge host-status"></span>
+          </div>
+          <p class="host-meta"></p>
+          <p class="project-problem host-problem" hidden></p>
+        </div>
+        <div class="host-actions">
+          <button class="primary-button open-host" type="button">Open</button>
+          <button class="quiet-button remove-host" type="button">Remove</button>
+        </div>
       </article>
     </template>
   </body>

@@ -16,7 +16,7 @@
     "test": "pnpm run build:shared && pnpm run check:test",
     "test:e2e": "pnpm run build:shared && pnpm --filter @squillpad/web test:e2e",
     "test:boundaries": "node scripts/check-package-boundaries.mjs",
-    "test:scripts": "node --test scripts/project-manager.test.mjs",
+    "test:scripts": "node --test scripts/project-manager.test.mjs scripts/network-hosts.test.mjs",
     "typecheck": "pnpm run build:shared && pnpm run check:types",
     "lint": "pnpm run build:shared && pnpm run check:lint",
     "check": "pnpm run build:shared && pnpm run check:lint && pnpm run check:types && pnpm run check:test",

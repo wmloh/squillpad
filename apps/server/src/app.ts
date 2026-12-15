@@ -5,6 +5,7 @@ import { sharingAuthorizationError } from "./http/authorization.js";
 import type { HostRoute, HostRouteContext, HostServerOptions } from "./http/host-route.js";
 import {
   healthRoute,
+  helloRoute,
   notebookHealthRoute,
   orphanImageCleanupRoute,
   presenceRoute,
@@ -35,6 +36,7 @@ const API_ROUTES: readonly HostRoute[] = [
   stopHostRoute,
   presenceRoute,
   sharingRoute,
+  helloRoute,
   healthRoute,
   repositoryRoutes,
   synchronizationStatusRoute,

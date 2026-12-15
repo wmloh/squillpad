@@ -205,6 +205,10 @@ export class AuthenticationService {
     };
   }
 
+  get passwordsRequired(): boolean {
+    return this.#passwordsRequired;
+  }
+
   async updatePasswordPolicy<T>(required: boolean, saveSettings: () => Promise<T>): Promise<T> {
     return this.#exclusive(async () => {
       // Flush any earlier revocation before a restart could accept passwordless sessions again.
