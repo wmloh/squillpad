@@ -1,10 +1,16 @@
 import {
   BOARD_CARD_LINE_HEIGHT,
   BOARD_CARD_PADDING_Y,
+  BOARD_CHIP_GAP,
+  BOARD_CHIP_HEIGHT,
+  BOARD_CHIP_ROW_HEIGHT,
   BOARD_PADDING,
   BOARD_TITLE_HEIGHT,
+  boardCardChipRows,
+  boardDueState,
   boardLayout,
   boundsOverlap,
+  localIsoDate,
   DEFAULT_MARKDOWN_FONT_SIZE,
   wrapBoardCardTitle,
   elementBounds,
@@ -273,6 +279,7 @@ function serializeElement(
 /** Draws a board from its shared layout so the export matches the canvas and the minimap. */
 function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): string {
   const layout = boardLayout(element);
+  const today = localIsoDate();
   const x = element.position[0] - region.x;
   const y = element.position[1] - region.y;
   const rect = (
@@ -306,6 +313,38 @@ function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): strin
             line,
           ),
         );
+      });
+      if (card.card.color !== undefined) {
+        parts.push(
+          `<rect x="${numberValue(card.x)}" y="${numberValue(card.y + 3)}" width="4" height="${numberValue(card.height - 6)}" rx="2" fill="${card.card.color}"/>`,
+        );
+      }
+      const chipTop = card.y + BOARD_CARD_PADDING_Y + card.lines * BOARD_CARD_LINE_HEIGHT;
+      boardCardChipRows(element, card.card).forEach((row, rowIndex) => {
+        const top = chipTop + rowIndex * BOARD_CHIP_ROW_HEIGHT + BOARD_CHIP_GAP;
+        for (const chip of row) {
+          const left = card.x + 13 + chip.x;
+          const state = chip.due === undefined ? "" : ` is-${boardDueState(chip.due, today)}`;
+          parts.push(
+            `<rect class="board-export-chip${state}" x="${numberValue(left)}" y="${numberValue(top)}" width="${numberValue(chip.width)}" height="${BOARD_CHIP_HEIGHT}" rx="4"/>`,
+          );
+          if (chip.color !== undefined) {
+            parts.push(
+              `<circle cx="${numberValue(left + 10)}" cy="${numberValue(top + BOARD_CHIP_HEIGHT / 2)}" r="4" fill="${chip.color}"/>`,
+            );
+          }
+          const label = chip.text || (chip.kind === "notes" ? "✎" : "");
+          if (label.length > 0) {
+            parts.push(
+              text(
+                "board-export-chip-text",
+                left + (chip.color === undefined ? 6 : 17),
+                top + 13,
+                label,
+              ),
+            );
+          }
+        }
       });
       if (card.card.pageId !== undefined) {
         parts.push(
@@ -454,11 +493,28 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
         };
   const board =
     theme === "dark"
-      ? { surface: "#1b1d1c", column: "#252826", card: "#2f3330", border: "#3e433f" }
-      : { surface: "#f3f5f4", column: "#e7ecea", card: "#ffffff", border: "#d2dbd5" };
+      ? {
+          surface: "#1b1d1c",
+          column: "#252826",
+          card: "#2f3330",
+          border: "#3e433f",
+          chip: "#3a3f3b",
+          soon: "#5a4a1c",
+          overdue: "#5c2a2a",
+        }
+      : {
+          surface: "#f3f5f4",
+          column: "#e7ecea",
+          card: "#ffffff",
+          border: "#d2dbd5",
+          chip: "#eef2f0",
+          soon: "#fbecc4",
+          overdue: "#f8d7d7",
+        };
   return [
     `.board-export{fill:${board.surface};stroke:${board.border}}.board-export-column{fill:${board.column}}.board-export-card{fill:${board.card};stroke:${board.border}}`,
     `.board-export-title,.board-export-column-name,.board-export-card-title,.board-export-card-link{font-family:Inter,ui-sans-serif,system-ui,sans-serif;fill:${colors.text}}.board-export-title{font-size:16px;font-weight:650}.board-export-column-name{font-size:13px;font-weight:650}.board-export-card-title{font-size:14px}.board-export-card-link{font-size:12px;fill:${colors.link}}`,
+    `.board-export-chip{fill:${board.chip}}.board-export-chip.is-soon{fill:${board.soon}}.board-export-chip.is-overdue{fill:${board.overdue}}.board-export-chip-text{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:11px;fill:${colors.text}}`,
     `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,
     ".markdown-export-content{overflow:hidden;overflow-wrap:anywhere}",
     ".markdown-export-content>:first-child{margin-top:0}.markdown-export-content>:last-child{margin-bottom:0}",

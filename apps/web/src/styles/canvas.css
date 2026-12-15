@@ -2012,6 +2012,343 @@
   font-size: 13px;
   font-weight: 650;
 }
+/* Kanban card details: accents, card face chips and the detail popover. */
+/* A board with an open menu or popover paints above selection frames and handles. */
+.canvas-element.kind-board:has(details.kanban-menu[open], .kanban-link-chooser) {
+  z-index: 6;
+}
+/* An outline paints above the board's own popovers, so the ring becomes a shadow below them. */
+.canvas-element.kind-board.is-selected:has(details.kanban-menu[open], .kanban-link-chooser) {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--app-surface),
+    0 0 0 4px var(--app-accent-strong);
+}
+.spatial-canvas:has(.canvas-element.kind-board details.kanban-menu[open])
+  .canvas-selection-overlay.kind-board {
+  visibility: hidden;
+}
+.kanban-details__add > summary svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.kanban-card.has-accent {
+  box-shadow:
+    inset 4px 0 0 var(--kanban-card-accent),
+    0 1px 2px color-mix(in srgb, var(--app-text) 10%, transparent);
+}
+.kanban-card.is-bar.has-accent {
+  background: color-mix(in srgb, var(--kanban-card-accent) 55%, transparent);
+}
+.kanban-card__chips {
+  flex: none;
+}
+.kanban-card__chip-row {
+  position: relative;
+  box-sizing: border-box;
+}
+.kanban-chip {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  color: var(--app-muted);
+  background: color-mix(in srgb, var(--app-text) 7%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.kanban-chip__content {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  min-width: 0;
+}
+.kanban-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kanban-chip__icon {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kanban-chip__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--kanban-chip-color);
+}
+.kanban-chip.is-label {
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--kanban-chip-color) 16%, transparent);
+}
+.kanban-chip.is-label .kanban-chip__dot {
+  margin-left: -1px;
+}
+.kanban-chip.is-soon {
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-status-warning) 26%, transparent);
+}
+.kanban-chip.is-overdue {
+  color: var(--app-danger);
+  background: var(--app-danger-background);
+  font-weight: 600;
+}
+.kanban-chip.is-high {
+  color: var(--app-danger);
+  font-weight: 600;
+}
+.kanban-chip.is-medium {
+  color: var(--app-text);
+}
+.kanban-chip.is-complete {
+  color: var(--app-text);
+  background: var(--app-positive-soft);
+}
+.kanban-card > .kanban-details {
+  right: 30px;
+}
+.kanban-details > summary,
+.kanban-board__density {
+  min-height: 22px;
+  padding: 0 3px;
+  list-style: none;
+}
+.kanban-details > summary {
+  background: var(--app-surface);
+}
+.kanban-details > summary svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kanban-board__density {
+  min-height: 26px;
+  padding: 0 8px;
+}
+.kanban-board__density[aria-pressed="true"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
+}
+.kanban-details__panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: -26px;
+  box-sizing: border-box;
+  display: grid;
+  gap: 10px;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid var(--app-glass-border-color, var(--app-control-border));
+  border-radius: var(--ui-radius-popover);
+  color: var(--app-text);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-shadow-floating);
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  font-size: 13px;
+  cursor: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .kanban-details__panel {
+    background: var(--app-surface);
+  }
+}
+.kanban-details__heading {
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kanban-details__empty {
+  margin: 0;
+  color: var(--app-muted);
+}
+.kanban-details .kanban-input {
+  font-size: 13px;
+}
+.kanban-detail {
+  display: grid;
+  gap: 6px;
+}
+.kanban-detail__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kanban-detail__name {
+  color: var(--app-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+.kanban-detail__remove,
+.kanban-label-option__delete {
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--app-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.kanban-detail__remove:hover,
+.kanban-label-option__delete:hover {
+  border-color: var(--app-accent-border);
+  color: var(--app-danger);
+  background: color-mix(in srgb, var(--app-text) 6%, transparent);
+}
+.kanban-detail__remove:focus-visible,
+.kanban-label-option__delete:focus-visible,
+.kanban-label-option__toggle:focus-visible,
+.kanban-color-choice:focus-visible {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 1px;
+}
+.kanban-detail__labels,
+.kanban-detail__new-label,
+.kanban-detail__checklist,
+.kanban-detail__notes,
+.kanban-detail__notes-editor {
+  display: grid;
+  gap: 6px;
+}
+.kanban-detail__label-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.kanban-label-option {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--kanban-chip-color) 12%, transparent);
+}
+.kanban-label-option__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--app-text);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.kanban-label-option__toggle[aria-pressed="true"] {
+  border-color: var(--kanban-chip-color);
+  background: color-mix(in srgb, var(--kanban-chip-color) 24%, transparent);
+  font-weight: 600;
+}
+.kanban-label-option__toggle:disabled {
+  cursor: default;
+}
+.kanban-color-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kanban-color-choice {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid var(--app-surface);
+  border-radius: 50%;
+  background: var(--kanban-chip-color);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--app-text) 20%, transparent);
+  cursor: pointer;
+}
+.kanban-color-choice[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--app-text);
+}
+.kanban-color-choice:disabled {
+  cursor: default;
+}
+.kanban-detail__progress {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+.kanban-detail__checklist ul {
+  display: grid;
+  max-height: 260px;
+  overflow: auto;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kanban-detail__checklist li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kanban-detail__checklist li.is-done .kanban-input {
+  color: var(--app-muted);
+  text-decoration: line-through;
+}
+.kanban-detail__checklist input[type="checkbox"] {
+  flex: none;
+  accent-color: var(--app-accent);
+}
+.kanban-detail__notes .markdown-content {
+  max-height: 220px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.kanban-detail__notes > .kanban-button,
+.kanban-detail__notes-editor > .kanban-button,
+.kanban-detail__new-label > .kanban-button {
+  justify-self: start;
+}
+.kanban-detail__notes-input {
+  resize: vertical;
+}
+.kanban-details__add {
+  justify-self: start;
+}
+.kanban-details__add > summary {
+  padding: 0 8px;
+}
+.kanban-details__add > .kanban-menu__content {
+  right: auto;
+  left: 0;
+}
 .canvas-minimap__element.is-board {
   fill: color-mix(in srgb, var(--app-accent) 16%, transparent);
 }

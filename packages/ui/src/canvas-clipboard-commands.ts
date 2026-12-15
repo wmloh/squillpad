@@ -1,6 +1,7 @@
 import {
   canonicalCoordinate,
   elementsByZ,
+  markdownSourceIds,
   expandGroupedSelection,
   type CanvasElement,
 } from "@squillpad/core-model";
@@ -202,9 +203,7 @@ async function captureSelection(context: ClipboardCommandContext): Promise<PageS
   const ids = expandGroupedSelection(elements, selectedIds);
   const copiedElements = elementsByZ(elements).filter((element) => ids.has(element.id));
   const copiedSources = Object.fromEntries(
-    copiedElements
-      .filter((element) => element.kind === "markdown")
-      .map((element) => [element.id, sources[element.id] ?? ""]),
+    markdownSourceIds(copiedElements).map((id) => [id, sources[id] ?? ""]),
   );
   const imageData = Object.fromEntries(
     await Promise.all(

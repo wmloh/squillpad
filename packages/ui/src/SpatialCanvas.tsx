@@ -991,7 +991,14 @@ function SpatialCanvasImpl(
   };
   const onMarkdownSourceChange = (id: string, source: string) => {
     if (readOnlyRef.current) return;
-    if (!elementsRef.current.some((element) => element.id === id && !isLockedElement(element)))
+    // A source belongs to a Markdown block or to the notes of a card on a board.
+    if (
+      !elementsRef.current.some(
+        (element) =>
+          !isLockedElement(element) &&
+          (element.id === id || (element.kind === "board" && element.cards[id]?.notes === true)),
+      )
+    )
       return;
     const before = sourcesRef.current[id];
     sourcesRef.current = { ...sourcesRef.current, [id]: source };

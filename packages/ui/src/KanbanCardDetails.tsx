@@ -1,0 +1,836 @@
+import {
+  addBoardChecklistItem,
+  addBoardLabel,
+  BOARD_ASSIGNEE_MAX,
+  BOARD_CARD_DETAIL_FIELDS,
+  BOARD_CARD_PRIORITIES,
+  BOARD_CHIP_GAP,
+  BOARD_CHIP_HEIGHT,
+  BOARD_ESTIMATE_MAX,
+  BOARD_LABEL_MAX,
+  BOARD_LABEL_NAME_MAX,
+  BOARD_TEXT_MAX,
+  boardCardChipRows,
+  boardDueState,
+  deleteBoardChecklistItem,
+  deleteBoardLabel,
+  isBoardDate,
+  orderedBoardChecklist,
+  orderedBoardLabels,
+  setBoardCardDetail,
+  toggleBoardCardLabel,
+  updateBoardChecklistItem,
+  type BoardCanvasRecord,
+  type BoardCard,
+  type BoardCardChip,
+  type BoardCardDetailField,
+  type BoardCardPriority,
+} from "@squillpad/core-model";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+
+import {
+  closeAnimatedMenuOnEscape,
+  finishAnimatedMenu,
+  prepareAnimatedMenu,
+  prepareAnimatedMenuFromSummary,
+  refreshAnimatedMenuOrigin,
+} from "./animated-menu";
+import { KanbanMenu } from "./KanbanMenu";
+import { MarkdownPreview } from "./MarkdownPreview";
+
+/** Board services from the host application, such as assignee suggestions. */
+export interface KanbanBoardServices {
+  /** Names offered for the assignee field; free text is accepted too. */
+  readonly assignees: readonly string[];
+}
+
+export const KanbanBoardContext = createContext<KanbanBoardServices>({ assignees: [] });
+
+type BoardUpdate = (board: BoardCanvasRecord) => BoardCanvasRecord;
+
+/** Label and accent colors; stored as data, so they stay the same in both themes. */
+export const BOARD_COLOR_PALETTE = [
+  "#d94848",
+  "#e08a1e",
+  "#c9a614",
+  "#3f9e4d",
+  "#2f80d1",
+  "#8656c9",
+  "#c34f9b",
+  "#6b7280",
+] as const;
+
+const FIELD_NAMES: Readonly<Record<BoardCardDetailField, string>> = {
+  due: "Due date",
+  priority: "Priority",
+  labels: "Labels",
+  assignee: "Assignee",
+  checklist: "Checklist",
+  estimate: "Estimate",
+  color: "Accent color",
+  notes: "Notes",
+};
+
+const PRIORITY_NAMES: Readonly<Record<BoardCardPriority, string>> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
+
+/** Filled card details as chips laid out by the shared board layout. */
+export function KanbanCardChips({
+  board,
+  card,
+  today,
+}: {
+  readonly board: BoardCanvasRecord;
+  readonly card: BoardCard;
+  readonly today: string;
+}) {
+  const rows = boardCardChipRows(board, card);
+  if (rows.length === 0) return null;
+  return (
+    <div className="kanban-card__chips" role="group" aria-label="Card details">
+      {rows.map((row, index) => (
+        <div
+          key={index}
+          className="kanban-card__chip-row"
+          style={{ height: BOARD_CHIP_HEIGHT, marginTop: BOARD_CHIP_GAP }}
+        >
+          {row.map((chip, chipIndex) => (
+            <span
+              key={chipIndex}
+              className={chipClassName(chip, today)}
+              title={chipDescription(chip, today)}
+              style={
+                {
+                  left: chip.x,
+                  width: chip.width,
+                  ...(chip.color === undefined ? {} : { "--kanban-chip-color": chip.color }),
+                } as CSSProperties
+              }
+            >
+              <span className="visually-hidden">{chipDescription(chip, today)}</span>
+              <span className="kanban-chip__content" aria-hidden="true">
+                <ChipIcon kind={chip.kind} />
+                {chip.text.length > 0 && <span className="kanban-chip__text">{chip.text}</span>}
+              </span>
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function chipClassName(chip: BoardCardChip, today: string): string {
+  const classes = ["kanban-chip", `is-${chip.kind}`];
+  if (chip.due !== undefined) classes.push(`is-${boardDueState(chip.due, today)}`);
+  if (chip.priority !== undefined) classes.push(`is-${chip.priority}`);
+  if (chip.complete === true) classes.push("is-complete");
+  return classes.join(" ");
+}
+
+function chipDescription(chip: BoardCardChip, today: string): string {
+  if (chip.due === undefined) return chip.description;
+  const state = boardDueState(chip.due, today);
+  return state === "overdue"
+    ? `${chip.description} (overdue)`
+    : state === "soon"
+      ? `${chip.description} (due soon)`
+      : chip.description;
+}
+
+function ChipIcon({ kind }: { readonly kind: BoardCardChip["kind"] }) {
+  if (kind === "label") return <span className="kanban-chip__dot" />;
+  const paths: Partial<Record<BoardCardChip["kind"], string>> = {
+    due: "M7 3v3M17 3v3M4 9h16M5 5h14v15H5z",
+    checklist: "M4 12l5 5L20 6",
+    assignee: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+    notes: "M5 4h14v16H5zM8 9h8M8 13h8M8 17h5",
+  };
+  const path = paths[kind];
+  if (path === undefined) return null;
+  return (
+    <svg className="kanban-chip__icon" viewBox="0 0 24 24">
+      <path d={path} />
+    </svg>
+  );
+}
+
+export interface KanbanCardDetailsProps {
+  readonly board: BoardCanvasRecord;
+  readonly cardId: string;
+  readonly card: BoardCard;
+  /** Fields can be changed; otherwise the popover only shows them. */
+  readonly editable: boolean;
+  readonly notes: string;
+  readonly today: string;
+  readonly onUpdate: (update: BoardUpdate) => void;
+  readonly onNotesChange?: ((source: string) => void) | undefined;
+  readonly createId: () => string;
+}
+
+/**
+ * A card's detail popover. It lists only the fields the card has or that were just added, and
+ * an "Add detail" menu offers the rest.
+ */
+export function KanbanCardDetails({
+  board,
+  cardId,
+  card,
+  editable,
+  notes,
+  today,
+  onUpdate,
+  onNotesChange,
+  createId,
+}: KanbanCardDetailsProps) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  // Fields added in this session stay visible while they are still empty.
+  const [added, setAdded] = useState<ReadonlySet<BoardCardDetailField>>(new Set());
+  const [focusField, setFocusField] = useState<BoardCardDetailField>();
+  const [editingNotes, setEditingNotes] = useState(false);
+  const present = BOARD_CARD_DETAIL_FIELDS.filter((field) => card[field] !== undefined);
+  const shown = BOARD_CARD_DETAIL_FIELDS.filter(
+    (field) => card[field] !== undefined || added.has(field),
+  );
+  const available = BOARD_CARD_DETAIL_FIELDS.filter((field) => !shown.includes(field));
+  const title = card.title || "Untitled";
+  const update = (change: (latest: BoardCanvasRecord) => BoardCanvasRecord) => {
+    if (editable) onUpdate(change);
+  };
+
+  // Content renders only while open, so the trigger origin is measured again once it exists.
+  useLayoutEffect(() => {
+    const details = ref.current;
+    if (open && details !== null && details.dataset.menuPhase === "opening") {
+      refreshAnimatedMenuOrigin(details);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (focusField === undefined || !open) return;
+    panelRef.current
+      ?.querySelector<HTMLElement>(
+        `[data-detail-field="${focusField}"] :is(input, select, textarea, button)`,
+      )
+      ?.focus({ preventScroll: true });
+    setFocusField(undefined);
+  }, [focusField, open, shown.length]);
+
+  const addField = (field: BoardCardDetailField) => {
+    setAdded((current) => new Set([...current, field]));
+    setFocusField(field);
+    if (field === "due") update((latest) => setBoardCardDetail(latest, cardId, "due", today));
+    else if (field === "priority") {
+      update((latest) => setBoardCardDetail(latest, cardId, "priority", "medium"));
+    } else if (field === "color") {
+      update((latest) => setBoardCardDetail(latest, cardId, "color", BOARD_COLOR_PALETTE[4]));
+    } else if (field === "estimate") {
+      update((latest) => setBoardCardDetail(latest, cardId, "estimate", 1));
+    } else if (field === "notes") {
+      update((latest) => setBoardCardDetail(latest, cardId, "notes", true));
+      setEditingNotes(true);
+    }
+  };
+
+  const removeField = (field: BoardCardDetailField) => {
+    setAdded((current) => new Set([...current].filter((item) => item !== field)));
+    if (field === "notes") setEditingNotes(false);
+    update((latest) => setBoardCardDetail(latest, cardId, field, undefined));
+    requestAnimationFrame(() =>
+      panelRef.current?.querySelector<HTMLElement>(".kanban-details__add summary")?.focus(),
+    );
+  };
+
+  return (
+    <details
+      ref={ref}
+      className="kanban-menu kanban-details"
+      data-canvas-editor="active"
+      onToggle={(event) => {
+        const element = event.currentTarget;
+        prepareAnimatedMenu(element);
+        setOpen(element.open);
+      }}
+      onAnimationEnd={(event) =>
+        finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
+      }
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (!closeAnimatedMenuOnEscape(ref.current, event)) event.stopPropagation();
+      }}
+    >
+      <summary
+        className="kanban-button kanban-details__trigger"
+        aria-label={`Card details: ${title}`}
+        title="Card details"
+        onClick={(event) => {
+          if (!event.currentTarget.parentElement?.hasAttribute("open")) {
+            setOpen(true);
+            setAdded(new Set(present));
+            setEditingNotes(false);
+          }
+          prepareAnimatedMenuFromSummary(event.currentTarget, event);
+        }}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5" />
+        </svg>
+      </summary>
+      <div
+        ref={panelRef}
+        className="kanban-details__panel"
+        data-animated-menu
+        role="group"
+        aria-label={`Details for ${title}`}
+      >
+        {open && (
+          <>
+            <p className="kanban-details__heading">{title}</p>
+            {shown.length === 0 && (
+              <p className="kanban-details__empty">
+                {editable
+                  ? "No details yet. Add a due date, labels, a checklist and more."
+                  : "This card has no details."}
+              </p>
+            )}
+            {shown.map((field) => (
+              <section
+                key={field}
+                className="kanban-detail"
+                data-detail-field={field}
+                aria-label={FIELD_NAMES[field]}
+              >
+                <header className="kanban-detail__header">
+                  <span className="kanban-detail__name">{FIELD_NAMES[field]}</span>
+                  {editable && (
+                    <button
+                      type="button"
+                      className="kanban-detail__remove"
+                      aria-label={`Remove ${FIELD_NAMES[field].toLocaleLowerCase()}`}
+                      title={`Remove ${FIELD_NAMES[field].toLocaleLowerCase()}`}
+                      onClick={() => removeField(field)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </header>
+                <DetailEditor
+                  field={field}
+                  board={board}
+                  cardId={cardId}
+                  card={card}
+                  editable={editable}
+                  notes={notes}
+                  editingNotes={editingNotes}
+                  onEditingNotesChange={setEditingNotes}
+                  onNotesChange={onNotesChange}
+                  update={update}
+                  createId={createId}
+                />
+              </section>
+            ))}
+            {editable && available.length > 0 && (
+              <KanbanMenu
+                label="Add detail"
+                className="kanban-details__add"
+                trigger={
+                  <>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                    <span>Add detail</span>
+                  </>
+                }
+              >
+                {available.map((field) => (
+                  <button key={field} type="button" onClick={() => addField(field)}>
+                    {FIELD_NAMES[field]}
+                  </button>
+                ))}
+              </KanbanMenu>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** Opens a card's detail popover from elsewhere on the card, such as its action menu. */
+export function openKanbanCardDetails(root: HTMLElement | null, cardId: string): void {
+  requestAnimationFrame(() => {
+    const details = root?.querySelector<HTMLDetailsElement>(
+      `[data-board-card-id="${cardId}"] details.kanban-details`,
+    );
+    if (details === null || details === undefined || details.open) return;
+    const summary = details.querySelector<HTMLElement>("summary");
+    summary?.focus({ preventScroll: true });
+    summary?.click();
+  });
+}
+
+function DetailEditor({
+  field,
+  board,
+  cardId,
+  card,
+  editable,
+  notes,
+  editingNotes,
+  onEditingNotesChange,
+  onNotesChange,
+  update,
+  createId,
+}: {
+  readonly field: BoardCardDetailField;
+  readonly board: BoardCanvasRecord;
+  readonly cardId: string;
+  readonly card: BoardCard;
+  readonly editable: boolean;
+  readonly notes: string;
+  readonly editingNotes: boolean;
+  readonly onEditingNotesChange: (editing: boolean) => void;
+  readonly onNotesChange: ((source: string) => void) | undefined;
+  readonly update: (change: BoardUpdate) => void;
+  readonly createId: () => string;
+}): ReactNode {
+  const { assignees } = useContext(KanbanBoardContext);
+  const listId = useId();
+  switch (field) {
+    case "due":
+      return (
+        <input
+          type="date"
+          className="kanban-input"
+          aria-label="Due date"
+          disabled={!editable}
+          value={card.due ?? ""}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            update((latest) =>
+              setBoardCardDetail(latest, cardId, "due", isBoardDate(value) ? value : undefined),
+            );
+          }}
+        />
+      );
+    case "priority":
+      return (
+        <select
+          className="kanban-input"
+          aria-label="Priority"
+          disabled={!editable}
+          value={card.priority ?? ""}
+          onChange={(event) => {
+            const value = event.currentTarget.value as BoardCardPriority | "";
+            update((latest) =>
+              setBoardCardDetail(latest, cardId, "priority", value === "" ? undefined : value),
+            );
+          }}
+        >
+          {card.priority === undefined && <option value="">None</option>}
+          {BOARD_CARD_PRIORITIES.map((priority) => (
+            <option key={priority} value={priority}>
+              {PRIORITY_NAMES[priority]}
+            </option>
+          ))}
+        </select>
+      );
+    case "labels":
+      return (
+        <LabelEditor
+          board={board}
+          cardId={cardId}
+          card={card}
+          editable={editable}
+          update={update}
+          createId={createId}
+        />
+      );
+    case "assignee":
+      return (
+        <>
+          <CommittedInput
+            label="Assignee"
+            value={card.assignee ?? ""}
+            editable={editable}
+            maxLength={BOARD_ASSIGNEE_MAX}
+            placeholder="Name"
+            list={listId}
+            onCommit={(value) => {
+              const name = value.trim();
+              update((latest) =>
+                setBoardCardDetail(latest, cardId, "assignee", name.length > 0 ? name : undefined),
+              );
+            }}
+          />
+          <datalist id={listId}>
+            {assignees.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </>
+      );
+    case "checklist":
+      return (
+        <ChecklistEditor
+          cardId={cardId}
+          card={card}
+          editable={editable}
+          update={update}
+          createId={createId}
+        />
+      );
+    case "estimate":
+      return (
+        <CommittedInput
+          label="Estimate"
+          type="number"
+          value={card.estimate === undefined ? "" : String(card.estimate)}
+          editable={editable}
+          placeholder="0"
+          onCommit={(value) => {
+            const number = Number(value);
+            const estimate =
+              value.trim().length > 0 && Number.isFinite(number)
+                ? Math.min(BOARD_ESTIMATE_MAX, Math.max(0, Math.round(number * 100) / 100))
+                : undefined;
+            update((latest) => setBoardCardDetail(latest, cardId, "estimate", estimate));
+          }}
+        />
+      );
+    case "color":
+      return (
+        <ColorChoices
+          label="Accent color"
+          value={card.color}
+          disabled={!editable}
+          onChoose={(color) =>
+            update((latest) => setBoardCardDetail(latest, cardId, "color", color))
+          }
+        />
+      );
+    case "notes":
+      return editingNotes && editable ? (
+        <div className="kanban-detail__notes-editor">
+          <textarea
+            className="kanban-input kanban-detail__notes-input"
+            aria-label="Notes in Markdown"
+            placeholder="Markdown notes; link pages with [[Page]]"
+            rows={6}
+            value={notes}
+            autoFocus
+            onChange={(event) => onNotesChange?.(event.currentTarget.value)}
+          />
+          <button
+            type="button"
+            className="kanban-button"
+            onClick={() => onEditingNotesChange(false)}
+          >
+            Done
+          </button>
+        </div>
+      ) : (
+        <div className="kanban-detail__notes">
+          {notes.trim().length === 0 ? (
+            <p className="kanban-details__empty">No notes yet.</p>
+          ) : (
+            <MarkdownPreview source={notes} />
+          )}
+          {editable && (
+            <button
+              type="button"
+              className="kanban-button"
+              onClick={() => onEditingNotesChange(true)}
+            >
+              Edit notes
+            </button>
+          )}
+        </div>
+      );
+  }
+}
+
+function LabelEditor({
+  board,
+  cardId,
+  card,
+  editable,
+  update,
+  createId,
+}: {
+  readonly board: BoardCanvasRecord;
+  readonly cardId: string;
+  readonly card: BoardCard;
+  readonly editable: boolean;
+  readonly update: (change: BoardUpdate) => void;
+  readonly createId: () => string;
+}) {
+  const [name, setName] = useState("");
+  const [color, setColor] = useState<string>(BOARD_COLOR_PALETTE[4]);
+  const labels = orderedBoardLabels(board);
+  const visible = editable ? labels : labels.filter(([id]) => card.labels?.[id] === true);
+  const create = () => {
+    const trimmed = name.trim().slice(0, BOARD_LABEL_NAME_MAX);
+    if (trimmed.length === 0) return;
+    const id = createId();
+    update((latest) =>
+      toggleBoardCardLabel(addBoardLabel(latest, id, { name: trimmed, color }), cardId, id),
+    );
+    setName("");
+  };
+  return (
+    <div className="kanban-detail__labels">
+      {visible.length > 0 && (
+        <div className="kanban-detail__label-list">
+          {visible.map(([id, label]) => (
+            <span
+              key={id}
+              className="kanban-label-option"
+              style={{ "--kanban-chip-color": label.color } as CSSProperties}
+            >
+              <button
+                type="button"
+                className="kanban-label-option__toggle"
+                aria-pressed={card.labels?.[id] === true}
+                disabled={!editable}
+                onClick={() => update((latest) => toggleBoardCardLabel(latest, cardId, id))}
+              >
+                <span className="kanban-chip__dot" aria-hidden="true" />
+                <span>{label.name || "Label"}</span>
+              </button>
+              {editable && (
+                <button
+                  type="button"
+                  className="kanban-label-option__delete"
+                  aria-label={`Delete label ${label.name || "Label"} from the board`}
+                  title="Delete this label from the board and every card"
+                  onClick={() => update((latest) => deleteBoardLabel(latest, id))}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+      {editable && labels.length < BOARD_LABEL_MAX && (
+        <div className="kanban-detail__new-label">
+          <input
+            type="text"
+            className="kanban-input"
+            aria-label="New label name"
+            placeholder="New label"
+            maxLength={BOARD_LABEL_NAME_MAX}
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                create();
+              }
+            }}
+          />
+          <ColorChoices label="New label color" value={color} onChoose={setColor} />
+          <button
+            type="button"
+            className="kanban-button"
+            disabled={name.trim().length === 0}
+            onClick={create}
+          >
+            Add label
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChecklistEditor({
+  cardId,
+  card,
+  editable,
+  update,
+  createId,
+}: {
+  readonly cardId: string;
+  readonly card: BoardCard;
+  readonly editable: boolean;
+  readonly update: (change: BoardUpdate) => void;
+  readonly createId: () => string;
+}) {
+  const [draft, setDraft] = useState("");
+  const items = orderedBoardChecklist(card);
+  const done = items.filter(([, item]) => item.done).length;
+  return (
+    <div className="kanban-detail__checklist">
+      {items.length > 0 && (
+        <p className="kanban-detail__progress">
+          {done} of {items.length} done
+        </p>
+      )}
+      <ul>
+        {items.map(([id, item]) => (
+          <li key={id} className={item.done ? "is-done" : undefined}>
+            <input
+              type="checkbox"
+              aria-label={`Done: ${item.text || "Untitled item"}`}
+              checked={item.done}
+              disabled={!editable}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                update((latest) => updateBoardChecklistItem(latest, cardId, id, { done: checked }));
+              }}
+            />
+            <CommittedInput
+              label="Checklist item"
+              value={item.text}
+              editable={editable}
+              maxLength={BOARD_TEXT_MAX}
+              onCommit={(text) =>
+                update((latest) => updateBoardChecklistItem(latest, cardId, id, { text }))
+              }
+            />
+            {editable && (
+              <button
+                type="button"
+                className="kanban-detail__remove"
+                aria-label={`Delete checklist item ${item.text || "Untitled item"}`}
+                title="Delete item"
+                onClick={() => update((latest) => deleteBoardChecklistItem(latest, cardId, id))}
+              >
+                ×
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {editable && (
+        <input
+          type="text"
+          className="kanban-input"
+          aria-label="New checklist item"
+          placeholder="Add an item"
+          maxLength={BOARD_TEXT_MAX}
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            const text = draft.trim();
+            if (text.length === 0) return;
+            const id = createId();
+            update((latest) => addBoardChecklistItem(latest, cardId, id, text));
+            setDraft("");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ColorChoices({
+  label,
+  value,
+  disabled = false,
+  onChoose,
+}: {
+  readonly label: string;
+  readonly value: string | undefined;
+  readonly disabled?: boolean;
+  readonly onChoose: (color: string) => void;
+}) {
+  return (
+    <div className="kanban-color-choices" role="group" aria-label={label}>
+      {BOARD_COLOR_PALETTE.map((color) => (
+        <button
+          key={color}
+          type="button"
+          className="kanban-color-choice"
+          aria-label={color}
+          aria-pressed={value === color}
+          title={color}
+          disabled={disabled}
+          style={{ "--kanban-chip-color": color } as CSSProperties}
+          onClick={() => onChoose(color)}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A text input that commits its draft on Enter or blur and restores it on Escape. */
+function CommittedInput({
+  label,
+  value,
+  editable,
+  type = "text",
+  maxLength,
+  placeholder,
+  list,
+  onCommit,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly editable: boolean;
+  readonly type?: "text" | "number";
+  readonly maxLength?: number;
+  readonly placeholder?: string;
+  readonly list?: string;
+  readonly onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+  // Remote or undo changes show up unless the field is being edited.
+  useEffect(() => {
+    if (!focused) setDraft(value);
+  }, [focused, value]);
+  const commit = () => {
+    if (draft !== value) onCommit(draft);
+  };
+  return (
+    <input
+      type={type}
+      className="kanban-input"
+      aria-label={label}
+      disabled={!editable}
+      value={draft}
+      {...(type === "number" ? { min: 0, max: BOARD_ESTIMATE_MAX, step: "any" } : {})}
+      {...(maxLength === undefined ? {} : { maxLength })}
+      {...(placeholder === undefined ? {} : { placeholder })}
+      {...(list === undefined ? {} : { list })}
+      onFocus={() => setFocused(true)}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={() => {
+        setFocused(false);
+        commit();
+      }}
+      onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        } else if (event.key === "Escape" && draft !== value) {
+          event.preventDefault();
+          event.stopPropagation();
+          setDraft(value);
+        }
+      }}
+    />
+  );
+}

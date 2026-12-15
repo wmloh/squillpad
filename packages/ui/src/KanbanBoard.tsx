@@ -8,7 +8,9 @@ import {
   BOARD_PADDING,
   BOARD_TEXT_MAX,
   BOARD_TITLE_HEIGHT,
+  boardDensity,
   boardLayout,
+  localIsoDate,
   deleteBoardCard,
   deleteBoardColumn,
   moveBoardCard,
@@ -17,6 +19,7 @@ import {
   renameBoardCard,
   renameBoardColumn,
   setBoardCardLink,
+  setBoardDensity,
   wrapBoardCardTitle,
   type BoardCanvasRecord,
   type BoardLayout,
@@ -26,19 +29,14 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react";
 
-import {
-  closeAnimatedMenu,
-  closeAnimatedMenuOnEscape,
-  dismissAnimatedMenuFromInteraction,
-  finishAnimatedMenu,
-  prepareAnimatedMenu,
-  prepareAnimatedMenuFromSummary,
-} from "./animated-menu";
+import { dismissAnimatedMenuFromInteraction } from "./animated-menu";
+import { KanbanCardChips, KanbanCardDetails, openKanbanCardDetails } from "./KanbanCardDetails";
+import { KanbanMenu } from "./KanbanMenu";
 import { usePageLinks, type PageLinkServices } from "./page-links";
 
 /** Below this zoom, cards render as plain bars without text or controls. */
@@ -58,6 +56,9 @@ export interface KanbanBoardProps {
   /** Applies one board edit to the latest record as one undo step. */
   readonly onUpdate: (update: BoardUpdate) => void;
   readonly createId: () => string;
+  /** Page Markdown sources, which hold card notes under their card IDs. */
+  readonly noteSources?: Readonly<Record<string, string>>;
+  readonly onNoteChange?: ((cardId: string, source: string) => void) | undefined;
 }
 
 type Editing =
@@ -90,8 +91,12 @@ export function KanbanBoard({
   lowDetail,
   onUpdate,
   createId,
+  noteSources = {},
+  onNoteChange,
 }: KanbanBoardProps) {
   const links = usePageLinks();
+  const today = localIsoDate();
+  const detailed = boardDensity(board) === "detailed";
   const layout = boardLayout(board);
   const rootRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<Editing>();
@@ -262,6 +267,27 @@ export function KanbanBoard({
         {interactive && (
           <button
             type="button"
+            className="kanban-button kanban-board__density"
+            data-canvas-editor="active"
+            aria-pressed={detailed}
+            title={
+              detailed
+                ? "Show short card details on this board"
+                : "Show full card details on this board"
+            }
+            onClick={() =>
+              onUpdate((latest) => setBoardDensity(latest, detailed ? "compact" : "detailed"))
+            }
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={detailed ? "M4 6h16M4 12h16M4 18h10" : "M4 8h16M4 16h16"} />
+            </svg>
+            <span>Detailed</span>
+          </button>
+        )}
+        {interactive && (
+          <button
+            type="button"
             className="kanban-button kanban-board__add-column"
             data-canvas-editor="active"
             disabled={layout.columns.length >= BOARD_COLUMN_MAX}
@@ -353,16 +379,23 @@ export function KanbanBoard({
       {layout.columns.flatMap((column) =>
         column.cards.map((card) => {
           const dragging = drag?.active === true && drag.cardId === card.id;
-          const style = dragging
-            ? {
-                left: drag.point.x - drag.grab.x,
-                top: drag.point.y - drag.grab.y,
-                width: card.width,
-                height: card.height,
-              }
-            : { left: card.x, top: card.y, width: card.width, height: card.height };
+          const accent = card.card.color;
+          const style = {
+            ...(dragging
+              ? {
+                  left: drag.point.x - drag.grab.x,
+                  top: drag.point.y - drag.grab.y,
+                  width: card.width,
+                  height: card.height,
+                }
+              : { left: card.x, top: card.y, width: card.width, height: card.height }),
+            ...(accent === undefined ? {} : { "--kanban-card-accent": accent }),
+          } as CSSProperties;
+          const accentClass = accent === undefined ? "" : " has-accent";
           if (lowDetail) {
-            return <div key={card.id} className="kanban-card is-bar" style={style} />;
+            return (
+              <div key={card.id} className={`kanban-card is-bar${accentClass}`} style={style} />
+            );
           }
           const isEditing = editing?.kind === "card" && editing.id === card.id;
           const linked =
@@ -370,7 +403,7 @@ export function KanbanBoard({
           return (
             <article
               key={card.id}
-              className={`kanban-card${dragging ? " is-dragging" : ""}${isEditing ? " is-editing" : ""}`}
+              className={`kanban-card${accentClass}${dragging ? " is-dragging" : ""}${isEditing ? " is-editing" : ""}`}
               data-board-card-id={card.id}
               style={style}
               aria-label={`Card ${card.card.title || "Untitled"}`}
@@ -418,6 +451,7 @@ export function KanbanBoard({
                   {wrapBoardCardTitle(card.card.title).join("\n") || "Untitled"}
                 </p>
               )}
+              <KanbanCardChips board={board} card={card.card} today={today} />
               {card.card.pageId !== undefined && (
                 <CardPageLink
                   links={links}
@@ -430,10 +464,33 @@ export function KanbanBoard({
                   }
                 />
               )}
+              {(interactive || navigable) && !isEditing && (
+                <KanbanCardDetails
+                  board={board}
+                  cardId={card.id}
+                  card={card.card}
+                  editable={interactive}
+                  notes={noteSources[card.id] ?? ""}
+                  today={today}
+                  onUpdate={onUpdate}
+                  onNotesChange={
+                    onNoteChange === undefined
+                      ? undefined
+                      : (source) => onNoteChange(card.id, source)
+                  }
+                  createId={createId}
+                />
+              )}
               {interactive && !isEditing && (
                 <KanbanMenu label={`Card actions: ${card.card.title || "Untitled"}`}>
                   <button type="button" onClick={() => setEditing({ kind: "card", id: card.id })}>
                     Rename card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openKanbanCardDetails(rootRef.current, card.id)}
+                  >
+                    Edit details…
                   </button>
                   {linked !== undefined && navigable && (
                     <button
@@ -604,45 +661,6 @@ export function dropTarget(
     index,
     indicator: { x: column.addCard.x, y, width: column.addCard.width },
   };
-}
-
-function KanbanMenu({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  return (
-    <details
-      ref={ref}
-      className="kanban-menu"
-      data-canvas-editor="active"
-      onToggle={(event) => prepareAnimatedMenu(event.currentTarget)}
-      onAnimationEnd={(event) =>
-        finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
-      }
-      onPointerDown={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => closeAnimatedMenuOnEscape(ref.current, event)}
-      onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest("button") !== null) {
-          closeAnimatedMenu(event.currentTarget);
-        }
-      }}
-    >
-      <summary
-        className="kanban-button kanban-menu__trigger"
-        aria-label={label}
-        title={label}
-        onClick={(event) => prepareAnimatedMenuFromSummary(event.currentTarget, event)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="5" cy="12" r="1.6" />
-          <circle cx="12" cy="12" r="1.6" />
-          <circle cx="19" cy="12" r="1.6" />
-        </svg>
-      </summary>
-      <div className="kanban-menu__content" data-animated-menu role="group" aria-label={label}>
-        {children}
-      </div>
-    </details>
-  );
 }
 
 function InlineText({

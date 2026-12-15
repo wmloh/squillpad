@@ -439,6 +439,8 @@ export function CanvasElementLayer({
                 lowDetail={cameraZoom < BOARD_LOW_DETAIL_ZOOM}
                 onUpdate={(update) => updateBoard(element.id, update)}
                 createId={randomId}
+                noteSources={markdownSources}
+                onNoteChange={onMarkdownSourceChange}
               />
             ) : (
               <CanvasElementView

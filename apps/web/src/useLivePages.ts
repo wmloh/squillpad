@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { NotebookHierarchy } from "@squillpad/core-model";
+import { markdownSourceIds, type NotebookHierarchy } from "@squillpad/core-model";
 import {
   PageSyncClient,
   createPageDocument,
@@ -553,9 +553,7 @@ export function useLivePages({
         pagesRef.current = { ...pagesRef.current, [pageId]: next };
         setPages(pagesRef.current);
       } else {
-        const markdownIds = new Set(
-          next.canvas.filter((element) => element.kind === "markdown").map((element) => element.id),
-        );
+        const markdownIds = new Set(markdownSourceIds(next.canvas));
         const pending = pendingMarkdownRef.current.get(pageId);
         if (pending !== undefined) {
           const remaining = Object.fromEntries(
@@ -578,7 +576,7 @@ export function useLivePages({
       if (current === undefined) return;
       if (livePage !== undefined) {
         if (current.markdown[elementId] !== source) markPageDirty(pageId);
-        if (!current.canvas.some((element) => element.id === elementId)) {
+        if (!markdownSourceIds(current.canvas).includes(elementId)) {
           pendingMarkdownRef.current.set(pageId, {
             ...pendingMarkdownRef.current.get(pageId),
             [elementId]: source,

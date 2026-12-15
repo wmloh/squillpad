@@ -1,4 +1,5 @@
 import {
+  markdownSourceIds,
   serializeCanvasJsonLines,
   validateCanvasContent,
   type CanvasRecord,
@@ -35,7 +36,7 @@ export type PageContentValidation =
       readonly issues: readonly ValidationIssue[];
     };
 
-/** Validates canvas records and requires exactly one Markdown source per Markdown record. */
+/** Validates canvas records and requires exactly one Markdown source per block or card notes. */
 export function validatePageContent(content: {
   readonly layers?: unknown;
   readonly canvas: unknown;
@@ -63,7 +64,7 @@ export function validatePageContent(content: {
     markdownIds.some((id, index) => suppliedIds[index] !== id)
   ) {
     return markdownFailure(
-      "Markdown sources must exactly match the page's Markdown canvas records",
+      "Markdown sources must exactly match the page's Markdown blocks and card notes",
     );
   }
   for (const objectId of markdownIds) {
@@ -106,12 +107,9 @@ export function serializePageContentFiles(
   return files;
 }
 
-/** Returns the sorted IDs of Markdown records, which name the page's Markdown files. */
+/** Returns the sorted IDs of Markdown blocks and card notes, which name the page's Markdown files. */
 export function markdownRecordIds(canvas: readonly CanvasRecord[]): string[] {
-  return canvas
-    .filter((record) => record.kind === "markdown")
-    .map((record) => record.id)
-    .sort();
+  return markdownSourceIds(canvas);
 }
 
 function markdownFailure(message: string): PageContentValidation {

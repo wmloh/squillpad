@@ -7,6 +7,7 @@ import {
   orderedBoardColumns,
   renameBoardCard,
   serializeCanvasJsonLines,
+  setBoardCardDetail,
   type BoardCanvasRecord,
   type CanvasRecord,
 } from "@squillpad/core-model";
@@ -233,6 +234,41 @@ describe("canonical repository merge", () => {
     expect(clash.conflicts).toMatchObject([
       { kind: "canvas-record", path: `${CANVAS_PATH}#${LINE_ID}`, editable: true },
     ]);
+  });
+
+  it("merges different card detail fields and keeps card notes files", () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const card = "00000000-0000-4000-8000-0000000000aa";
+    const board = createBoardRecord(LINE_ID, { x: 0, y: 0 }, nextId);
+    const base = addBoardCard(board, orderedBoardColumns(board)[0]![0], card, "Card");
+    const notePath = CANVAS_PATH.replace("canvas.jsonl", `markdown/${card}.md`);
+    const canvas = (record: BoardCanvasRecord) => Buffer.from(serializeCanvasJsonLines([record]));
+    const local = new Map([
+      [CANVAS_PATH, canvas(setBoardCardDetail(base, card, "due", "2026-12-20"))],
+    ]);
+    const remote = new Map([
+      [
+        CANVAS_PATH,
+        canvas(
+          setBoardCardDetail(
+            setBoardCardDetail(base, card, "priority", "high"),
+            card,
+            "notes",
+            true,
+          ),
+        ),
+      ],
+      [notePath, Buffer.from("Remote notes\n")],
+    ]);
+
+    const result = mergeCanonicalFiles(new Map([[CANVAS_PATH, canvas(base)]]), local, remote);
+    expect(result.conflicts).toEqual([]);
+    const merged = result.files.get(CANVAS_PATH)!.toString();
+    expect(merged).toContain('"due":"2026-12-20"');
+    expect(merged).toContain('"priority":"high"');
+    expect(merged).toContain('"notes":true');
+    expect(result.files.get(notePath)?.toString()).toBe("Remote notes\n");
   });
 
   it("reports a same-field change instead of silently selecting a winner", () => {

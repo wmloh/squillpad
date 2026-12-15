@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  markdownSourceIds,
   serializeCanonicalJson,
   validateCanvasLines,
   validateNotebookManifest,
@@ -120,18 +121,16 @@ export async function loadSnapshotPage(
   const source = await git.showText(commit, canvasPath);
   const content = validated(canvasPath, validateCanvasLines(parseJsonLines(source, canvasPath)));
   const markdownEntries = await Promise.all(
-    content.canvas
-      .filter((record) => record.kind === "markdown")
-      .map(
-        async (record) =>
-          [
-            record.id,
-            await git.showText(
-              commit,
-              `sections/${sectionId}/pages/${pageId}/markdown/${record.id}.md`,
-            ),
-          ] as const,
-      ),
+    markdownSourceIds(content.canvas).map(
+      async (objectId) =>
+        [
+          objectId,
+          await git.showText(
+            commit,
+            `sections/${sectionId}/pages/${pageId}/markdown/${objectId}.md`,
+          ),
+        ] as const,
+    ),
   );
   return { manifest, ...content, markdown: Object.fromEntries(markdownEntries) };
 }

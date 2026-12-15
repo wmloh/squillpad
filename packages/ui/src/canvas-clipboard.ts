@@ -1,6 +1,7 @@
 import {
   duplicateElements,
   elementsByZ,
+  markdownSourceIds,
   insertElement,
   validateCanvasRecords,
   type CanvasElement,
@@ -93,12 +94,12 @@ export function decodeClipboard(text: string): PageSnapshot | undefined {
     const entries: [string, string][] = [];
     const imageData = value.imageData as Record<string, unknown> | undefined;
     const imageEntries: [string, string][] = [];
+    for (const id of markdownSourceIds(result.data)) {
+      const source = sources[id];
+      if (typeof source !== "string") return;
+      entries.push([id, source]);
+    }
     for (const element of result.data) {
-      if (element.kind === "markdown") {
-        const source = sources[element.id];
-        if (typeof source !== "string") return;
-        entries.push([element.id, source]);
-      }
       if (element.kind === "image") {
         const data = imageData?.[element.id];
         if (typeof data !== "string" || !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(data))
@@ -158,7 +159,6 @@ export async function prepareClipboardBatch(
   for (let index = 0; index < copyIds.length; index += 1) {
     const original = originals[index]!;
     let copy = copies.get(copyIds[index]!)!;
-    if (original.kind === "markdown") sources[copy.id] = clipboard.sources[original.id] ?? "";
     const data = original.kind === "image" ? clipboard.imageData?.[original.id] : undefined;
     if (data !== undefined && copy.kind === "image") {
       if (options.saveImageAsset === undefined) {
@@ -171,6 +171,9 @@ export async function prepareClipboardBatch(
       copy = { ...copy, asset };
     }
     elements.push(copy);
+  }
+  for (const [copyId, originalId] of result.sourceIds) {
+    sources[copyId] = clipboard.sources[originalId] ?? "";
   }
   return { elements, sources };
 }

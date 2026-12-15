@@ -1,11 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import { validateCanvasRecord, type BoardCanvasRecord } from "./canonical-format.js";
+import {
+  markdownSourceIds,
+  validateCanvasRecord,
+  validateCanvasRecords,
+  type BoardCanvasRecord,
+} from "./canonical-format.js";
 import { duplicateElements, elementBounds } from "./canvas-elements.js";
 import {
   addBoardCard,
+  addBoardChecklistItem,
   addBoardColumn,
+  addBoardLabel,
+  boardCardChipRows,
+  boardCardHeight,
+  boardDueState,
   boardColumnCards,
+  deleteBoardCard,
+  deleteBoardChecklistItem,
+  deleteBoardLabel,
+  formatBoardDate,
+  setBoardCardDetail,
+  setBoardDensity,
+  toggleBoardCardLabel,
+  updateBoardChecklistItem,
+  BOARD_CARD_CONTENT_WIDTH,
+  BOARD_CHIP_ROW_HEIGHT,
   boardLayout,
   boardMarkdown,
   createBoardRecord,
@@ -190,5 +210,163 @@ describe("Kanban boards", () => {
     expect(linearizeMarkdownBlocks([record, note], { [note.id]: "Intro" })).toMatch(
       /^Intro\n\n## Board/,
     );
+  });
+
+  it("keeps new cards title-only and validates every detail field", () => {
+    const [todo] = columnIds(board());
+    const cardId = nextId();
+    const plain = addBoardCard(board(), todo!, cardId, "Plain");
+    expect(Object.keys(plain.cards[cardId]!).sort()).toEqual(["columnId", "order", "title"]);
+    expect(plain.labels).toBeUndefined();
+    expect(plain.density).toBeUndefined();
+    expect(boardCardHeight(plain.cards[cardId]!, plain)).toBe(
+      boardCardHeight(plain.cards[cardId]!),
+    );
+
+    const labelId = nextId();
+    const itemId = nextId();
+    let detailed = addBoardLabel(plain, labelId, { name: "Bug", color: "#d94848" });
+    detailed = toggleBoardCardLabel(detailed, cardId, labelId);
+    detailed = addBoardChecklistItem(detailed, cardId, itemId, "Write tests");
+    for (const [field, value] of [
+      ["due", "2026-02-28"],
+      ["priority", "high"],
+      ["assignee", "Ada"],
+      ["color", "#2f80d1"],
+      ["estimate", 2.5],
+      ["notes", true],
+    ] as const) {
+      detailed = setBoardCardDetail(detailed, cardId, field, value);
+    }
+    detailed = setBoardDensity(detailed, "detailed");
+    expect(validateCanvasRecord(detailed).success).toBe(true);
+
+    const card = detailed.cards[cardId]!;
+    const withCard = (change: Record<string, unknown>) => ({
+      ...detailed,
+      cards: { [cardId]: { ...card, ...change } },
+    });
+    const invalid = [
+      withCard({ due: "2026-02-30" }),
+      withCard({ priority: "urgent" }),
+      withCard({ labels: { [labelId]: false } }),
+      withCard({ assignee: "x".repeat(101) }),
+      withCard({ checklist: { [itemId]: { text: "x", done: "no", order: "V" } } }),
+      withCard({ color: "red" }),
+      withCard({ estimate: -1 }),
+      withCard({ notes: false }),
+      withCard({ owner: "Ada" }),
+      { ...detailed, density: "compact" },
+      { ...detailed, labels: { [labelId]: { name: "Bug", color: "#d94848", order: "V" } } },
+    ];
+    for (const record of invalid) expect(validateCanvasRecord(record).success).toBe(false);
+
+    // Removing a field removes its key, so the card can return to title-only.
+    const cleared = (
+      ["due", "priority", "labels", "assignee", "checklist", "color", "estimate", "notes"] as const
+    ).reduce((current, field) => setBoardCardDetail(current, cardId, field, undefined), detailed);
+    expect(Object.keys(cleared.cards[cardId]!).sort()).toEqual(["columnId", "order", "title"]);
+  });
+
+  it("stores card notes as page Markdown sources keyed by card ID", () => {
+    const [todo] = columnIds(board());
+    const cardId = nextId();
+    const record = setBoardCardDetail(
+      addBoardCard(board(), todo!, cardId, "Notes"),
+      cardId,
+      "notes",
+      true,
+    );
+    const block = {
+      id: "023e4567-e89b-42d3-a456-426614174000",
+      kind: "markdown" as const,
+      position: [0, 0] as const,
+      z: 1,
+      width: 100,
+      height: 100,
+      source: "markdown/023e4567-e89b-42d3-a456-426614174000.md",
+    };
+    expect(markdownSourceIds([record, block])).toEqual([block.id, cardId].sort());
+    expect(markdownSourceIds([deleteBoardCard(record, cardId)])).toEqual([]);
+    // A note ID must not collide with another object's Markdown file.
+    expect(validateCanvasRecords([record, { ...block, id: cardId }]).success).toBe(false);
+
+    const result = duplicateElements([record], new Set([BOARD_ID]), nextId);
+    const copy = result.elements.find((element) => element.id !== BOARD_ID) as BoardCanvasRecord;
+    const [copiedCardId] = Object.keys(copy.cards);
+    expect(copy.cards[copiedCardId!]!.notes).toBe(true);
+    expect(result.sourceIds.get(copiedCardId!)).toBe(cardId);
+  });
+
+  it("edits labels and checklists by ID and cleans up removed labels", () => {
+    const [todo] = columnIds(board());
+    const [cardId, other, bug, docs, item] = [nextId(), nextId(), nextId(), nextId(), nextId()];
+    let record = addBoardCard(addBoardCard(board(), todo!, cardId, "A"), todo!, other, "B");
+    record = addBoardLabel(record, bug, { name: "Bug", color: "#d94848" });
+    record = addBoardLabel(record, docs, { name: "Docs", color: "#2f80d1" });
+    record = toggleBoardCardLabel(record, cardId, bug);
+    record = toggleBoardCardLabel(record, cardId, docs);
+    record = toggleBoardCardLabel(record, other, bug);
+    expect(toggleBoardCardLabel(record, cardId, nextId())).toBe(record);
+    record = deleteBoardLabel(record, bug);
+    expect(record.cards[cardId]!.labels).toEqual({ [docs]: true });
+    expect(record.cards[other]!.labels).toBeUndefined();
+    expect(Object.keys(record.labels!)).toEqual([docs]);
+    expect(deleteBoardLabel(record, docs).labels).toBeUndefined();
+
+    record = addBoardChecklistItem(record, cardId, item, "Draft");
+    const second = nextId();
+    record = addBoardChecklistItem(record, cardId, second, "Review");
+    record = updateBoardChecklistItem(record, cardId, item, { done: true });
+    const rows = boardCardChipRows(record, record.cards[cardId]!);
+    expect(rows.flat().find((chip) => chip.kind === "checklist")?.text).toBe("1/2");
+    record = deleteBoardChecklistItem(record, cardId, item);
+    record = deleteBoardChecklistItem(record, cardId, second);
+    expect(record.cards[cardId]!.checklist).toBeUndefined();
+  });
+
+  it("lays out card chips by density and grows card height deterministically", () => {
+    const [todo] = columnIds(board());
+    const cardId = nextId();
+    let record = addBoardCard(board(), todo!, cardId, "Chips");
+    const plainHeight = boardCardHeight(record.cards[cardId]!, record);
+    for (let index = 0; index < 8; index += 1) {
+      const id = nextId();
+      record = addBoardLabel(record, id, { name: `L${index}`, color: "#3f9e4d" });
+      record = toggleBoardCardLabel(record, cardId, id);
+    }
+    record = setBoardCardDetail(record, cardId, "due", "2026-12-15");
+    record = setBoardCardDetail(record, cardId, "assignee", "Grace Hopper");
+    const card = () => record.cards[cardId]!;
+
+    const compact = boardCardChipRows(record, card());
+    expect(compact).toHaveLength(1);
+    expect(compact[0]!.at(-1)?.kind).toBe("more");
+    expect(boardCardHeight(card(), record)).toBe(plainHeight + BOARD_CHIP_ROW_HEIGHT);
+
+    record = setBoardDensity(record, "detailed");
+    const detailed = boardCardChipRows(record, card());
+    expect(detailed.length).toBeGreaterThan(1);
+    expect(detailed.length).toBeLessThanOrEqual(4);
+    for (const row of detailed) {
+      const last = row.at(-1)!;
+      expect(last.x + last.width).toBeLessThanOrEqual(BOARD_CARD_CONTENT_WIDTH);
+    }
+    expect(detailed.flat().some((chip) => chip.text === "Grace Hopper")).toBe(true);
+    expect(boardCardHeight(card(), record)).toBe(
+      plainHeight + detailed.length * BOARD_CHIP_ROW_HEIGHT,
+    );
+    expect(boardLayout(record).columns[0]!.cards[0]!.height).toBe(boardCardHeight(card(), record));
+    expect(setBoardDensity(record, "compact").density).toBeUndefined();
+  });
+
+  it("formats due dates without a locale and classifies them against today", () => {
+    expect(formatBoardDate("2026-03-05")).toBe("Mar 5");
+    expect(formatBoardDate("2026-03-05", true)).toBe("Mar 5, 2026");
+    expect(boardDueState("2026-12-13", "2026-12-14")).toBe("overdue");
+    expect(boardDueState("2026-12-14", "2026-12-14")).toBe("soon");
+    expect(boardDueState("2026-12-16", "2026-12-14")).toBe("soon");
+    expect(boardDueState("2026-12-17", "2026-12-14")).toBe("later");
+    expect(boardDueState("2027-01-01", "2026-12-31")).toBe("soon");
   });
 });

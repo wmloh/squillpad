@@ -138,12 +138,10 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const content = await this.#loadCanvasContent(sectionId, pageId);
     const { canvas } = content;
     const markdownEntries: readonly (readonly [string, string])[] = await Promise.all(
-      canvas
-        .filter((record) => record.kind === "markdown")
-        .map(async (record) => {
-          const source = await this.loadMarkdown(sectionId, pageId, record.id);
-          return [record.id, source] as const;
-        }),
+      markdownRecordIds(canvas).map(async (objectId) => {
+        const source = await this.loadMarkdown(sectionId, pageId, objectId);
+        return [objectId, source] as const;
+      }),
     );
     const markdown: Record<string, string> = {};
     for (const [objectId, source] of markdownEntries) markdown[objectId] = source;
@@ -436,9 +434,10 @@ export class FileSystemProjectStorage implements ProjectStorage {
       for (const [path, contents] of serializePageContentFiles(sectionId, pageId, content)) {
         changes.push({ path, contents });
       }
-      for (const record of previousCanvas?.canvas ?? []) {
-        if (record.kind === "markdown" && !markdownIds.includes(record.id)) {
-          changes.push({ path: markdownPath(sectionId, pageId, record.id), contents: undefined });
+      // Retires the files of removed Markdown blocks and of removed cards or card notes.
+      for (const objectId of markdownRecordIds(previousCanvas?.canvas ?? [])) {
+        if (!markdownIds.includes(objectId)) {
+          changes.push({ path: markdownPath(sectionId, pageId, objectId), contents: undefined });
         }
       }
       await this.#replaceFiles("page-save", changes);

@@ -47,6 +47,7 @@ export {
 } from "./motion";
 export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
 export { PageLinkContext, type PageLinkServices } from "./page-links";
+export { KanbanBoardContext, type KanbanBoardServices } from "./KanbanCardDetails";
 export {
   MarkdownPreview,
   renderMarkdownPreviewHtml,

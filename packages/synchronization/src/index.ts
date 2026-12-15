@@ -1,5 +1,7 @@
 import {
+  boardNoteIds,
   elementsByZ,
+  markdownSourceIds,
   validateCanvasRecords,
   validateCanvasContent,
   type CanvasLayer,
@@ -75,9 +77,7 @@ export function replacePageContent(
 ): void {
   const valid = validateCanvasContent(content.canvas, content.layers);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
-  const markdownIds = new Set(
-    valid.data.canvas.filter((record) => record.kind === "markdown").map((record) => record.id),
-  );
+  const markdownIds = new Set(markdownSourceIds(valid.data.canvas));
   if (
     Object.keys(content.markdown).some((id) => !markdownIds.has(id)) ||
     [...markdownIds].some((id) => typeof content.markdown[id] !== "string")
@@ -116,9 +116,7 @@ export function reconcilePageContentById(
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   const nextRecords = new Map(valid.data.canvas.map((record) => [record.id, record]));
   const previousRecords = new Map(previous.canvas.map((record) => [record.id, record]));
-  const nextMarkdownIds = new Set(
-    valid.data.canvas.filter((record) => record.kind === "markdown").map((record) => record.id),
-  );
+  const nextMarkdownIds = new Set(markdownSourceIds(valid.data.canvas));
 
   if (
     Object.keys(next.markdown).some((id) => !nextMarkdownIds.has(id)) ||
@@ -180,10 +178,16 @@ export function materializePageDocument(document: Y.Doc): SynchronizedPageConten
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   const sources: Record<string, string> = {};
   for (const record of valid.data) {
-    if (record.kind !== "markdown") continue;
-    const text = markdown(document).get(record.id);
-    if (text === undefined) throw new Error(`Missing synchronized Markdown source ${record.id}`);
-    sources[record.id] = text.toJSON();
+    if (record.kind === "markdown") {
+      const text = markdown(document).get(record.id);
+      if (text === undefined) throw new Error(`Missing synchronized Markdown source ${record.id}`);
+      sources[record.id] = text.toJSON();
+    } else if (record.kind === "board") {
+      // Notes removed concurrently with a later notes flag read as empty rather than failing.
+      for (const id of boardNoteIds(record)) {
+        sources[id] = markdown(document).get(id)?.toJSON() ?? "";
+      }
+    }
   }
   const layers = [...layerMap(document).values()].map(fromShared);
   const checked = validateCanvasContent([], layers.length ? layers : undefined);

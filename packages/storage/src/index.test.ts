@@ -33,6 +33,11 @@ import {
   serializeCanonicalJson,
   DEFAULT_LAYER,
   serializeCanvasJsonLines,
+  addBoardCard,
+  createBoardRecord,
+  deleteBoardCard,
+  orderedBoardColumns,
+  setBoardCardDetail,
   type CanvasRecord,
   type NotebookHierarchy,
   type NotebookManifest,
@@ -151,6 +156,41 @@ describe("filesystem canonical persistence", () => {
     await storage.saveCanvas(SECTION_ID, PAGE_ID, canvas);
     expect(await storage.loadPage(SECTION_ID, PAGE_ID)).toMatchObject({ layers, canvas });
   });
+  it("stores card notes as Markdown files and removes them with their card", async () => {
+    const cardId = "00000000-0000-4000-8000-0000000000c1";
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    let board = createBoardRecord(SHAPE_ID, { x: 0, y: 0 }, nextId);
+    board = addBoardCard(board, orderedBoardColumns(board)[0]![0], cardId, "Card");
+    board = setBoardCardDetail(board, cardId, "notes", true);
+    const notePath = join(
+      projectRoot,
+      `sections/${SECTION_ID}/pages/${PAGE_ID}/markdown/${cardId}.md`,
+    );
+    await storage.savePage(SECTION_ID, {
+      ...page,
+      canvas: [markdownRecord, board],
+      markdown: { [MARKDOWN_ID]: "Block", [cardId]: "See [[Page]]\r\n" },
+    });
+    expect(await readFile(notePath, "utf8")).toBe("See [[Page]]\n");
+    expect((await storage.loadPage(SECTION_ID, PAGE_ID)).markdown).toEqual({
+      [MARKDOWN_ID]: "Block",
+      [cardId]: "See [[Page]]\n",
+    });
+    await expect(
+      storage.savePageContent(SECTION_ID, PAGE_ID, {
+        canvas: [markdownRecord, board],
+        markdown: { [MARKDOWN_ID]: "Block" },
+      }),
+    ).rejects.toThrow();
+
+    await storage.savePageContent(SECTION_ID, PAGE_ID, {
+      canvas: [markdownRecord, deleteBoardCard(board, cardId)],
+      markdown: { [MARKDOWN_ID]: "Block" },
+    });
+    await expect(access(notePath)).rejects.toThrow();
+  });
+
   it("writes byte-identical canonical files for identical logical documents", async () => {
     await storage.saveNotebook(notebook);
     await storage.saveCanvas(SECTION_ID, PAGE_ID, [markdownRecord, shapeRecord]);

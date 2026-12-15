@@ -45,6 +45,8 @@ const elementBoundsCache = new WeakMap<object, CanvasBounds>();
 export interface DuplicateElementsResult {
   readonly elements: readonly CanvasElement[];
   readonly duplicatedIds: ReadonlySet<string>;
+  /** Each copied Markdown source ID (a block or card notes) mapped to the original's. */
+  readonly sourceIds: ReadonlyMap<string, string>;
 }
 
 /** Padding between grouped Markdown blocks and their visual frame. */
@@ -741,6 +743,7 @@ export function duplicateElements(
   const duplicatedIds = new Set<string>();
   const duplicatedGroupIds = new Map<string, string>();
   const duplicatedTextGroupIds = new Map<string, string>();
+  const sourceIds = new Map<string, string>();
   for (const element of elementsByZ(elements)) {
     if (!ids.has(element.id)) continue;
     const id = createId();
@@ -765,11 +768,18 @@ export function duplicateElements(
             duplicatedTextGroupIds.set(element.textGroupId, nextTextGroupId);
             return nextTextGroupId;
           })());
-    const copy = duplicateWithId(element, id, offset, groupId, textGroupId, createGroupId);
+    const cardIds = new Map<string, string>();
+    const copy = duplicateWithId(element, id, offset, groupId, textGroupId, createGroupId, cardIds);
+    if (element.kind === "markdown") sourceIds.set(id, element.id);
+    if (copy.kind === "board") {
+      for (const [original, copied] of cardIds) {
+        if (copy.cards[copied]?.notes === true) sourceIds.set(copied, original);
+      }
+    }
     result = [...insertElement(result, copy)];
     duplicatedIds.add(id);
   }
-  return { elements: result, duplicatedIds };
+  return { elements: result, duplicatedIds, sourceIds };
 }
 
 /** Finds hits from front to back using a tool-selected policy. */
@@ -816,6 +826,7 @@ function duplicateWithId(
   groupId: string | undefined,
   textGroupId: string | undefined,
   createId: () => string,
+  cardIds: Map<string, string>,
 ): CanvasElement {
   // Copies start unlocked so they can be placed after pasting or duplicating.
   const { locked: _locked, ...element } = original;
@@ -829,7 +840,7 @@ function duplicateWithId(
     return { ...element, ...group, ...textGroup, id, position, source: `markdown/${id}.md` };
   }
   if (element.kind === "board") {
-    return { ...remapBoardIds(element, createId), ...group, id, position };
+    return { ...remapBoardIds(element, createId, cardIds), ...group, id, position };
   }
   return { ...element, ...group, id, position };
 }

@@ -1,4 +1,4 @@
-import { isIntegerInRange } from "./value-normalization.js";
+import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 
 /** Current canonical project schema version. */
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
@@ -171,9 +171,25 @@ export interface BoardColumn {
   readonly order: string;
 }
 
+export type BoardCardPriority = "low" | "medium" | "high";
+export const BOARD_CARD_PRIORITIES: readonly BoardCardPriority[] = ["low", "medium", "high"];
+
+/** One checklist entry; entries are keyed by ID so concurrent edits merge per item. */
+export interface BoardChecklistItem {
+  readonly text: string;
+  readonly done: boolean;
+  readonly order: string;
+}
+
+/** A board-defined colored label that cards reference by ID. */
+export interface BoardLabel {
+  readonly name: string;
+  readonly color: string;
+}
+
 /**
  * One Kanban card. A card whose column no longer exists, after a concurrent column deletion, is
- * shown in the first column.
+ * shown in the first column. Every detail field is optional, so a new card is a title only.
  */
 export interface BoardCard {
   readonly columnId: string;
@@ -181,7 +197,21 @@ export interface BoardCard {
   readonly title: string;
   /** Stable ID of a linked page; the link survives page renames. */
   readonly pageId?: string;
+  /** Calendar date as `YYYY-MM-DD`, without a time zone. */
+  readonly due?: string;
+  readonly priority?: BoardCardPriority;
+  /** IDs of board labels; references to deleted labels are ignored. */
+  readonly labels?: Readonly<Record<string, true>>;
+  readonly assignee?: string;
+  readonly checklist?: Readonly<Record<string, BoardChecklistItem>>;
+  /** Accent color as six-digit hexadecimal. */
+  readonly color?: string;
+  readonly estimate?: number;
+  /** The card has Markdown notes stored like a Markdown block, under the card's ID. */
+  readonly notes?: true;
 }
+
+export type BoardDensity = "compact" | "detailed";
 
 /**
  * A Kanban board. Columns and cards are keyed by stable ID so concurrent edits merge per card.
@@ -192,6 +222,9 @@ export interface BoardCanvasRecord extends CanvasRecordBase {
   readonly title: string;
   readonly columns: Readonly<Record<string, BoardColumn>>;
   readonly cards: Readonly<Record<string, BoardCard>>;
+  readonly labels?: Readonly<Record<string, BoardLabel>>;
+  /** Card faces are compact unless the board stores `detailed`. */
+  readonly density?: "detailed";
 }
 
 /** Limits that keep a board legible and its record small. */
@@ -199,7 +232,51 @@ export const BOARD_COLUMN_MAX = 20;
 export const BOARD_CARD_MAX = 1000;
 export const BOARD_TEXT_MAX = 1000;
 export const BOARD_ORDER_KEY_MAX = 128;
+export const BOARD_LABEL_MAX = 30;
+export const BOARD_LABEL_NAME_MAX = 40;
+export const BOARD_ASSIGNEE_MAX = 100;
+export const BOARD_CHECKLIST_MAX = 100;
+export const BOARD_ESTIMATE_MAX = 9999;
 const BOARD_ORDER_KEY_PATTERN = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
+const BOARD_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Reports whether a value is a real calendar date written as `YYYY-MM-DD`. */
+export function isBoardDate(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = BOARD_DATE_PATTERN.exec(value);
+  if (match === null) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    year >= 1 &&
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+/** IDs of the cards on a board that have Markdown notes. */
+export function boardNoteIds(board: BoardCanvasRecord): string[] {
+  return Object.entries(board.cards)
+    .filter(([, card]) => card.notes === true)
+    .map(([id]) => id);
+}
+
+/**
+ * Sorted IDs of every Markdown source a page stores: Markdown blocks and card notes. Each names
+ * one `markdown/<id>.md` file.
+ */
+export function markdownSourceIds(canvas: readonly CanvasRecord[]): string[] {
+  return canvas
+    .flatMap((record) =>
+      record.kind === "markdown"
+        ? [record.id]
+        : record.kind === "board"
+          ? boardNoteIds(record)
+          : [],
+    )
+    .sort();
+}
 
 export type CanvasRecord =
   | MarkdownCanvasRecord
@@ -342,10 +419,16 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "layerId",
       "groupId",
       "locked",
+      "labels",
+      "density",
     ]);
     boardText(value.title, "$.title", issues);
     boardColumns(value.columns, "$.columns", issues);
     boardCards(value.cards, "$.cards", issues);
+    if (value.labels !== undefined) boardLabels(value.labels, "$.labels", issues);
+    if (value.density !== undefined && value.density !== "detailed") {
+      issues.push({ path: "$.density", message: "must be detailed when present" });
+    }
   } else {
     issues.push({ path: "$.kind", message: "must be markdown, image, ink, shape, or board" });
   }
@@ -379,6 +462,20 @@ export function validateCanvasRecords(value: unknown): ValidationResult<readonly
         issues.push({ path: `$[${index}].id`, message: "must not duplicate another object ID" });
       }
       seen.add(record.id);
+    }
+  });
+  // Card notes share the page's Markdown files, so their card IDs must be unique among them.
+  value.forEach((record, index) => {
+    if (!isRecord(record) || record.kind !== "board" || !isRecord(record.cards)) return;
+    for (const [cardId, card] of Object.entries(record.cards)) {
+      if (!isRecord(card) || card.notes !== true) continue;
+      if (seen.has(cardId)) {
+        issues.push({
+          path: `$[${index}].cards.${cardId}`,
+          message: "must not share its ID with another object or card notes",
+        });
+      }
+      seen.add(cardId);
     }
   });
   return result<readonly CanvasRecord[]>(value, issues);
@@ -619,7 +716,22 @@ function boardEntries(
   path: string,
   maximum: number,
   issues: ValidationIssue[],
-): readonly [string, Record<string, unknown> | undefined][] {
+  flags?: false,
+): readonly [string, Record<string, unknown> | undefined][];
+function boardEntries(
+  value: unknown,
+  path: string,
+  maximum: number,
+  issues: ValidationIssue[],
+  flags: true,
+): readonly [string, unknown][];
+function boardEntries(
+  value: unknown,
+  path: string,
+  maximum: number,
+  issues: ValidationIssue[],
+  flags = false,
+): readonly [string, unknown][] {
   if (!isRecord(value)) {
     issues.push({ path, message: "must be an object keyed by stable IDs" });
     return [];
@@ -630,6 +742,7 @@ function boardEntries(
   }
   return entries.map(([id, item]) => {
     stableId(id, `${path}.${id}`, issues);
+    if (flags) return [id, item];
     if (!isRecord(item)) {
       issues.push({ path: `${path}.${id}`, message: "must be an object" });
       return [id, undefined];
@@ -652,11 +765,101 @@ function boardCards(value: unknown, path: string, issues: ValidationIssue[]): vo
   for (const [id, card] of boardEntries(value, path, BOARD_CARD_MAX, issues)) {
     if (card === undefined) continue;
     const itemPath = `${path}.${id}`;
-    exactKeys(card, ["columnId", "order", "title"], itemPath, issues, ["pageId"]);
+    exactKeys(card, ["columnId", "order", "title"], itemPath, issues, [
+      "pageId",
+      "due",
+      "priority",
+      "labels",
+      "assignee",
+      "checklist",
+      "color",
+      "estimate",
+      "notes",
+    ]);
     stableId(card.columnId, `${itemPath}.columnId`, issues);
     boardOrderKey(card.order, `${itemPath}.order`, issues);
     boardText(card.title, `${itemPath}.title`, issues);
     if (card.pageId !== undefined) stableId(card.pageId, `${itemPath}.pageId`, issues);
+    if (card.due !== undefined && !isBoardDate(card.due)) {
+      issues.push({ path: `${itemPath}.due`, message: "must be a calendar date as YYYY-MM-DD" });
+    }
+    if (
+      card.priority !== undefined &&
+      !BOARD_CARD_PRIORITIES.includes(card.priority as BoardCardPriority)
+    ) {
+      issues.push({ path: `${itemPath}.priority`, message: "must be low, medium, or high" });
+    }
+    if (card.labels !== undefined) {
+      for (const [labelId, flag] of boardEntries(
+        card.labels,
+        `${itemPath}.labels`,
+        BOARD_LABEL_MAX,
+        issues,
+        true,
+      )) {
+        if (flag !== true) {
+          issues.push({ path: `${itemPath}.labels.${labelId}`, message: "must be true" });
+        }
+      }
+    }
+    if (
+      card.assignee !== undefined &&
+      (typeof card.assignee !== "string" || card.assignee.length > BOARD_ASSIGNEE_MAX)
+    ) {
+      issues.push({
+        path: `${itemPath}.assignee`,
+        message: `must be a string of at most ${BOARD_ASSIGNEE_MAX} characters`,
+      });
+    }
+    if (card.checklist !== undefined)
+      boardChecklist(card.checklist, `${itemPath}.checklist`, issues);
+    if (card.color !== undefined && !isHexColor(card.color)) {
+      issues.push({ path: `${itemPath}.color`, message: "must be a six-digit hexadecimal color" });
+    }
+    if (
+      card.estimate !== undefined &&
+      (typeof card.estimate !== "number" ||
+        !Number.isFinite(card.estimate) ||
+        card.estimate < 0 ||
+        card.estimate > BOARD_ESTIMATE_MAX)
+    ) {
+      issues.push({
+        path: `${itemPath}.estimate`,
+        message: `must be a number from 0 to ${BOARD_ESTIMATE_MAX}`,
+      });
+    }
+    if (card.notes !== undefined && card.notes !== true) {
+      issues.push({ path: `${itemPath}.notes`, message: "must be true when present" });
+    }
+  }
+}
+
+function boardChecklist(value: unknown, path: string, issues: ValidationIssue[]): void {
+  for (const [id, item] of boardEntries(value, path, BOARD_CHECKLIST_MAX, issues)) {
+    if (item === undefined) continue;
+    const itemPath = `${path}.${id}`;
+    exactKeys(item, ["done", "order", "text"], itemPath, issues);
+    boardText(item.text, `${itemPath}.text`, issues);
+    boardOrderKey(item.order, `${itemPath}.order`, issues);
+    if (typeof item.done !== "boolean")
+      issues.push({ path: `${itemPath}.done`, message: "must be a boolean" });
+  }
+}
+
+function boardLabels(value: unknown, path: string, issues: ValidationIssue[]): void {
+  for (const [id, label] of boardEntries(value, path, BOARD_LABEL_MAX, issues)) {
+    if (label === undefined) continue;
+    const itemPath = `${path}.${id}`;
+    exactKeys(label, ["color", "name"], itemPath, issues);
+    if (typeof label.name !== "string" || label.name.length > BOARD_LABEL_NAME_MAX) {
+      issues.push({
+        path: `${itemPath}.name`,
+        message: `must be a string of at most ${BOARD_LABEL_NAME_MAX} characters`,
+      });
+    }
+    if (!isHexColor(label.color)) {
+      issues.push({ path: `${itemPath}.color`, message: "must be a six-digit hexadecimal color" });
+    }
   }
 }
 

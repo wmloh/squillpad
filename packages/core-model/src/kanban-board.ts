@@ -1,10 +1,16 @@
 import {
   BOARD_COLUMN_MAX,
+  BOARD_CHECKLIST_MAX,
+  BOARD_LABEL_MAX,
   BOARD_ORDER_KEY_MAX,
   canonicalCoordinate,
   type BoardCanvasRecord,
   type BoardCard,
+  type BoardCardPriority,
+  type BoardChecklistItem,
   type BoardColumn,
+  type BoardDensity,
+  type BoardLabel,
 } from "./canonical-format.js";
 
 /** Fixed board metrics in world units; every client derives the same layout from them. */
@@ -20,6 +26,17 @@ export const BOARD_CARD_LINE_HEIGHT = 20;
 export const BOARD_CARD_LINK_HEIGHT = 22;
 export const BOARD_CARD_MAX_LINES = 6;
 export const BOARD_ADD_CARD_HEIGHT = 32;
+/** Card face chips: one row is a chip plus the gap above it. */
+export const BOARD_CHIP_HEIGHT = 18;
+export const BOARD_CHIP_GAP = 4;
+export const BOARD_CHIP_ROW_HEIGHT = BOARD_CHIP_HEIGHT + BOARD_CHIP_GAP;
+const BOARD_CHIP_ROWS_DETAILED = 4;
+/** Conservative width of one chip character, so estimated chips rarely clip their text. */
+const BOARD_CHIP_CHARACTER_WIDTH = 7;
+const BOARD_CHIP_PADDING_X = 6;
+const BOARD_CHIP_ICON_WIDTH = 11;
+/** Usable card width inside its padding and border. */
+export const BOARD_CARD_CONTENT_WIDTH = 190;
 /** Conservative characters per wrapped card line, so the estimate rarely undercounts lines. */
 const BOARD_CARD_LINE_CHARACTERS = 26;
 const BOARD_MIN_COLUMN_HEIGHT = 160;
@@ -143,13 +160,244 @@ export function boardCardLines(title: string): number {
   return wrapBoardCardTitle(title).length;
 }
 
-/** Card height in world units. */
-export function boardCardHeight(card: BoardCard): number {
+/** Card height in world units; chips are laid out for the board's density and labels. */
+export function boardCardHeight(card: BoardCard, board?: BoardCanvasRecord): number {
+  const chipRows = board === undefined ? 0 : boardCardChipRows(board, card).length;
   return (
     BOARD_CARD_PADDING_Y * 2 +
     boardCardLines(card.title) * BOARD_CARD_LINE_HEIGHT +
+    chipRows * BOARD_CHIP_ROW_HEIGHT +
     (card.pageId === undefined ? 0 : BOARD_CARD_LINK_HEIGHT)
   );
+}
+
+export type BoardCardChipKind =
+  | "label"
+  | "due"
+  | "priority"
+  | "checklist"
+  | "estimate"
+  | "assignee"
+  | "notes"
+  | "more";
+
+/** One filled detail as shown on a card face. */
+export interface BoardCardChip {
+  readonly kind: BoardCardChipKind;
+  /** Visible text; empty for icon-only chips. */
+  readonly text: string;
+  /** Full description for tooltips and assistive technology. */
+  readonly description: string;
+  readonly color?: string;
+  readonly due?: string;
+  readonly priority?: BoardCardPriority;
+  /** A checklist with every item done. */
+  readonly complete?: boolean;
+}
+
+export interface PlacedBoardCardChip extends BoardCardChip {
+  /** Offset from the content's left edge, in world units. */
+  readonly x: number;
+  readonly width: number;
+}
+
+export function boardDensity(board: BoardCanvasRecord): BoardDensity {
+  return board.density ?? "compact";
+}
+
+/** Board labels sorted by name, then ID. */
+export function orderedBoardLabels(
+  board: BoardCanvasRecord,
+): readonly (readonly [string, BoardLabel])[] {
+  return Object.entries(board.labels ?? {}).sort(
+    ([leftId, left], [rightId, right]) =>
+      compareCodeUnits(left.name.toLocaleLowerCase("en"), right.name.toLocaleLowerCase("en")) ||
+      compareCodeUnits(leftId, rightId),
+  );
+}
+
+/** Checklist items in display order. */
+export function orderedBoardChecklist(
+  card: BoardCard,
+): readonly (readonly [string, BoardChecklistItem])[] {
+  return Object.entries(card.checklist ?? {}).sort(compareOrdered);
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Formats a `YYYY-MM-DD` date the same way on every client, independent of locale. */
+export function formatBoardDate(date: string, withYear = false): string {
+  const [year, month, day] = date.split("-");
+  const text = `${MONTHS[Number(month) - 1] ?? "?"} ${Number(day)}`;
+  return withYear ? `${text}, ${year}` : text;
+}
+
+/** A local calendar date as `YYYY-MM-DD`; today by default. */
+export function localIsoDate(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export type BoardDueState = "overdue" | "soon" | "later";
+
+/** Days before the due date, inclusive of the due day itself, that count as due soon. */
+export const BOARD_DUE_SOON_DAYS = 2;
+
+/** Classifies a due date against today's local date, both as `YYYY-MM-DD`. */
+export function boardDueState(due: string, today: string): BoardDueState {
+  if (due < today) return "overdue";
+  const days = (Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000;
+  return days <= BOARD_DUE_SOON_DAYS ? "soon" : "later";
+}
+
+const PRIORITY_TEXT: Readonly<Record<BoardCardPriority, string>> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
+
+/** Filled card details in card-face order; the board's density chooses short or full text. */
+export function boardCardChips(board: BoardCanvasRecord, card: BoardCard): BoardCardChip[] {
+  const detailed = boardDensity(board) === "detailed";
+  const chips: BoardCardChip[] = [];
+  if (card.labels !== undefined) {
+    for (const [id, label] of orderedBoardLabels(board)) {
+      if (card.labels[id] !== true) continue;
+      const name = label.name || "Label";
+      chips.push({
+        kind: "label",
+        text: detailed ? name : "",
+        description: `Label ${name}`,
+        color: label.color,
+      });
+    }
+  }
+  if (card.due !== undefined) {
+    chips.push({
+      kind: "due",
+      text: formatBoardDate(card.due, detailed),
+      description: `Due ${formatBoardDate(card.due, true)}`,
+      due: card.due,
+    });
+  }
+  if (card.priority !== undefined) {
+    chips.push({
+      kind: "priority",
+      text: PRIORITY_TEXT[card.priority],
+      description: `${PRIORITY_TEXT[card.priority]} priority`,
+      priority: card.priority,
+    });
+  }
+  const checklist = Object.values(card.checklist ?? {});
+  if (checklist.length > 0) {
+    const done = checklist.filter((item) => item.done).length;
+    chips.push({
+      kind: "checklist",
+      text: `${done}/${checklist.length}`,
+      description: `Checklist ${done} of ${checklist.length} done`,
+      complete: done === checklist.length,
+    });
+  }
+  if (card.estimate !== undefined) {
+    chips.push({
+      kind: "estimate",
+      text: `Est ${card.estimate}`,
+      description: `Estimate ${card.estimate}`,
+    });
+  }
+  if (card.assignee !== undefined && card.assignee.trim().length > 0) {
+    const name = card.assignee.trim();
+    chips.push({
+      kind: "assignee",
+      text: detailed ? truncate(name, 24) : initials(name),
+      description: `Assigned to ${name}`,
+    });
+  }
+  if (card.notes === true) {
+    chips.push({ kind: "notes", text: detailed ? "Notes" : "", description: "Has notes" });
+  }
+  return chips;
+}
+
+/**
+ * Places card chips in rows from estimated, font-independent widths: one row on compact boards
+ * and up to four on detailed boards. Chips that do not fit are counted by a final `+n` chip.
+ */
+export function boardCardChipRows(
+  board: BoardCanvasRecord,
+  card: BoardCard,
+): readonly (readonly PlacedBoardCardChip[])[] {
+  const chips = boardCardChips(board, card);
+  if (chips.length === 0) return [];
+  const maximumRows = boardDensity(board) === "detailed" ? BOARD_CHIP_ROWS_DETAILED : 1;
+  const rows: PlacedBoardCardChip[][] = [];
+  let row: PlacedBoardCardChip[] = [];
+  let x = 0;
+  for (let index = 0; index < chips.length; index += 1) {
+    const chip = chips[index]!;
+    const width = boardChipWidth(chip);
+    if (row.length > 0 && x + width > BOARD_CARD_CONTENT_WIDTH) {
+      if (rows.length + 1 >= maximumRows) {
+        return [...rows, withOverflowChip(row, chips.length - index)];
+      }
+      rows.push(row);
+      row = [];
+      x = 0;
+    }
+    row.push({ ...chip, x, width });
+    x += width + BOARD_CHIP_GAP;
+  }
+  rows.push(row);
+  return rows;
+}
+
+function withOverflowChip(
+  row: readonly PlacedBoardCardChip[],
+  hidden: number,
+): PlacedBoardCardChip[] {
+  const placed = [...row];
+  let count = hidden;
+  for (;;) {
+    const more: BoardCardChip = {
+      kind: "more",
+      text: `+${count}`,
+      description: `${count} more details`,
+    };
+    const width = boardChipWidth(more);
+    const last = placed.at(-1);
+    const x = last === undefined ? 0 : last.x + last.width + BOARD_CHIP_GAP;
+    if (last === undefined || x + width <= BOARD_CARD_CONTENT_WIDTH) {
+      placed.push({ ...more, x, width });
+      return placed;
+    }
+    placed.pop();
+    count += 1;
+  }
+}
+
+function boardChipWidth(chip: BoardCardChip): number {
+  const icon = chip.kind === "priority" || chip.kind === "estimate" || chip.kind === "more" ? 0 : 1;
+  const width =
+    BOARD_CHIP_PADDING_X * 2 +
+    icon * BOARD_CHIP_ICON_WIDTH +
+    (icon && chip.text.length > 0 ? 3 : 0) +
+    chip.text.length * BOARD_CHIP_CHARACTER_WIDTH +
+    // Slack for bold text and font differences, so text rarely clips.
+    4;
+  return Math.min(BOARD_CARD_CONTENT_WIDTH, Math.ceil(width));
+}
+
+function initials(name: string): string {
+  const words = name.split(/\s+/u).filter(Boolean);
+  const letters =
+    words.length > 1
+      ? [words[0]!, words.at(-1)!].map((word) => [...word][0])
+      : [...name].slice(0, 2);
+  return letters.join("").toLocaleUpperCase("en");
+}
+
+function truncate(text: string, length: number): string {
+  return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
 }
 
 const layoutCache = new WeakMap<BoardCanvasRecord, BoardLayout>();
@@ -163,7 +411,7 @@ export function boardLayout(board: BoardCanvasRecord): BoardLayout {
     const x = BOARD_PADDING + index * (BOARD_COLUMN_WIDTH + BOARD_COLUMN_GAP);
     let y = top + BOARD_COLUMN_HEADER_HEIGHT;
     const cards = boardColumnCards(board, id).map(([cardId, card]) => {
-      const height = boardCardHeight(card);
+      const height = boardCardHeight(card, board);
       const layout = {
         id: cardId,
         card,
@@ -325,6 +573,179 @@ export function deleteBoardCard(board: BoardCanvasRecord, cardId: string): Board
   return { ...board, cards };
 }
 
+export type BoardCardDetailField =
+  | "due"
+  | "priority"
+  | "labels"
+  | "assignee"
+  | "checklist"
+  | "color"
+  | "estimate"
+  | "notes";
+
+/** Detail fields in the order the card detail popover lists them. */
+export const BOARD_CARD_DETAIL_FIELDS: readonly BoardCardDetailField[] = [
+  "due",
+  "priority",
+  "labels",
+  "assignee",
+  "checklist",
+  "estimate",
+  "color",
+  "notes",
+];
+
+/** Sets one detail field of a card, or removes it when `value` is undefined. */
+export function setBoardCardDetail<Field extends BoardCardDetailField>(
+  board: BoardCanvasRecord,
+  cardId: string,
+  field: Field,
+  value: BoardCard[Field] | undefined,
+): BoardCanvasRecord {
+  return updateCard(board, cardId, (card) => {
+    if (card[field] === value) return card;
+    const { [field]: _previous, ...rest } = card;
+    return (value === undefined ? rest : { ...rest, [field]: value }) as BoardCard;
+  });
+}
+
+/** Adds or removes one board label on a card; an empty label set is removed. */
+export function toggleBoardCardLabel(
+  board: BoardCanvasRecord,
+  cardId: string,
+  labelId: string,
+): BoardCanvasRecord {
+  if (board.labels?.[labelId] === undefined) return board;
+  return updateCard(board, cardId, (card) => {
+    const { [labelId]: present, ...others } = card.labels ?? {};
+    const labels = present === true ? others : { ...others, [labelId]: true as const };
+    const { labels: _previous, ...rest } = card;
+    return Object.keys(labels).length === 0 ? rest : { ...rest, labels };
+  });
+}
+
+/** Defines a board label; returns the board unchanged at the label limit. */
+export function addBoardLabel(
+  board: BoardCanvasRecord,
+  id: string,
+  label: BoardLabel,
+): BoardCanvasRecord {
+  const labels = board.labels ?? {};
+  if (labels[id] !== undefined || Object.keys(labels).length >= BOARD_LABEL_MAX) return board;
+  return { ...board, labels: { ...labels, [id]: label } };
+}
+
+export function updateBoardLabel(
+  board: BoardCanvasRecord,
+  id: string,
+  label: BoardLabel,
+): BoardCanvasRecord {
+  const current = board.labels?.[id];
+  if (current === undefined || (current.name === label.name && current.color === label.color)) {
+    return board;
+  }
+  return { ...board, labels: { ...board.labels, [id]: label } };
+}
+
+/** Deletes a board label and removes it from every card. */
+export function deleteBoardLabel(board: BoardCanvasRecord, id: string): BoardCanvasRecord {
+  if (board.labels?.[id] === undefined) return board;
+  const { [id]: _removed, ...labels } = board.labels;
+  const { labels: _previous, ...rest } = board;
+  const cards = Object.fromEntries(
+    Object.entries(board.cards).map(([cardId, card]) => {
+      if (card.labels?.[id] === undefined) return [cardId, card];
+      const { [id]: _label, ...remaining } = card.labels;
+      const { labels: _cardLabels, ...cardRest } = card;
+      return [
+        cardId,
+        Object.keys(remaining).length === 0 ? cardRest : { ...cardRest, labels: remaining },
+      ];
+    }),
+  );
+  return Object.keys(labels).length === 0 ? { ...rest, cards } : { ...rest, labels, cards };
+}
+
+/** Stores the card face density; compact is the default and is not stored. */
+export function setBoardDensity(
+  board: BoardCanvasRecord,
+  density: BoardDensity,
+): BoardCanvasRecord {
+  if (boardDensity(board) === density) return board;
+  const { density: _previous, ...rest } = board;
+  return density === "detailed" ? { ...rest, density } : rest;
+}
+
+/** Appends a checklist item; returns the board unchanged at the item limit. */
+export function addBoardChecklistItem(
+  board: BoardCanvasRecord,
+  cardId: string,
+  itemId: string,
+  text: string,
+): BoardCanvasRecord {
+  return updateCard(board, cardId, (card) => {
+    const checklist = card.checklist ?? {};
+    if (checklist[itemId] !== undefined || Object.keys(checklist).length >= BOARD_CHECKLIST_MAX) {
+      return card;
+    }
+    let ordered = orderedBoardChecklist(card);
+    let last = ordered.at(-1)?.[1].order;
+    let items = checklist;
+    if (last !== undefined && last.length >= ORDER_KEY_REBALANCE_LENGTH) {
+      const keys = spreadOrderKeys(ordered.length);
+      items = Object.fromEntries(
+        ordered.map(([id, item], index) => [id, { ...item, order: keys[index]! }]),
+      );
+      ordered = Object.entries(items);
+      last = keys.at(-1);
+    }
+    return {
+      ...card,
+      checklist: { ...items, [itemId]: { text, done: false, order: orderKeyBetween(last) } },
+    };
+  });
+}
+
+export function updateBoardChecklistItem(
+  board: BoardCanvasRecord,
+  cardId: string,
+  itemId: string,
+  change: Partial<Pick<BoardChecklistItem, "text" | "done">>,
+): BoardCanvasRecord {
+  return updateCard(board, cardId, (card) => {
+    const item = card.checklist?.[itemId];
+    if (item === undefined) return card;
+    const next = { ...item, ...change };
+    if (next.text === item.text && next.done === item.done) return card;
+    return { ...card, checklist: { ...card.checklist, [itemId]: next } };
+  });
+}
+
+/** Deletes a checklist item; an empty checklist is removed. */
+export function deleteBoardChecklistItem(
+  board: BoardCanvasRecord,
+  cardId: string,
+  itemId: string,
+): BoardCanvasRecord {
+  return updateCard(board, cardId, (card) => {
+    if (card.checklist?.[itemId] === undefined) return card;
+    const { [itemId]: _removed, ...checklist } = card.checklist;
+    const { checklist: _previous, ...rest } = card;
+    return Object.keys(checklist).length === 0 ? rest : { ...rest, checklist };
+  });
+}
+
+function updateCard(
+  board: BoardCanvasRecord,
+  cardId: string,
+  update: (card: BoardCard) => BoardCard,
+): BoardCanvasRecord {
+  const card = board.cards[cardId];
+  if (card === undefined) return board;
+  const next = update(card);
+  return next === card ? board : { ...board, cards: { ...board.cards, [cardId]: next } };
+}
+
 /** Links a card to a page, or removes the link when `pageId` is undefined. */
 export function setBoardCardLink(
   board: BoardCanvasRecord,
@@ -360,8 +781,15 @@ export function moveBoardCard(
   return moveCardTo(board, cardId, columnId, target);
 }
 
-/** Gives a duplicated board fresh column and card IDs, keeping order and links. */
-export function remapBoardIds(board: BoardCanvasRecord, createId: () => string): BoardCanvasRecord {
+/**
+ * Gives a duplicated board fresh column and card IDs, keeping order, links and details. When
+ * given, `cardIds` receives each original card ID mapped to its copy, so notes can follow.
+ */
+export function remapBoardIds(
+  board: BoardCanvasRecord,
+  createId: () => string,
+  cardIds?: Map<string, string>,
+): BoardCanvasRecord {
   const columnIds = new Map(Object.keys(board.columns).map((id) => [id, createId()]));
   const firstColumnId = orderedBoardColumns(board)[0]?.[0];
   return {
@@ -370,11 +798,14 @@ export function remapBoardIds(board: BoardCanvasRecord, createId: () => string):
       Object.entries(board.columns).map(([id, column]) => [columnIds.get(id)!, column]),
     ),
     cards: Object.fromEntries(
-      Object.entries(board.cards).flatMap(([, card]) => {
+      Object.entries(board.cards).flatMap(([originalId, card]) => {
         const columnId =
           columnIds.get(card.columnId) ??
           (firstColumnId === undefined ? undefined : columnIds.get(firstColumnId));
-        return columnId === undefined ? [] : [[createId(), { ...card, columnId }]];
+        if (columnId === undefined) return [];
+        const id = createId();
+        cardIds?.set(originalId, id);
+        return [[id, { ...card, columnId }]];
       }),
     ),
   };

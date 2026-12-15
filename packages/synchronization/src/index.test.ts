@@ -8,6 +8,7 @@ import {
   moveBoardCard,
   orderedBoardColumns,
   renameBoardCard,
+  setBoardCardDetail,
   type BoardCanvasRecord,
 } from "@squillpad/core-model";
 import * as Y from "yjs";
@@ -244,6 +245,46 @@ describe("Kanban board synchronization", () => {
       expect(titles(merged, doing!).sort()).toEqual(["First", "Right card"]);
     }
     expect(boardOf(left)).toEqual(boardOf(right));
+  });
+
+  it("merges concurrent card detail edits and synchronizes card notes", () => {
+    let board = createBoardRecord(BOARD_ID, { x: 0, y: 0 }, nextId);
+    const [todo] = orderedBoardColumns(board).map(([id]) => id);
+    const card = nextId();
+    board = addBoardCard(board, todo!, card, "Card");
+    const [left, right] = forkPage({ canvas: [board], markdown: {} });
+
+    edit(left, (current) => setBoardCardDetail(current, card, "due", "2026-12-20"));
+    edit(right, (current) => setBoardCardDetail(current, card, "assignee", "Ada"));
+    const content = materializePageDocument(left);
+    replacePageContent(left, {
+      ...content,
+      canvas: content.canvas.map((record) =>
+        record.kind === "board" ? setBoardCardDetail(record, card, "notes", true) : record,
+      ),
+      markdown: { ...content.markdown, [card]: "" },
+    });
+    updateMarkdownSource(left, card, "Notes with [[Page]]");
+    exchange(left, right);
+
+    for (const document of [left, right]) {
+      const merged = materializePageDocument(document);
+      const mergedCard = boardOf(document).cards[card]!;
+      expect(mergedCard).toMatchObject({ due: "2026-12-20", assignee: "Ada", notes: true });
+      expect(merged.markdown[card]).toBe("Notes with [[Page]]");
+    }
+
+    const latest = materializePageDocument(right);
+    const { [card]: _removed, ...markdown } = latest.markdown;
+    replacePageContent(right, {
+      ...latest,
+      canvas: latest.canvas.map((record) =>
+        record.kind === "board" ? setBoardCardDetail(record, card, "notes", undefined) : record,
+      ),
+      markdown,
+    });
+    exchange(left, right);
+    expect(materializePageDocument(left).markdown[card]).toBeUndefined();
   });
 
   it("keeps a card added to a column that another collaborator deleted", () => {

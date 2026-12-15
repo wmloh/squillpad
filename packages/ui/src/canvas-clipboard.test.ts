@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { CanvasElement } from "@squillpad/core-model";
+import {
+  addBoardCard,
+  createBoardRecord,
+  orderedBoardColumns,
+  setBoardCardDetail,
+  type BoardCanvasRecord,
+  type CanvasElement,
+} from "@squillpad/core-model";
 import {
   applyClipboardBatch,
   decodeClipboard,
@@ -56,6 +63,23 @@ describe("canvas clipboard", () => {
     ]) {
       expect(decodeClipboard(text)).toBeUndefined();
     }
+  });
+  it("pastes board cards with their notes under the new card IDs", async () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const card = "00000000-0000-4000-8000-0000000000aa";
+    let board = createBoardRecord("523e4567-e89b-42d3-a456-426614174004", { x: 0, y: 0 }, nextId);
+    board = addBoardCard(board, orderedBoardColumns(board)[0]![0], card, "Card");
+    board = setBoardCardDetail(board, card, "notes", true);
+    const copied: PageSnapshot = { elements: [board], sources: { [card]: "Card notes" } };
+    expect(decodeClipboard(encodeClipboard(copied))).toEqual(copied);
+    expect(decodeClipboard(encodeClipboard({ ...copied, sources: {} }))).toBeUndefined();
+
+    const batch = await prepareClipboardBatch(copied, { createId: nextId });
+    const pasted = batch!.elements[0] as BoardCanvasRecord;
+    const [pastedCard] = Object.keys(pasted.cards);
+    expect(pastedCard).not.toBe(card);
+    expect(batch!.sources).toEqual({ [pastedCard!]: "Card notes" });
   });
   it("rejects oversized GIFs without stripping their animation", async () => {
     const oversized = new Blob([new Uint8Array(25 * 1024 * 1024 + 1)], { type: "image/gif" });
