@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from "react";
-import type { SynchronizationStatus } from "@squillpad/synchronization";
+import type { PageSaveProgress, SynchronizationStatus } from "@squillpad/synchronization";
 
 import {
   MOTION_MENU_EXIT_MS,
@@ -19,6 +19,7 @@ import {
 
 import { LanSharing } from "./LanSharing";
 import { HostStopControl } from "./HostStopControl";
+import { SaveStages } from "./SaveStages";
 import {
   RepositorySynchronization,
   type RepositorySynchronizationHandle,
@@ -33,6 +34,7 @@ export interface AppChromeProps {
   readonly projectPresence: readonly ProjectPresenceMember[];
   readonly currentPresenceId: string | undefined;
   readonly selectedPageId: string | undefined;
+  readonly selectedSectionId: string | undefined;
   readonly busy: boolean;
   readonly selectedSaveLabel: string;
   readonly selectedSaveStatus: SaveStatus;
@@ -41,6 +43,13 @@ export interface AppChromeProps {
   readonly selectedSyncStatus: SynchronizationStatus;
   readonly selectedSaveTooltip: string;
   readonly selectedSyncTooltip: string;
+  readonly selectedSaveProgress: PageSaveProgress | undefined;
+  readonly selectedSaveError: string | undefined;
+  /** Some page holds edits the host has not acknowledged while it cannot reach the host. */
+  readonly browserOnlyChanges: boolean;
+  readonly saveStagesRef: RefObject<HTMLDetailsElement | null>;
+  readonly snapshotRefreshKey: number;
+  readonly onSnapshotOperationSettled: () => void;
   readonly lanSharingEnabled: boolean | undefined;
   readonly hostSession: boolean;
   readonly clientReadOnly: boolean;
@@ -82,6 +91,7 @@ export function AppChrome({
   projectPresence,
   currentPresenceId,
   selectedPageId,
+  selectedSectionId,
   busy,
   selectedSaveLabel,
   selectedSaveStatus,
@@ -90,6 +100,12 @@ export function AppChrome({
   selectedSyncStatus,
   selectedSaveTooltip,
   selectedSyncTooltip,
+  selectedSaveProgress,
+  selectedSaveError,
+  browserOnlyChanges,
+  saveStagesRef,
+  snapshotRefreshKey,
+  onSnapshotOperationSettled,
   lanSharingEnabled,
   hostSession,
   clientReadOnly,
@@ -145,7 +161,7 @@ export function AppChrome({
                 <div className="status-control">
                   <button
                     type="button"
-                    className={`save-status topbar-status-control save-${selectedSaveStatus}${selectedSaveDirty ? " is-dirty" : ""}${lanSharingEnabled === true ? " save-status--shared" : ""}`}
+                    className={`save-status topbar-status-control save-${selectedSaveStatus}${selectedSaveDirty ? " is-dirty" : ""}${lanSharingEnabled === true ? " save-status--shared" : ""}${browserOnlyChanges ? " has-browser-only-changes" : ""}`}
                     aria-label={`Save status: ${selectedSaveLabel}`}
                     aria-describedby="save-status-tooltip"
                     disabled={
@@ -160,9 +176,23 @@ export function AppChrome({
                     {selectedSaveLabel}
                   </button>
                   <div id="save-status-tooltip" className="status-tooltip" role="tooltip">
-                    {selectedSaveTooltip}
+                    {browserOnlyChanges
+                      ? `Some changes are kept only in this browser until the host reconnects. Keep this tab open.\n${selectedSaveTooltip}`
+                      : selectedSaveTooltip}
                   </div>
                 </div>
+                {selectedSectionId !== undefined && (
+                  <SaveStages
+                    detailsRef={saveStagesRef}
+                    sectionId={selectedSectionId}
+                    pageId={selectedPageId}
+                    progress={selectedSaveProgress}
+                    syncStatus={selectedSyncStatus}
+                    saveError={selectedSaveError}
+                    hostSession={hostSession}
+                    snapshotRefreshKey={snapshotRefreshKey}
+                  />
+                )}
                 <div className="status-control">
                   <span
                     className={`save-status topbar-status-control sync-${selectedSyncStatus}`}
@@ -225,7 +255,11 @@ export function AppChrome({
             )}
           </div>
           {!clientReadOnly && (
-            <RepositorySynchronization ref={repositorySynchronizationRef} theme={theme} />
+            <RepositorySynchronization
+              ref={repositorySynchronizationRef}
+              theme={theme}
+              onOperationSettled={onSnapshotOperationSettled}
+            />
           )}
           <ProjectPresenceAvatars members={projectPresence} currentMemberId={currentPresenceId} />
           {authenticatedUsername !== undefined && (

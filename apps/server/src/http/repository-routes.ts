@@ -69,6 +69,15 @@ const commandEndpoints = new Map<string, RepositoryEndpoint>([
     ),
   ],
   [
+    "/api/repository-sync/page-state",
+    withBody((synchronization, body) =>
+      synchronization.pageSnapshotState(
+        requiredString(body, "sectionId"),
+        requiredString(body, "pageId"),
+      ),
+    ),
+  ],
+  [
     "/api/repository-sync/apply-remote",
     withBody((synchronization, body) =>
       synchronization.applyRemoteSnapshot(

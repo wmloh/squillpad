@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 
 import { RepositorySynchronizationDialogs } from "./RepositorySynchronizationDialog";
 import { useRepositorySynchronization } from "./useRepositorySynchronization";
@@ -10,12 +10,24 @@ export interface RepositorySynchronizationHandle {
 /** Host-only GitHub synchronization button with layered snapshot review dialogs. */
 export const RepositorySynchronization = forwardRef<
   RepositorySynchronizationHandle,
-  { readonly onProjectReload?: () => void; readonly theme: "light" | "dark" }
->(function RepositorySynchronization({ onProjectReload, theme }, ref) {
+  {
+    readonly onProjectReload?: () => void;
+    /** Called each time snapshot work finishes, so page snapshot comparisons can refresh. */
+    readonly onOperationSettled?: () => void;
+    readonly theme: "light" | "dark";
+  }
+>(function RepositorySynchronization({ onProjectReload, onOperationSettled, theme }, ref) {
   const state = useRepositorySynchronization(
     onProjectReload === undefined ? {} : { onProjectReload },
   );
   useImperativeHandle(ref, () => ({ syncNow: state.syncNow }), [state.syncNow]);
+  const wasBusyRef = useRef(false);
+  const onOperationSettledRef = useRef(onOperationSettled);
+  onOperationSettledRef.current = onOperationSettled;
+  useEffect(() => {
+    if (wasBusyRef.current && !state.busy) onOperationSettledRef.current?.();
+    wasBusyRef.current = state.busy;
+  }, [state.busy]);
 
   if (state.status === undefined) return null;
 

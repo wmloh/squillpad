@@ -381,6 +381,40 @@ describe("repository synchronization", () => {
     expect(flushes).toBe(1);
   });
 
+  it("reports whether one page's files changed since the last snapshot", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const notebook = await hierarchy.load();
+    const section = notebook.sections[0]!;
+    const page = section.pages[0]!;
+    await expect(service.pageSnapshotState(section.manifest.id, page.id)).resolves.toEqual({
+      state: "not-configured",
+    });
+    await expect(service.pageSnapshotState("../escape", page.id)).rejects.toThrow();
+
+    await service.configure(fixture.remoteUrl);
+    const head = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
+    const unchanged = await service.pageSnapshotState(section.manifest.id, page.id);
+    expect(unchanged).toMatchObject({ state: "unchanged", commit: head });
+    expect("committedAt" in unchanged && Date.parse(unchanged.committedAt ?? "")).toBeGreaterThan(
+      0,
+    );
+
+    // A new Markdown file is untracked, so the comparison must include untracked paths.
+    const markdownId = "423e4567-e89b-42d3-a456-426614174003";
+    await hierarchy.savePageContent(
+      section.manifest.id,
+      page.id,
+      [markdownRecord({ id: markdownId })],
+      { [markdownId]: "changed" },
+    );
+    await expect(service.pageSnapshotState(section.manifest.id, page.id)).resolves.toMatchObject({
+      state: "changed",
+      commit: head,
+    });
+  });
+
   it("publishes snapshots to an empty remote and exposes historical page previews", async () => {
     const fixture = await createFixture();
     let flushes = 0;

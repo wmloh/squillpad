@@ -95,6 +95,9 @@ a,
 .save-status.sync-error::before {
   background: var(--app-status-error);
 }
+.save-status.has-browser-only-changes::before {
+  background: var(--app-status-warning);
+}
 .empty-message {
   padding: var(--ui-space-11) var(--ui-space-6);
   font-size: var(--type-secondary-size);

@@ -10,6 +10,16 @@ export interface RepositorySynchronizationStatus {
   readonly branch?: string;
 }
 
+/** Whether one page's canonical files match the last snapshot commit. */
+export type RepositoryPageSnapshotState =
+  | { readonly state: "not-configured" }
+  | {
+      readonly state: "unchanged" | "changed";
+      /** Absent when snapshots are configured but none has been taken yet. */
+      readonly commit?: string;
+      readonly committedAt?: string;
+    };
+
 export interface RepositoryAffectedPage {
   readonly sectionId: string;
   readonly pageId: string;

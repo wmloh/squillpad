@@ -25,7 +25,7 @@ import {
   type TrashedPageLinkTarget,
   type TrashItem,
 } from "@squillpad/core-model";
-import type { SynchronizationStatus } from "@squillpad/synchronization";
+import { hasUnacknowledgedEdits, type SynchronizationStatus } from "@squillpad/synchronization";
 import {
   CanvasSession,
   KanbanBoardContext,
@@ -202,6 +202,8 @@ export function App() {
   const recycleBinRef = useRef<HTMLDetailsElement>(null);
   const lanSharingRef = useRef<HTMLDetailsElement>(null);
   const storageDiagnosticsRef = useRef<HTMLDetailsElement>(null);
+  const saveStagesRef = useRef<HTMLDetailsElement>(null);
+  const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
   const hostStopRef = useRef<HTMLDetailsElement>(null);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
   const navigationOverlay = useNavigationOverlay();
@@ -411,6 +413,7 @@ export function App() {
     readyPageIds,
     syncStatuses,
     saveStatuses,
+    saveProgressByPage,
     savingPageId,
     saveCurrentPage,
     updatePage,
@@ -434,6 +437,23 @@ export function App() {
     handleRemoteHostReconnected,
     setError,
   });
+  const unacknowledgedPageIds = Object.keys(saveProgressByPage).filter((pageId) =>
+    hasUnacknowledgedEdits(saveProgressByPage[pageId]),
+  );
+  const hasUnacknowledgedPages = unacknowledgedPageIds.length > 0;
+  const browserOnlyChanges = unacknowledgedPageIds.some(
+    (pageId) => syncStatuses[pageId] !== "synchronized",
+  );
+  // Leaving now would strand edits the host has not confirmed in this browser's storage.
+  useEffect(() => {
+    if (!hasUnacknowledgedPages) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnacknowledgedPages]);
   const {
     applicationPreferences,
     setApplicationPreferences,
@@ -644,6 +664,7 @@ export function App() {
       recycleBinRef.current,
       lanSharingRef.current,
       storageDiagnosticsRef.current,
+      saveStagesRef.current,
       hostStopRef.current,
     ],
     [],
@@ -1255,6 +1276,15 @@ export function App() {
         selectedSyncStatus={selectedSyncStatus}
         selectedSaveTooltip={selectedSaveTooltip}
         selectedSyncTooltip={selectedSyncTooltip}
+        selectedSectionId={selectedSection?.manifest.id}
+        selectedSaveProgress={
+          selectedPage === undefined ? undefined : saveProgressByPage[selectedPage.id]
+        }
+        selectedSaveError={selectedSaveSnapshot?.error}
+        browserOnlyChanges={browserOnlyChanges}
+        saveStagesRef={saveStagesRef}
+        snapshotRefreshKey={snapshotRefreshKey}
+        onSnapshotOperationSettled={() => setSnapshotRefreshKey((key) => key + 1)}
         lanSharingEnabled={lanSharingEnabled}
         hostSession={hostSession}
         clientReadOnly={clientReadOnly}

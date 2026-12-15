@@ -11,6 +11,14 @@ import {
   type PagePersistenceResponse,
   type PagePersistenceSnapshot,
 } from "./page-persistence.js";
+import {
+  initialSaveProgress,
+  recordBrowserRetained,
+  recordHostSnapshot,
+  recordLocalEdit,
+  hasUnacknowledgedEdits,
+  type PageSaveProgress,
+} from "./save-stages.js";
 
 export type SynchronizationStatus =
   | "connecting"
@@ -36,6 +44,8 @@ export const PAGE_UNAVAILABLE_CLOSE_CODE = 4404;
 const RECONNECT_INITIAL_DELAY_MS = 250;
 const RECONNECT_MAX_DELAY_MS = 5_000;
 const PAGE_PERSISTENCE_TIMEOUT_MS = 15_000;
+/** Quiet period after a local edit before confirming it reached IndexedDB and the host. */
+const SAVE_CONFIRMATION_DELAY_MS = 300;
 
 export interface PagePresence {
   readonly clientId: number;
@@ -70,6 +80,11 @@ export class PageSyncClient {
   #hostDisconnected = false;
   #stopped = false;
   #status: SynchronizationStatus = "connecting";
+  readonly #saveProgressListeners = new Set<(progress: PageSaveProgress) => void>();
+  readonly #documentUpdateHandler: (update: Uint8Array, origin: unknown) => void;
+  #saveProgress: PageSaveProgress;
+  #browserConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
+  #hostConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: PageSyncClientOptions) {
     this.document = options.document;
@@ -77,6 +92,7 @@ export class PageSyncClient {
     this.persistence = options.disableIndexedDb
       ? undefined
       : new IndexeddbPersistence(`squillpad:${roomId}`, options.document);
+    this.#saveProgress = initialSaveProgress(this.persistence !== undefined);
     this.provider = new WebsocketProvider(options.serverUrl, roomId, options.document, {
       disableBc: options.accessToken !== undefined,
       protocols:
@@ -114,8 +130,18 @@ export class PageSyncClient {
         this.#reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
         this.#hostDisconnected = false;
         this.#setStatus("synchronized");
+        this.#scheduleHostConfirmation(0);
       }
     });
+    // Registered after IndexedDB persistence, so its write is already queued when this runs.
+    this.#documentUpdateHandler = (_update, origin) => {
+      if (this.#stopped || origin === this.provider || origin === this.persistence) return;
+      this.#updateSaveProgress(recordLocalEdit(this.#saveProgress));
+      this.#scheduleBrowserConfirmation();
+      this.#scheduleHostConfirmation(SAVE_CONFIRMATION_DELAY_MS);
+    };
+    options.document.on("update", this.#documentUpdateHandler);
+    void this.persistence?.whenSynced.then(() => this.#confirmBrowserRetention());
     this.provider.on("connection-error", () => {
       if (!this.#stopped) {
         this.#hostDisconnected = true;
@@ -206,6 +232,17 @@ export class PageSyncClient {
     return this.#status === "waiting-for-slot" && this.#clientLimitRefusals > 1;
   }
 
+  /** Save confirmations for this page's local edits; see `deriveSaveStages`. */
+  get saveProgress(): PageSaveProgress {
+    return this.#saveProgress;
+  }
+
+  subscribeSaveProgress(listener: (progress: PageSaveProgress) => void): () => void {
+    this.#saveProgressListeners.add(listener);
+    listener(this.#saveProgress);
+    return () => this.#saveProgressListeners.delete(listener);
+  }
+
   /** Observes host persistence after the preceding updates on this connection. */
   readPersistence(): Promise<PagePersistenceSnapshot> {
     return this.#requestPersistence("status");
@@ -246,6 +283,10 @@ export class PageSyncClient {
 
   destroy(): void {
     this.#stopped = true;
+    this.document.off("update", this.#documentUpdateHandler);
+    clearTimeout(this.#browserConfirmationTimer);
+    clearTimeout(this.#hostConfirmationTimer);
+    this.#saveProgressListeners.clear();
     this.#interruptPersistenceRequests();
     this.#clearReconnectTimer();
     if (typeof window !== "undefined") {
@@ -266,6 +307,54 @@ export class PageSyncClient {
     for (const listener of this.#listeners) listener(status);
   }
 
+  #updateSaveProgress(progress: PageSaveProgress): void {
+    if (progress === this.#saveProgress) return;
+    this.#saveProgress = progress;
+    for (const listener of this.#saveProgressListeners) listener(progress);
+  }
+
+  #scheduleBrowserConfirmation(): void {
+    if (this.persistence === undefined || this.#browserConfirmationTimer !== undefined) return;
+    this.#browserConfirmationTimer = setTimeout(() => {
+      this.#browserConfirmationTimer = undefined;
+      void this.#confirmBrowserRetention();
+    }, SAVE_CONFIRMATION_DELAY_MS);
+  }
+
+  /**
+   * IndexedDB runs transactions on one store in creation order, so a read transaction that
+   * completes proves every update write queued before it has committed.
+   */
+  async #confirmBrowserRetention(): Promise<void> {
+    const database = this.persistence?.db;
+    if (this.#stopped || database === null || database === undefined) return;
+    const version = this.#saveProgress.localVersion;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = database.transaction(database.objectStoreNames, "readonly");
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB failed"));
+        transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB aborted"));
+      });
+    } catch {
+      return;
+    }
+    if (!this.#stopped) {
+      this.#updateSaveProgress(recordBrowserRetained(this.#saveProgress, version, Date.now()));
+    }
+  }
+
+  /** Asks the host to acknowledge local edits that no other persistence request has covered. */
+  #scheduleHostConfirmation(delay: number): void {
+    clearTimeout(this.#hostConfirmationTimer);
+    this.#hostConfirmationTimer = setTimeout(() => {
+      this.#hostConfirmationTimer = undefined;
+      if (this.#stopped || this.#status !== "synchronized") return;
+      if (!hasUnacknowledgedEdits(this.#saveProgress)) return;
+      this.readPersistence().catch(() => undefined);
+    }, delay);
+  }
+
   async #requestPersistence(
     action: PagePersistenceRequest["action"],
   ): Promise<PagePersistenceSnapshot> {
@@ -279,6 +368,7 @@ export class PageSyncClient {
       throw new Error("The page is unavailable. Retry after it reconnects.");
     }
     const id = ++this.#nextPersistenceRequest;
+    const version = this.#saveProgress.localVersion;
     return new Promise((resolve, reject) => {
       const finish = (response: PagePersistenceResponse) => {
         clearTimeout(timeout);
@@ -286,7 +376,12 @@ export class PageSyncClient {
         if ("error" in response) reject(new Error(response.error));
         else if (socket !== this.provider.ws || socket.readyState !== socket.OPEN) {
           reject(new Error("The page connection changed. Retry after it reconnects."));
-        } else resolve(response.snapshot);
+        } else {
+          this.#updateSaveProgress(
+            recordHostSnapshot(this.#saveProgress, version, response.snapshot, Date.now()),
+          );
+          resolve(response.snapshot);
+        }
       };
       const timeout = setTimeout(
         () =>

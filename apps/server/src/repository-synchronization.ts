@@ -10,6 +10,7 @@ import type {
   RepositoryLineChanges,
   RepositoryMergeConflict,
   RepositoryMergePreview,
+  RepositoryPageSnapshotState,
   RepositorySnapshotReview,
   RepositorySynchronizationCheck,
   RepositorySynchronizationComparison,
@@ -39,6 +40,7 @@ export type {
   RepositoryConflict,
   RepositoryLineChanges,
   RepositoryMergePreview,
+  RepositoryPageSnapshotState,
   RepositorySnapshotReview,
   RepositorySynchronizationCheck,
   RepositorySynchronizationComparison,
@@ -117,6 +119,30 @@ export class RepositorySynchronizationService {
       ...(remoteUrl === undefined ? {} : { remoteUrl }),
       ...(branch === undefined ? {} : { branch }),
     };
+  }
+
+  /** Compares a page's canonical files, including untracked ones, with the last snapshot. */
+  pageSnapshotState(sectionId: string, pageId: string): Promise<RepositoryPageSnapshotState> {
+    return this.#serialize(async () => {
+      assertId(sectionId, "section ID");
+      assertId(pageId, "page ID");
+      if (!(await this.status()).configured) return { state: "not-configured" };
+      const head = await this.#git.head();
+      if (head === undefined) return { state: "changed" };
+      const changes = await this.#git.run([
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--",
+        `sections/${sectionId}/pages/${pageId}`,
+      ]);
+      const { timestamp } = await this.#git.commitMetadata(head);
+      return {
+        state: changes.stdout.trim().length > 0 ? "changed" : "unchanged",
+        commit: head,
+        committedAt: timestamp,
+      };
+    });
   }
 
   check(): Promise<RepositorySynchronizationCheck> {

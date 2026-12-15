@@ -14,6 +14,7 @@ apps/:
       "{NotebookHome.tsx,useNotebookDashboard.ts}": Home dashboard with due board cards, open tasks, recent changes, shortcuts and create actions
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
+      SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       PageWorkspace.tsx: Selected page and shared canvas integration
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
@@ -38,7 +39,7 @@ apps/:
       page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
       "{page-activity,notebook-tasks}.ts": Runtime page modification index, notebook-wide open task listing and ticking, and due board cards
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
-      "repository-{synchronization,merge}.ts": Snapshot policy and canonical merge
+      "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
       "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot and template validation
     e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
 packages/:
@@ -71,6 +72,7 @@ packages/:
     src/:
       index.ts: Shared Yjs page documents and synchronization types
       page-sync-client.ts: Client page synchronization and persistence requests
+      save-stages.ts: Per-page save stage tracking and derivation
       page-persistence.ts: Ordered persistence request and response messages
   ui/:
     src/:

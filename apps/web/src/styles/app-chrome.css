@@ -600,6 +600,120 @@ button.topbar-status-control:not(:disabled):focus-visible,
   font-weight: var(--type-caption-weight);
   line-height: var(--type-caption-leading);
 }
+/* Save stages: a caret beside the save chip opens where the page's changes are kept. */
+.topbar-status-group > .save-stages {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 100%;
+  margin-left: calc(var(--ui-space-1) * -1);
+}
+.save-stages > summary {
+  padding-inline: var(--ui-space-3);
+  opacity: 0.78;
+  cursor: pointer;
+  list-style: none;
+}
+.save-stages > summary::-webkit-details-marker {
+  display: none;
+}
+.save-stages > summary::marker {
+  content: "";
+}
+.save-stages > summary:hover,
+.save-stages > summary:focus-visible,
+.save-stages[open] > summary {
+  border-color: var(--app-topbar-control-hover-border);
+  opacity: 1;
+  background: var(--app-topbar-control-hover);
+}
+.save-stages__caret {
+  width: 0.75rem;
+  height: 0.75rem;
+  transition: transform var(--ui-motion-feedback) ease;
+}
+.save-stages[open] .save-stages__caret {
+  transform: rotate(180deg);
+}
+.save-stages > .save-stages__panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--ui-space-5));
+  right: 0;
+  display: grid;
+  gap: var(--ui-space-6);
+  width: max-content;
+  min-width: 16rem;
+  max-width: min(22rem, calc(100vw - 1rem));
+  padding: var(--ui-space-8);
+  border: var(--ui-control-border-width) solid var(--app-glass-border-color);
+  border-radius: var(--ui-radius-popover);
+  color: var(--app-text);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
+  white-space: normal;
+  background: var(--app-surface);
+  background: var(--app-glass-surface);
+  box-shadow: var(--app-glass-shadow);
+  -webkit-backdrop-filter: var(--app-glass-backdrop);
+  backdrop-filter: var(--app-glass-backdrop);
+}
+.save-stages__list {
+  display: grid;
+  gap: var(--ui-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.save-stages__stage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ui-space-5);
+  align-items: start;
+}
+.save-stages__marker {
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-top: 0.35em;
+  border: var(--ui-control-border-width) solid var(--app-status-neutral);
+  border-radius: 50%;
+}
+.save-stages__stage[data-state="reached"] .save-stages__marker {
+  border-color: var(--app-status-success);
+  background: var(--app-status-success);
+}
+.save-stages__stage[data-state="pending"] .save-stages__marker {
+  border-color: var(--app-status-warning);
+  background: color-mix(in srgb, var(--app-status-warning) 35%, transparent);
+}
+.save-stages__stage[data-state="error"] .save-stages__marker {
+  border-color: var(--app-status-error);
+  background: var(--app-status-error);
+}
+.save-stages__text {
+  display: grid;
+}
+.save-stages__text small,
+.save-stages__error {
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  line-height: var(--type-caption-leading);
+  font-variant-numeric: tabular-nums;
+}
+.save-stages__error {
+  margin: 0;
+  color: var(--app-status-error);
+  overflow-wrap: anywhere;
+}
+/* Edits held only in this browser while the host is unreachable. */
+.save-status.topbar-status-control.has-browser-only-changes {
+  border-color: color-mix(in srgb, var(--app-status-warning) 70%, transparent);
+  opacity: 1;
+  background: color-mix(in srgb, var(--app-status-warning) 22%, transparent);
+}
 .notebook-layout {
   display: grid;
   flex: 1;

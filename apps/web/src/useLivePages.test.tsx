@@ -45,6 +45,10 @@ const { clients, TestClient } = vi.hoisted(() => {
       return () => this.presence.delete(listener);
     }
 
+    subscribeSaveProgress() {
+      return () => undefined;
+    }
+
     transition(status: SynchronizationStatus) {
       this.status = status;
       for (const listener of this.statuses) listener(status);

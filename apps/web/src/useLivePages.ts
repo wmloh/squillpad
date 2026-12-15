@@ -8,6 +8,7 @@ import {
   observePageDocument,
   replacePageContent,
   updateMarkdownSource,
+  type PageSaveProgress,
   type SynchronizationStatus,
 } from "@squillpad/synchronization";
 import { parseGeometryPreview, type GeometryPreview, type LaserPointer } from "@squillpad/ui";
@@ -68,6 +69,10 @@ export function useLivePages({
     {},
   );
   const [saveStatuses, setSaveStatuses] = useState<Readonly<Record<string, SaveSnapshot>>>({});
+  /** Save stage confirmations by page ID, kept after release so the last times stay visible. */
+  const [saveProgressByPage, setSaveProgressByPage] = useState<
+    Readonly<Record<string, PageSaveProgress>>
+  >({});
   const [savingPage, setSavingPage] = useState<{ readonly id: string }>();
   const [readyPageIds, setReadyPageIds] = useState<ReadonlySet<string>>(new Set());
   const [laserPointersByPage, setLaserPointersByPage] = useState<
@@ -163,6 +168,7 @@ export function useLivePages({
       setPages(pagesRef.current);
       setReadyPageIds((current) => new Set([...current].filter((id) => !deleted.has(id))));
       setSyncStatuses((current) => withoutKeys(current, deleted));
+      setSaveProgressByPage((current) => withoutKeys(current, deleted));
       setLaserPointersByPage((current) => withoutKeys(current, deleted));
       setGeometryPreviewsByPage((current) => withoutKeys(current, deleted));
       const saveKeys = new Set([...deleted].map((id) => pageStatusKey(projectId, id)));
@@ -324,6 +330,9 @@ export function useLivePages({
             setReadyPageIds((current) => new Set(current).add(pageId));
           }
         });
+        const disposeSaveProgressObserver = client.subscribeSaveProgress((progress) =>
+          setSaveProgressByPage((current) => ({ ...current, [pageId]: progress })),
+        );
         const livePage = {
           client,
           document,
@@ -332,6 +341,7 @@ export function useLivePages({
             disposePageObserver();
             disposePresenceObserver();
             disposeStatusObserver();
+            disposeSaveProgressObserver();
           },
         };
         livePagesRef.current.set(pageId, livePage);
@@ -714,6 +724,7 @@ export function useLivePages({
     readyPageIds,
     syncStatuses,
     saveStatuses,
+    saveProgressByPage,
     savingPageId: savingPage?.id,
     saveCurrentPage,
     laserPointersByPage,
