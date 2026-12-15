@@ -48,7 +48,7 @@ export function MarkdownSearchControl({
         type="search"
         aria-label="Search Markdown text"
         aria-keyshortcuts="Control+F Meta+F"
-        title="Search Markdown (Ctrl/Cmd+F). Enter for next match, Shift+Enter for previous, Escape to clear."
+        title="Search Markdown; Enter for next match, Shift+Enter for previous, Escape to clear (Ctrl/Cmd+F)"
         placeholder="Search Markdown"
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}

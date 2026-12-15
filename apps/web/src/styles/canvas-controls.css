@@ -309,7 +309,9 @@
 .canvas-toolbar-group > .canvas-tool-menu > summary {
   position: relative;
 }
-.canvas-toolbar-tooltip {
+/* The app-wide tooltip that replaces native titles shares this look; its placement follows. */
+.canvas-toolbar-tooltip,
+.app-tooltip {
   position: absolute;
   top: calc(100% + var(--ui-space-4));
   left: 50%;
@@ -340,11 +342,42 @@
     transform var(--ui-motion-menu-out) var(--ui-motion-exit),
     visibility 0s linear var(--ui-motion-menu-out);
 }
-.canvas-toolbar-tooltip__shortcut {
+.canvas-toolbar-tooltip__shortcut,
+.app-tooltip__shortcut {
   color: var(--app-muted);
   font-family: inherit;
   font-size: 0.85em;
   font-weight: var(--type-secondary-weight);
+}
+/* Fixed to the viewport, below its control or above it near the bottom edge; the script places it. */
+.app-tooltip {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(24rem, calc(100vw - 1rem));
+  margin: 0;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transform: translateY(-0.2rem) scale(0.96);
+}
+.app-tooltip[data-placement="top"] {
+  transform: translateY(0.2rem) scale(0.96);
+}
+.app-tooltip__shortcut[hidden] {
+  display: none;
+}
+.app-tooltip[data-state="open"] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    transform var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    visibility 0s linear;
 }
 .canvas-toolbar :is(button, summary):hover > .canvas-toolbar-tooltip,
 .canvas-toolbar :is(button, summary):focus-visible > .canvas-toolbar-tooltip {

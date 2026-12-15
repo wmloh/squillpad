@@ -3,7 +3,7 @@ import { gotoStarterPage, expect, openNewPage, pasteImage, test, type Page } fro
 const notification = (page: Page) => page.locator(".operation-failure-notification");
 
 async function openFileMenu(page: Page) {
-  await page.getByTitle("Import and export Markdown and images", { exact: true }).click();
+  await page.getByLabel("Page actions", { exact: true }).click();
 }
 
 test("reports a failed image upload once and retries without partial objects or extra history", async ({

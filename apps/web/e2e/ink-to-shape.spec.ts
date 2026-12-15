@@ -599,7 +599,7 @@ test("rotates, resizes and reshapes recognized shapes for peers, undo, reopen an
     );
     expect(await records(page)).toEqual(reshaped);
 
-    await page.getByTitle("Import and export Markdown and images", { exact: true }).click();
+    await page.getByLabel("Page actions", { exact: true }).click();
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export SVG", exact: true }).click();
     const svg = (await readFile(await (await download).path())).toString("utf8");

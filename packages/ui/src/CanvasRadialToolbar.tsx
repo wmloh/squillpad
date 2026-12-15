@@ -193,6 +193,7 @@ export function CanvasRadialToolbar({
                 aria-label={`Choose ${label.toLowerCase()} tool in radial toolbar`}
                 aria-pressed={action.active}
                 data-radial-angle={angle}
+                data-tooltip={label}
                 onPointerEnter={() => onSectorGlowChange({ id: sectorId, path: sectorPath })}
                 onPointerLeave={() =>
                   onSectorGlowChange((current) => (current?.id === sectorId ? undefined : current))
@@ -209,7 +210,6 @@ export function CanvasRadialToolbar({
                 }}
               >
                 <path className="canvas-radial-menu__sector-shape" d={sectorPath} />
-                <title>{label}</title>
                 <g className="canvas-radial-menu__icon">
                   <Icon
                     x={iconCenter.x - RADIAL_TOOL_ICON_SIZE / 2}

@@ -565,8 +565,12 @@ const KanbanBoardView = memo(function KanbanBoardView({
               style={{ height: BOARD_COLUMN_HEADER_HEIGHT }}
             >
               {done && (
-                <svg className="kanban-column__done" viewBox="0 0 24 24" aria-label="Done column">
-                  <title>Done column: its cards count as finished</title>
+                <svg
+                  className="kanban-column__done"
+                  viewBox="0 0 24 24"
+                  aria-label="Done column"
+                  data-tooltip="Done column: its cards count as finished"
+                >
                   <path d="M4 12.5l5 5L20 6.5" />
                 </svg>
               )}

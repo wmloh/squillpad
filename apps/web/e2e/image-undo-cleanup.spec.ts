@@ -25,7 +25,7 @@ async function cleanUpAssets(page: Page) {
 }
 
 async function exportedText(page: Page, label: "Export SVG" | "Export PNG") {
-  await page.getByTitle("Import and export Markdown and images", { exact: true }).click();
+  await page.getByLabel("Page actions", { exact: true }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: label, exact: true }).click();
   return readFile(await (await download).path());

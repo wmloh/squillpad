@@ -22,6 +22,7 @@ apps/:
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Confirmations, shared native modal dialog lifecycle, and reversible popover motion phases
+      GlobalTooltips.tsx: App-wide styled tooltip that replaces native titles and shows shortcut hints
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
       "{host-access,host-api,latest-value-publisher}.ts": Browser access, host requests, and update delivery
