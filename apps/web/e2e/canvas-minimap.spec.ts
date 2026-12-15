@@ -44,10 +44,12 @@ test("toggles the fullscreen minimap and navigates by click and drag at QHD", as
   await expect(toggle).not.toBeChecked();
   await expect(minimap).toHaveCount(0);
 
-  // The switch sits just before the radial toolbar switch and shows the map bottom-right.
+  // The switch follows the history group, the radial toolbar switch lives in Settings, and the
+  // map shows bottom-right.
   await expect(
-    page.locator(".canvas-toolbar.is-fullscreen > .canvas-minimap-toggle + .radial-toolbar-toggle"),
+    page.locator(".canvas-toolbar.is-fullscreen > .canvas-history-group + .canvas-minimap-toggle"),
   ).toBeVisible();
+  await expect(page.locator(".canvas-toolbar").getByText("Radial toolbar")).toHaveCount(0);
   await toggle.check();
   await expect(minimap).toHaveClass(/\bis-open\b/u);
   await expect(minimap.locator(".canvas-minimap__element")).toHaveCount(1);

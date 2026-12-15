@@ -202,8 +202,8 @@
   border-top: 1px solid var(--app-neutral-border-color);
   background: var(--app-background);
 }
-/* Collapsed navigation keeps settings, the recycle bin, theme and the panel toggle in a small
-   floating group. */
+/* Collapsed navigation leaves only the panel toggle, as a translucent floating glass button that
+   firms up on hover or focus. */
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-footer {
   position: fixed;
   z-index: 6;
@@ -211,12 +211,21 @@
   left: var(--ui-space-6);
 }
 .notebook-layout.navigation-collapsed .navigation-footer {
-  grid-template-columns: repeat(4, 2.5rem);
+  grid-template-columns: 2.5rem;
   padding: var(--ui-space-2);
   border: 1px solid var(--app-neutral-border-color);
   border-radius: var(--ui-radius-popover);
   background: var(--app-glass-surface);
   box-shadow: var(--app-glass-shadow);
+  opacity: 0.6;
+  transition: opacity var(--ui-motion-layout) ease;
+}
+.notebook-layout.navigation-collapsed .navigation-footer:hover,
+.notebook-layout.navigation-collapsed .navigation-footer:has(:focus-visible) {
+  opacity: 1;
+}
+.notebook-layout.navigation-collapsed .navigation-footer > :not(.navigation-toggle) {
+  display: none;
 }
 .notebook-layout.navigation-collapsed .navigation-footer::before {
   position: absolute;
@@ -335,14 +344,12 @@
   bottom: var(--ui-space-6);
   left: calc(100% + 1.5rem + var(--ui-space-6));
   visibility: visible;
-  animation: navigation-footer-in var(--ui-motion-layout) ease var(--ui-motion-layout) both;
+  /* Backwards fill only, so the fade ends at the resting translucency and hover still applies. */
+  animation: navigation-footer-in var(--ui-motion-layout) ease var(--ui-motion-layout) backwards;
 }
 @keyframes navigation-footer-in {
   from {
     opacity: 0;
-  }
-  to {
-    opacity: 1;
   }
 }
 .navigation-scrim {

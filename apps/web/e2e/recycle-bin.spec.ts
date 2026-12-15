@@ -173,9 +173,12 @@ test("offers restore but not permanent deletion to LAN clients at FHD", async ({
   await expect(menu.getByRole("button", { name: /forever$/u })).toHaveCount(0);
   await expect(menu.getByRole("button", { name: "Empty recycle bin" })).toHaveCount(0);
 
-  // The bin stays reachable from the collapsed footer and opens inside the viewport.
-  await page.keyboard.press("Escape");
+  // Hiding the panel closes the bin and leaves only the Show panel button; the bin reopens
+  // inside the viewport once the panel is back.
   await page.getByRole("button", { name: "Hide sections and pages" }).click();
+  await expect(page.locator(".navigation-footer .recycle-bin > summary")).toBeHidden();
+  await expect(page.locator(".navigation-footer .recycle-bin")).not.toHaveAttribute("open", "");
+  await page.getByRole("button", { name: "Show sections and pages" }).click();
   const reopened = await openBin(page);
   const bounds = await reopened.menu.boundingBox();
   expect(bounds).not.toBeNull();

@@ -263,6 +263,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     onKeyboardPanSpeedMultiplierChange: () => undefined,
     onAutosaveIntervalChange: () => undefined,
     onPenDrawsTouchNavigatesChange: () => undefined,
+    onRadialToolbarEnabledChange: () => undefined,
     onPalmRejectionChange: () => undefined,
     onCanvasToolbarHeightDraftChange: () => undefined,
     onCanvasToolbarHeightCommit: () => undefined,
@@ -311,6 +312,24 @@ describe("App session and chrome", () => {
   ])("shows $name controls only to the host", ({ render, present }) => {
     expect(present(render(true)).every(Boolean)).toBe(true);
     expect(present(render(false)).some(Boolean)).toBe(false);
+  });
+
+  it("toggles the radial toolbar from the Pen and touch settings", async () => {
+    const onRadialToolbarEnabledChange = vi.fn();
+    const { container } = await mount(
+      <AppSettings
+        {...appSettingsProps(true)}
+        onRadialToolbarEnabledChange={onRadialToolbarEnabledChange}
+      />,
+    );
+    const group = container.querySelector('[aria-labelledby="settings-profile-input"]');
+    const toggle = [...(group?.querySelectorAll<HTMLLabelElement>(".settings-toggle") ?? [])].find(
+      (label) => label.textContent === "Radial toolbar",
+    );
+
+    expect(toggle?.querySelector("input")?.checked).toBe(true);
+    await click(toggle?.querySelector("input"));
+    expect(onRadialToolbarEnabledChange).toHaveBeenCalledWith(false);
   });
 
   it("announces a host stop in a dismissible alert", async () => {

@@ -448,7 +448,13 @@ export function AppNavigation({
   useEffect(() => {
     if (navigationOpen) return;
     closeContextMenu();
-  }, [closeContextMenu, navigationOpen]);
+    // The hidden panel shows only its toggle, so footer menus close at once rather than animate.
+    for (const details of [settings.detailsRef.current, recycleBin.detailsRef.current]) {
+      if (details === null || !details.open) continue;
+      details.open = false;
+      delete details.dataset.menuPhase;
+    }
+  }, [closeContextMenu, navigationOpen, recycleBin.detailsRef, settings.detailsRef]);
 
   useEffect(() => {
     if (contextMenu === undefined) return;

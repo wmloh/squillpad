@@ -57,6 +57,7 @@ export interface AppSettingsProps {
   readonly onKeyboardPanSpeedMultiplierChange: (multiplier: number) => void;
   readonly onAutosaveIntervalChange: (seconds: AutosaveIntervalSeconds) => void;
   readonly onPenDrawsTouchNavigatesChange: (enabled: boolean) => void;
+  readonly onRadialToolbarEnabledChange: (enabled: boolean) => void;
   readonly onPalmRejectionChange: (enabled: boolean) => void;
   readonly onCanvasToolbarHeightDraftChange: (value: string) => void;
   readonly onCanvasToolbarHeightCommit: () => void;
@@ -93,6 +94,7 @@ export function AppSettings({
   onKeyboardPanSpeedMultiplierChange,
   onAutosaveIntervalChange,
   onPenDrawsTouchNavigatesChange,
+  onRadialToolbarEnabledChange,
   onPalmRejectionChange,
   onCanvasToolbarHeightDraftChange,
   onCanvasToolbarHeightCommit,
@@ -242,6 +244,14 @@ export function AppSettings({
               disabled={clientReadOnly}
               label="Pen draws, touch navigates"
               onChange={onPenDrawsTouchNavigatesChange}
+            />
+            <ToggleSwitch
+              className="settings-toggle"
+              checked={drawingPreferences.radialToolbarEnabled}
+              disabled={clientReadOnly}
+              label="Radial toolbar"
+              title="Long-press the fullscreen canvas to open a radial toolbar at the pointer."
+              onChange={onRadialToolbarEnabledChange}
             />
             <ToggleSwitch
               className="settings-toggle"

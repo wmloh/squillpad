@@ -754,25 +754,6 @@ export function CanvasToolbar({
           </span>
         </label>
       )}
-      {fullscreen && !readOnly && (
-        <label className="radial-toolbar-toggle">
-          <span>Radial toolbar</span>
-          <input
-            type="checkbox"
-            checked={preferences.radialToolbarEnabled}
-            aria-label="Enable long-press radial toolbar"
-            onChange={(event) =>
-              onUpdatePreferences((current) => ({
-                ...current,
-                radialToolbarEnabled: event.target.checked,
-              }))
-            }
-          />
-          <span className="radial-toolbar-toggle__track" aria-hidden="true">
-            <span className="radial-toolbar-toggle__thumb" />
-          </span>
-        </label>
-      )}
       {tool === "text" && (
         <details
           className="markdown-style-menu"

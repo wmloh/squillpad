@@ -1692,23 +1692,29 @@ test("stacks sections and pages in one resizable sidebar", async ({ page }) => {
   await pageMenu.getByRole("menuitem", { name: "Move page up", exact: true }).click();
   await expect(pageItems.first()).toHaveAttribute("data-reorder-id", firstId ?? "");
 
-  // Collapsing keeps the toggle in place and settings and theme reachable.
+  // Collapsing leaves only a translucent Show panel button in the corner.
   const toggle = page.locator(".navigation-footer .navigation-toggle");
-  const toggleBefore = await box(toggle);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(sections).toBeHidden();
-  await expect(widthHandle).toHaveCount(0);
-  expect(await box(toggle)).toEqual(toggleBefore);
   const theme = page.locator(".navigation-footer .theme-toggle");
-  await expect(theme).toBeVisible();
-  await expect(page.locator(".navigation-footer .section-settings > summary")).toBeVisible();
   await theme.click();
   await expect(page.locator('.notebook-app[data-theme="dark"]')).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAccessibleName("Show sections and pages");
+  await expect(sections).toBeHidden();
+  await expect(widthHandle).toHaveCount(0);
+  await expect(theme).toBeHidden();
+  await expect(page.locator(".navigation-footer .section-settings > summary")).toBeHidden();
+  await expect(page.locator(".navigation-footer .recycle-bin > summary")).toBeHidden();
+  const footer = page.locator(".navigation-footer");
+  await page.mouse.move(1200, 600);
+  await expect(footer).toHaveCSS("opacity", "0.6");
+  await toggle.hover();
+  await expect(footer).toHaveCSS("opacity", "1");
   await page.screenshot({ path: "test-results/navigation-collapsed-dark.png" });
   await toggle.click();
   await expect(sections).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(theme).toBeVisible();
   await page.screenshot({ path: "test-results/navigation-sidebar-dark.png" });
 });
 

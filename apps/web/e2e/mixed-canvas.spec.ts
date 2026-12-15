@@ -434,20 +434,20 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
     fullscreenContentAlignment.contentLeft - fullscreenContentAlignment.toolbarLeft,
   ).toBeLessThan(8);
   await page.getByRole("button", { name: "Text", exact: true }).click();
-  const fullscreenRadialToggle = page.locator(
-    ".canvas-toolbar.is-fullscreen > .radial-toolbar-toggle",
+  const fullscreenMinimapToggle = page.locator(
+    ".canvas-toolbar.is-fullscreen > .canvas-minimap-toggle",
   );
   const fullscreenStyleSummary = page.locator(
-    ".canvas-toolbar.is-fullscreen > .radial-toolbar-toggle + .markdown-style-menu > summary",
+    ".canvas-toolbar.is-fullscreen > .canvas-minimap-toggle + .markdown-style-menu > summary",
   );
   await expect(fullscreenStyleSummary).toBeVisible();
-  const fullscreenRadialBounds = await fullscreenRadialToggle.boundingBox();
+  const fullscreenMinimapBounds = await fullscreenMinimapToggle.boundingBox();
   const fullscreenStyleBounds = await fullscreenStyleSummary.boundingBox();
-  if (fullscreenRadialBounds === null || fullscreenStyleBounds === null) {
+  if (fullscreenMinimapBounds === null || fullscreenStyleBounds === null) {
     throw new Error("Fullscreen toolbar control geometry is unavailable");
   }
   expect(fullscreenStyleBounds.x).toBeGreaterThanOrEqual(
-    fullscreenRadialBounds.x + fullscreenRadialBounds.width,
+    fullscreenMinimapBounds.x + fullscreenMinimapBounds.width,
   );
   await page.getByLabel("More tools", { exact: true }).click();
   const fullscreenMoreToolsMenu = page.locator(

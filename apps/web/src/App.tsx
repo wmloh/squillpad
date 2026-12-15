@@ -1368,6 +1368,13 @@ export function App() {
               penDrawsTouchNavigates: enabled,
             }));
           },
+          onRadialToolbarEnabledChange: (enabled) => {
+            if (clientReadOnlyRef.current) return;
+            setDrawingPreferences((current) => ({
+              ...current,
+              radialToolbarEnabled: enabled,
+            }));
+          },
           onPalmRejectionChange: savePalmRejection,
           onCanvasToolbarHeightDraftChange: setCanvasToolbarHeightDraft,
           onCanvasToolbarHeightCommit: commitCanvasToolbarHeight,

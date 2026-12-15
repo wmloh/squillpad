@@ -97,16 +97,11 @@ test("keeps the workspace beside docked navigation as it resizes and collapses a
   await expect.poll(async () => (await box(canvas)).width).toBeGreaterThan(docked.width + 180);
   await expect.poll(inkOffset).toBeCloseTo(reopenedOffset, 0);
 
-  // Collapsed, Settings still opens from the floating footer inside the viewport.
-  const settings = page.locator(".section-settings");
-  await settings.locator("> summary").click();
-  await expect(settings).toHaveAttribute("data-menu-phase", "open");
-  const panel = await box(page.locator(".section-settings__menu"));
-  expect(panel.y).toBeGreaterThanOrEqual(8);
-  expect(panel.y + panel.height).toBeLessThanOrEqual(1440 - 8);
-  expect(panel.x + panel.width).toBeLessThanOrEqual(2560 - 8);
-  await page.keyboard.press("Escape");
-  await expect(settings).not.toHaveAttribute("open", "");
+  // Collapsed, the floating footer holds only the toggle, in the bottom-left corner.
+  await expect(page.locator(".section-settings > summary")).toBeHidden();
+  const floating = await box(toggle);
+  expect(floating.x).toBeLessThan(40);
+  expect(floating.y + floating.height).toBeGreaterThan(1440 - 40);
   await toggle.click();
   await expect.poll(async () => (await box(sidebar)).width).toBeCloseTo(208, 0);
 });
