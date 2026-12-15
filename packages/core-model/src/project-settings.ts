@@ -1,4 +1,6 @@
 import { serializeCanonicalJson, type NotebookSettings } from "./canonical-format.js";
+import { CARD_TEMPLATE_MAX, isCardTemplate, type CardTemplate } from "./card-template-format.js";
+import { readCardTemplates, sortCardTemplates, withCardTemplates } from "./card-templates.js";
 import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_LAN_SHARING_ENABLED,
@@ -45,6 +47,8 @@ export interface PortableProjectSettings {
   readonly lanSharingDefault?: boolean;
   readonly passwordsRequired?: boolean;
   readonly autosaveIntervalSeconds?: AutosaveIntervalSeconds;
+  /** Project card templates; omitted when the project has none. */
+  readonly cardTemplates?: readonly CardTemplate[];
 }
 
 export interface ProjectSettingsExport {
@@ -56,6 +60,7 @@ export interface ProjectSettingsExport {
 /** Builds a portable document from the known notebook-level settings only. */
 export function createProjectSettingsExport(settings: NotebookSettings): ProjectSettingsExport {
   const synchronizedInkColors = readSynchronizedInkColors(settings.metadata);
+  const cardTemplates = readCardTemplates(settings.metadata);
   return {
     format: PROJECT_SETTINGS_EXPORT_FORMAT,
     schemaVersion: PROJECT_SETTINGS_EXPORT_SCHEMA_VERSION,
@@ -72,6 +77,7 @@ export function createProjectSettingsExport(settings: NotebookSettings): Project
       passwordsRequired: readPasswordsRequired(settings.metadata),
       autosaveIntervalSeconds:
         readAutosaveIntervalSeconds(settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
+      ...(cardTemplates.length === 0 ? {} : { cardTemplates }),
     },
   };
 }
@@ -106,6 +112,7 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
         "lanSharingDefault",
         "passwordsRequired",
         "autosaveIntervalSeconds",
+        "cardTemplates",
       ],
     )
   ) {
@@ -124,7 +131,8 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
     (value.lanSharingDefault === undefined || typeof value.lanSharingDefault === "boolean") &&
     (value.passwordsRequired === undefined || typeof value.passwordsRequired === "boolean") &&
     (value.autosaveIntervalSeconds === undefined ||
-      isAutosaveIntervalSeconds(value.autosaveIntervalSeconds))
+      isAutosaveIntervalSeconds(value.autosaveIntervalSeconds)) &&
+    (value.cardTemplates === undefined || isCardTemplateList(value.cardTemplates))
   );
 }
 
@@ -161,6 +169,12 @@ export function mergePortableProjectSettings(
   }
   if (imported.autosaveIntervalSeconds !== undefined) {
     metadata = withAutosaveIntervalSeconds(metadata, imported.autosaveIntervalSeconds);
+  }
+  if (imported.cardTemplates !== undefined) {
+    metadata = withCardTemplates(
+      metadata,
+      mergeCardTemplates(readCardTemplates(metadata), imported.cardTemplates),
+    );
   }
   return {
     defaultZoom: imported.defaultZoom ?? current.defaultZoom,
@@ -215,6 +229,61 @@ export function mergeMarkdownColorStyleLibraries(
     throw new Error("Merged Markdown color styles are invalid");
   }
   return merged;
+}
+
+/** Templates with distinct IDs and names, within the project limit. */
+function isCardTemplateList(value: unknown): value is readonly CardTemplate[] {
+  if (!Array.isArray(value) || value.length > CARD_TEMPLATE_MAX) return false;
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const template of value) {
+    if (!isCardTemplate(template)) return false;
+    const name = template.name.trim().toLowerCase();
+    if (ids.has(template.id) || names.has(name)) return false;
+    ids.add(template.id);
+    names.add(name);
+  }
+  return true;
+}
+
+/**
+ * Merges imported card templates by normalized name first and stable ID second. A matched
+ * template takes the imported content but keeps the destination ID, so cards already made from it
+ * stay linked; unmatched templates are added. Returns the merged templates.
+ */
+export function mergeCardTemplates(
+  current: readonly CardTemplate[],
+  imported: readonly CardTemplate[],
+): readonly CardTemplate[] {
+  if (!isCardTemplateList(imported)) throw new Error("Imported card templates are invalid");
+  const templates = [...current];
+  const claimed = new Set<string>();
+  for (const template of imported) {
+    const name = template.name.trim().toLowerCase();
+    const nameIndex = templates.findIndex((item) => item.name.trim().toLowerCase() === name);
+    const idIndex = templates.findIndex((item) => item.id === template.id);
+    const targetIndex = nameIndex >= 0 ? nameIndex : idIndex;
+    if (targetIndex < 0) {
+      templates.push(template);
+      claimed.add(template.id);
+      continue;
+    }
+    const target = templates[targetIndex]!;
+    if (claimed.has(target.id)) {
+      throw new Error("Imported card templates have an ambiguous name and ID collision");
+    }
+    claimed.add(target.id);
+    templates[targetIndex] = { ...template, id: target.id };
+  }
+  if (templates.length > CARD_TEMPLATE_MAX) {
+    throw new Error(`A project can have at most ${CARD_TEMPLATE_MAX} card templates`);
+  }
+  // An ID match may take a name another destination template still uses.
+  const names = new Set(templates.map((item) => item.name.trim().toLowerCase()));
+  if (names.size !== templates.length) {
+    throw new Error("Imported card templates would give two templates the same name");
+  }
+  return sortCardTemplates(templates);
 }
 
 function cloneMarkdownStyle(style: MarkdownColorStyle): MarkdownColorStyle {

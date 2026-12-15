@@ -82,6 +82,24 @@ export function withCardTemplate(
   return writeTemplates(metadata, [...others, template]);
 }
 
+/** Replaces every project card template at once, such as after merging an import. */
+export function withCardTemplates(
+  metadata: CanonicalMetadata,
+  templates: readonly CardTemplate[],
+): CanonicalMetadata {
+  const names = new Set(templates.map((item) => item.name.trim().toLocaleLowerCase("en")));
+  const ids = new Set(templates.map((item) => item.id));
+  if (
+    templates.length > CARD_TEMPLATE_MAX ||
+    names.size !== templates.length ||
+    ids.size !== templates.length ||
+    !templates.every(isCardTemplate)
+  ) {
+    throw new Error("Card templates are invalid");
+  }
+  return writeTemplates(metadata, templates);
+}
+
 /** Removes a template; cards made from it keep their values. */
 export function withoutCardTemplate(metadata: CanonicalMetadata, id: string): CanonicalMetadata {
   const current = readCardTemplates(metadata);

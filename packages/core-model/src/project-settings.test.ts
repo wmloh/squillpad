@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { NotebookSettings } from "./canonical-format.js";
+import type { CardTemplate } from "./card-template-format.js";
+import { readCardTemplates, withCardTemplates } from "./card-templates.js";
 import {
   AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY,
   LASER_POINTER_SETTINGS_METADATA_KEY,
@@ -14,6 +16,7 @@ import {
 import {
   createProjectSettingsExport,
   isProjectSettingsExport,
+  mergeCardTemplates,
   mergeMarkdownColorStyleLibraries,
   mergePortableProjectSettings,
   serializeProjectSettingsExport,
@@ -164,5 +167,70 @@ describe("project settings export", () => {
     expect(merged.metadata[MARKDOWN_COLOR_STYLES_METADATA_KEY]).toEqual({
       styles: [style(FIRST_ID, "Shared", "#abcdef")],
     });
+  });
+});
+
+describe("project settings card templates", () => {
+  const templateId = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const template = (n: number, name: string, description?: string): CardTemplate => ({
+    id: templateId(n),
+    name,
+    ...(description === undefined ? {} : { description }),
+    builtins: { priority: { requirement: "required" } },
+    fields: [],
+    rules: [],
+  });
+  const withTemplates = (templates: readonly CardTemplate[]): NotebookSettings => ({
+    defaultZoom: 1,
+    metadata: withCardTemplates({}, templates),
+  });
+
+  it("exports templates only when the project has some and imports them into another project", () => {
+    expect(createProjectSettingsExport(withTemplates([])).settings).not.toHaveProperty(
+      "cardTemplates",
+    );
+    const exported = createProjectSettingsExport(withTemplates([template(1, "Bug")]));
+    expect(isProjectSettingsExport(exported)).toBe(true);
+    expect(exported.settings.cardTemplates).toEqual([template(1, "Bug")]);
+
+    const merged = mergePortableProjectSettings(
+      { defaultZoom: 1, metadata: {} },
+      exported.settings,
+    );
+    expect(readCardTemplates(merged.metadata)).toEqual([template(1, "Bug")]);
+  });
+
+  it("matches by name then ID, keeping destination IDs so existing cards stay linked", () => {
+    const current = withTemplates([template(1, "Bug"), template(2, "Chore")]);
+    const merged = mergePortableProjectSettings(current, {
+      cardTemplates: [
+        template(9, "bug", "From the other project"),
+        template(2, "Errand"),
+        template(3, "Spike"),
+      ],
+    });
+    expect(readCardTemplates(merged.metadata)).toEqual([
+      template(1, "bug", "From the other project"),
+      template(2, "Errand"),
+      template(3, "Spike"),
+    ]);
+  });
+
+  it("rejects an ambiguous collision and invalid template lists", () => {
+    // "Bug" names the first template while its ID claims the same one a second time.
+    expect(() =>
+      mergeCardTemplates([template(1, "Bug")], [template(5, "Bug"), template(1, "Other")]),
+    ).toThrow(/ambiguous/);
+    const exported = createProjectSettingsExport(withTemplates([template(1, "Bug")]));
+    const duplicate = {
+      ...exported,
+      settings: { ...exported.settings, cardTemplates: [template(1, "Bug"), template(2, "BUG")] },
+    };
+    expect(isProjectSettingsExport(duplicate)).toBe(false);
+    const broken = {
+      ...exported,
+      settings: { ...exported.settings, cardTemplates: [{ ...template(1, "Bug"), fields: "x" }] },
+    };
+    expect(isProjectSettingsExport(broken)).toBe(false);
   });
 });
