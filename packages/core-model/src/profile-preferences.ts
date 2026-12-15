@@ -1,7 +1,10 @@
 import { isHexColor, isPositiveFiniteNumber, isUnitInterval } from "./value-normalization.js";
 
-/** The fixed number of slots shown in each customizable drawing palette. */
-export const DRAWING_PALETTE_SLOT_COUNT = 6;
+/** The number of colors a new or reset drawing palette starts with. */
+export const DRAWING_PALETTE_DEFAULT_SLOT_COUNT = 6;
+/** Bounds on how many colors a drawing palette may hold. */
+export const DRAWING_PALETTE_MIN_SLOTS = 1;
+export const DRAWING_PALETTE_MAX_SLOTS = 24;
 
 export interface DrawingPaletteSlot {
   readonly color: string;
@@ -10,7 +13,11 @@ export interface DrawingPaletteSlot {
 }
 
 export interface DrawingPalettePreferences {
-  readonly custom: boolean;
+  /**
+   * Legacy Default/Custom switch from profiles saved before palettes became editable lists.
+   * Accepted on input and dropped when the browser normalizes the palette.
+   */
+  readonly custom?: boolean;
   readonly selectedIndex: number;
   readonly slots: readonly DrawingPaletteSlot[];
 }
@@ -34,19 +41,20 @@ export function isProfileDrawingPalettes(value: unknown): value is ProfileDrawin
 
 function isDrawingPalettePreferences(value: unknown): value is DrawingPalettePreferences {
   if (!isRecord(value)) return false;
-  if (typeof value.custom !== "boolean") return false;
+  if (value.custom !== undefined && typeof value.custom !== "boolean") return false;
   if (
-    typeof value.selectedIndex !== "number" ||
-    !Number.isSafeInteger(value.selectedIndex) ||
-    value.selectedIndex < 0 ||
-    value.selectedIndex >= DRAWING_PALETTE_SLOT_COUNT
+    !Array.isArray(value.slots) ||
+    value.slots.length < DRAWING_PALETTE_MIN_SLOTS ||
+    value.slots.length > DRAWING_PALETTE_MAX_SLOTS ||
+    !value.slots.every(isDrawingPaletteSlot)
   ) {
     return false;
   }
   return (
-    Array.isArray(value.slots) &&
-    value.slots.length === DRAWING_PALETTE_SLOT_COUNT &&
-    value.slots.every(isDrawingPaletteSlot)
+    typeof value.selectedIndex === "number" &&
+    Number.isSafeInteger(value.selectedIndex) &&
+    value.selectedIndex >= 0 &&
+    value.selectedIndex < value.slots.length
   );
 }
 

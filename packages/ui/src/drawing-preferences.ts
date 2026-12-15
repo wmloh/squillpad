@@ -1,5 +1,6 @@
 import {
-  DRAWING_PALETTE_SLOT_COUNT,
+  DRAWING_PALETTE_MAX_SLOTS,
+  DRAWING_PALETTE_MIN_SLOTS,
   isProfileDrawingPalettes,
   type DrawingPalettePreferences,
   type DrawingPaletteSlot,
@@ -120,7 +121,7 @@ export function normalizeTablePreferences(value: unknown): ProfileTablePreferenc
   };
 }
 
-/** Default six-slot styles used to seed and reset profile palettes. */
+/** Default six-color styles used to seed and reset profile palettes. */
 export const DEFAULT_PROFILE_DRAWING_PALETTES: ProfileDrawingPalettes = {
   pen: createDefaultPalette(DEFAULT_INK_STYLE.width, DEFAULT_INK_STYLE.opacity),
   highlighter: createDefaultPalette(
@@ -130,18 +131,63 @@ export const DEFAULT_PROFILE_DRAWING_PALETTES: ProfileDrawingPalettes = {
   shape: createDefaultPalette(3, 1),
 };
 
-/** Returns a validated, range-clamped copy of profile palettes from the auth API. */
+/**
+ * Returns a validated, range-clamped copy of profile palettes from the auth API. A palette saved
+ * with the legacy Default switch shows the built-in colors, which is what that user was seeing.
+ */
 export function normalizeProfileDrawingPalettes(value: unknown): ProfileDrawingPalettes {
   if (!isProfileDrawingPalettes(value)) return cloneProfileDrawingPalettes();
   return {
-    pen: normalizePalette(value.pen, DEFAULT_PROFILE_DRAWING_PALETTES.pen, false),
+    pen: normalizePalette(
+      migrateLegacyDefaultPalette(value.pen, "pen"),
+      DEFAULT_PROFILE_DRAWING_PALETTES.pen,
+      false,
+    ),
     highlighter: normalizePalette(
-      value.highlighter,
+      migrateLegacyDefaultPalette(value.highlighter, "highlighter"),
       DEFAULT_PROFILE_DRAWING_PALETTES.highlighter,
       true,
     ),
-    shape: normalizeShapePalette(value.shape),
+    shape: normalizeShapePalette(migrateLegacyDefaultPalette(value.shape, "shape")),
   };
+}
+
+/** Reports whether one more color fits in the palette. */
+export function canAddPaletteSlot(palette: DrawingPalettePreferences): boolean {
+  return palette.slots.length < DRAWING_PALETTE_MAX_SLOTS;
+}
+
+/** Reports whether a color can be removed without emptying the palette. */
+export function canRemovePaletteSlot(palette: DrawingPalettePreferences): boolean {
+  return palette.slots.length > DRAWING_PALETTE_MIN_SLOTS;
+}
+
+/** Appends a color and selects it; a full palette is returned unchanged. */
+export function addPaletteSlot(
+  palette: DrawingPalettePreferences,
+  slot: DrawingPaletteSlot,
+): DrawingPalettePreferences {
+  if (!canAddPaletteSlot(palette)) return palette;
+  return { selectedIndex: palette.slots.length, slots: [...palette.slots, { ...slot }] };
+}
+
+/**
+ * Removes one color, keeping the same color selected when another one is removed. Removing the
+ * selected color selects its successor, or the new last color. The last color is never removed.
+ */
+export function removePaletteSlot(
+  palette: DrawingPalettePreferences,
+  index: number,
+): DrawingPalettePreferences {
+  if (!canRemovePaletteSlot(palette) || index < 0 || index >= palette.slots.length) {
+    return palette;
+  }
+  const slots = palette.slots.filter((_, slotIndex) => slotIndex !== index);
+  const selectedIndex =
+    palette.selectedIndex > index
+      ? palette.selectedIndex - 1
+      : Math.min(palette.selectedIndex, slots.length - 1);
+  return { selectedIndex, slots };
 }
 
 /** Clones the built-in profile defaults so callers can safely update nested values. */
@@ -153,13 +199,13 @@ export function cloneProfileDrawingPalettes(): ProfileDrawingPalettes {
   };
 }
 
-/** Returns the default slot for one palette and slot index. */
+/** Returns the built-in slot at an index, or undefined past the built-in colors. */
 export function defaultProfilePaletteSlot(
   kind: DrawingPaletteKind,
   index: number,
-): DrawingPaletteSlot {
-  const palette = DEFAULT_PROFILE_DRAWING_PALETTES[kind];
-  return { ...(palette.slots[index] ?? palette.slots[0]!) };
+): DrawingPaletteSlot | undefined {
+  const slot = DEFAULT_PROFILE_DRAWING_PALETTES[kind].slots[index];
+  return slot === undefined ? undefined : { ...slot };
 }
 
 /** Reads validated local drawing preferences without touching project files. */
@@ -280,10 +326,18 @@ function inkStyle(value: unknown, fallback: InkStyle): InkStyle {
 
 function createDefaultPalette(width: number, opacity: number): DrawingPalettePreferences {
   return {
-    custom: false,
     selectedIndex: 0,
     slots: INK_PALETTE.map((color) => ({ color, width, opacity })),
   };
+}
+
+function migrateLegacyDefaultPalette(
+  value: DrawingPalettePreferences,
+  kind: DrawingPaletteKind,
+): DrawingPalettePreferences {
+  if (value.custom !== false) return value;
+  const fallback = DEFAULT_PROFILE_DRAWING_PALETTES[kind];
+  return { selectedIndex: value.selectedIndex, slots: fallback.slots };
 }
 
 function normalizePalette(
@@ -292,8 +346,7 @@ function normalizePalette(
   highlighter: boolean,
 ): DrawingPalettePreferences {
   return {
-    custom: value.custom,
-    selectedIndex: selectedPaletteIndex(value.selectedIndex),
+    selectedIndex: selectedPaletteIndex(value.selectedIndex, value.slots.length),
     slots: value.slots.map((slot, index) => {
       const defaultSlot = fallback.slots[index] ?? fallback.slots[0]!;
       return {
@@ -308,8 +361,7 @@ function normalizePalette(
 function normalizeShapePalette(value: DrawingPalettePreferences): DrawingPalettePreferences {
   const fallback = DEFAULT_PROFILE_DRAWING_PALETTES.shape;
   return {
-    custom: value.custom,
-    selectedIndex: selectedPaletteIndex(value.selectedIndex),
+    selectedIndex: selectedPaletteIndex(value.selectedIndex, value.slots.length),
     slots: value.slots.map((slot, index) => {
       const defaultSlot = fallback.slots[index] ?? fallback.slots[0]!;
       return {
@@ -322,11 +374,11 @@ function normalizeShapePalette(value: DrawingPalettePreferences): DrawingPalette
 }
 
 function clonePalette(value: DrawingPalettePreferences): DrawingPalettePreferences {
-  return { ...value, slots: value.slots.map((slot) => ({ ...slot })) };
+  return { selectedIndex: value.selectedIndex, slots: value.slots.map((slot) => ({ ...slot })) };
 }
 
-function selectedPaletteIndex(value: number): number {
-  return Number.isInteger(value) && value >= 0 && value < DRAWING_PALETTE_SLOT_COUNT ? value : 0;
+function selectedPaletteIndex(value: number, slotCount: number): number {
+  return Number.isInteger(value) && value >= 0 && value < slotCount ? value : 0;
 }
 
 function shapeStyle(value: unknown, fallback: ShapeStyle): ShapeStyle {

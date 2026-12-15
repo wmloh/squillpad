@@ -235,17 +235,31 @@
     drop-shadow(0 0 3.6rem color-mix(in srgb, var(--app-accent) 48%, transparent))
     drop-shadow(0 0 5.5rem color-mix(in srgb, var(--app-accent) 24%, transparent));
 }
-.canvas-radial-menu__tool text {
-  fill: var(--app-muted);
-  font-size: var(--type-caption-size);
+.canvas-radial-menu__icon {
+  color: var(--app-muted);
+  pointer-events: none;
+}
+/* The icon's size and place come from its attributes; inside SVG, CSS cannot size it. */
+.canvas-radial-menu__icon .tool-icon {
+  overflow: visible;
+}
+.canvas-radial-menu__tool:hover .canvas-radial-menu__icon,
+.canvas-radial-menu__tool:focus-visible .canvas-radial-menu__icon {
+  color: var(--app-text);
+}
+.canvas-radial-menu__tool.is-active .canvas-radial-menu__icon {
+  color: var(--app-accent-foreground);
+}
+.canvas-radial-menu__page .canvas-radial-menu__sector-shape {
+  fill: rgb(var(--markdown-glass-border) / calc(var(--canvas-radial-menu-glass-opacity) * 0.6));
+}
+.canvas-radial-menu__page-label {
+  fill: var(--app-text);
+  font-size: var(--type-secondary-size);
   font-weight: var(--type-weight-strong);
-  line-height: var(--type-caption-leading);
   pointer-events: none;
   text-anchor: middle;
-  dominant-baseline: middle;
-}
-.canvas-radial-menu__tool.is-active text {
-  fill: var(--app-accent-foreground);
+  dominant-baseline: central;
 }
 .canvas-radial-menu__center {
   color: var(--app-accent);

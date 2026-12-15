@@ -1,9 +1,24 @@
 import type { ReactNode } from "react";
 
-export function ToolIcon({ children }: { readonly children: ReactNode }) {
+/** Placement for an icon drawn inside another SVG, where CSS cannot size the nested viewport. */
+export interface ToolIconPlacement {
+  readonly x?: number;
+  readonly y?: number;
+  readonly size?: number;
+}
+
+export function ToolIcon({
+  children,
+  x,
+  y,
+  size,
+}: { readonly children: ReactNode } & ToolIconPlacement) {
   return (
     <svg
       className="tool-icon"
+      {...(x === undefined ? {} : { x })}
+      {...(y === undefined ? {} : { y })}
+      {...(size === undefined ? {} : { width: size, height: size })}
       viewBox="0 0 24 24"
       aria-hidden="true"
       focusable="false"

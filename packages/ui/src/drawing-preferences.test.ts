@@ -8,6 +8,10 @@ import {
   HIGHLIGHTER_WIDTH_MIN,
   HIGHLIGHTER_WIDTH_STEP,
   INK_PALETTE,
+  addPaletteSlot,
+  canAddPaletteSlot,
+  canRemovePaletteSlot,
+  removePaletteSlot,
   INK_WIDTH_MAX,
   INK_WIDTH_MIN,
   loadDrawingPreferences,
@@ -150,7 +154,7 @@ describe("drawing preferences", () => {
     expect(DEFAULT_PROFILE_DRAWING_PALETTES.shape.slots[0]?.opacity).toBe(1);
   });
 
-  it("normalizes profile palette widths while preserving custom mode", () => {
+  it("normalizes profile palette widths and drops the legacy custom switch", () => {
     type MutablePalette = { custom: boolean; selectedIndex: number; slots: { width: number }[] };
     const stored = JSON.parse(JSON.stringify(DEFAULT_PROFILE_DRAWING_PALETTES)) as {
       pen: MutablePalette;
@@ -161,10 +165,45 @@ describe("drawing preferences", () => {
     stored.pen.slots[4]!.width = 90;
     stored.highlighter.slots[2]!.width = 9;
     const normalized = normalizeProfileDrawingPalettes(stored);
-    expect(normalized.pen.custom).toBe(true);
+    expect(normalized.pen).not.toHaveProperty("custom");
     expect(normalized.pen.selectedIndex).toBe(4);
     expect(normalized.pen.slots[4]?.width).toBe(INK_WIDTH_MAX);
     expect(normalized.highlighter.slots[2]?.width).toBe(HIGHLIGHTER_WIDTH_MIN);
+  });
+
+  it("shows the built-in colors for palettes saved in the legacy default mode", () => {
+    const hidden = { color: "#123456", width: 7, opacity: 0.5 };
+    const stored = {
+      ...DEFAULT_PROFILE_DRAWING_PALETTES,
+      pen: { custom: false, selectedIndex: 3, slots: [hidden, hidden, hidden, hidden] },
+    };
+    const normalized = normalizeProfileDrawingPalettes(stored);
+    expect(normalized.pen.slots).toEqual(DEFAULT_PROFILE_DRAWING_PALETTES.pen.slots);
+    expect(normalized.pen.selectedIndex).toBe(3);
+  });
+
+  it("adds, removes and bounds palette colors while keeping a sensible selection", () => {
+    const red = { color: "#ff0000", width: 2, opacity: 1 };
+    let palette = { selectedIndex: 2, slots: DEFAULT_PROFILE_DRAWING_PALETTES.pen.slots };
+    palette = addPaletteSlot(palette, red);
+    expect(palette.slots).toHaveLength(7);
+    expect(palette.selectedIndex).toBe(6);
+    expect(palette.slots[6]).toEqual(red);
+
+    expect(removePaletteSlot(palette, 0).selectedIndex).toBe(5);
+    expect(removePaletteSlot({ ...palette, selectedIndex: 1 }, 1).selectedIndex).toBe(1);
+    expect(removePaletteSlot(palette, 6).selectedIndex).toBe(5);
+
+    const single = { selectedIndex: 0, slots: [red] };
+    expect(canRemovePaletteSlot(single)).toBe(false);
+    expect(removePaletteSlot(single, 0)).toBe(single);
+
+    const full = { selectedIndex: 0, slots: Array.from({ length: 24 }, () => red) };
+    expect(canAddPaletteSlot(full)).toBe(false);
+    expect(addPaletteSlot(full, red)).toBe(full);
+    expect(
+      normalizeProfileDrawingPalettes({ ...DEFAULT_PROFILE_DRAWING_PALETTES, pen: full }).pen,
+    ).toEqual(full);
   });
 
   it("keeps account caches isolated while migrating the old cache once", () => {

@@ -83,10 +83,11 @@ packages/:
   ui/:
     src/:
       SpatialCanvas.tsx: Canvas event adapters, history integration, and composition
-      "Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer}.tsx": Canvas controls and rendering
+      "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       "{LayersPanel.tsx,canvas-layers.ts}": Named layers, visibility, locking, and stacking
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
+      "{CanvasFloatingPalette.tsx,floating-palette-layout.ts}": Fullscreen floating, draggable color palette with its saved placement and orientation
       "Kanban{Board,BoardFilter,CardDetails,Menu}.tsx": Kanban boards with inline editing, card dragging to and from the canvas, filters, card detail popover and chips, menus and page links
       "{useCanvasCamera,canvas-camera}.ts": Camera state, transforms, and keyboard panning
       "canvas-{navigation-gesture,two-finger-tap,radial-hold,selection-gesture}.ts": Pointer navigation, two-finger undo tap, long press, and grouped selection
@@ -94,7 +95,7 @@ packages/:
       "canvas-{history,clipboard,tool-actions,types}.ts": Undo, clipboard data, tool availability, and UI types
       keyboard-shortcut-context.ts: Active shortcut bindings for canvas key matching and control hints
       "canvas-template{s,-context}.ts": Template capture, insertion with remapped IDs, and the /template command context
-      "{drawing-*,ink-*,geometry-preview}.ts": Drawing tools, preferences, ink, shapes, and tables
+      "{drawing-*,ink-*,geometry-preview,palette-interaction-group}.ts": Drawing tools, preferences and editable palettes, ink, shapes, and tables
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete

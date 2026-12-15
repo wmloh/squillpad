@@ -1072,37 +1072,41 @@ describe("App canvas", () => {
     expect([slider?.min, slider?.max, slider?.step]).toEqual([min, max, step]);
   });
 
-  it("offers the radial toolbar toggle with the pen and the shared shape palette", () => {
+  it("offers palette shortcuts with the pen and the shared shape palette", () => {
     const pen = canvasWithTool("pen");
     expect(pen.querySelector('[aria-keyshortcuts="1"]')).not.toBeNull();
-    expect(
-      pen.querySelector(".radial-toolbar-toggle .radial-toolbar-toggle__track"),
-    ).not.toBeNull();
+    expect(controlNames(pen)).toContain("Add ink color");
 
     expect(controlNames(canvasWithTool("rectangle"))).toEqual(
       expect.arrayContaining(["Use shape color #9ca3af", "Use shape color #c4b5fd"]),
     );
   });
 
-  it("replaces direct thickness controls with the profile custom palette", () => {
-    const customPalettes = {
+  it("shows every palette color with add and thickness controls, and no mode switch", () => {
+    const extra = { color: "#123456", width: 6, opacity: 1 };
+    const palettes = {
       ...DEFAULT_PROFILE_DRAWING_PALETTES,
-      pen: { ...DEFAULT_PROFILE_DRAWING_PALETTES.pen, custom: true },
-      highlighter: { ...DEFAULT_PROFILE_DRAWING_PALETTES.highlighter, custom: true },
+      pen: {
+        selectedIndex: 8,
+        slots: [...DEFAULT_PROFILE_DRAWING_PALETTES.pen.slots, extra, extra, extra],
+      },
+      // A profile saved before palettes became lists still loads.
       shape: { ...DEFAULT_PROFILE_DRAWING_PALETTES.shape, custom: true },
     };
     const canvas = (
-      <SpatialCanvas pageId={PAGE_ID} profileDrawingPalettes={customPalettes} elements={[]} />
+      <SpatialCanvas pageId={PAGE_ID} profileDrawingPalettes={palettes} elements={[]} />
     );
     const pen = canvasWithTool("pen", canvas);
-    const customToggle = pen.querySelector<HTMLInputElement>(
-      '[aria-label="Use custom pen colors"]',
-    );
+    const swatches = pen.querySelectorAll(".palette-strip .color-swatch");
 
-    expect(customToggle?.checked).toBe(true);
-    expect(customToggle?.closest("label")?.textContent).toBe("Custom");
-    expect(controlNames(pen)).not.toContain("Ink thickness");
-    expect(controlNames(canvasWithTool("rectangle", canvas))).not.toContain("Shape thickness");
+    expect(swatches).toHaveLength(9);
+    // Only the first six colors have default shortcuts.
+    expect(swatches[5]?.getAttribute("aria-keyshortcuts")).toBe("6");
+    expect(swatches[6]?.hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(swatches[8]?.getAttribute("aria-pressed")).toBe("true");
+    expect(pen.querySelector<HTMLInputElement>('[aria-label="Ink thickness"]')?.value).toBe("6");
+    expect(controlNames(pen)).not.toContain("Use custom pen colors");
+    expect(controlNames(canvasWithTool("rectangle", canvas))).toContain("Shape thickness");
   });
 });
 

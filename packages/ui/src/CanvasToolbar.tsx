@@ -14,21 +14,29 @@ import {
 
 import {
   DEFAULT_MARKDOWN_CODE_BACKGROUND_COLORS,
+  DRAWING_PALETTE_MAX_SLOTS,
   MARKDOWN_COLOR_KEYS,
   type DrawingPalettePreferences,
   type DrawingPaletteSlot,
   type InkCanvasRecord,
-  type InkStyle,
   type MarkdownColorKey,
   type MarkdownColors,
   type MarkdownColorStyle,
   type MarkdownColorStyleLibrary,
   type ShapeCanvasRecord,
   type ShapeStyle,
-  type ShortcutCommandId,
 } from "@squillpad/core-model";
 
 import { LockIcon, ToolIcon } from "./ToolIcon";
+import {
+  EraserToolIcon,
+  HighlighterToolIcon,
+  LaserToolIcon,
+  PenToolIcon,
+  TextToolIcon,
+} from "./canvas-tool-icons";
+import { DockIcon, FLOATING_PALETTE_TRIGGER_ATTRIBUTE, FloatIcon } from "./CanvasFloatingPalette";
+import { usePaletteInteractionGroup } from "./palette-interaction-group";
 import { MarkdownSearchControl } from "./MarkdownSearchControl";
 import {
   ANIMATED_MENU_CLOSE,
@@ -44,10 +52,11 @@ import {
   HIGHLIGHTER_WIDTH_MAX,
   HIGHLIGHTER_WIDTH_MIN,
   HIGHLIGHTER_WIDTH_STEP,
-  INK_PALETTE,
   INK_WIDTH_MAX,
   INK_WIDTH_MIN,
   SHAPE_WIDTH_MAX,
+  canAddPaletteSlot,
+  canRemovePaletteSlot,
   defaultProfilePaletteSlot,
   type DrawingPaletteKind,
   type DrawingPreferences,
@@ -67,6 +76,7 @@ const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
 
 import { canvasToolAction, type CanvasTool } from "./canvas-tool-actions";
 import {
+  paletteSwatchShortcutProps,
   shortcutAria,
   shortcutHint,
   titleWithShortcut,
@@ -110,12 +120,12 @@ export interface CanvasToolbarProps {
   readonly preferences: DrawingPreferences;
   readonly selectedInk: readonly InkCanvasRecord[];
   readonly selectedShapes: readonly ShapeCanvasRecord[];
-  readonly activeInkStyle: InkStyle;
   readonly activeShapeStyle: ShapeStyle;
   readonly inkPaletteKind: DrawingPaletteKind;
   readonly inkPaletteForControls: DrawingPalettePreferences;
   readonly shapePaletteForControls: DrawingPalettePreferences;
-  readonly shapePaletteSlot: DrawingPaletteSlot;
+  /** Whether fullscreen colors live in the floating palette instead of the toolbar. */
+  readonly paletteFloating: boolean;
   readonly shapeStyleForControls: ShapeStyle;
   readonly shapeStrokeWidthForControls: number;
   readonly inkWidthMin: number;
@@ -172,15 +182,14 @@ export interface CanvasToolbarProps {
   readonly onUpdatePreferences: (
     update: (current: DrawingPreferences) => DrawingPreferences,
   ) => void;
-  readonly onSetPaletteCustom: (kind: DrawingPaletteKind, custom: boolean) => void;
   readonly onSelectPaletteSlot: (
     kind: DrawingPaletteKind,
     index: number,
     openEditor: boolean,
   ) => void;
-  readonly onSetInkPreference: (
-    patch: Partial<Pick<InkStyle, "color" | "width" | "opacity">>,
-  ) => void;
+  readonly onAddPaletteColor: (kind: DrawingPaletteKind) => void;
+  readonly onDeletePaletteColor: (kind: DrawingPaletteKind, index: number) => void;
+  readonly onTogglePaletteFloating: () => void;
   readonly onSetShapePreference: (
     patch: Partial<Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "fillColor" | "opacity">>,
   ) => void;
@@ -219,12 +228,11 @@ export function CanvasToolbar({
   preferences,
   selectedInk,
   selectedShapes,
-  activeInkStyle,
   activeShapeStyle,
   inkPaletteKind,
   inkPaletteForControls,
   shapePaletteForControls,
-  shapePaletteSlot,
+  paletteFloating,
   shapeStyleForControls,
   shapeStrokeWidthForControls,
   inkWidthMin,
@@ -266,9 +274,10 @@ export function CanvasToolbar({
   onMarkdownSearchQueryChange,
   onMoveMarkdownSearch,
   onUpdatePreferences,
-  onSetPaletteCustom,
   onSelectPaletteSlot,
-  onSetInkPreference,
+  onAddPaletteColor,
+  onDeletePaletteColor,
+  onTogglePaletteFloating,
   onSetShapePreference,
   onUpdatePaletteSlot,
   onClosePaletteEditorMenu,
@@ -293,7 +302,7 @@ export function CanvasToolbar({
   useEffect(() => {
     const details = shapeOpacityMenuRef.current;
     if (details !== null) closeAnimatedMenu(details);
-  }, [tool, readOnly, shapePaletteForControls.custom, shapeOpacityMenuRef]);
+  }, [tool, readOnly, shapeOpacityMenuRef]);
   useEffect(() => {
     const details = shapeOpacityMenuRef.current;
     if (details === null) return;
@@ -811,98 +820,41 @@ export function CanvasToolbar({
       )}
       {(tool === "pen" || tool === "highlighter" || selectedInk.length > 0) && (
         <div className="tool-group tool-style" role="group" aria-label="Ink style">
-          <PaletteModeToggle
+          <PaletteControls
             kind={inkPaletteKind}
-            custom={inkPaletteForControls.custom}
-            disabled={readOnly}
-            onChange={(custom) => onSetPaletteCustom(inkPaletteKind, custom)}
+            palette={inkPaletteForControls}
+            fullscreen={fullscreen}
+            floating={paletteFloating}
+            readOnly={readOnly}
+            menuRefs={paletteEditorMenuRefs}
+            onSelect={(index) => onSelectPaletteSlot(inkPaletteKind, index, true)}
+            onAdd={() => onAddPaletteColor(inkPaletteKind)}
+            onDelete={(index) => onDeletePaletteColor(inkPaletteKind, index)}
+            onToggleFloating={onTogglePaletteFloating}
+            onUpdateSlot={(index, patch, group) =>
+              onUpdatePaletteSlot(inkPaletteKind, index, patch, group)
+            }
+            onCloseEditor={() => onClosePaletteEditorMenu(inkPaletteKind)}
+            onPositionEditor={onPositionPaletteEditor}
           />
-          {(inkPaletteForControls.custom
-            ? inkPaletteForControls.slots.map((slot) => slot.color)
-            : INK_PALETTE
-          ).map((color, index) => (
-            <button
-              key={`${color}-${index}`}
-              className="color-swatch"
-              style={{ backgroundColor: color }}
-              aria-label={`Use ink color ${color}`}
-              aria-keyshortcuts={shortcutAria(shortcuts, paletteCommand(index))}
-              title={titleWithShortcut(`Use ink color ${color}`, shortcuts, paletteCommand(index))}
-              aria-pressed={
-                inkPaletteForControls.custom
-                  ? inkPaletteForControls.selectedIndex === index
-                  : (selectedInk[0]?.style.color ?? activeInkStyle.color) === color
-              }
+          {!(fullscreen && paletteFloating) && (
+            <PaletteWidthRange
+              label={inkDimensionLabel}
+              ariaLabel={inkDimensionAriaLabel}
+              min={inkWidthMin}
+              max={inkWidthMax}
+              step={inkWidthStep}
+              value={inkWidthForControls}
               disabled={readOnly}
-              onClick={() => onSelectPaletteSlot(inkPaletteKind, index, true)}
-            />
-          ))}
-          {inkPaletteForControls.custom && (
-            <details
-              className="palette-editor-menu"
-              ref={(details) => {
-                paletteEditorMenuRefs.current[inkPaletteKind] = details;
-              }}
-              onToggle={(event) => {
-                const details = event.currentTarget;
-                if (details.open) onPositionPaletteEditor(details);
-                prepareAnimatedMenu(details);
-              }}
-              onAnimationEnd={(event) => {
-                finishAnimatedMenu(event.currentTarget, event.animationName, event.target);
-                if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
-                  event.currentTarget.style.removeProperty("--palette-editor-left");
-                  event.currentTarget.style.removeProperty("--palette-editor-top");
-                }
-              }}
-            >
-              <summary className="palette-editor-menu__anchor" aria-hidden="true" tabIndex={-1} />
-              <PaletteEditor
-                kind={inkPaletteKind}
-                slot={
-                  inkPaletteForControls.slots[inkPaletteForControls.selectedIndex] ??
-                  inkPaletteForControls.slots[0]!
-                }
-                defaultSlot={defaultProfilePaletteSlot(
+              onChange={(width, group) =>
+                onUpdatePaletteSlot(
                   inkPaletteKind,
                   inkPaletteForControls.selectedIndex,
-                )}
-                onChange={(patch, group) =>
-                  onUpdatePaletteSlot(
-                    inkPaletteKind,
-                    inkPaletteForControls.selectedIndex,
-                    patch,
-                    group,
-                  )
-                }
-                onReset={() =>
-                  onUpdatePaletteSlot(
-                    inkPaletteKind,
-                    inkPaletteForControls.selectedIndex,
-                    defaultProfilePaletteSlot(inkPaletteKind, inkPaletteForControls.selectedIndex),
-                  )
-                }
-                onClose={() => onClosePaletteEditorMenu(inkPaletteKind)}
-                disabled={readOnly}
-              />
-            </details>
-          )}
-          {!inkPaletteForControls.custom && (
-            <label className="range-control">
-              <span>{inkDimensionLabel}</span>
-              <input
-                aria-label={inkDimensionAriaLabel}
-                title={inkDimensionAriaLabel}
-                type="range"
-                min={inkWidthMin}
-                max={inkWidthMax}
-                step={inkWidthStep}
-                value={inkWidthForControls}
-                disabled={readOnly}
-                onChange={(event) => onSetInkPreference({ width: Number(event.target.value) })}
-              />
-              <output>{inkWidthForControls}px</output>
-            </label>
+                  { width },
+                  group,
+                )
+              }
+            />
           )}
         </div>
       )}
@@ -962,162 +914,105 @@ export function CanvasToolbar({
       )}
       {(isShapeTool(tool) || selectedShapes.length > 0) && (
         <div className="tool-group tool-style" role="group" aria-label="Shape style">
-          <PaletteModeToggle
+          <PaletteControls
             kind="shape"
-            custom={shapePaletteForControls.custom}
-            disabled={readOnly}
-            onChange={(custom) => onSetPaletteCustom("shape", custom)}
+            palette={shapePaletteForControls}
+            fullscreen={fullscreen}
+            floating={paletteFloating}
+            readOnly={readOnly}
+            menuRefs={paletteEditorMenuRefs}
+            onSelect={(index) => onSelectPaletteSlot("shape", index, true)}
+            onAdd={() => onAddPaletteColor("shape")}
+            onDelete={(index) => onDeletePaletteColor("shape", index)}
+            onToggleFloating={onTogglePaletteFloating}
+            onUpdateSlot={(index, patch, group) =>
+              onUpdatePaletteSlot("shape", index, patch, group)
+            }
+            onCloseEditor={() => onClosePaletteEditorMenu("shape")}
+            onPositionEditor={onPositionPaletteEditor}
           />
-          {(shapePaletteForControls.custom
-            ? shapePaletteForControls.slots.map((slot) => slot.color)
-            : INK_PALETTE
-          ).map((color, index) => (
-            <button
-              key={`${color}-${index}`}
-              className="color-swatch"
-              style={{ backgroundColor: color }}
-              aria-label={`Use shape color ${color}`}
-              aria-keyshortcuts={shortcutAria(shortcuts, paletteCommand(index))}
-              title={titleWithShortcut(
-                `Use shape color ${color}`,
-                shortcuts,
-                paletteCommand(index),
-              )}
-              aria-pressed={
-                shapePaletteForControls.custom
-                  ? shapePaletteForControls.selectedIndex === index
-                  : shapeStyleForControls.strokeColor === color
-              }
+          {!(fullscreen && paletteFloating) && (
+            <PaletteWidthRange
+              label="Thickness"
+              ariaLabel="Shape thickness"
+              min={INK_WIDTH_MIN}
+              max={INK_WIDTH_MAX}
+              step={1}
+              value={shapeStrokeWidthForControls}
               disabled={readOnly}
-              onClick={() => onSelectPaletteSlot("shape", index, true)}
-            />
-          ))}
-          {shapePaletteForControls.custom && (
-            <details
-              className="palette-editor-menu"
-              ref={(details) => {
-                paletteEditorMenuRefs.current.shape = details;
-              }}
-              onToggle={(event) => {
-                const details = event.currentTarget;
-                if (details.open) onPositionPaletteEditor(details);
-                prepareAnimatedMenu(details);
-              }}
-              onAnimationEnd={(event) => {
-                finishAnimatedMenu(event.currentTarget, event.animationName, event.target);
-                if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
-                  event.currentTarget.style.removeProperty("--palette-editor-left");
-                  event.currentTarget.style.removeProperty("--palette-editor-top");
-                }
-              }}
-            >
-              <summary className="palette-editor-menu__anchor" aria-hidden="true" tabIndex={-1} />
-              <PaletteEditor
-                kind="shape"
-                slot={shapePaletteSlot}
-                defaultSlot={defaultProfilePaletteSlot(
+              onChange={(strokeWidth, group) =>
+                onUpdatePaletteSlot(
                   "shape",
                   shapePaletteForControls.selectedIndex,
-                )}
-                onChange={(patch, group) =>
-                  onUpdatePaletteSlot("shape", shapePaletteForControls.selectedIndex, patch, group)
-                }
-                onReset={() =>
-                  onUpdatePaletteSlot(
-                    "shape",
-                    shapePaletteForControls.selectedIndex,
-                    defaultProfilePaletteSlot("shape", shapePaletteForControls.selectedIndex),
-                  )
-                }
-                onClose={() => onClosePaletteEditorMenu("shape")}
-                disabled={readOnly}
-              />
-            </details>
+                  { width: strokeWidth },
+                  group,
+                )
+              }
+            />
           )}
-          {!shapePaletteForControls.custom && (
-            <>
-              <label className="range-control">
-                <span>Thickness</span>
-                <input
-                  aria-label="Shape thickness"
-                  title="Shape thickness"
-                  type="range"
-                  min={INK_WIDTH_MIN}
-                  max={INK_WIDTH_MAX}
-                  step="1"
-                  value={shapeStrokeWidthForControls}
-                  disabled={readOnly}
-                  onChange={(event) =>
-                    onSetShapePreference({
-                      strokeWidth: Number(event.target.value),
-                    })
-                  }
-                />
-                <output>{shapeStrokeWidthForControls}px</output>
-              </label>
-              <details
-                className="canvas-tool-menu canvas-opacity-menu"
-                ref={shapeOpacityMenuRef}
-                onToggle={(event) => {
-                  const details = event.currentTarget;
-                  if (details.open) onPositionShapeMenu(details);
-                  prepareAnimatedMenu(details);
-                }}
-                onAnimationEnd={(event) =>
-                  finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
-                }
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return;
+          <details
+            className="canvas-tool-menu canvas-opacity-menu"
+            ref={shapeOpacityMenuRef}
+            onToggle={(event) => {
+              const details = event.currentTarget;
+              if (details.open) onPositionShapeMenu(details);
+              prepareAnimatedMenu(details);
+            }}
+            onAnimationEnd={(event) =>
+              finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
+            }
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeAnimatedMenu(event.currentTarget);
+              event.currentTarget.querySelector("summary")?.focus();
+            }}
+          >
+            <summary
+              aria-label="Shape opacity"
+              aria-disabled={readOnly}
+              title="Shape opacity"
+              onClick={(event) => {
+                if (readOnly) {
                   event.preventDefault();
-                  event.stopPropagation();
-                  closeAnimatedMenu(event.currentTarget);
-                  event.currentTarget.querySelector("summary")?.focus();
-                }}
-              >
-                <summary
-                  aria-label="Shape opacity"
-                  aria-disabled={readOnly}
-                  title="Shape opacity"
-                  onClick={(event) => {
-                    if (readOnly) {
-                      event.preventDefault();
-                      return;
+                  return;
+                }
+                const details = event.currentTarget.parentElement;
+                if (details instanceof HTMLDetailsElement) onPositionShapeMenu(details);
+                prepareAnimatedMenuFromSummary(event.currentTarget, event);
+              }}
+            >
+              Opacity {Math.round(shapeStyleForControls.opacity * 100)}%
+            </summary>
+            <div
+              className="canvas-tool-menu__content"
+              data-animated-menu
+              role="group"
+              aria-label="Shape opacity options"
+            >
+              {[0.1, 0.25, 0.5, 0.75, 1].map((opacity) => (
+                <button
+                  key={opacity}
+                  className={shapeStyleForControls.opacity === opacity ? "is-active" : ""}
+                  aria-pressed={shapeStyleForControls.opacity === opacity}
+                  disabled={readOnly}
+                  onClick={() => {
+                    onUpdatePaletteSlot("shape", shapePaletteForControls.selectedIndex, {
+                      opacity,
+                    });
+                    const details = shapeOpacityMenuRef.current;
+                    if (details !== null) {
+                      closeAnimatedMenu(details);
+                      details.querySelector("summary")?.focus();
                     }
-                    const details = event.currentTarget.parentElement;
-                    if (details instanceof HTMLDetailsElement) onPositionShapeMenu(details);
-                    prepareAnimatedMenuFromSummary(event.currentTarget, event);
                   }}
                 >
-                  Opacity {Math.round(shapeStyleForControls.opacity * 100)}%
-                </summary>
-                <div
-                  className="canvas-tool-menu__content"
-                  data-animated-menu
-                  role="group"
-                  aria-label="Shape opacity options"
-                >
-                  {[0.1, 0.25, 0.5, 0.75, 1].map((opacity) => (
-                    <button
-                      key={opacity}
-                      className={shapeStyleForControls.opacity === opacity ? "is-active" : ""}
-                      aria-pressed={shapeStyleForControls.opacity === opacity}
-                      disabled={readOnly}
-                      onClick={() => {
-                        onSetShapePreference({ opacity });
-                        const details = shapeOpacityMenuRef.current;
-                        if (details !== null) {
-                          closeAnimatedMenu(details);
-                          details.querySelector("summary")?.focus();
-                        }
-                      }}
-                    >
-                      {Math.round(opacity * 100)}%
-                    </button>
-                  ))}
-                </div>
-              </details>
-            </>
-          )}
+                  {Math.round(opacity * 100)}%
+                </button>
+              ))}
+            </div>
+          </details>
           {showFill && (
             <ToolbarToggle
               label="Fill"
@@ -1252,26 +1147,194 @@ function ToolbarTooltip({
   );
 }
 
-function PaletteModeToggle({
+/**
+ * A palette's toolbar controls: a bounded, scrollable strip of colors with an add button, the
+ * fullscreen float toggle, and the editor for the selected color. While the palette floats in
+ * fullscreen, only the toggle and the editor stay here.
+ */
+function PaletteControls({
   kind,
-  custom,
+  palette,
+  fullscreen,
+  floating,
+  readOnly,
+  menuRefs,
+  onSelect,
+  onAdd,
+  onDelete,
+  onToggleFloating,
+  onUpdateSlot,
+  onCloseEditor,
+  onPositionEditor,
+}: {
+  readonly kind: DrawingPaletteKind;
+  readonly palette: DrawingPalettePreferences;
+  readonly fullscreen: boolean;
+  readonly floating: boolean;
+  readonly readOnly: boolean;
+  readonly menuRefs: MutableRefObject<
+    Partial<Record<DrawingPaletteKind, HTMLDetailsElement | null>>
+  >;
+  readonly onSelect: (index: number) => void;
+  readonly onAdd: () => void;
+  readonly onDelete: (index: number) => void;
+  readonly onToggleFloating: () => void;
+  readonly onUpdateSlot: (
+    index: number,
+    patch: Partial<DrawingPaletteSlot>,
+    group?: string,
+  ) => DrawingPaletteSlot;
+  readonly onCloseEditor: () => void;
+  readonly onPositionEditor: (details: HTMLDetailsElement) => void;
+}) {
+  const shortcuts = useShortcutBindings();
+  const colorLabel = kind === "shape" ? "shape" : kind === "highlighter" ? "highlight" : "ink";
+  const floatingHere = fullscreen && floating;
+  const selectedIndex = palette.selectedIndex;
+  const slot = palette.slots[selectedIndex] ?? palette.slots[0]!;
+  return (
+    <>
+      {fullscreen && (
+        <button
+          type="button"
+          className="canvas-icon-button palette-float-toggle"
+          {...{ [FLOATING_PALETTE_TRIGGER_ATTRIBUTE]: "" }}
+          aria-pressed={floatingHere}
+          aria-label={floatingHere ? "Dock palette in the toolbar" : "Float palette"}
+          title={floatingHere ? "Dock palette in toolbar" : "Float palette near your pen"}
+          disabled={readOnly}
+          onClick={onToggleFloating}
+        >
+          {floatingHere ? <DockIcon /> : <FloatIcon />}
+        </button>
+      )}
+      {!floatingHere && (
+        <>
+          <div
+            className="palette-strip"
+            role="group"
+            aria-label={`${colorLabel[0]!.toUpperCase()}${colorLabel.slice(1)} colors`}
+            onWheel={(event) => {
+              // A mouse wheel scrolls the strip sideways once it holds more colors than fit.
+              const strip = event.currentTarget;
+              if (strip.scrollWidth <= strip.clientWidth || event.deltaX !== 0) return;
+              strip.scrollLeft += event.deltaY;
+            }}
+          >
+            {palette.slots.map(({ color }, index) => (
+              <button
+                key={`${color}-${index}`}
+                className="color-swatch"
+                style={{ backgroundColor: color }}
+                aria-label={`Use ${colorLabel} color ${color}`}
+                {...paletteSwatchShortcutProps(
+                  selectedIndex === index
+                    ? `Edit ${colorLabel} color ${color}`
+                    : `Use ${colorLabel} color ${color}`,
+                  shortcuts,
+                  index,
+                )}
+                aria-pressed={selectedIndex === index}
+                disabled={readOnly}
+                onClick={() => onSelect(index)}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className="canvas-icon-button palette-add-button"
+            aria-label={`Add ${colorLabel} color`}
+            title={
+              canAddPaletteSlot(palette)
+                ? "Add a color (copies the current one)"
+                : `A palette holds at most ${DRAWING_PALETTE_MAX_SLOTS} colors`
+            }
+            disabled={readOnly || !canAddPaletteSlot(palette)}
+            onClick={onAdd}
+          >
+            <ToolIcon>
+              <path d="M12 6v12M6 12h12" />
+            </ToolIcon>
+          </button>
+        </>
+      )}
+      <details
+        className="palette-editor-menu"
+        ref={(details) => {
+          menuRefs.current[kind] = details;
+        }}
+        onToggle={(event) => {
+          const details = event.currentTarget;
+          if (details.open) onPositionEditor(details);
+          prepareAnimatedMenu(details);
+        }}
+        onAnimationEnd={(event) => {
+          finishAnimatedMenu(event.currentTarget, event.animationName, event.target);
+          if (event.animationName === ANIMATED_MENU_CLOSE && !event.currentTarget.open) {
+            event.currentTarget.style.removeProperty("--palette-editor-left");
+            event.currentTarget.style.removeProperty("--palette-editor-top");
+          }
+        }}
+      >
+        <summary className="palette-editor-menu__anchor" aria-hidden="true" tabIndex={-1} />
+        <PaletteEditor
+          kind={kind}
+          slot={slot}
+          defaultSlot={defaultProfilePaletteSlot(kind, selectedIndex)}
+          canDelete={canRemovePaletteSlot(palette)}
+          onChange={(patch, group) => onUpdateSlot(selectedIndex, patch, group)}
+          onResetSlot={(defaultSlot) => onUpdateSlot(selectedIndex, defaultSlot)}
+          onDelete={() => onDelete(selectedIndex)}
+          onClose={onCloseEditor}
+          disabled={readOnly}
+        />
+      </details>
+    </>
+  );
+}
+
+/** A thickness slider whose drag or key hold is one undo step. */
+function PaletteWidthRange({
+  label,
+  ariaLabel,
+  min,
+  max,
+  step,
+  value,
   disabled,
   onChange,
 }: {
-  readonly kind: DrawingPaletteKind;
-  readonly custom: boolean;
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly value: number;
   readonly disabled: boolean;
-  readonly onChange: (custom: boolean) => void;
+  readonly onChange: (width: number, group: string) => void;
 }) {
-  const label = kind === "highlighter" ? "highlight" : kind;
+  const interaction = usePaletteInteractionGroup("palette-width");
   return (
-    <ToolbarToggle
-      label={custom ? "Custom" : "Default"}
-      ariaLabel={`Use custom ${label} colors`}
-      checked={custom}
-      disabled={disabled}
-      onChange={onChange}
-    />
+    <label className="range-control">
+      <span>{label}</span>
+      <input
+        aria-label={ariaLabel}
+        title={ariaLabel}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onPointerDown={() => interaction.begin()}
+        onPointerUp={() => window.setTimeout(interaction.end)}
+        onKeyDown={() => interaction.begin()}
+        onKeyUp={interaction.end}
+        onBlur={interaction.end}
+        onChange={(event) => onChange(Number(event.target.value), interaction.group())}
+      />
+      <output>{value}px</output>
+    </label>
   );
 }
 
@@ -1311,16 +1374,21 @@ function PaletteEditor({
   kind,
   slot,
   defaultSlot,
+  canDelete,
   onChange,
-  onReset,
+  onResetSlot,
+  onDelete,
   onClose,
   disabled,
 }: {
   readonly kind: DrawingPaletteKind;
   readonly slot: DrawingPaletteSlot;
-  readonly defaultSlot: DrawingPaletteSlot;
+  /** The built-in style at this position; added colors past the built-in ones have none. */
+  readonly defaultSlot: DrawingPaletteSlot | undefined;
+  readonly canDelete: boolean;
   readonly onChange: (patch: Partial<DrawingPaletteSlot>, group?: string) => void;
-  readonly onReset: () => void;
+  readonly onResetSlot: (defaultSlot: DrawingPaletteSlot) => void;
+  readonly onDelete: () => void;
   readonly onClose: () => void;
   readonly disabled: boolean;
 }) {
@@ -1382,7 +1450,7 @@ function PaletteEditor({
       className="palette-editor"
       data-animated-menu
       role="dialog"
-      aria-label={`${kind} custom palette editor`}
+      aria-label={`${kind} palette color editor`}
     >
       <div className="palette-editor__header">
         <strong>Edit palette color</strong>
@@ -1489,17 +1557,30 @@ function PaletteEditor({
         <output>{Math.round(slot.opacity * 100)}%</output>
       </label>
       <div className="palette-editor__actions">
+        {defaultSlot !== undefined && (
+          <button
+            type="button"
+            disabled={
+              disabled ||
+              (slot.color === defaultSlot.color &&
+                slot.width === defaultSlot.width &&
+                slot.opacity === defaultSlot.opacity)
+            }
+            onClick={() => onResetSlot(defaultSlot)}
+          >
+            Reset color
+          </button>
+        )}
         <button
           type="button"
-          disabled={
-            disabled ||
-            (slot.color === defaultSlot.color &&
-              slot.width === defaultSlot.width &&
-              slot.opacity === defaultSlot.opacity)
+          className="palette-editor__delete"
+          title={
+            canDelete ? "Remove this color from the palette" : "A palette keeps at least one color"
           }
-          onClick={onReset}
+          disabled={disabled || !canDelete}
+          onClick={onDelete}
         >
-          Reset to default
+          Delete color
         </button>
       </div>
     </div>
@@ -1980,48 +2061,6 @@ function HandToolIcon() {
   );
 }
 
-function TextToolIcon() {
-  return (
-    <ToolIcon>
-      <path d="M5 6.5V5h14v1.5M12 5v14m-3 0h6" />
-    </ToolIcon>
-  );
-}
-
-function PenToolIcon() {
-  return (
-    <ToolIcon>
-      <path d="m14.5 5.5 4 4L9 19H5v-4Zm-2 2 4 4" />
-    </ToolIcon>
-  );
-}
-
-function HighlighterToolIcon() {
-  return (
-    <ToolIcon>
-      <path d="m15 4 5 5-7.5 7.5h-3l-2-2v-3ZM9.5 16.5 7 19H3.5l3-3" />
-      <path d="M13 20.5h7.5" />
-    </ToolIcon>
-  );
-}
-
-function EraserToolIcon() {
-  return (
-    <ToolIcon>
-      <path d="m13.5 4.5 6 6-8.5 8.5H7l-3-3Zm-5 5 6 6M11 19h9" />
-    </ToolIcon>
-  );
-}
-
-function LaserToolIcon() {
-  return (
-    <ToolIcon>
-      <circle cx="15.5" cy="8.5" r="2" />
-      <path d="M4 20 12 12M15.5 3v1.5M21 8.5h-1.5M19.4 4.6l-1 1M19.4 12.4l-1-1" />
-    </ToolIcon>
-  );
-}
-
 function MoreToolsIcon() {
   return (
     <ToolIcon>
@@ -2135,8 +2174,4 @@ function FullscreenExitIcon() {
       <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />
     </ToolIcon>
   );
-}
-
-function paletteCommand(index: number): ShortcutCommandId {
-  return `palette.${index + 1}` as ShortcutCommandId;
 }

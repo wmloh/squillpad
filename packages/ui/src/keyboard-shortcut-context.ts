@@ -44,3 +44,24 @@ export function titleWithShortcut(
 export function shortcutAria(bindings: ShortcutBindings, id: ShortcutCommandId) {
   return ariaKeyShortcuts(bindings[id]);
 }
+
+/** The shortcut command for a palette position; only the first colors have one. */
+export function paletteShortcutCommand(index: number): ShortcutCommandId | undefined {
+  const id = `palette.${index + 1}`;
+  return Object.hasOwn(DEFAULT_SHORTCUT_BINDINGS, id) ? (id as ShortcutCommandId) : undefined;
+}
+
+/** A palette swatch's title and `aria-keyshortcuts`, with a shortcut hint when it has one. */
+export function paletteSwatchShortcutProps(
+  title: string,
+  bindings: ShortcutBindings,
+  index: number,
+): { readonly title: string; readonly "aria-keyshortcuts"?: string | undefined } {
+  const id = paletteShortcutCommand(index);
+  return id === undefined
+    ? { title }
+    : {
+        title: titleWithShortcut(title, bindings, id),
+        "aria-keyshortcuts": shortcutAria(bindings, id),
+      };
+}

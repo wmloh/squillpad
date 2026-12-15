@@ -1095,6 +1095,274 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   outline: 2px solid var(--app-accent-strong);
   outline-offset: 1px;
 }
+/* The palette strip keeps a fixed width however many colors there are, and scrolls sideways. */
+.palette-strip {
+  --palette-strip-visible: 8;
+  display: flex;
+  max-width: calc(
+    var(--palette-strip-visible) * var(--canvas-control-height) +
+      (var(--palette-strip-visible) - 1) * var(--ui-space-4) + 0.5rem
+  );
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--ui-space-4);
+  /* The padding keeps the selected swatch's outline unclipped; the negative margin keeps the
+     strip as tall as the other toolbar controls so everything shares one center line. */
+  padding: 0.25rem;
+  margin-block: -0.25rem;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--app-muted) 45%, transparent) transparent;
+  touch-action: pan-x;
+}
+.palette-strip::-webkit-scrollbar {
+  height: 4px;
+}
+.palette-strip::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-muted) 45%, transparent);
+}
+.canvas-toolbar .palette-add-button,
+.canvas-toolbar .palette-float-toggle {
+  display: inline-grid;
+  width: var(--canvas-control-height);
+  min-width: var(--canvas-control-height);
+  place-items: center;
+  align-self: center;
+  padding: 0;
+  flex: none;
+}
+.canvas-toolbar .palette-float-toggle[aria-pressed="true"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-text) 10%, transparent);
+}
+/* An editor opened from the floating palette grows from that panel's swatch. */
+.palette-editor-menu.has-floating-anchor > summary {
+  position: fixed;
+  inset: auto;
+  top: var(--palette-editor-anchor-top);
+  left: var(--palette-editor-anchor-left);
+  width: var(--palette-editor-anchor-width);
+  height: var(--palette-editor-anchor-height);
+}
+.palette-editor__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.palette-editor__actions .palette-editor__delete:not(:disabled) {
+  color: var(--app-danger);
+}
+.palette-editor__actions .palette-editor__delete:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--app-danger) 55%, transparent);
+  background: color-mix(in srgb, var(--app-danger) 12%, var(--app-surface));
+}
+
+/* Fullscreen floating palette: a small glass panel the user drags next to their stylus. */
+.canvas-floating-palette {
+  --floating-palette-swatch: 2rem;
+  --floating-palette-gap: var(--ui-space-3);
+  position: absolute;
+  z-index: 26;
+  top: 0.75rem;
+  left: 0.75rem;
+  display: flex;
+  max-width: calc(100% - 1rem);
+  max-height: calc(100% - 1rem);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-4);
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  color: var(--app-text);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-glass-shadow);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  pointer-events: auto;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.canvas-floating-palette.is-horizontal {
+  flex-direction: row;
+}
+.canvas-floating-palette:active {
+  cursor: grabbing;
+}
+.canvas-screen-overlay .canvas-floating-palette[data-canvas-editor] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .canvas-floating-palette {
+    background: var(--app-surface);
+  }
+}
+.canvas-floating-palette.is-opening {
+  animation: canvas-floating-palette-in var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+}
+.canvas-floating-palette.is-closing {
+  animation: canvas-floating-palette-out var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+@keyframes canvas-floating-palette-in {
+  from {
+    opacity: 0;
+    transform: translate(
+        var(--floating-palette-origin-x, 0px),
+        var(--floating-palette-origin-y, -0.35rem)
+      )
+      scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes canvas-floating-palette-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(
+        var(--floating-palette-origin-x, 0px),
+        var(--floating-palette-origin-y, -0.35rem)
+      )
+      scale(0.2);
+  }
+}
+.canvas-floating-palette button {
+  display: inline-grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.canvas-floating-palette button:not(:disabled):hover {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-text) 7%, transparent);
+}
+.canvas-floating-palette button:focus-visible,
+.canvas-floating-palette input:focus-visible {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 1px;
+}
+.canvas-floating-palette__handle {
+  width: 100%;
+  height: 1.1rem;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__handle {
+  width: 1.1rem;
+  height: auto;
+  align-self: stretch;
+}
+.canvas-floating-palette button.canvas-floating-palette__handle {
+  cursor: grab;
+}
+.canvas-floating-palette__grip {
+  width: 1rem;
+  height: 0.75rem;
+  fill: currentColor;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__grip {
+  transform: rotate(90deg);
+}
+/* Twelve swatches per column (vertical) or row (horizontal), then the panel wraps. */
+.canvas-floating-palette__swatches {
+  display: grid;
+  gap: var(--floating-palette-gap);
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--floating-palette-lines), var(--floating-palette-swatch));
+  grid-auto-columns: var(--floating-palette-swatch);
+  padding: 0.2rem;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__swatches {
+  grid-auto-flow: row;
+  grid-template-rows: none;
+  grid-template-columns: repeat(var(--floating-palette-lines), var(--floating-palette-swatch));
+  grid-auto-rows: var(--floating-palette-swatch);
+}
+.canvas-floating-palette button.canvas-floating-palette__swatch {
+  width: var(--floating-palette-swatch);
+  height: var(--floating-palette-swatch);
+  border: 1px solid color-mix(in srgb, var(--app-text) 18%, transparent);
+  border-radius: 50%;
+}
+.canvas-floating-palette button.canvas-floating-palette__swatch:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--app-text) 40%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-accent) 30%, transparent);
+}
+.canvas-floating-palette__swatch[aria-pressed="true"] {
+  outline: 2px solid var(--app-accent-strong);
+  outline-offset: 1px;
+}
+.canvas-floating-palette__add {
+  width: var(--floating-palette-swatch);
+  height: var(--floating-palette-swatch);
+}
+.canvas-floating-palette button.canvas-floating-palette__add {
+  border: 1px dashed color-mix(in srgb, var(--app-muted) 60%, transparent);
+  border-radius: 50%;
+}
+.canvas-floating-palette__width {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-2);
+  color: var(--app-muted);
+  font-variant-numeric: tabular-nums;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__width {
+  flex-direction: row;
+}
+.canvas-floating-palette__width input[type="range"] {
+  width: 1.5rem;
+  height: 7rem;
+  margin: 0;
+  accent-color: var(--app-accent-strong);
+  cursor: pointer;
+  /* Vertical, with the thick end at the top. */
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__width input[type="range"] {
+  width: 7rem;
+  height: 1.5rem;
+  writing-mode: horizontal-tb;
+  direction: ltr;
+}
+.canvas-floating-palette__width output {
+  min-width: 2.5rem;
+  text-align: center;
+}
+.canvas-floating-palette__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__actions {
+  flex-direction: row;
+}
+.canvas-floating-palette__actions button {
+  width: 2rem;
+  height: 2rem;
+}
 .tool-style select,
 .tool-group select {
   height: var(--canvas-control-height);

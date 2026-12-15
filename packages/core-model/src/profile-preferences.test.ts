@@ -1,27 +1,34 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DRAWING_PALETTE_SLOT_COUNT,
+  DRAWING_PALETTE_DEFAULT_SLOT_COUNT,
+  DRAWING_PALETTE_MAX_SLOTS,
   isProfileDrawingPalettes,
   type ProfileDrawingPalettes,
 } from "./profile-preferences";
 
 function palettes(): ProfileDrawingPalettes {
-  const slots = Array.from({ length: DRAWING_PALETTE_SLOT_COUNT }, (_, index) => ({
+  const slots = Array.from({ length: DRAWING_PALETTE_DEFAULT_SLOT_COUNT }, (_, index) => ({
     color: `#${String(index + 1).repeat(6)}`,
     width: index + 1,
-    opacity: index / DRAWING_PALETTE_SLOT_COUNT,
+    opacity: index / DRAWING_PALETTE_DEFAULT_SLOT_COUNT,
   }));
   return {
-    pen: { custom: false, selectedIndex: 0, slots },
+    pen: { selectedIndex: 0, slots },
+    // Profiles saved before palettes became editable lists still carry the legacy switch.
     highlighter: { custom: true, selectedIndex: 2, slots },
-    shape: { custom: false, selectedIndex: 1, slots },
+    shape: { selectedIndex: 0, slots: slots.slice(0, 1) },
   };
 }
 
 describe("profile drawing palettes", () => {
-  it("accepts the six-slot profile shape", () => {
-    expect(isProfileDrawingPalettes(palettes())).toBe(true);
+  it("accepts palettes of one to the maximum number of slots, with or without the legacy switch", () => {
+    const value = palettes();
+    const full = Array.from({ length: DRAWING_PALETTE_MAX_SLOTS }, () => value.pen.slots[0]!);
+    expect(isProfileDrawingPalettes(value)).toBe(true);
+    expect(
+      isProfileDrawingPalettes({ ...value, pen: { selectedIndex: full.length - 1, slots: full } }),
+    ).toBe(true);
   });
 
   it.each([
@@ -29,14 +36,24 @@ describe("profile drawing palettes", () => {
       name: "a selected index past the last slot",
       change: (value: ProfileDrawingPalettes) => ({
         ...value,
-        pen: { ...value.pen, selectedIndex: DRAWING_PALETTE_SLOT_COUNT },
+        pen: { ...value.pen, selectedIndex: value.pen.slots.length },
       }),
     },
     {
-      name: "a missing slot",
+      name: "an empty palette",
       change: (value: ProfileDrawingPalettes) => ({
         ...value,
-        shape: { ...value.shape, slots: value.shape.slots.slice(0, -1) },
+        shape: { ...value.shape, selectedIndex: 0, slots: [] },
+      }),
+    },
+    {
+      name: "more slots than the maximum",
+      change: (value: ProfileDrawingPalettes) => ({
+        ...value,
+        pen: {
+          ...value.pen,
+          slots: Array.from({ length: DRAWING_PALETTE_MAX_SLOTS + 1 }, () => value.pen.slots[0]!),
+        },
       }),
     },
     {

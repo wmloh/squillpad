@@ -139,8 +139,9 @@ import {
   HIGHLIGHTER_WIDTH_MIN,
   HIGHLIGHTER_WIDTH_STEP,
   DEFAULT_PROFILE_DRAWING_PALETTES,
-  defaultProfilePaletteSlot,
-  INK_PALETTE,
+  addPaletteSlot,
+  canAddPaletteSlot,
+  canRemovePaletteSlot,
   INK_WIDTH_MAX,
   INK_WIDTH_MIN,
   loadDrawingPreferences,
@@ -151,7 +152,14 @@ import {
   type DrawingPreferences,
   type DrawingPaletteKind,
   type DrawingTool,
+  removePaletteSlot,
 } from "./drawing-preferences";
+import { CanvasFloatingPalette } from "./CanvasFloatingPalette";
+import {
+  readFloatingPaletteLayout,
+  writeFloatingPaletteLayout,
+  type FloatingPaletteLayout,
+} from "./floating-palette-layout";
 import { searchMarkdown, type MarkdownSearchResult } from "./markdown-search";
 import { applyGeometryPreviews, type GeometryPreview } from "./geometry-preview";
 import { createInkRecord, pointerSampleToWorld, renderInkPath } from "./ink-engine";
@@ -645,6 +653,15 @@ function SpatialCanvasImpl(
   const paletteEditorMenuRefs = useRef<
     Partial<Record<DrawingPaletteKind, HTMLDetailsElement | null>>
   >({});
+  // The floating palette swatch an open palette editor belongs to; undefined for the toolbar.
+  const paletteEditorAnchorRef = useRef<HTMLElement | undefined>(undefined);
+  const [floatingPaletteLayout, setFloatingPaletteLayout] = useState<FloatingPaletteLayout>(() =>
+    readFloatingPaletteLayout(browserLocalStorage()),
+  );
+  const updateFloatingPaletteLayout = useCallback((next: FloatingPaletteLayout) => {
+    setFloatingPaletteLayout(next);
+    writeFloatingPaletteLayout(next, browserLocalStorage());
+  }, []);
   const [localLaserPointers, setLocalLaserPointers] = useState<readonly LaserPointer[]>([]);
   const localLaserPointersRef = useRef<readonly LaserPointer[]>([]);
   const [localGeometryPreview, setLocalGeometryPreview] = useState<GeometryPreview>();
@@ -688,10 +705,7 @@ function SpatialCanvasImpl(
   const activeInkStyle = useMemo(() => {
     const key = tool === "highlighter" ? "highlighter" : "pen";
     const palette = profileDrawingPalettes[key];
-    const slot = palette.custom
-      ? (palette.slots[palette.selectedIndex] ?? palette.slots[0]!)
-      : defaultProfilePaletteSlot(key, palette.selectedIndex);
-    if (!palette.custom) return { ...preferences[key], color: slot.color };
+    const slot = palette.slots[palette.selectedIndex] ?? palette.slots[0]!;
     return {
       ...preferences[key],
       color: slot.color,
@@ -701,16 +715,7 @@ function SpatialCanvasImpl(
   }, [preferences, profileDrawingPalettes, tool]);
   const activeShapeStyle = useMemo(() => {
     const palette = profileDrawingPalettes.shape;
-    const slot = palette.custom
-      ? (palette.slots[palette.selectedIndex] ?? palette.slots[0]!)
-      : defaultProfilePaletteSlot("shape", palette.selectedIndex);
-    if (!palette.custom) {
-      return {
-        ...preferences.shape,
-        strokeColor: slot.color,
-        fillColor: preferences.shape.fillColor === null ? null : slot.color,
-      };
-    }
+    const slot = palette.slots[palette.selectedIndex] ?? palette.slots[0]!;
     return {
       ...preferences.shape,
       strokeColor: slot.color,
@@ -1530,14 +1535,7 @@ function SpatialCanvasImpl(
       }
       const slot = paletteSlot(shortcut);
       if (slot !== undefined) {
-        const paletteKind: DrawingPaletteKind = isShapeTool(tool)
-          ? "shape"
-          : tool === "highlighter"
-            ? "highlighter"
-            : "pen";
-        const palette = profileDrawingPalettesRef.current[paletteKind];
-        const color = palette.custom ? palette.slots[slot]?.color : INK_PALETTE[slot];
-        if (color !== undefined && selectPaletteColor(color)) {
+        if (selectContextPaletteSlot(slot)) {
           event.preventDefault();
           surfaceRef.current?.focus({ preventScroll: true });
         }
@@ -3312,17 +3310,19 @@ function SpatialCanvasImpl(
       element.kind === "shape" && element.geometry.kind === "table",
   );
   const tableSettingsForControls = tableControlSettings(selectedTables[0], activeTableSettings);
-  const penPaletteColors = profileDrawingPalettes.pen.custom
-    ? profileDrawingPalettes.pen.slots.map((slot) => slot.color)
-    : [...INK_PALETTE];
+  const penPaletteColors = profileDrawingPalettes.pen.slots.map((slot) => slot.color);
   const inkHighlighterForControls = selectedInk[0]?.style.highlighter ?? tool === "highlighter";
   const inkPaletteKind: DrawingPaletteKind = inkHighlighterForControls ? "highlighter" : "pen";
   const inkPaletteForControls = profileDrawingPalettes[inkPaletteKind];
   const shapePaletteForControls = profileDrawingPalettes.shape;
-  const shapePaletteSlot =
-    shapePaletteForControls.slots[shapePaletteForControls.selectedIndex] ??
-    shapePaletteForControls.slots[0]!;
   const shapeStyleForControls = selectedShapes[0]?.style ?? activeShapeStyle;
+  // The floating palette follows the toolbar's style groups: ink first, then shapes.
+  const floatingPaletteKind: DrawingPaletteKind | undefined =
+    tool === "pen" || tool === "highlighter" || selectedInk.length > 0
+      ? inkPaletteKind
+      : isShapeTool(tool) || selectedShapes.length > 0
+        ? "shape"
+        : undefined;
   const shapeStrokeWidthForControls = clampShapeWidth(shapeStyleForControls.strokeWidth);
   const inkWidthMin = inkHighlighterForControls ? HIGHLIGHTER_WIDTH_MIN : INK_WIDTH_MIN;
   const inkWidthMax = inkHighlighterForControls ? HIGHLIGHTER_WIDTH_MAX : INK_WIDTH_MAX;
@@ -3370,29 +3370,6 @@ function SpatialCanvasImpl(
     );
     if (next.every((element, index) => element === elementsRef.current[index])) return;
     commitCanvasChange(snapshot(), { elements: next });
-  };
-
-  const setInkPreference = (
-    patch: Partial<Pick<InkStyle, "color" | "width" | "opacity">>,
-    kind: Extract<DrawingPaletteKind, "pen" | "highlighter"> = inkPaletteKind,
-  ) => {
-    if (readOnlyRef.current) return;
-    const key = kind;
-    const normalizedPatch: Partial<Pick<InkStyle, "color" | "width" | "opacity">> = {
-      ...patch,
-      ...(patch.width === undefined
-        ? {}
-        : { width: clampInkWidth(patch.width, kind === "highlighter") }),
-    };
-    updatePreferences((current) => ({
-      ...current,
-      [key]: { ...current[key], ...normalizedPatch },
-    }));
-    if (selectedInk.length > 0) {
-      onElementsChange?.(
-        updateSelectedInkStyle(elementsRef.current, editableSelectedIds, normalizedPatch),
-      );
-    }
   };
 
   const setShapePreference = (
@@ -3462,7 +3439,35 @@ function SpatialCanvasImpl(
       (child): child is HTMLElement =>
         child instanceof HTMLElement && child.dataset.animatedMenu !== undefined,
     );
+    const anchor = paletteEditorAnchorRef.current;
+    if (anchor?.isConnected !== true || !fullscreen)
+      details.classList.remove("has-floating-anchor");
     if (!(summary instanceof HTMLElement) || menu === undefined || !fullscreen) return;
+    if (anchor?.isConnected === true) {
+      // Opened from the floating palette: anchor the summary on that swatch so the editor grows
+      // from it, and place the editor beside the panel instead of under the toolbar.
+      const anchorBounds = anchor.getBoundingClientRect();
+      const panelBounds = (
+        anchor.closest(".canvas-floating-palette") ?? anchor
+      ).getBoundingClientRect();
+      details.classList.add("has-floating-anchor");
+      details.style.setProperty("--palette-editor-anchor-left", `${anchorBounds.left}px`);
+      details.style.setProperty("--palette-editor-anchor-top", `${anchorBounds.top}px`);
+      details.style.setProperty("--palette-editor-anchor-width", `${anchorBounds.width}px`);
+      details.style.setProperty("--palette-editor-anchor-height", `${anchorBounds.height}px`);
+      const menuBounds = menu.getBoundingClientRect();
+      const menuWidth = menuBounds.width || Math.min(24 * 16, window.innerWidth - 24);
+      const menuHeight = menuBounds.height || 24 * 16;
+      const gap = 8;
+      const left =
+        panelBounds.right + gap + menuWidth <= window.innerWidth - 8
+          ? panelBounds.right + gap
+          : Math.max(8, panelBounds.left - gap - menuWidth);
+      const top = Math.max(8, Math.min(anchorBounds.top, window.innerHeight - menuHeight - 8));
+      details.style.setProperty("--palette-editor-left", `${left}px`);
+      details.style.setProperty("--palette-editor-top", `${top}px`);
+      return;
+    }
     const summaryBounds = summary.getBoundingClientRect();
     const menuWidth =
       menu.getBoundingClientRect().width || Math.min(24 * 16, window.innerWidth - 24);
@@ -3498,76 +3503,36 @@ function SpatialCanvasImpl(
     return { ...current, [kind]: updater(current[kind]) };
   };
 
-  const elementsForPaletteSlot = (
+  /** Applies the given palette fields to the selected ink or shapes; undefined when none. */
+  const elementsForPaletteStyle = (
     kind: DrawingPaletteKind,
-    slot: DrawingPaletteSlot,
+    style: Partial<DrawingPaletteSlot>,
   ): readonly CanvasElement[] | undefined => {
     if (kind === "pen" || kind === "highlighter") {
       return selectedInk.length === 0
         ? undefined
         : updateSelectedInkStyle(elementsRef.current, editableSelectedIds, {
-            color: slot.color,
-            width: slot.width,
-            opacity: slot.opacity,
+            ...(style.color === undefined ? {} : { color: style.color }),
+            ...(style.width === undefined ? {} : { width: style.width }),
+            ...(style.opacity === undefined ? {} : { opacity: style.opacity }),
           });
     }
-    const shapePatch = {
-      strokeColor: slot.color,
-      strokeWidth: clampShapeWidth(slot.width),
-      opacity: slot.opacity,
-    } satisfies Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "opacity">;
+    const shapePatch: Partial<Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "opacity">> = {
+      ...(style.color === undefined ? {} : { strokeColor: style.color }),
+      ...(style.width === undefined ? {} : { strokeWidth: clampShapeWidth(style.width) }),
+      ...(style.opacity === undefined ? {} : { opacity: style.opacity }),
+    };
     if (selectedShapes.length === 0) return undefined;
-    const filledShapeIds = new Set(
-      selectedShapes.filter((shape) => shape.style.fillColor !== null).map((shape) => shape.id),
-    );
     let next = updateSelectedShapeStyle(elementsRef.current, editableSelectedIds, shapePatch);
-    if (filledShapeIds.size > 0) {
-      next = updateSelectedShapeStyle(next, filledShapeIds, { fillColor: slot.color });
+    if (style.color !== undefined) {
+      const filledShapeIds = new Set(
+        selectedShapes.filter((shape) => shape.style.fillColor !== null).map((shape) => shape.id),
+      );
+      if (filledShapeIds.size > 0) {
+        next = updateSelectedShapeStyle(next, filledShapeIds, { fillColor: style.color });
+      }
     }
     return next;
-  };
-
-  const elementsForDefaultPaletteColor = (
-    kind: DrawingPaletteKind,
-    color: string,
-  ): readonly CanvasElement[] | undefined => {
-    if (kind === "pen" || kind === "highlighter") {
-      return selectedInk.length === 0
-        ? undefined
-        : updateSelectedInkStyle(elementsRef.current, editableSelectedIds, { color });
-    }
-    if (selectedShapes.length === 0) return undefined;
-    const filledShapeIds = new Set(
-      selectedShapes.filter((shape) => shape.style.fillColor !== null).map((shape) => shape.id),
-    );
-    let next = updateSelectedShapeStyle(elementsRef.current, editableSelectedIds, {
-      strokeColor: color,
-    });
-    if (filledShapeIds.size > 0) {
-      next = updateSelectedShapeStyle(next, filledShapeIds, { fillColor: color });
-    }
-    return next;
-  };
-
-  const updatePreferenceForDefaultPaletteColor = (
-    kind: DrawingPaletteKind,
-    color: string,
-  ): void => {
-    if (kind === "shape") {
-      updatePreferences((current) => ({
-        ...current,
-        shape: {
-          ...current.shape,
-          strokeColor: color,
-          fillColor: current.shape.fillColor === null ? null : color,
-        },
-      }));
-      return;
-    }
-    updatePreferences((current) => ({
-      ...current,
-      [kind]: { ...current[kind], color },
-    }));
   };
 
   const updatePaletteSlot = (
@@ -3602,10 +3567,12 @@ function SpatialCanvasImpl(
     });
     const nextPalette = nextPalettes[kind];
     const nextSlot = nextPalette.slots[index] ?? nextPalette.slots[0]!;
+    // Only the edited fields reach the selection, so a thickness change keeps selected colors.
+    const appliedPatch = Object.fromEntries(
+      (Object.keys(patch) as (keyof DrawingPaletteSlot)[]).map((key) => [key, nextSlot[key]]),
+    ) as Partial<DrawingPaletteSlot>;
     const nextElements =
-      nextPalette.selectedIndex === index && nextPalette.custom
-        ? elementsForPaletteSlot(kind, nextSlot)
-        : undefined;
+      nextPalette.selectedIndex === index ? elementsForPaletteStyle(kind, appliedPatch) : undefined;
     commitCanvasChange(
       before,
       {
@@ -3617,7 +3584,17 @@ function SpatialCanvasImpl(
     return nextSlot;
   };
 
-  const selectPaletteSlot = (kind: DrawingPaletteKind, index: number, openEditor: boolean) => {
+  /**
+   * Selects a palette color and applies it to the selection. Choosing the already selected color
+   * with `openEditor` toggles its editor, anchored on `anchor` when it comes from the floating
+   * palette.
+   */
+  const selectPaletteSlot = (
+    kind: DrawingPaletteKind,
+    index: number,
+    openEditor: boolean,
+    anchor?: HTMLElement,
+  ) => {
     if (readOnlyRef.current) return;
     const before = snapshot();
     const current = profileDrawingPalettesRef.current;
@@ -3630,105 +3607,104 @@ function SpatialCanvasImpl(
     }));
     const nextPalette = nextPalettes[kind];
     const slot = nextPalette.slots[boundedIndex] ?? nextPalette.slots[0]!;
-    let nextElements: readonly CanvasElement[] | undefined;
-    if (nextPalette.custom) {
-      nextElements = elementsForPaletteSlot(kind, slot);
-      if (openEditor && wasSelected) togglePaletteEditorMenu(kind);
-      else if (!wasSelected) closePaletteEditorMenu(kind);
-    } else {
-      const defaultSlot = defaultProfilePaletteSlot(kind, boundedIndex);
-      updatePreferenceForDefaultPaletteColor(kind, defaultSlot.color);
-      nextElements = elementsForDefaultPaletteColor(kind, defaultSlot.color);
-      closePaletteEditorMenu(kind);
-    }
+    const nextElements = elementsForPaletteStyle(kind, slot);
+    if (openEditor && wasSelected) {
+      paletteEditorAnchorRef.current = anchor;
+      togglePaletteEditorMenu(kind);
+    } else if (!wasSelected) closePaletteEditorMenu(kind);
     commitCanvasChange(before, {
       profileDrawingPalettes: nextPalettes,
       ...(nextElements === undefined ? {} : { elements: nextElements }),
     });
   };
 
-  const setPaletteCustom = (kind: DrawingPaletteKind, custom: boolean) => {
+  /** Appends a copy of the selected color, selects it, and opens its editor to adjust it. */
+  const addPaletteColor = (kind: DrawingPaletteKind, anchor?: () => HTMLElement | undefined) => {
     if (readOnlyRef.current) return;
+    const palette = profileDrawingPalettesRef.current[kind];
+    if (!canAddPaletteSlot(palette)) return;
     const before = snapshot();
-    const current = profileDrawingPalettesRef.current;
-    const palette = current[kind];
-    if (palette.custom === custom) return;
-    const nextPalettes = updatePalette(kind, (value) => ({ ...value, custom }));
-    const nextPalette = nextPalettes[kind];
-    const selectedIndex = nextPalette.selectedIndex;
-    closePaletteEditorMenu(kind);
-    let nextElements: readonly CanvasElement[] | undefined;
-    if (custom) {
-      nextElements = elementsForPaletteSlot(
-        kind,
-        nextPalette.slots[selectedIndex] ?? nextPalette.slots[0]!,
-      );
-    } else {
-      const defaultSlot = defaultProfilePaletteSlot(kind, selectedIndex);
-      updatePreferenceForDefaultPaletteColor(kind, defaultSlot.color);
-      nextElements = elementsForDefaultPaletteColor(kind, defaultSlot.color);
-    }
-    commitCanvasChange(before, {
-      profileDrawingPalettes: nextPalettes,
-      ...(nextElements === undefined ? {} : { elements: nextElements }),
+    const slot = palette.slots[palette.selectedIndex] ?? palette.slots[0]!;
+    const nextPalettes = updatePalette(kind, (value) => addPaletteSlot(value, slot));
+    commitCanvasChange(before, { profileDrawingPalettes: nextPalettes });
+    // Open once the new swatch has rendered, so the editor can grow from it.
+    requestAnimationFrame(() => {
+      paletteEditorAnchorRef.current = anchor?.();
+      openPaletteEditorMenu(kind);
     });
   };
 
-  const selectPaletteColor = (color: string): boolean => {
+  const deletePaletteColor = (kind: DrawingPaletteKind, index: number) => {
+    if (readOnlyRef.current) return;
+    const palette = profileDrawingPalettesRef.current[kind];
+    if (!canRemovePaletteSlot(palette)) return;
+    const before = snapshot();
+    closePaletteEditorMenu(kind);
+    commitCanvasChange(before, {
+      profileDrawingPalettes: updatePalette(kind, (value) => removePaletteSlot(value, index)),
+    });
+  };
+
+  /**
+   * The palette that colors act on right now: tables borrow pen colors, ink and shapes use their
+   * own palettes, and anything else has no palette context.
+   */
+  const contextPaletteKind = (): DrawingPaletteKind | "table" | undefined => {
     if (
       tool === "table" ||
       (selectedTables.length > 0 && selectedShapes.length === 0 && selectedInk.length === 0)
     ) {
-      const match = penPaletteColors.find(
-        (candidate) => candidate.toLowerCase() === color.toLowerCase(),
-      );
-      if (match === undefined) return false;
-      setTablePreference({ strokeColor: match });
-      return true;
+      return "table";
     }
     const inkContext =
       tool === "pen" ||
       tool === "highlighter" ||
       (selectedInk.length > 0 && selectedShapes.length === 0);
-    const shapeContext =
-      isShapeTool(tool) || (selectedShapes.length > 0 && selectedInk.length === 0);
-    const kind: DrawingPaletteKind | undefined = inkContext
-      ? tool === "highlighter" || selectedInk[0]?.style.highlighter === true
+    if (inkContext) {
+      return tool === "highlighter" || selectedInk[0]?.style.highlighter === true
         ? "highlighter"
-        : "pen"
-      : shapeContext
-        ? "shape"
-        : undefined;
+        : "pen";
+    }
+    return isShapeTool(tool) || (selectedShapes.length > 0 && selectedInk.length === 0)
+      ? "shape"
+      : undefined;
+  };
+
+  /** Selects a color by position in the current context's palette; false when there is none. */
+  const selectContextPaletteSlot = (index: number): boolean => {
+    const kind = contextPaletteKind();
     if (kind === undefined) return false;
-    const palette = profileDrawingPalettesRef.current[kind];
-    const colors = palette.custom ? palette.slots.map((slot) => slot.color) : INK_PALETTE;
-    const index = colors.findIndex((candidate) => candidate.toLowerCase() === color.toLowerCase());
-    if (index < 0) return false;
+    if (kind === "table") {
+      const color = penPaletteColors[index];
+      if (color === undefined) return false;
+      setTablePreference({ strokeColor: color });
+      return true;
+    }
+    if (index >= profileDrawingPalettesRef.current[kind].slots.length) return false;
     selectPaletteSlot(kind, index, false);
     return true;
   };
 
-  const selectRadialPaletteColor = (color: string) => {
+  const radialContextKind = contextPaletteKind();
+  const radialPaletteKind: DrawingPaletteKind =
+    radialContextKind === undefined || radialContextKind === "table"
+      ? tool === "highlighter"
+        ? "highlighter"
+        : "pen"
+      : radialContextKind;
+  const radialPalette = profileDrawingPalettes[radialPaletteKind].slots.map((slot) => slot.color);
+  const radialActiveIndex =
+    radialContextKind === "table"
+      ? penPaletteColors.findIndex(
+          (color) => color.toLowerCase() === tableSettingsForControls.strokeColor.toLowerCase(),
+        )
+      : profileDrawingPalettes[radialPaletteKind].selectedIndex;
+
+  const selectRadialPaletteSlot = (index: number) => {
     if (readOnlyRef.current) return;
-    if (!selectPaletteColor(color)) {
-      setInkPreference({ color }, "pen");
-    }
+    if (!selectContextPaletteSlot(index)) selectPaletteSlot(radialPaletteKind, index, false);
     closeRadialMenu();
   };
-
-  const radialActiveColor =
-    selectedInk[0]?.style.color ??
-    (selectedShapes.length > 0 ? shapeStyleForControls.strokeColor : activeInkStyle.color);
-
-  const radialPalette = (tool === "highlighter"
-    ? profileDrawingPalettes.highlighter
-    : profileDrawingPalettes.pen
-  ).custom
-    ? (tool === "highlighter"
-        ? profileDrawingPalettes.highlighter.slots
-        : profileDrawingPalettes.pen.slots
-      ).map((slot) => slot.color)
-    : INK_PALETTE;
 
   const loadImageForCanvas = useCallback(
     async (asset: string): Promise<Blob> => {
@@ -3996,11 +3972,11 @@ function SpatialCanvasImpl(
       readOnly={readOnly}
       tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
       radialPalette={radialPalette}
-      radialActiveColor={radialActiveColor}
+      radialActiveIndex={radialActiveIndex}
       radialSectorGlow={radialSectorGlow}
       onSectorGlowChange={setRadialSectorGlow}
       onToolChange={setTool}
-      onColorChange={selectRadialPaletteColor}
+      onColorChange={selectRadialPaletteSlot}
       onClose={closeRadialMenu}
     />
   );
@@ -4023,12 +3999,11 @@ function SpatialCanvasImpl(
           preferences={preferences}
           selectedInk={selectedInk}
           selectedShapes={selectedShapes}
-          activeInkStyle={activeInkStyle}
           activeShapeStyle={activeShapeStyle}
           inkPaletteKind={inkPaletteKind}
           inkPaletteForControls={inkPaletteForControls}
           shapePaletteForControls={shapePaletteForControls}
-          shapePaletteSlot={shapePaletteSlot}
+          paletteFloating={floatingPaletteLayout.floating}
           shapeStyleForControls={shapeStyleForControls}
           shapeStrokeWidthForControls={shapeStrokeWidthForControls}
           inkWidthMin={inkWidthMin}
@@ -4081,9 +4056,15 @@ function SpatialCanvasImpl(
           }}
           onMoveMarkdownSearch={moveMarkdownSearch}
           onUpdatePreferences={updatePreferences}
-          onSetPaletteCustom={setPaletteCustom}
           onSelectPaletteSlot={selectPaletteSlot}
-          onSetInkPreference={(patch) => setInkPreference(patch)}
+          onAddPaletteColor={(kind) => addPaletteColor(kind)}
+          onDeletePaletteColor={deletePaletteColor}
+          onTogglePaletteFloating={() =>
+            updateFloatingPaletteLayout({
+              ...floatingPaletteLayout,
+              floating: !floatingPaletteLayout.floating,
+            })
+          }
           onSetShapePreference={setShapePreference}
           onUpdatePaletteSlot={updatePaletteSlot}
           onClosePaletteEditorMenu={closePaletteEditorMenu}
@@ -4452,6 +4433,47 @@ function SpatialCanvasImpl(
             </div>
           )}
           {!presentationOnly && (
+            <CanvasFloatingPalette
+              open={
+                fullscreen &&
+                floatingPaletteLayout.floating &&
+                !readOnly &&
+                floatingPaletteKind !== undefined
+              }
+              kind={floatingPaletteKind ?? inkPaletteKind}
+              palette={profileDrawingPalettes[floatingPaletteKind ?? inkPaletteKind]}
+              width={
+                floatingPaletteKind === "shape" ? shapeStrokeWidthForControls : inkWidthForControls
+              }
+              widthMin={floatingPaletteKind === "shape" ? INK_WIDTH_MIN : inkWidthMin}
+              widthMax={floatingPaletteKind === "shape" ? INK_WIDTH_MAX : inkWidthMax}
+              widthStep={floatingPaletteKind === "shape" ? 1 : inkWidthStep}
+              layout={floatingPaletteLayout}
+              onLayoutChange={updateFloatingPaletteLayout}
+              onSelect={(index, anchor) => {
+                if (floatingPaletteKind !== undefined) {
+                  selectPaletteSlot(floatingPaletteKind, index, true, anchor);
+                }
+              }}
+              onAdd={(anchor) => {
+                if (floatingPaletteKind !== undefined) addPaletteColor(floatingPaletteKind, anchor);
+              }}
+              onWidthChange={(width, group) => {
+                if (floatingPaletteKind === undefined) return;
+                updatePaletteSlot(
+                  floatingPaletteKind,
+                  profileDrawingPalettes[floatingPaletteKind].selectedIndex,
+                  { width },
+                  group,
+                );
+              }}
+              onDock={() =>
+                updateFloatingPaletteLayout({ ...floatingPaletteLayout, floating: false })
+              }
+              onReturnFocus={() => surfaceRef.current?.focus({ preventScroll: true })}
+            />
+          )}
+          {!presentationOnly && (
             <TableSettingsPanel
               open={!layersOpen && !readOnly && (tool === "table" || selectedTables.length > 0)}
               heading={
@@ -4489,6 +4511,14 @@ function SpatialCanvasImpl(
       </div>
     </div>
   );
+}
+
+function browserLocalStorage(): Storage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
 }
 
 function normalizedBounds(start: Point, end: Point): Bounds {

@@ -8,7 +8,11 @@ import {
   type ValidationResult,
 } from "./canonical-format.js";
 import { validateShortcutOverrides, type ShortcutOverrides } from "./keyboard-shortcuts.js";
-import { DRAWING_PALETTE_SLOT_COUNT, type ProfileDrawingPalettes } from "./profile-preferences.js";
+import {
+  DRAWING_PALETTE_MAX_SLOTS,
+  DRAWING_PALETTE_MIN_SLOTS,
+  type ProfileDrawingPalettes,
+} from "./profile-preferences.js";
 import {
   isHexColor,
   isIntegerInRange,
@@ -352,7 +356,6 @@ export function isProfileUsername(value: unknown): value is string {
 function defaultPalette(width: number, opacity: number): ProfileDrawingPalettes["pen"] {
   const colors = ["#9ca3af", "#60a5fa", "#fb923c", "#4ade80", "#f87171", "#c4b5fd"];
   return {
-    custom: false,
     selectedIndex: 0,
     slots: colors.map((color) => ({ color, width, opacity })),
   };
@@ -513,7 +516,7 @@ function validateShapeStyle(value: unknown, path: string, issues: ValidationIssu
 
 function validateDrawingPalettes(value: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isRecord(value)) {
-    issues.push({ path, message: "must contain three valid six-slot palettes" });
+    issues.push({ path, message: "must contain three valid palettes" });
     return;
   }
   exactKeys(value, ["highlighter", "pen", "shape"], path, issues);
@@ -524,30 +527,35 @@ function validateDrawingPalettes(value: unknown, path: string, issues: Validatio
 
 function validatePalette(value: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isRecord(value)) {
-    issues.push({ path, message: "must be a six-slot palette" });
+    issues.push({ path, message: "must be a palette" });
     return;
   }
-  exactKeys(value, ["custom", "selectedIndex", "slots"], path, issues);
-  if (typeof value.custom !== "boolean") {
+  // `custom` is the legacy Default/Custom switch, still accepted from older profiles.
+  exactKeys(value, ["selectedIndex", "slots"], path, issues, ["custom"]);
+  if (value.custom !== undefined && typeof value.custom !== "boolean") {
     issues.push({ path: `${path}.custom`, message: "must be a boolean" });
+  }
+  if (
+    !Array.isArray(value.slots) ||
+    value.slots.length < DRAWING_PALETTE_MIN_SLOTS ||
+    value.slots.length > DRAWING_PALETTE_MAX_SLOTS
+  ) {
+    issues.push({
+      path: `${path}.slots`,
+      message: `must contain ${DRAWING_PALETTE_MIN_SLOTS} to ${DRAWING_PALETTE_MAX_SLOTS} slots`,
+    });
+    return;
   }
   if (
     typeof value.selectedIndex !== "number" ||
     !Number.isSafeInteger(value.selectedIndex) ||
     value.selectedIndex < 0 ||
-    value.selectedIndex >= DRAWING_PALETTE_SLOT_COUNT
+    value.selectedIndex >= value.slots.length
   ) {
     issues.push({
       path: `${path}.selectedIndex`,
-      message: `must be an integer between 0 and ${DRAWING_PALETTE_SLOT_COUNT - 1}`,
+      message: `must be an integer between 0 and ${value.slots.length - 1}`,
     });
-  }
-  if (!Array.isArray(value.slots) || value.slots.length !== DRAWING_PALETTE_SLOT_COUNT) {
-    issues.push({
-      path: `${path}.slots`,
-      message: `must contain ${DRAWING_PALETTE_SLOT_COUNT} slots`,
-    });
-    return;
   }
   value.slots.forEach((slot, index) =>
     validatePaletteSlot(slot, `${path}.slots[${index}]`, issues),

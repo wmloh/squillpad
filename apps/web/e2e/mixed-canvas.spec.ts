@@ -218,7 +218,7 @@ test("clipboard and page history preserve sources, IDs, and independent geometry
   ).toBe(width);
 });
 
-test("undoes and redoes custom palette and Markdown style edits", async ({ page }) => {
+test("undoes and redoes palette color changes and Markdown style edits", async ({ page }) => {
   await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
   await openNewPage(page);
@@ -226,22 +226,30 @@ test("undoes and redoes custom palette and Markdown style edits", async ({ page 
 
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   const redo = page.getByRole("button", { name: "Redo", exact: true });
-  const customPalette = page.getByLabel("Use custom pen colors", { exact: true });
-  await expect(customPalette).toBeVisible();
-  await expect(customPalette).not.toBeChecked();
+  const swatches = page.getByRole("group", { name: "Ink colors", exact: true }).getByRole("button");
+  await expect(page.getByLabel("Use custom pen colors", { exact: true })).toHaveCount(0);
+  await expect(swatches).toHaveCount(6);
 
-  await customPalette.check();
-  await expect(customPalette).toBeChecked();
-  await expect(undo).toBeEnabled();
+  // Adding copies the current color, selects it, and opens its editor.
+  await page.getByRole("button", { name: "Add ink color", exact: true }).click();
+  await expect(swatches).toHaveCount(7);
+  await expect(swatches.nth(6)).toHaveAttribute("aria-pressed", "true");
+  const addedEditor = page.getByRole("dialog", { name: "pen palette color editor", exact: true });
+  await expect(addedEditor).toBeVisible();
+  await addedEditor.getByRole("button", { name: "Delete color", exact: true }).click();
+  await expect(swatches).toHaveCount(6);
   await undo.click();
-  await expect(customPalette).not.toBeChecked();
-  await expect(redo).toBeEnabled();
+  await expect(swatches).toHaveCount(7);
+  await undo.click();
+  await expect(swatches).toHaveCount(6);
   await redo.click();
-  await expect(customPalette).toBeChecked();
+  await expect(swatches).toHaveCount(7);
+  await undo.click();
+  await expect(swatches).toHaveCount(6);
 
   await page.getByRole("button", { name: "Use ink color #9ca3af", exact: true }).click();
   const paletteEditor = page.getByRole("dialog", {
-    name: "pen custom palette editor",
+    name: "pen palette color editor",
     exact: true,
   });
   await expect(paletteEditor).toBeVisible();
@@ -626,14 +634,12 @@ test("keeps the Edit styles menu below its trigger and inside the viewport", asy
   expect(geometry.editorRight).toBeLessThanOrEqual(geometry.viewportWidth);
 });
 
-test("animates the custom palette editor below its palette in fullscreen", async ({ page }) => {
+test("animates the palette editor below its palette in fullscreen", async ({ page }) => {
   await gotoStarterPage(page);
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
   await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
   await page.getByRole("button", { name: "Pen", exact: true }).click();
-  const customToggle = page.getByLabel("Use custom pen colors", { exact: true });
-  await customToggle.check();
 
   await page.evaluate(() => {
     const editor = document.querySelector(".palette-editor");
@@ -646,7 +652,7 @@ test("animates the custom palette editor below its palette in fullscreen", async
   });
 
   await page.getByRole("button", { name: "Use ink color #9ca3af", exact: true }).click();
-  const editor = page.getByRole("dialog", { name: "pen custom palette editor", exact: true });
+  const editor = page.getByRole("dialog", { name: "pen palette color editor", exact: true });
   await expect(editor).toBeVisible();
   await expect
     .poll(() =>
@@ -754,6 +760,22 @@ test("opens the fullscreen radial toolbar after a long press and blocks context 
   await expect(radialMenu.getByRole("button", { name: /Choose laser tool/ })).toBeVisible();
   await expect(radialMenu.getByRole("button", { name: /Radial color/ })).toHaveCount(6);
   await expect(radialMenu.locator(".canvas-radial-menu__sector-shape")).toHaveCount(11);
+  // Tools are icons, not labels, in the inner ring; colors take the outer ring.
+  await expect(radialMenu.locator(".canvas-radial-menu__tool .tool-icon")).toHaveCount(5);
+  await expect(radialMenu.locator(".canvas-radial-menu__tool text")).toHaveCount(0);
+  const ringOrder = await radialMenu.evaluate((menu) => {
+    const shapeOf = (selector: string) =>
+      menu.querySelector<SVGPathElement>(`${selector} .canvas-radial-menu__sector-shape`)!;
+    const pen = shapeOf('[aria-label="Choose pen tool in radial toolbar"]');
+    const color = shapeOf(".canvas-radial-menu__color");
+    // Both sit straight up from the center; check which ring holds each radius.
+    return {
+      penInner: pen.isPointInFill(new DOMPoint(0, -38)),
+      penOuter: pen.isPointInFill(new DOMPoint(0, -85)),
+      colorOuter: color.isPointInFill(new DOMPoint(0, -85)),
+    };
+  });
+  expect(ringOrder).toEqual({ penInner: true, penOuter: false, colorOuter: true });
   await expect(
     radialMenu.getByRole("button", { name: "Choose pen tool in radial toolbar" }),
   ).toHaveAttribute("data-radial-angle", "-90");
@@ -1035,4 +1057,89 @@ test("abandons a delayed paste when the client becomes read-only", async ({ page
   await upload.release();
   await settleFrames(page);
   await expect(images).toHaveCount(1);
+});
+
+test("floats a growing palette in fullscreen and pages it in the radial toolbar", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await gotoStarterPage(page);
+  await openNewPage(page);
+  await page.getByRole("button", { name: "Pen", exact: true }).click();
+
+  // The toolbar strip keeps its width however many colors are added, and scrolls instead.
+  const strip = page.getByRole("group", { name: "Ink colors", exact: true });
+  const add = page.getByRole("button", { name: "Add ink color", exact: true });
+  let cappedWidth = 0;
+  for (let count = 7; count <= 13; count += 1) {
+    await add.click();
+    await expect(strip.getByRole("button")).toHaveCount(count);
+    if (count === 9) cappedWidth = (await strip.boundingBox())!.width;
+  }
+  await page.keyboard.press("Escape");
+  expect((await strip.boundingBox())!.width).toBeCloseTo(cappedWidth, 0);
+  expect(await strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+
+  await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
+  await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
+  await page.getByRole("button", { name: "Float palette", exact: true }).click();
+  const floating = page.getByRole("dialog", { name: "Floating color palette", exact: true });
+  await expect(floating).toHaveClass(/\bis-open\b/);
+  await expect(strip).toHaveCount(0);
+  const floatingSwatches = floating
+    .getByRole("group", { name: "Floating ink colors", exact: true })
+    .getByRole("button", { name: /^(Use|Edit) ink color/ });
+  await expect(floatingSwatches).toHaveCount(13);
+  // Twelve per column, then the vertical panel wraps into a second column.
+  const firstSwatch = (await floatingSwatches.nth(0).boundingBox())!;
+  const thirteenthSwatch = (await floatingSwatches.nth(12).boundingBox())!;
+  expect(thirteenthSwatch.x).toBeGreaterThan(firstSwatch.x + firstSwatch.width);
+
+  // Dragging the grip moves the panel, and the position is remembered in this browser.
+  const handle = floating.getByRole("button", { name: "Move floating palette", exact: true });
+  const before = (await floating.boundingBox())!;
+  const grip = (await handle.boundingBox())!;
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, 260, 180);
+  await expect.poll(async () => (await floating.boundingBox())!.x).toBeGreaterThan(before.x + 200);
+  expect(
+    await page.evaluate(() => localStorage.getItem("squillpad:floating-palette:v1")),
+  ).toContain('"floating":true');
+
+  // Choosing a color, then choosing it again, opens its editor beside the panel.
+  await floatingSwatches.nth(3).click();
+  await expect(floatingSwatches.nth(3)).toHaveAttribute("aria-pressed", "true");
+  await floatingSwatches.nth(3).click();
+  const editor = page.getByRole("dialog", { name: "pen palette color editor", exact: true });
+  await expect(editor).toBeVisible();
+  const panelBounds = (await floating.boundingBox())!;
+  await expect
+    .poll(async () => (await editor.boundingBox())!.x)
+    .toBeGreaterThanOrEqual(panelBounds.x + panelBounds.width);
+  await floatingSwatches.nth(3).click();
+  await expect(editor).toBeHidden();
+
+  await floating.getByRole("button", { name: "Lay out palette horizontally", exact: true }).click();
+  await expect(floating).toHaveClass(/is-horizontal/);
+
+  // With more than twelve colors, the radial ring shows eleven plus a next-page sector.
+  const canvas = page.getByLabel("Infinite page canvas");
+  const bounds = (await canvas.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width * 0.7, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(LONG_PRESS_MS);
+  const radialMenu = page.getByRole("dialog", { name: "Long-press radial toolbar", exact: true });
+  await expect(radialMenu).toBeVisible();
+  await page.mouse.up();
+  const radialColors = radialMenu.getByRole("button", { name: /^Radial color/ });
+  await expect(radialColors).toHaveCount(11);
+  await expect(radialMenu.locator(".canvas-radial-menu__color.is-active")).toHaveCount(1);
+  await radialMenu.getByRole("button", { name: /^Show more radial colors/ }).click();
+  await expect(radialColors).toHaveCount(2);
+  await radialColors.nth(1).click();
+  await expect(radialMenu).toBeHidden();
+  await expect(floatingSwatches.nth(12)).toHaveAttribute("aria-pressed", "true");
+
+  await floating.getByRole("button", { name: "Dock palette in the toolbar", exact: true }).click();
+  await expect(floating).toBeHidden();
+  await expect(page.getByRole("group", { name: "Ink colors", exact: true })).toBeVisible();
 });
