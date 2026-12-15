@@ -3,6 +3,7 @@ import {
   BOARD_CHECKLIST_MAX,
   BOARD_LABEL_MAX,
   BOARD_ORDER_KEY_MAX,
+  BOARD_WIP_LIMIT_MAX,
   canonicalCoordinate,
   type BoardCanvasRecord,
   type BoardCard,
@@ -121,6 +122,23 @@ export function boardColumnCards(
         (columnId === firstColumnId && board.columns[card.columnId] === undefined),
     )
     .sort(compareOrdered);
+}
+
+/** The column a card shows in: its own, or the first column when its column was deleted. */
+export function boardCardColumnId(board: BoardCanvasRecord, card: BoardCard): string | undefined {
+  return board.columns[card.columnId] === undefined
+    ? orderedBoardColumns(board)[0]?.[0]
+    : card.columnId;
+}
+
+/** The board's Done column: the first column in display order that is marked as Done. */
+export function boardDoneColumnId(board: BoardCanvasRecord): string | undefined {
+  return orderedBoardColumns(board).find(([, column]) => column.done === true)?.[0];
+}
+
+/** Whether a column holds more cards than its work-in-progress limit allows. */
+export function boardColumnOverLimit(column: BoardColumn, cardCount: number): boolean {
+  return column.wipLimit !== undefined && cardCount > column.wipLimit;
 }
 
 /**
@@ -498,6 +516,51 @@ export function renameBoardColumn(
   const column = board.columns[columnId];
   if (column === undefined || column.name === name) return board;
   return { ...board, columns: { ...board.columns, [columnId]: { ...column, name } } };
+}
+
+/**
+ * Marks one column as the board's Done column and clears the mark from every other column; an
+ * undefined `columnId` clears the mark.
+ */
+export function setBoardDoneColumn(
+  board: BoardCanvasRecord,
+  columnId: string | undefined,
+): BoardCanvasRecord {
+  if (columnId !== undefined && board.columns[columnId] === undefined) return board;
+  let changed = false;
+  const columns = Object.fromEntries(
+    Object.entries(board.columns).map(([id, column]) => {
+      const done = id === columnId;
+      if ((column.done === true) === done) return [id, column];
+      changed = true;
+      const { done: _previous, ...rest } = column;
+      return [id, done ? { ...rest, done: true as const } : rest];
+    }),
+  );
+  return changed ? { ...board, columns } : board;
+}
+
+/** Sets a column's work-in-progress limit, clamped to 1–999, or removes it when undefined. */
+export function setBoardColumnWipLimit(
+  board: BoardCanvasRecord,
+  columnId: string,
+  limit: number | undefined,
+): BoardCanvasRecord {
+  const column = board.columns[columnId];
+  if (column === undefined) return board;
+  const next =
+    limit === undefined || !Number.isFinite(limit)
+      ? undefined
+      : Math.min(BOARD_WIP_LIMIT_MAX, Math.max(1, Math.round(limit)));
+  if (column.wipLimit === next) return board;
+  const { wipLimit: _previous, ...rest } = column;
+  return {
+    ...board,
+    columns: {
+      ...board.columns,
+      [columnId]: next === undefined ? rest : { ...rest, wipLimit: next },
+    },
+  };
 }
 
 /** Moves a column one place left (-1) or right (1). */

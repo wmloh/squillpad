@@ -169,6 +169,10 @@ export interface ShapeCanvasRecord extends CanvasRecordBase {
 export interface BoardColumn {
   readonly name: string;
   readonly order: string;
+  /** Marks the board's Done column; only the first marked column in order counts. */
+  readonly done?: true;
+  /** Work-in-progress limit; a column holding more cards is shown as over its limit. */
+  readonly wipLimit?: number;
 }
 
 export type BoardCardPriority = "low" | "medium" | "high";
@@ -237,6 +241,7 @@ export const BOARD_LABEL_NAME_MAX = 40;
 export const BOARD_ASSIGNEE_MAX = 100;
 export const BOARD_CHECKLIST_MAX = 100;
 export const BOARD_ESTIMATE_MAX = 9999;
+export const BOARD_WIP_LIMIT_MAX = 999;
 const BOARD_ORDER_KEY_PATTERN = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
 const BOARD_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -755,9 +760,21 @@ function boardColumns(value: unknown, path: string, issues: ValidationIssue[]): 
   for (const [id, column] of boardEntries(value, path, BOARD_COLUMN_MAX, issues)) {
     if (column === undefined) continue;
     const itemPath = `${path}.${id}`;
-    exactKeys(column, ["name", "order"], itemPath, issues);
+    exactKeys(column, ["name", "order"], itemPath, issues, ["done", "wipLimit"]);
     boardText(column.name, `${itemPath}.name`, issues);
     boardOrderKey(column.order, `${itemPath}.order`, issues);
+    if (column.done !== undefined && column.done !== true) {
+      issues.push({ path: `${itemPath}.done`, message: "must be true when present" });
+    }
+    if (
+      column.wipLimit !== undefined &&
+      !isIntegerInRange(column.wipLimit, 1, BOARD_WIP_LIMIT_MAX)
+    ) {
+      issues.push({
+        path: `${itemPath}.wipLimit`,
+        message: `must be an integer from 1 to ${BOARD_WIP_LIMIT_MAX}`,
+      });
+    }
   }
 }
 

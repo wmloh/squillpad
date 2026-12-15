@@ -1,11 +1,15 @@
-const CACHE_NAME = "squillpad-shell-v3";
+const CACHE_NAME = "squillpad-shell-v4";
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./squillpad-tab-icon.png",
-  "./squillpad-light.png",
-  "./squillpad-dark.png",
+  "./brand/icon-16.png",
+  "./brand/icon-32.png",
+  "./brand/icon-180.png",
+  "./brand/icon-192.png",
+  "./brand/icon-512.png",
+  "./brand/light.svg",
+  "./brand/dark.svg",
 ];
 
 self.addEventListener("install", (event) => {

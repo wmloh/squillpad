@@ -7,6 +7,8 @@ import {
   BOARD_PADDING,
   BOARD_TITLE_HEIGHT,
   boardCardChipRows,
+  boardColumnOverLimit,
+  boardDoneColumnId,
   boardDueState,
   boardLayout,
   boundsOverlap,
@@ -280,6 +282,7 @@ function serializeElement(
 function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): string {
   const layout = boardLayout(element);
   const today = localIsoDate();
+  const doneColumnId = boardDoneColumnId(element);
   const x = element.position[0] - region.x;
   const y = element.position[1] - region.y;
   const rect = (
@@ -301,7 +304,21 @@ function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): strin
   ];
   for (const column of layout.columns) {
     parts.push(rect("board-export-column", column, 8));
-    parts.push(text("board-export-column-name", column.x + 12, column.y + 25, column.column.name));
+    const done = column.id === doneColumnId;
+    parts.push(
+      text(
+        "board-export-column-name",
+        column.x + 12,
+        column.y + 25,
+        `${done ? "✓ " : ""}${column.column.name}`,
+      ),
+    );
+    if (column.column.wipLimit !== undefined) {
+      const over = boardColumnOverLimit(column.column, column.cards.length);
+      parts.push(
+        `<text class="board-export-column-name${over ? " is-over" : ""}" x="${numberValue(column.x + column.width - 12)}" y="${numberValue(column.y + 25)}" text-anchor="end">${column.cards.length}/${column.column.wipLimit}</text>`,
+      );
+    }
     for (const card of column.cards) {
       parts.push(rect("board-export-card", card, 6));
       wrapBoardCardTitle(card.card.title).forEach((line, index) => {
@@ -324,7 +341,8 @@ function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): strin
         const top = chipTop + rowIndex * BOARD_CHIP_ROW_HEIGHT + BOARD_CHIP_GAP;
         for (const chip of row) {
           const left = card.x + 13 + chip.x;
-          const state = chip.due === undefined ? "" : ` is-${boardDueState(chip.due, today)}`;
+          const state =
+            chip.due === undefined || done ? "" : ` is-${boardDueState(chip.due, today)}`;
           parts.push(
             `<rect class="board-export-chip${state}" x="${numberValue(left)}" y="${numberValue(top)}" width="${numberValue(chip.width)}" height="${BOARD_CHIP_HEIGHT}" rx="4"/>`,
           );
@@ -514,7 +532,7 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
   return [
     `.board-export{fill:${board.surface};stroke:${board.border}}.board-export-column{fill:${board.column}}.board-export-card{fill:${board.card};stroke:${board.border}}`,
     `.board-export-title,.board-export-column-name,.board-export-card-title,.board-export-card-link{font-family:Inter,ui-sans-serif,system-ui,sans-serif;fill:${colors.text}}.board-export-title{font-size:16px;font-weight:650}.board-export-column-name{font-size:13px;font-weight:650}.board-export-card-title{font-size:14px}.board-export-card-link{font-size:12px;fill:${colors.link}}`,
-    `.board-export-chip{fill:${board.chip}}.board-export-chip.is-soon{fill:${board.soon}}.board-export-chip.is-overdue{fill:${board.overdue}}.board-export-chip-text{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:11px;fill:${colors.text}}`,
+    `.board-export-chip{fill:${board.chip}}.board-export-chip.is-soon{fill:${board.soon}}.board-export-chip.is-overdue{fill:${board.overdue}}.board-export-chip-text{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:11px;fill:${colors.text}}.board-export-column-name.is-over{fill:rgb(${colors.callouts.caution})}`,
     `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,
     ".markdown-export-content{overflow:hidden;overflow-wrap:anywhere}",
     ".markdown-export-content>:first-child{margin-top:0}.markdown-export-content>:last-child{margin-bottom:0}",

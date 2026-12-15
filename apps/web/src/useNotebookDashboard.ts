@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { NotebookHierarchy } from "@squillpad/core-model";
+import { localIsoDate, type NotebookHierarchy } from "@squillpad/core-model";
 
 import type {
+  NotebookDueCard,
+  NotebookDueCardsResponse,
   NotebookTask,
   NotebookTasksResponse,
   PageActivityEntry,
@@ -16,6 +18,9 @@ export interface NotebookDashboardData {
   readonly activity: readonly PageActivityEntry[] | undefined;
   readonly tasks: readonly NotebookTask[] | undefined;
   readonly tasksTruncated: boolean;
+  /** Overdue and due-soon board cards, judged by this browser's date. */
+  readonly dueCards: readonly NotebookDueCard[] | undefined;
+  readonly dueCardsTruncated: boolean;
   readonly error: string | undefined;
   /** Tasks being ticked, keyed by `taskKey`. */
   readonly checking: ReadonlySet<string>;
@@ -36,6 +41,7 @@ export function useNotebookDashboard(
 ): NotebookDashboardData {
   const [activity, setActivity] = useState<readonly PageActivityEntry[]>();
   const [tasks, setTasks] = useState<NotebookTasksResponse>();
+  const [dueCards, setDueCards] = useState<NotebookDueCardsResponse>();
   const [error, setError] = useState<string>();
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const requestRef = useRef(0);
@@ -44,13 +50,17 @@ export function useNotebookDashboard(
   const refresh = useCallback(async () => {
     const request = ++requestRef.current;
     try {
-      const [nextActivity, nextTasks] = await Promise.all([
+      const [nextActivity, nextTasks, nextDueCards] = await Promise.all([
         requestJson<PageActivityResponse>("/api/hierarchy/activity", { method: "GET" }),
         requestJson<NotebookTasksResponse>("/api/hierarchy/tasks", { method: "GET" }),
+        requestJson<NotebookDueCardsResponse>(`/api/hierarchy/due-cards?today=${localIsoDate()}`, {
+          method: "GET",
+        }),
       ]);
       if (request !== requestRef.current) return;
       setActivity((current) => sameValue(current, nextActivity.pages) ?? nextActivity.pages);
       setTasks((current) => sameValue(current, nextTasks) ?? nextTasks);
+      setDueCards((current) => sameValue(current, nextDueCards) ?? nextDueCards);
       setError(undefined);
     } catch (reason) {
       if (request === requestRef.current) setError(errorMessage(reason));
@@ -61,6 +71,7 @@ export function useNotebookDashboard(
     // Another notebook's entries must not linger.
     setActivity(undefined);
     setTasks(undefined);
+    setDueCards(undefined);
   }, [projectId]);
 
   useEffect(() => {
@@ -106,6 +117,8 @@ export function useNotebookDashboard(
     activity,
     tasks: tasks?.tasks,
     tasksTruncated: tasks?.truncated ?? false,
+    dueCards: dueCards?.cards,
+    dueCardsTruncated: dueCards?.truncated ?? false,
     error,
     checking,
     checkTask,

@@ -4,7 +4,16 @@ import * as Y from "yjs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import { serializeCanonicalJson, serializeCanvasJsonLines } from "@squillpad/core-model";
+import {
+  addBoardCard,
+  createBoardRecord,
+  orderedBoardColumns,
+  serializeCanonicalJson,
+  serializeCanvasJsonLines,
+  setBoardCardDetail,
+  setBoardDoneColumn,
+  type BoardCanvasRecord,
+} from "@squillpad/core-model";
 import {
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
@@ -618,6 +627,58 @@ describe("host synchronization", () => {
       await readFile(join(fixture.root, ".squillpad-runtime", "page-activity.json"), "utf8"),
     ) as { pages: Record<string, { editor: string | null }> };
     expect(stored.pages[closedId]?.editor).toBeNull();
+  });
+
+  it("lists due board cards outside Done columns and archived pages", async () => {
+    const fixture = await startHost();
+    const { sectionId, pageId } = fixture;
+    const archivedId = (await fixture.hierarchy.createPage(sectionId, "Archived")).createdId;
+    let id = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(id++).toString(16).padStart(12, "0")}`;
+    const dueBoard = (boardId: string) => {
+      let board: BoardCanvasRecord = createBoardRecord(boardId, { x: 0, y: 0 }, nextId);
+      const [todo, , done] = orderedBoardColumns(board).map(([columnId]) => columnId);
+      board = setBoardDoneColumn(board, done);
+      const cards: [string, string, string][] = [
+        [todo!, "Soon", "2026-03-11"],
+        [todo!, "Later", "2026-03-20"],
+        [todo!, "Late", "2026-03-01"],
+        [done!, "Finished late", "2026-03-01"],
+      ];
+      for (const [columnId, title, due] of cards) {
+        const cardId = nextId();
+        board = setBoardCardDetail(
+          addBoardCard(board, columnId, cardId, title),
+          cardId,
+          "due",
+          due,
+        );
+      }
+      return board;
+    };
+    await fixture.hierarchy.savePageContent(sectionId, pageId, [dueBoard(MARKDOWN_ID)], {});
+    await fixture.hierarchy.savePageContent(sectionId, archivedId, [dueBoard(MARKDOWN_ID)], {});
+    await fixture.hierarchy.updatePageArchived(sectionId, archivedId, true);
+    const http = (path: string) => new URL(path, fixture.url.replace("ws:", "http:"));
+
+    const response = await fetch(http("/api/hierarchy/due-cards?today=2026-03-10"));
+    const listing = (await response.json()) as {
+      cards: {
+        title: string;
+        state: string;
+        pageId: string;
+        boardId: string;
+        columnName: string;
+      }[];
+      truncated: boolean;
+    };
+    expect(listing.truncated).toBe(false);
+    expect(listing.cards.map(({ title, state }) => [title, state])).toEqual([
+      ["Late", "overdue"],
+      ["Soon", "soon"],
+    ]);
+    expect(listing.cards[0]).toMatchObject({ pageId, boardId: MARKDOWN_ID, columnName: "To do" });
+    expect((await fetch(http("/api/hierarchy/due-cards?today=soon"))).ok).toBe(false);
   });
 
   it("rejects manual saves when the page has no synchronization room", async () => {

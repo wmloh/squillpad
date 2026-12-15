@@ -1,6 +1,8 @@
 import {
   checkMarkdownTask,
+  dueBoardCards,
   findOpenTasks,
+  isBoardDate,
   orderMarkdownBlocks,
   readArchived,
 } from "@squillpad/core-model";
@@ -59,6 +61,70 @@ export async function collectOpenTasks(
     }
   }
   return { tasks, truncated: false };
+}
+
+/** Most due cards one listing returns. */
+export const DUE_CARDS_MAX = 200;
+
+/** A board card that is overdue or due soon, outside its board's Done column. */
+export interface NotebookDueCard {
+  readonly sectionId: string;
+  readonly pageId: string;
+  readonly boardId: string;
+  readonly cardId: string;
+  readonly title: string;
+  readonly boardTitle: string;
+  readonly columnName: string;
+  readonly due: string;
+  readonly state: "overdue" | "soon";
+}
+
+/**
+ * Collects overdue and due-soon cards from boards on pages that are neither archived nor in an
+ * archived section, judged against the viewer's local date `today`. Cards are sorted by due date,
+ * then notebook order; loaded pages are read from their live rooms.
+ */
+export async function collectDueCards(
+  hierarchy: ProjectHierarchyService,
+  synchronization: HostSynchronizationService | undefined,
+  today: string,
+): Promise<{ readonly cards: readonly NotebookDueCard[]; readonly truncated: boolean }> {
+  if (!isBoardDate(today)) throw new Error("today must be a calendar date as YYYY-MM-DD");
+  const current = await hierarchy.load();
+  const live: ReadonlyMap<string, StoredPageContent> =
+    (await synchronization?.loadedPageContent()) ?? new Map();
+  const cards: NotebookDueCard[] = [];
+  for (const section of current.sections) {
+    if (readArchived(section.manifest.metadata)) continue;
+    for (const page of section.pages) {
+      if (readArchived(page.metadata)) continue;
+      let content = live.get(page.id);
+      if (content === undefined) {
+        try {
+          content = await hierarchy.loadPage(section.manifest.id, page.id);
+        } catch {
+          continue;
+        }
+      }
+      for (const record of content.canvas) {
+        if (record.kind !== "board") continue;
+        for (const card of dueBoardCards(record, today)) {
+          cards.push({
+            sectionId: section.manifest.id,
+            pageId: page.id,
+            boardId: record.id,
+            boardTitle: record.title,
+            ...card,
+          });
+        }
+      }
+    }
+  }
+  // A stable sort keeps notebook order among cards due the same day.
+  cards.sort((left, right) => (left.due < right.due ? -1 : left.due > right.due ? 1 : 0));
+  return cards.length > DUE_CARDS_MAX
+    ? { cards: cards.slice(0, DUE_CARDS_MAX), truncated: true }
+    : { cards, truncated: false };
 }
 
 /**

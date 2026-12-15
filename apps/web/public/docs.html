@@ -4,7 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#1f3329" />
-    <link rel="icon" href="./squillpad-tab-icon.png" type="image/png" />
+    <link rel="icon" sizes="16x16" href="./brand/icon-16.png" type="image/png" />
+    <link rel="icon" sizes="32x32" href="./brand/icon-32.png" type="image/png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./brand/icon-180.png" />
     <title>SquillPad — Guide</title>
     <script src="./docs-theme.js"></script>
     <style>
@@ -59,12 +61,9 @@
         --on-accent: #0e1f16;
         --shade: 0 0 0;
       }
-      .brand-mark--dark,
+      :root[data-theme="light"] .brand-mark--dark,
       :root[data-theme="dark"] .brand-mark--light {
         display: none;
-      }
-      :root[data-theme="dark"] .brand-mark--dark {
-        display: block;
       }
       * {
         box-sizing: border-box;
@@ -506,20 +505,19 @@
   <body>
     <main class="page">
       <nav class="topbar" aria-label="Page navigation">
-        <a class="brand" href="./">
+        <a class="brand" href="./" aria-label="SquillPad">
           <img
             class="brand-mark brand-mark--light"
-            src="./squillpad-light.png"
+            src="./brand/light.svg"
             alt=""
             aria-hidden="true"
           />
           <img
             class="brand-mark brand-mark--dark"
-            src="./squillpad-dark.png"
+            src="./brand/dark.svg"
             alt=""
             aria-hidden="true"
           />
-          <span>SquillPad</span>
         </a>
         <a class="back-link" href="./">Back to the app</a>
       </nav>

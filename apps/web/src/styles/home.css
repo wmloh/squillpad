@@ -164,7 +164,10 @@
       "tasks changed recent";
   }
 }
-.notebook-home__tasks {
+.notebook-home__work {
+  display: grid;
+  min-width: 0;
+  gap: var(--ui-space-7);
   grid-area: tasks;
 }
 .notebook-home__changed {
@@ -303,7 +306,53 @@
   line-height: var(--type-body-leading);
   overflow-wrap: anywhere;
 }
+.notebook-home__card {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.1rem;
+  align-items: center;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: inherit;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  text-align: left;
+  background: transparent;
+}
+.notebook-home__card:hover:not(:disabled),
+.notebook-home__card:focus-visible {
+  border-color: var(--app-accent-border);
+  background: var(--floating-control-fill);
+}
+.notebook-home__card-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notebook-home__due-state {
+  flex: none;
+  padding: 0 var(--ui-space-2);
+  border-radius: var(--ui-radius-pill);
+  font-size: var(--type-badge-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-badge-leading);
+  white-space: nowrap;
+}
+.notebook-home__due-state.is-soon {
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-status-warning) 22%, transparent);
+}
+.notebook-home__due-state.is-overdue {
+  color: var(--app-danger);
+  background: color-mix(in srgb, var(--app-danger) 14%, transparent);
+}
 .notebook-home__page:disabled,
+.notebook-home__card:disabled,
 .notebook-home__task-text:disabled {
   opacity: 0.6;
 }

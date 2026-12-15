@@ -39,7 +39,12 @@ import {
 import type { Camera, Point } from "./canvas-camera";
 import { viewportToWorld } from "./canvas-camera";
 import { MarkdownBlock } from "./MarkdownBlock";
-import { BOARD_LOW_DETAIL_ZOOM, KanbanBoard, type BoardUpdate } from "./KanbanBoard";
+import {
+  BOARD_LOW_DETAIL_ZOOM,
+  KanbanBoard,
+  type BoardUpdate,
+  type KanbanCanvasServices,
+} from "./KanbanBoard";
 import { normalizeMarkdownBlockHeight } from "./markdown-layout";
 import type { MarkdownSearchBlock, MarkdownSearchMatch } from "./markdown-search";
 import { outlineToSvgPath, renderInkPath, strokeOutline } from "./ink-engine";
@@ -139,6 +144,8 @@ export interface CanvasElementLayerProps {
   readonly changeMarkdownStyle: (elementId: string, styleId: string | undefined) => void;
   /** Applies one board edit to the latest copy of the board as one undo step. */
   readonly updateBoard: (boardId: string, update: BoardUpdate) => void;
+  /** Moves content between boards and the canvas, and highlights a card reached from Home. */
+  readonly boardCanvas?: KanbanCanvasServices;
   readonly onMarkdownHeightChange: (
     element: MarkdownCanvasRecord,
     bounds: CanvasBounds,
@@ -254,6 +261,7 @@ export function CanvasElementLayer({
   detachTextGroupBlock,
   changeMarkdownStyle,
   updateBoard,
+  boardCanvas,
   onMarkdownHeightChange,
   loadImageForCanvas,
   activeInkPreviewRef,
@@ -441,6 +449,7 @@ export function CanvasElementLayer({
                 createId={randomId}
                 noteSources={markdownSources}
                 onNoteChange={onMarkdownSourceChange}
+                canvas={boardCanvas}
               />
             ) : (
               <CanvasElementView

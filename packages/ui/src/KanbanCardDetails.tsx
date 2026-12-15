@@ -93,11 +93,15 @@ export function KanbanCardChips({
   board,
   card,
   today,
+  done = false,
 }: {
   readonly board: BoardCanvasRecord;
   readonly card: BoardCard;
   readonly today: string;
+  /** The card is in the Done column, so its due date carries no warning. */
+  readonly done?: boolean;
 }) {
+  const dueToday = done ? undefined : today;
   const rows = boardCardChipRows(board, card);
   if (rows.length === 0) return null;
   return (
@@ -111,8 +115,8 @@ export function KanbanCardChips({
           {row.map((chip, chipIndex) => (
             <span
               key={chipIndex}
-              className={chipClassName(chip, today)}
-              title={chipDescription(chip, today)}
+              className={chipClassName(chip, dueToday)}
+              title={chipDescription(chip, dueToday)}
               style={
                 {
                   left: chip.x,
@@ -121,7 +125,7 @@ export function KanbanCardChips({
                 } as CSSProperties
               }
             >
-              <span className="visually-hidden">{chipDescription(chip, today)}</span>
+              <span className="visually-hidden">{chipDescription(chip, dueToday)}</span>
               <span className="kanban-chip__content" aria-hidden="true">
                 <ChipIcon kind={chip.kind} />
                 {chip.text.length > 0 && <span className="kanban-chip__text">{chip.text}</span>}
@@ -134,16 +138,17 @@ export function KanbanCardChips({
   );
 }
 
-function chipClassName(chip: BoardCardChip, today: string): string {
+function chipClassName(chip: BoardCardChip, today: string | undefined): string {
   const classes = ["kanban-chip", `is-${chip.kind}`];
-  if (chip.due !== undefined) classes.push(`is-${boardDueState(chip.due, today)}`);
+  if (chip.due !== undefined && today !== undefined)
+    classes.push(`is-${boardDueState(chip.due, today)}`);
   if (chip.priority !== undefined) classes.push(`is-${chip.priority}`);
   if (chip.complete === true) classes.push("is-complete");
   return classes.join(" ");
 }
 
-function chipDescription(chip: BoardCardChip, today: string): string {
-  if (chip.due === undefined) return chip.description;
+function chipDescription(chip: BoardCardChip, today: string | undefined): string {
+  if (chip.due === undefined || today === undefined) return chip.description;
   const state = boardDueState(chip.due, today);
   return state === "overdue"
     ? `${chip.description} (overdue)`

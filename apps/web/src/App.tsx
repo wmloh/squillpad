@@ -57,7 +57,7 @@ import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./Page
 import { navigateToHome, navigateToPage } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
 import { useNotebookDashboard } from "./useNotebookDashboard";
-import type { NotebookTask } from "./app-types";
+import type { NotebookDueCard, NotebookTask } from "./app-types";
 import { useProfilePreferences } from "./useProfilePreferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
@@ -409,10 +409,12 @@ export function App() {
     clientReadOnly,
   });
   const dashboard = useNotebookDashboard(hierarchy, selectedPage === undefined);
-  /** A task's Markdown block to center once its page, opened from Home, is ready. */
-  const pendingTaskRevealRef = useRef<{ readonly pageId: string; readonly objectId: string }>(
-    undefined,
-  );
+  /** A task's Markdown block or a board card to center once its page, opened from Home, is ready. */
+  const pendingTaskRevealRef = useRef<{
+    readonly pageId: string;
+    readonly objectId: string;
+    readonly cardId?: string;
+  }>(undefined);
   const selectedPageReady = selectedPage !== undefined && readyPageIds.has(selectedPage.id);
   useEffect(() => {
     const pending = pendingTaskRevealRef.current;
@@ -423,7 +425,7 @@ export function App() {
     }
     if (!selectedPageReady) return;
     pendingTaskRevealRef.current = undefined;
-    canvasRef.current?.centerElement(pending.objectId);
+    canvasRef.current?.centerElement(pending.objectId, pending.cardId);
   }, [selectedPage, selectedPageReady]);
   const openLinkedPage = (page: PageLinkTarget) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
@@ -1128,6 +1130,15 @@ export function App() {
     pendingTaskRevealRef.current = { pageId: task.pageId, objectId: task.objectId };
     navigateToPage(hierarchy.notebook.projectId, task.sectionId, task.pageId);
   };
+  const openDashboardCard = (card: NotebookDueCard) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    pendingTaskRevealRef.current = {
+      pageId: card.pageId,
+      objectId: card.boardId,
+      cardId: card.cardId,
+    };
+    navigateToPage(hierarchy.notebook.projectId, card.sectionId, card.pageId);
+  };
   const selectedSaveSnapshot =
     selectedPage === undefined
       ? undefined
@@ -1333,6 +1344,7 @@ export function App() {
                 onCreateSection={() => createSection()}
                 onOpenPage={openDashboardPage}
                 onOpenTask={openDashboardTask}
+                onOpenCard={openDashboardCard}
               />
             ) : (
               <PageWorkspace

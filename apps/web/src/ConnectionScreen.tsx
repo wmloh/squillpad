@@ -204,7 +204,7 @@ export function ConnectionScreen({
       <section className="connection-card" aria-labelledby="connection-title">
         <img
           className="brand-mark"
-          src={theme === "dark" ? "./squillpad-dark.png" : "./squillpad-light.png"}
+          src={theme === "dark" ? "./brand/dark.svg" : "./brand/light.svg"}
           alt=""
           aria-hidden="true"
         />

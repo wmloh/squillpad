@@ -31,7 +31,7 @@ import {
 
 import { AuthenticationError, type AuthenticationService } from "../authentication.js";
 import type { HostSynchronizationService } from "../host-synchronization.js";
-import { checkOpenTask, collectOpenTasks } from "../notebook-tasks.js";
+import { checkOpenTask, collectDueCards, collectOpenTasks } from "../notebook-tasks.js";
 import { PAGE_LINK_REWRITING_ACTIONS, rewritePageLinksAfterChange } from "../page-link-rewrite.js";
 import {
   requireProjectSettingsHostAuthorization,
@@ -276,6 +276,12 @@ async function handleHierarchyRequest(
     }
     if (request.method === "GET" && request.url === "/api/hierarchy/tasks") {
       sendJson(response, 200, await collectOpenTasks(hierarchy, synchronization));
+      return;
+    }
+    if (request.method === "GET" && request.url?.startsWith("/api/hierarchy/due-cards?")) {
+      // The viewer's own date decides what is due, since the host may be in another time zone.
+      const today = new URL(request.url, "http://localhost").searchParams.get("today") ?? "";
+      sendJson(response, 200, await collectDueCards(hierarchy, synchronization, today));
       return;
     }
     if (request.method === "POST" && request.url === "/api/hierarchy/tasks/check") {

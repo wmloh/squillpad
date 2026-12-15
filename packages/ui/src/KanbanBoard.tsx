@@ -8,8 +8,15 @@ import {
   BOARD_PADDING,
   BOARD_TEXT_MAX,
   BOARD_TITLE_HEIGHT,
+  BOARD_WIP_LIMIT_MAX,
+  boardCardMarkdown,
+  boardColumnOverLimit,
   boardDensity,
+  boardDoneColumnId,
+  boardFilterMatches,
   boardLayout,
+  EMPTY_BOARD_FILTER,
+  isBoardFilterActive,
   localIsoDate,
   deleteBoardCard,
   deleteBoardColumn,
@@ -19,22 +26,29 @@ import {
   renameBoardCard,
   renameBoardColumn,
   setBoardCardLink,
+  setBoardColumnWipLimit,
   setBoardDensity,
+  setBoardDoneColumn,
   wrapBoardCardTitle,
   type BoardCanvasRecord,
+  type BoardFilter,
   type BoardLayout,
   type PageLinkTarget,
 } from "@squillpad/core-model";
 import {
+  memo,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import { dismissAnimatedMenuFromInteraction } from "./animated-menu";
+import { KanbanBoardFilter } from "./KanbanBoardFilter";
 import { KanbanCardChips, KanbanCardDetails, openKanbanCardDetails } from "./KanbanCardDetails";
 import { KanbanMenu } from "./KanbanMenu";
 import { usePageLinks, type PageLinkServices } from "./page-links";
@@ -45,6 +59,38 @@ export const BOARD_LOW_DETAIL_ZOOM = 0.4;
 const CARD_DRAG_THRESHOLD = 4;
 
 export type BoardUpdate = (board: BoardCanvasRecord) => BoardCanvasRecord;
+
+/** Where a dragged Markdown block would land on a board, in board units. */
+export interface BoardBlockDrop {
+  readonly boardId: string;
+  readonly point: { readonly x: number; readonly y: number };
+}
+
+/** Canvas services that move content between a board and the rest of the canvas. */
+export interface KanbanCanvasServices {
+  /** A Markdown block being dragged over a board column, shown as a drop indicator. */
+  readonly blockDrop?: BoardBlockDrop | undefined;
+  /** A card to highlight briefly after jumping to it. */
+  readonly revealedCard?: { readonly boardId: string; readonly cardId: string } | undefined;
+  /**
+   * Replaces a card dropped outside its board with a Markdown note at the pointer, keeping the
+   * pointer's offset from the card's corner (`grab`, in world units), as one undo step.
+   */
+  readonly moveCardToNote?: (
+    boardId: string,
+    cardId: string,
+    source: string,
+    client: { readonly x: number; readonly y: number },
+    grab: { readonly x: number; readonly y: number },
+  ) => void;
+  /** Creates cards from text dropped on a column, as one undo step. */
+  readonly dropTextOnBoard?: (
+    boardId: string,
+    columnId: string,
+    index: number,
+    text: string,
+  ) => void;
+}
 
 export interface KanbanBoardProps {
   readonly board: BoardCanvasRecord;
@@ -59,11 +105,13 @@ export interface KanbanBoardProps {
   /** Page Markdown sources, which hold card notes under their card IDs. */
   readonly noteSources?: Readonly<Record<string, string>>;
   readonly onNoteChange?: ((cardId: string, source: string) => void) | undefined;
+  readonly canvas?: KanbanCanvasServices | undefined;
 }
 
 type Editing =
   | { readonly kind: "board" }
   | { readonly kind: "column"; readonly id: string }
+  | { readonly kind: "wip"; readonly id: string }
   | { readonly kind: "card"; readonly id: string }
   | { readonly kind: "add-card"; readonly columnId: string };
 
@@ -75,7 +123,12 @@ interface CardDrag {
   readonly grab: { readonly x: number; readonly y: number };
   readonly active: boolean;
   readonly point: { readonly x: number; readonly y: number };
+  /** The pointer is outside the board, so a drop makes a Markdown note. */
+  readonly outside: boolean;
 }
+
+/** Board units a dragged card's pointer must leave the board by before it becomes a note. */
+const CARD_LEAVE_MARGIN = 8;
 
 interface DropTarget {
   readonly columnId: string;
@@ -83,34 +136,104 @@ interface DropTarget {
   readonly indicator: { readonly x: number; readonly y: number; readonly width: number };
 }
 
-/** A Kanban board drawn from its shared layout, with inline editing and card dragging. */
-export function KanbanBoard({
+const NO_NOTES: Readonly<Record<string, string>> = {};
+
+/**
+ * A Kanban board drawn from its shared layout, with inline editing and card dragging. Callbacks
+ * are kept stable, so camera moves and unrelated canvas renders skip the board's cards.
+ */
+export function KanbanBoard(props: KanbanBoardProps) {
+  const latest = useRef(props);
+  latest.current = props;
+  const [stable] = useState(() => ({
+    onUpdate: (update: BoardUpdate) => latest.current.onUpdate(update),
+    createId: () => latest.current.createId(),
+    onNoteChange: (cardId: string, source: string) => latest.current.onNoteChange?.(cardId, source),
+    moveCardToNote: ((...args) => latest.current.canvas?.moveCardToNote?.(...args)) as NonNullable<
+      KanbanCanvasServices["moveCardToNote"]
+    >,
+    dropTextOnBoard: ((...args) =>
+      latest.current.canvas?.dropTextOnBoard?.(...args)) as NonNullable<
+      KanbanCanvasServices["dropTextOnBoard"]
+    >,
+  }));
+  const { board, canvas } = props;
+  return (
+    <KanbanBoardView
+      board={board}
+      editable={props.editable}
+      navigable={props.navigable}
+      lowDetail={props.lowDetail}
+      noteSources={props.noteSources ?? NO_NOTES}
+      blockPoint={canvas?.blockDrop?.boardId === board.id ? canvas.blockDrop.point : undefined}
+      revealedCardId={
+        canvas?.revealedCard?.boardId === board.id ? canvas.revealedCard.cardId : undefined
+      }
+      onUpdate={stable.onUpdate}
+      createId={stable.createId}
+      onNoteChange={props.onNoteChange === undefined ? undefined : stable.onNoteChange}
+      moveCardToNote={canvas?.moveCardToNote === undefined ? undefined : stable.moveCardToNote}
+      dropTextOnBoard={canvas?.dropTextOnBoard === undefined ? undefined : stable.dropTextOnBoard}
+    />
+  );
+}
+
+interface KanbanBoardViewProps {
+  readonly board: BoardCanvasRecord;
+  readonly editable: boolean;
+  readonly navigable: boolean;
+  readonly lowDetail: boolean;
+  readonly noteSources: Readonly<Record<string, string>>;
+  readonly blockPoint: { readonly x: number; readonly y: number } | undefined;
+  readonly revealedCardId: string | undefined;
+  readonly onUpdate: (update: BoardUpdate) => void;
+  readonly createId: () => string;
+  readonly onNoteChange: ((cardId: string, source: string) => void) | undefined;
+  readonly moveCardToNote: KanbanCanvasServices["moveCardToNote"];
+  readonly dropTextOnBoard: KanbanCanvasServices["dropTextOnBoard"];
+}
+
+const KanbanBoardView = memo(function KanbanBoardView({
   board,
   editable,
   navigable,
   lowDetail,
   onUpdate,
   createId,
-  noteSources = {},
+  noteSources,
   onNoteChange,
-}: KanbanBoardProps) {
+  blockPoint: externalBlockPoint,
+  revealedCardId,
+  moveCardToNote,
+  dropTextOnBoard,
+}: KanbanBoardViewProps) {
   const links = usePageLinks();
   const today = localIsoDate();
   const detailed = boardDensity(board) === "detailed";
   const layout = boardLayout(board);
+  const doneColumnId = boardDoneColumnId(board);
   const rootRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<Editing>();
   const [linking, setLinking] = useState<string>();
   const [drag, setDrag] = useState<CardDrag>();
+  const [filter, setFilter] = useState<BoardFilter>(EMPTY_BOARD_FILTER);
+  const [textDrop, setTextDrop] = useState<DropTarget>();
   const dragRef = useRef<CardDrag | undefined>(undefined);
   dragRef.current = drag;
   const interactive = editable && !lowDetail;
+  const filtering = isBoardFilterActive(filter);
+  const matches = useMemo(
+    () => boardFilterMatches(board, filter, today, noteSources),
+    [board, filter, today, noteSources],
+  );
+  const cardTotal = Object.keys(board.cards).length;
 
   useEffect(() => {
     if (!interactive) {
       setEditing(undefined);
       setLinking(undefined);
       setDrag(undefined);
+      setTextDrop(undefined);
     }
   }, [interactive]);
 
@@ -161,8 +284,16 @@ export function KanbanBoard({
       grab: { x: point.x - card.x, y: point.y - card.y },
       active: false,
       point,
+      outside: false,
     });
   };
+
+  const outsideBoard = (point: { readonly x: number; readonly y: number }) =>
+    moveCardToNote !== undefined &&
+    (point.x < -CARD_LEAVE_MARGIN ||
+      point.y < -CARD_LEAVE_MARGIN ||
+      point.x > layout.width + CARD_LEAVE_MARGIN ||
+      point.y > layout.height + CARD_LEAVE_MARGIN);
 
   const moveCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
     const current = dragRef.current;
@@ -172,7 +303,8 @@ export function KanbanBoard({
       current.active ||
       Math.hypot(event.clientX - current.startClient.x, event.clientY - current.startClient.y) >
         CARD_DRAG_THRESHOLD;
-    setDrag({ ...current, active, point: boardPoint(event.clientX, event.clientY) });
+    const point = boardPoint(event.clientX, event.clientY);
+    setDrag({ ...current, active, point, outside: active && outsideBoard(point) });
   };
 
   const endCardDrag = (event: ReactPointerEvent<HTMLElement>, cancel = false) => {
@@ -181,7 +313,24 @@ export function KanbanBoard({
     event.stopPropagation();
     setDrag(undefined);
     if (cancel || !current.active) return;
-    const target = dropTarget(layout, boardPoint(event.clientX, event.clientY), current.cardId);
+    const point = boardPoint(event.clientX, event.clientY);
+    if (outsideBoard(point)) {
+      const source = boardCardMarkdown(
+        board,
+        current.cardId,
+        noteSources[current.cardId] ?? "",
+        (pageId) => links?.index.linkTarget(pageId),
+      );
+      moveCardToNote?.(
+        board.id,
+        current.cardId,
+        source,
+        { x: event.clientX, y: event.clientY },
+        current.grab,
+      );
+      return;
+    }
+    const target = dropTarget(layout, point, current.cardId);
     if (target !== undefined) {
       onUpdate((latest) => moveBoardCard(latest, current.cardId, target.columnId, target.index));
     }
@@ -226,14 +375,60 @@ export function KanbanBoard({
     }
   };
 
-  const target = drag?.active === true ? dropTarget(layout, drag.point, drag.cardId) : undefined;
+  const blockPoint = interactive ? externalBlockPoint : undefined;
+  const target =
+    drag?.active === true && !drag.outside
+      ? dropTarget(layout, drag.point, drag.cardId)
+      : blockPoint !== undefined
+        ? dropTarget(layout, blockPoint, "")
+        : textDrop;
+
+  // Text dragged from a Markdown editor, a rendered note or another app becomes cards.
+  const acceptsText = (event: ReactDragEvent<HTMLElement>) =>
+    interactive &&
+    dropTextOnBoard !== undefined &&
+    event.dataTransfer.types.includes("text/plain") &&
+    !event.dataTransfer.types.includes("Files");
+  const textDragOver = (event: ReactDragEvent<HTMLElement>) => {
+    if (!acceptsText(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const allowed = event.dataTransfer.effectAllowed;
+    event.dataTransfer.dropEffect = allowed === "copy" || allowed === "copyLink" ? "copy" : "move";
+    const next = dropTarget(layout, boardPoint(event.clientX, event.clientY), "");
+    setTextDrop((current) =>
+      current?.columnId === next?.columnId && current?.index === next?.index ? current : next,
+    );
+  };
+  const textDragLeave = (event: ReactDragEvent<HTMLElement>) => {
+    if (
+      !(event.relatedTarget instanceof Node) ||
+      !event.currentTarget.contains(event.relatedTarget)
+    ) {
+      setTextDrop(undefined);
+    }
+  };
+  const textDropped = (event: ReactDragEvent<HTMLElement>) => {
+    if (!acceptsText(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setTextDrop(undefined);
+    const text = event.dataTransfer.getData("text/plain");
+    const drop = dropTarget(layout, boardPoint(event.clientX, event.clientY), "");
+    if (drop !== undefined && text.trim().length > 0) {
+      dropTextOnBoard?.(board.id, drop.columnId, drop.index, text);
+    }
+  };
 
   return (
     <div
       ref={rootRef}
-      className={`kanban-board${lowDetail ? " is-low-detail" : ""}${drag?.active === true ? " is-dragging" : ""}`}
+      className={`kanban-board${lowDetail ? " is-low-detail" : ""}${drag?.active === true ? " is-dragging" : ""}${filtering ? " is-filtered" : ""}`}
       style={{ width: layout.width, height: layout.height }}
       aria-label={`Kanban board ${board.title}`}
+      onDragOver={textDragOver}
+      onDragLeave={textDragLeave}
+      onDrop={textDropped}
     >
       <div
         className="kanban-board__header"
@@ -263,6 +458,14 @@ export function KanbanBoard({
           >
             {board.title || "Untitled board"}
           </h3>
+        )}
+        {(interactive || navigable) && !lowDetail && (
+          <KanbanBoardFilter
+            board={board}
+            filter={filter}
+            matches={{ shown: matches.size, total: cardTotal }}
+            onChange={setFilter}
+          />
         )}
         {interactive && (
           <button
@@ -305,77 +508,155 @@ export function KanbanBoard({
           </button>
         )}
       </div>
-      {layout.columns.map((column, columnIndex) => (
-        <section
-          key={column.id}
-          className="kanban-column"
-          aria-label={`Column ${column.column.name}`}
-          data-board-column-id={column.id}
-          style={{ left: column.x, top: column.y, width: column.width, height: column.height }}
-        >
-          <header className="kanban-column__header" style={{ height: BOARD_COLUMN_HEADER_HEIGHT }}>
-            {editing?.kind === "column" && editing.id === column.id ? (
-              <InlineText
-                className="kanban-column__name-input"
-                label="Column name"
-                value={column.column.name}
-                onCommit={(name) =>
-                  onUpdate((latest) => renameBoardColumn(latest, column.id, name))
-                }
-                onDone={finishEditing}
-              />
-            ) : (
-              <h4
-                className="kanban-column__name"
-                onDoubleClick={(event) => {
-                  if (!interactive) return;
-                  event.stopPropagation();
-                  setEditing({ kind: "column", id: column.id });
-                }}
-              >
-                {column.column.name || "Untitled"}
-              </h4>
-            )}
-            <span className="kanban-column__count" aria-label={`${column.cards.length} cards`}>
-              {column.cards.length}
-            </span>
-            {interactive && (
-              <KanbanMenu label={`Column actions: ${column.column.name}`}>
-                <button type="button" onClick={() => setEditing({ kind: "column", id: column.id })}>
-                  Rename column
-                </button>
-                <button
-                  type="button"
-                  disabled={columnIndex === 0}
-                  onClick={() => onUpdate((latest) => moveBoardColumn(latest, column.id, -1))}
-                >
-                  Move column left
-                </button>
-                <button
-                  type="button"
-                  disabled={columnIndex === layout.columns.length - 1}
-                  onClick={() => onUpdate((latest) => moveBoardColumn(latest, column.id, 1))}
-                >
-                  Move column right
-                </button>
-                <button
-                  type="button"
-                  className="is-danger"
-                  disabled={layout.columns.length <= 1}
-                  title={
-                    layout.columns.length <= 1
-                      ? "A board keeps at least one column"
-                      : "Delete this column and its cards"
+      {layout.columns.map((column, columnIndex) => {
+        const done = column.id === doneColumnId;
+        const limit = column.column.wipLimit;
+        const overLimit = boardColumnOverLimit(column.column, column.cards.length);
+        const shownCount = filtering
+          ? column.cards.filter((card) => matches.has(card.id)).length
+          : column.cards.length;
+        return (
+          <section
+            key={column.id}
+            className={`kanban-column${done ? " is-done" : ""}${overLimit ? " is-over-limit" : ""}${target?.columnId === column.id && (blockPoint !== undefined || textDrop !== undefined) ? " is-drop-target" : ""}`}
+            aria-label={`Column ${column.column.name}`}
+            data-board-column-id={column.id}
+            style={{ left: column.x, top: column.y, width: column.width, height: column.height }}
+          >
+            <header
+              className="kanban-column__header"
+              style={{ height: BOARD_COLUMN_HEADER_HEIGHT }}
+            >
+              {done && (
+                <svg className="kanban-column__done" viewBox="0 0 24 24" aria-label="Done column">
+                  <title>Done column: its cards count as finished</title>
+                  <path d="M4 12.5l5 5L20 6.5" />
+                </svg>
+              )}
+              {editing?.kind === "column" && editing.id === column.id ? (
+                <InlineText
+                  className="kanban-column__name-input"
+                  label="Column name"
+                  value={column.column.name}
+                  onCommit={(name) =>
+                    onUpdate((latest) => renameBoardColumn(latest, column.id, name))
                   }
-                  onClick={() => onUpdate((latest) => deleteBoardColumn(latest, column.id))}
+                  onDone={finishEditing}
+                />
+              ) : (
+                <h4
+                  className="kanban-column__name"
+                  onDoubleClick={(event) => {
+                    if (!interactive) return;
+                    event.stopPropagation();
+                    setEditing({ kind: "column", id: column.id });
+                  }}
                 >
-                  Delete column
-                </button>
-              </KanbanMenu>
-            )}
-          </header>
-        </section>
-      ))}
+                  {column.column.name || "Untitled"}
+                </h4>
+              )}
+              {editing?.kind === "wip" && editing.id === column.id ? (
+                <InlineText
+                  numeric
+                  className="kanban-column__wip-input"
+                  label={`Work-in-progress limit for ${column.column.name || "Untitled"}`}
+                  placeholder="None"
+                  value={limit === undefined ? "" : String(limit)}
+                  onCommit={(value) => {
+                    const parsed = Number.parseInt(value, 10);
+                    onUpdate((latest) =>
+                      setBoardColumnWipLimit(
+                        latest,
+                        column.id,
+                        Number.isFinite(parsed) && parsed > 0 ? parsed : undefined,
+                      ),
+                    );
+                  }}
+                  onDone={finishEditing}
+                />
+              ) : (
+                <span
+                  className={`kanban-column__count${overLimit ? " is-over" : ""}`}
+                  aria-label={columnCountLabel(column.cards.length, shownCount, filtering, limit)}
+                  title={
+                    limit === undefined
+                      ? undefined
+                      : overLimit
+                        ? `Over the work-in-progress limit of ${limit}`
+                        : `Work-in-progress limit ${limit}`
+                  }
+                >
+                  {filtering ? `${shownCount} of ${column.cards.length}` : column.cards.length}
+                  {limit !== undefined && !filtering && `/${limit}`}
+                </span>
+              )}
+              {interactive && (
+                <KanbanMenu label={`Column actions: ${column.column.name}`}>
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ kind: "column", id: column.id })}
+                  >
+                    Rename column
+                  </button>
+                  <button
+                    type="button"
+                    title={
+                      done
+                        ? "Stop treating this column as Done"
+                        : "Cards here count as finished: no due warnings and not listed on Home"
+                    }
+                    onClick={() =>
+                      onUpdate((latest) => setBoardDoneColumn(latest, done ? undefined : column.id))
+                    }
+                  >
+                    {done ? "Unmark Done column" : "Mark as Done column"}
+                  </button>
+                  <button type="button" onClick={() => setEditing({ kind: "wip", id: column.id })}>
+                    {limit === undefined ? "Set WIP limit…" : "Change WIP limit…"}
+                  </button>
+                  {limit !== undefined && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdate((latest) => setBoardColumnWipLimit(latest, column.id, undefined))
+                      }
+                    >
+                      Remove WIP limit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={columnIndex === 0}
+                    onClick={() => onUpdate((latest) => moveBoardColumn(latest, column.id, -1))}
+                  >
+                    Move column left
+                  </button>
+                  <button
+                    type="button"
+                    disabled={columnIndex === layout.columns.length - 1}
+                    onClick={() => onUpdate((latest) => moveBoardColumn(latest, column.id, 1))}
+                  >
+                    Move column right
+                  </button>
+                  <button
+                    type="button"
+                    className="is-danger"
+                    disabled={layout.columns.length <= 1}
+                    title={
+                      layout.columns.length <= 1
+                        ? "A board keeps at least one column"
+                        : "Delete this column and its cards"
+                    }
+                    onClick={() => onUpdate((latest) => deleteBoardColumn(latest, column.id))}
+                  >
+                    Delete column
+                  </button>
+                </KanbanMenu>
+              )}
+            </header>
+          </section>
+        );
+      })}
       {layout.columns.flatMap((column) =>
         column.cards.map((card) => {
           const dragging = drag?.active === true && drag.cardId === card.id;
@@ -391,10 +672,16 @@ export function KanbanBoard({
               : { left: card.x, top: card.y, width: card.width, height: card.height }),
             ...(accent === undefined ? {} : { "--kanban-card-accent": accent }),
           } as CSSProperties;
-          const accentClass = accent === undefined ? "" : " has-accent";
+          const stateClass = `${accent === undefined ? "" : " has-accent"}${filtering && !matches.has(card.id) ? " is-filtered-out" : ""}${revealedCardId === card.id ? " is-revealed" : ""}`;
+          const inDone = column.id === doneColumnId;
           if (lowDetail) {
             return (
-              <div key={card.id} className={`kanban-card is-bar${accentClass}`} style={style} />
+              <div
+                key={card.id}
+                className={`kanban-card is-bar${stateClass}`}
+                data-board-card-id={card.id}
+                style={style}
+              />
             );
           }
           const isEditing = editing?.kind === "card" && editing.id === card.id;
@@ -403,7 +690,7 @@ export function KanbanBoard({
           return (
             <article
               key={card.id}
-              className={`kanban-card${accentClass}${dragging ? " is-dragging" : ""}${isEditing ? " is-editing" : ""}`}
+              className={`kanban-card${stateClass}${dragging ? " is-dragging" : ""}${dragging && drag.outside ? " is-leaving" : ""}${isEditing ? " is-editing" : ""}`}
               data-board-card-id={card.id}
               style={style}
               aria-label={`Card ${card.card.title || "Untitled"}`}
@@ -451,7 +738,7 @@ export function KanbanBoard({
                   {wrapBoardCardTitle(card.card.title).join("\n") || "Untitled"}
                 </p>
               )}
-              <KanbanCardChips board={board} card={card.card} today={today} />
+              <KanbanCardChips board={board} card={card.card} today={today} done={inDone} />
               {card.card.pageId !== undefined && (
                 <CardPageLink
                   links={links}
@@ -633,7 +920,7 @@ export function KanbanBoard({
       )}
     </div>
   );
-}
+});
 
 /** Finds the column and position under a board point, ignoring the dragged card. */
 export function dropTarget(
@@ -670,6 +957,7 @@ function InlineText({
   placeholder,
   multiline = false,
   keepOpen = false,
+  numeric = false,
   onCommit,
   onDone,
 }: {
@@ -680,6 +968,8 @@ function InlineText({
   readonly multiline?: boolean;
   /** Clears and stays open after Enter, for entering several items in a row. */
   readonly keepOpen?: boolean;
+  /** A whole number from 1 to the WIP limit maximum; empty means none. */
+  readonly numeric?: boolean;
   readonly onCommit: (value: string) => void;
   readonly onDone: () => void;
 }) {
@@ -722,6 +1012,19 @@ function InlineText({
       }
     },
   };
+  if (numeric) {
+    return (
+      <input
+        type="number"
+        min={1}
+        max={BOARD_WIP_LIMIT_MAX}
+        step={1}
+        inputMode="numeric"
+        {...props}
+        maxLength={undefined}
+      />
+    );
+  }
   return multiline ? <textarea rows={2} {...props} /> : <input type="text" {...props} />;
 }
 
@@ -872,6 +1175,19 @@ function openPage(links: PageLinkServices | undefined, page: PageLinkTarget, tri
   if (links === undefined) return;
   const target = links.index.linkTarget(page.pageId, { qualified: true }) ?? page.title;
   links.onActivate(target, { status: "resolved", target: page }, trigger);
+}
+
+function columnCountLabel(
+  total: number,
+  shown: number,
+  filtering: boolean,
+  limit: number | undefined,
+): string {
+  const count = filtering ? `${shown} of ${total} cards match` : `${total} cards`;
+  if (limit === undefined) return count;
+  return total > limit
+    ? `${count}, over the work-in-progress limit of ${limit}`
+    : `${count}, work-in-progress limit ${limit}`;
 }
 
 function focusCardSoon(root: HTMLElement | null, cardId: string) {

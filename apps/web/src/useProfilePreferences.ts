@@ -154,8 +154,6 @@ export function useProfilePreferences({
 
   useEffect(() => {
     document.documentElement.dataset.theme = applicationPreferences.theme;
-    const favicon = document.querySelector<HTMLLinkElement>("#squillpad-favicon");
-    if (favicon !== null) favicon.href = "./squillpad-tab-icon.png";
 
     if (sessionRef.current !== session || (session === undefined && hasUsedProfileCache.current))
       return;

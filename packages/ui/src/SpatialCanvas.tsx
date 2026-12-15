@@ -24,7 +24,14 @@ import {
   DEFAULT_LASER_POINTER_SETTINGS,
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   attachTextBoxGroupBlock,
+  boardCardFromMarkdown,
+  boardCardsFromText,
+  boardLayout,
   createBoardRecord,
+  deleteBoardCard,
+  insertBoardCardDrafts,
+  type BoardCanvasRecord,
+  type BoardCardDraft,
   boundsContainPoint,
   boundsOverlap,
   bringForward,
@@ -160,7 +167,13 @@ import { LayersPanel } from "./LayersPanel";
 import { CanvasMinimap } from "./CanvasMinimap";
 import { cameraCenteredOn } from "./canvas-minimap";
 import { usePageLinks } from "./page-links";
-import type { BoardUpdate } from "./KanbanBoard";
+import {
+  BOARD_LOW_DETAIL_ZOOM,
+  dropTarget as boardDropTarget,
+  type BoardBlockDrop,
+  type BoardUpdate,
+  type KanbanCanvasServices,
+} from "./KanbanBoard";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
   describeCanvasOperationFailure,
@@ -254,7 +267,8 @@ export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
 export interface SpatialCanvasHandle {
   /** Centers an element after the page's opening fit, for example a block opened from a list. */
-  readonly centerElement: (elementId: string) => void;
+  /** Centers an element; for a board, `cardId` centers and briefly highlights one card. */
+  readonly centerElement: (elementId: string, cardId?: string) => void;
   readonly exportMarkdownPage: () => void;
   readonly exportPng: () => Promise<void>;
   readonly exportSvg: () => void;
@@ -587,6 +601,12 @@ function SpatialCanvasImpl(
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [selectedTextGroupId, setSelectedTextGroupId] = useState<string>();
   const [textGroupDropTargetId, setTextGroupDropTargetId] = useState<string>();
+  /** A lone Markdown block dragged over a board column becomes a card on release. */
+  const [boardBlockDrop, setBoardBlockDrop] = useState<BoardBlockDrop>();
+  const [revealedCard, setRevealedCard] = useState<{
+    readonly boardId: string;
+    readonly cardId: string;
+  }>();
   const [editingMarkdownId, setEditingMarkdownId] = useState<string>();
   const [activePath, setActivePath] = useState<ActivePath>();
   const [activeShape, setActiveShape] = useState<ShapeCanvasRecord>();
@@ -1676,6 +1696,138 @@ function SpatialCanvasImpl(
     setTool("select");
   };
 
+  /** An unlocked board under a world point that can take dropped content, topmost first. */
+  const boardAtPoint = (point: Point, excludeId?: string) => {
+    if (readOnlyRef.current || cameraRef.current.zoom < BOARD_LOW_DETAIL_ZOOM) return undefined;
+    return [...elementsByZ(elementsRef.current)]
+      .reverse()
+      .find(
+        (element): element is BoardCanvasRecord =>
+          element.kind === "board" &&
+          element.id !== excludeId &&
+          !isLockedElement(element) &&
+          boundsContainPoint(elementBounds(element), point),
+      );
+  };
+
+  const updateBoardBlockDrop = (markdownId: string | undefined, point: Point, skip: boolean) => {
+    const board = markdownId === undefined || skip ? undefined : boardAtPoint(point, markdownId);
+    setBoardBlockDrop((current) => {
+      if (board === undefined) return undefined;
+      const local = { x: point.x - board.position[0], y: point.y - board.position[1] };
+      return current !== undefined &&
+        current.boardId === board.id &&
+        current.point.x === local.x &&
+        current.point.y === local.y
+        ? current
+        : { boardId: board.id, point: local };
+    });
+  };
+
+  /**
+   * Replaces a board with a copy holding drafted cards, removing `removeId` if given, and stores
+   * card notes; all as one undo step.
+   */
+  const addBoardDrafts = (
+    boardId: string,
+    columnId: string,
+    index: number,
+    drafts: readonly BoardCardDraft[],
+    removeId?: string,
+  ): boolean => {
+    if (readOnlyRef.current || drafts.length === 0) return false;
+    const board = elementsRef.current.find((element) => element.id === boardId);
+    if (board?.kind !== "board" || isLockedElement(board)) return false;
+    const entries = drafts.map((draft) => [randomId(), draft] as const);
+    const nextBoard = insertBoardCardDrafts(board, columnId, index, entries);
+    if (nextBoard === board) return false;
+    const before = snapshot();
+    const replaced = elementsRef.current.map((element) =>
+      element.id === boardId ? nextBoard : element,
+    );
+    const next = removeId === undefined ? replaced : deleteElements(replaced, new Set([removeId]));
+    setElementRefs(next);
+    const notes = entries.filter(
+      ([id, draft]) => draft.notes !== undefined && nextBoard.cards[id] !== undefined,
+    );
+    for (const [id, draft] of notes) {
+      sourcesRef.current = { ...sourcesRef.current, [id]: draft.notes! };
+    }
+    gestureHistoryRef.current = undefined;
+    canvasHistory.record(pageId, before, snapshot());
+    emitElements?.(next);
+    for (const [id, draft] of notes) emitSource?.(id, draft.notes!);
+    setSelectedIds(new Set([boardId]));
+    return true;
+  };
+
+  const dropTextOnBoard = (boardId: string, columnId: string, index: number, text: string) => {
+    addBoardDrafts(boardId, columnId, index, boardCardsFromText(text));
+  };
+
+  /** Turns a lone Markdown block released over a board column into a card there. */
+  const dropBlockOnBoard = (markdownId: string, point: Point): boolean => {
+    const block = elementsRef.current.find((element) => element.id === markdownId);
+    const board = boardAtPoint(point, markdownId);
+    if (block === undefined || isLockedElement(block) || board === undefined) return false;
+    const target = boardDropTarget(
+      boardLayout(board),
+      { x: point.x - board.position[0], y: point.y - board.position[1] },
+      "",
+    );
+    if (target === undefined) return false;
+    const draft = boardCardFromMarkdown(sourcesRef.current[markdownId] ?? "") ?? { title: "" };
+    const added = addBoardDrafts(board.id, target.columnId, target.index, [draft], markdownId);
+    if (added) {
+      updateGeometryPreview(undefined);
+      setEditingMarkdownId((current) => (current === markdownId ? undefined : current));
+    }
+    return added;
+  };
+
+  const moveCardToNote: NonNullable<KanbanCanvasServices["moveCardToNote"]> = (
+    boardId,
+    cardId,
+    source,
+    client,
+    grab,
+  ) => {
+    if (readOnlyRef.current || !canInsert()) return;
+    const board = elementsRef.current.find((element) => element.id === boardId);
+    if (board?.kind !== "board" || isLockedElement(board) || board.cards[cardId] === undefined) {
+      return;
+    }
+    const world = viewportToWorld(localPoint(client.x, client.y), cameraRef.current);
+    const id = randomId();
+    const before = snapshot();
+    const note = createElement(
+      "markdown",
+      id,
+      { x: world.x - grab.x, y: world.y - grab.y },
+      effectiveMarkdownColorStyles.defaultStyleId,
+    );
+    const next = insertElement(
+      elementsRef.current.map((element) =>
+        element.id === boardId ? deleteBoardCard(board, cardId) : element,
+      ),
+      note,
+    );
+    setElementRefs(next);
+    sourcesRef.current = { ...sourcesRef.current, [id]: source };
+    gestureHistoryRef.current = undefined;
+    canvasHistory.record(pageId, before, snapshot());
+    emitElements?.(next);
+    emitSource?.(id, source);
+    setSelectedIds(new Set([id]));
+  };
+
+  const boardCanvas: KanbanCanvasServices = {
+    blockDrop: boardBlockDrop,
+    revealedCard,
+    moveCardToNote,
+    dropTextOnBoard,
+  };
+
   const changeMarkdownStyle = (markdownId: string, markdownStyleId: string | undefined) => {
     if (readOnlyRef.current) return;
     onElementsChange(setMarkdownColorStyle(elementsRef.current, markdownId, markdownStyleId));
@@ -2478,6 +2630,7 @@ function SpatialCanvasImpl(
         );
         elementDragRef.current = { ...pendingElementDrag, point: world };
         updateTextGroupDropTarget(pendingElementDrag.attachableMarkdownId, world);
+        updateBoardBlockDrop(pendingElementDrag.attachableMarkdownId, world, event.altKey);
         return;
       }
     }
@@ -2502,6 +2655,7 @@ function SpatialCanvasImpl(
       }
       elementDragRef.current = { ...elementDrag, point: world };
       updateTextGroupDropTarget(elementDrag.attachableMarkdownId, world);
+      updateBoardBlockDrop(elementDrag.attachableMarkdownId, world, event.altKey);
       return;
     }
     const nextCamera = navigationGesture.move(
@@ -2516,6 +2670,7 @@ function SpatialCanvasImpl(
   const endNavigationPointer = (event: React.PointerEvent<HTMLDivElement>) => {
     finishGesture();
     setTextGroupDropTarget(undefined);
+    setBoardBlockDrop(undefined);
     if (pendingElementDragRef.current?.pointerId === event.pointerId) {
       pendingElementDragRef.current = undefined;
     }
@@ -2605,7 +2760,14 @@ function SpatialCanvasImpl(
       const attachableMarkdownId = elementDrag.attachableMarkdownId;
       const targetGroupId =
         attachableMarkdownId === undefined ? undefined : textBoxGroupAtPoint(textBoxGroups, world);
-      if (targetGroupId === undefined || attachableMarkdownId === undefined) {
+      if (
+        targetGroupId === undefined &&
+        attachableMarkdownId !== undefined &&
+        !event.altKey &&
+        dropBlockOnBoard(attachableMarkdownId, world)
+      ) {
+        // The block became a card; Alt keeps it as a block placed over the board.
+      } else if (targetGroupId === undefined || attachableMarkdownId === undefined) {
         commitGeometryPreview();
       } else {
         const preview = localGeometryPreviewRef.current;
@@ -3541,14 +3703,27 @@ function SpatialCanvasImpl(
   useImperativeHandle(
     ref,
     () => ({
-      centerElement: (elementId: string) => {
+      centerElement: (elementId: string, cardId?: string) => {
         // The opening fit runs on the next frame; center after it.
         requestAnimationFrame(() =>
-          requestAnimationFrame(() =>
-            centerCanvasElement(
-              elementsRef.current.find((candidate) => candidate.id === elementId),
-            ),
-          ),
+          requestAnimationFrame(() => {
+            const element = elementsRef.current.find((candidate) => candidate.id === elementId);
+            const card =
+              element?.kind === "board" && cardId !== undefined
+                ? boardLayout(element)
+                    .columns.flatMap((column) => column.cards)
+                    .find((candidate) => candidate.id === cardId)
+                : undefined;
+            if (element?.kind !== "board" || card === undefined || cardId === undefined) {
+              centerCanvasElement(element);
+              return;
+            }
+            centerCameraOn({
+              x: element.position[0] + card.x + card.width / 2,
+              y: element.position[1] + card.y + card.height / 2,
+            });
+            setRevealedCard({ boardId: elementId, cardId });
+          }),
         );
       },
       exportMarkdownPage: fileCommands.exportMarkdownPage,
@@ -3558,8 +3733,13 @@ function SpatialCanvasImpl(
         if (!readOnlyRef.current) markdownImportRef.current?.click();
       },
     }),
-    [centerCanvasElement, fileCommands],
+    [centerCameraOn, centerCanvasElement, fileCommands],
   );
+  useEffect(() => {
+    if (revealedCard === undefined) return;
+    const timer = window.setTimeout(() => setRevealedCard(undefined), CARD_REVEAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [revealedCard]);
   useEffect(() => {
     const handleWindowPaste = (event: ClipboardEvent) => {
       if (
@@ -3877,7 +4057,7 @@ function SpatialCanvasImpl(
           onPointerUp={handlePointerUp}
           onClick={handleMarkdownFragmentClick}
           onWheel={(event) => {
-            if (isEditableTarget(event.target)) return;
+            if (isWheelEditorTarget(event.target)) return;
             const textBox =
               event.target instanceof Element ? event.target.closest(".markdown-block") : null;
             if (
@@ -3980,6 +4160,7 @@ function SpatialCanvasImpl(
             detachTextGroupBlock={detachTextGroupBlock}
             changeMarkdownStyle={changeMarkdownStyle}
             updateBoard={updateBoard}
+            boardCanvas={boardCanvas}
             onMarkdownHeightChange={handleMarkdownHeightChange}
             {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
             activeInkPreviewRef={activeInkPreviewRef}
@@ -4186,6 +4367,20 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * Wheel input stays with an editor, except on a Kanban board outside its fields and popovers:
+ * cards are editors for presses, but the wheel over them still zooms and pans the canvas.
+ */
+function isWheelEditorTarget(target: EventTarget | null): boolean {
+  if (!isEditableTarget(target) || !(target instanceof Element)) return false;
+  return (
+    target.closest(".kanban-board") === null ||
+    target.closest(
+      "input, textarea, select, .kanban-menu__content, .kanban-details__panel, .kanban-link-chooser",
+    ) !== null
+  );
+}
+
 function isCanvasHistoryControl(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement &&
@@ -4258,6 +4453,9 @@ function combinedBounds(elements: readonly CanvasElement[]): Bounds | undefined 
   const maxY = Math.max(...bounds.map((value) => value.y + value.height));
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
+
+/** How long a card reached from Home stays highlighted. */
+const CARD_REVEAL_MS = 2400;
 
 function isAttachableTextBox(element: CanvasElement | undefined): boolean {
   return (
