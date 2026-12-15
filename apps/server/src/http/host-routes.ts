@@ -5,11 +5,12 @@ import { isClientLimit, MAX_CLIENT_LIMIT, MIN_CLIENT_LIMIT } from "@squillpad/sy
 
 import type { HostSynchronizationStatus } from "../host-synchronization.js";
 import { sharingAuthorizationError } from "./authorization.js";
-import type { HostRoute, HostServerOptions } from "./host-route.js";
+import { always, type HostRoute, type HostServerOptions } from "./host-route.js";
 import { errorMessage, readJsonObject, sendJson, sendMethodNotAllowed } from "./request-io.js";
 
 const PRESENCE_CLIENT_ID_HEADER = "x-squillpad-presence-id";
 const PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+const PAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Stops hosting after the response is delivered. */
 export const stopHostRoute: HostRoute = {
@@ -90,6 +91,56 @@ export const runtimeCacheCleanupRoute: HostRoute = {
   hostTokenRequired: "Runtime cache cleanup is available only on the host",
   handle: (request, response, { options }) =>
     runHostMaintenance(request, response, "POST", options.cleanupRuntimeCache),
+};
+
+/** The notebook health report, readable by every signed-in profile. */
+export const notebookHealthRoute: HostRoute = {
+  matches: (url) => url === "/api/notebook-health",
+  pausedDuringSnapshot: always,
+  handle: (request, response, { options }) =>
+    runHostMaintenance(request, response, "GET", options.notebookHealth),
+};
+
+export const orphanImageCleanupRoute: HostRoute = {
+  matches: (url) => url === "/api/notebook-health/orphan-images/cleanup",
+  pausedDuringSnapshot: always,
+  hostTokenRequired: "Removing orphan images is available only on the host",
+  handle: (request, response, { options }) =>
+    runHostMaintenance(request, response, "POST", options.cleanupOrphanImages),
+};
+
+export const retryPageSaveRoute: HostRoute = {
+  matches: (url) => url === "/api/notebook-health/retry-save",
+  pausedDuringSnapshot: always,
+  hostTokenRequired: "Retrying a save is available only on the host",
+  handle: async (request, response, { options }) => {
+    if (request.method !== "POST") {
+      sendMethodNotAllowed(response);
+      return;
+    }
+    const retry = options.retryPageSave;
+    if (retry === undefined) {
+      sendJson(response, 503, { error: "No project is open" });
+      return;
+    }
+    let pageId: unknown;
+    try {
+      pageId = (await readJsonObject(request, 4 * 1024)).pageId;
+    } catch (error) {
+      sendJson(response, 400, { error: errorMessage(error) });
+      return;
+    }
+    if (typeof pageId !== "string" || !PAGE_ID_PATTERN.test(pageId)) {
+      sendJson(response, 400, { error: "pageId must be a page ID" });
+      return;
+    }
+    try {
+      await retry(pageId);
+      sendJson(response, 200, { saved: true });
+    } catch (error) {
+      sendJson(response, 409, { error: errorMessage(error) });
+    }
+  },
 };
 
 function handlePresenceRequest(

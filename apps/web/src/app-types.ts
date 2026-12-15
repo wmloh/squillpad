@@ -53,20 +53,6 @@ export interface SynchronizationStatusResponse {
   readonly synchronizationGeneration: string;
 }
 
-export interface StorageDiagnosticsResponse {
-  readonly canonicalBytes: number;
-  readonly canonicalFileCount: number;
-  readonly runtimeCacheBytes: number;
-  readonly runtimeCacheFileCount: number;
-  readonly trashBytes: number;
-  readonly trashFileCount: number;
-}
-
-export interface RuntimeCacheCleanupResponse {
-  readonly removedBytes: number;
-  readonly removedFileCount: number;
-}
-
 export interface AuthenticationStatusResponse {
   readonly authenticated: boolean;
   readonly canRegister?: boolean;

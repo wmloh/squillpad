@@ -28,9 +28,20 @@ export interface OrphanAssetCleanupResult {
   readonly removedFileCount: number;
 }
 
+/** Asset files this recent may belong to an image still being placed, so they are not orphans. */
+export const ORPHAN_IMAGE_GRACE_MS = 10 * 60 * 1000;
+
+export interface OrphanImageCleanupOptions {
+  /** Image assets referenced by loaded live rooms, by page ID; these are kept. */
+  readonly liveImageAssets?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Keeps asset files modified at or after this time, in epoch milliseconds. */
+  readonly modifiedBefore?: number;
+}
+
 /** Removes only page-local image assets not referenced by that page's canvas JSONL. */
 export async function cleanupOrphanImageAssets(
   projectRoot: string,
+  options: OrphanImageCleanupOptions = {},
 ): Promise<OrphanAssetCleanupResult> {
   const root = await validateProjectRoot(projectRoot);
   const sections = await readOptionalDirectory(join(root, "sections"));
@@ -57,15 +68,15 @@ export async function cleanupOrphanImageAssets(
       for (const record of validation.data.canvas) {
         if (record.kind === "image") referenced.add(record.asset);
       }
-      const assetsDirectory = join(pageDirectory, "assets");
-      await assertOptionalRealDirectory(assetsDirectory, root);
-      for (const asset of await readOptionalDirectory(assetsDirectory)) {
-        if (!asset.isFile() || !ASSET_FILENAME_PATTERN.test(asset.name)) continue;
-        if (referenced.has(`assets/${asset.name}`)) continue;
-        const assetPath = join(assetsDirectory, asset.name);
-        const stats = await lstat(assetPath);
-        orphaned.push({ path: assetPath, size: stats.size });
-      }
+      await assertOptionalRealDirectory(join(pageDirectory, "assets"), root);
+      orphaned.push(
+        ...(await orphanAssets(
+          pageDirectory,
+          referenced,
+          options.liveImageAssets?.get(page.name),
+          options.modifiedBefore,
+        )),
+      );
     }
   }
   for (const asset of orphaned) await unlink(asset.path);
@@ -73,6 +84,30 @@ export async function cleanupOrphanImageAssets(
     removedBytes: orphaned.reduce((total, asset) => total + asset.size, 0),
     removedFileCount: orphaned.length,
   };
+}
+
+/**
+ * Lists a page's asset files that no canonical or live image references, optionally only those
+ * modified before a time. Shared by the health report and cleanup so both agree on orphans.
+ */
+export async function orphanAssets(
+  pageDirectory: string,
+  referenced: ReadonlySet<string>,
+  liveAssets: ReadonlySet<string> | undefined,
+  modifiedBefore?: number,
+): Promise<{ readonly path: string; readonly size: number }[]> {
+  const assetsDirectory = join(pageDirectory, "assets");
+  const orphans: { path: string; size: number }[] = [];
+  for (const entry of await readOptionalDirectory(assetsDirectory)) {
+    if (!entry.isFile() || !ASSET_FILENAME_PATTERN.test(entry.name)) continue;
+    const asset = `assets/${entry.name}`;
+    if (referenced.has(asset) || liveAssets?.has(asset) === true) continue;
+    const path = join(assetsDirectory, entry.name);
+    const stats = await lstat(path);
+    if (modifiedBefore !== undefined && stats.mtimeMs >= modifiedBefore) continue;
+    orphans.push({ path, size: stats.size });
+  }
+  return orphans;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

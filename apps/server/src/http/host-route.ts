@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { NotebookHierarchy } from "@squillpad/core-model";
+import type {
+  NotebookHealthCleanupResult,
+  NotebookHealthReport,
+  NotebookHierarchy,
+} from "@squillpad/core-model";
 import type {
   ProjectHierarchyService,
   ProjectStorageDiagnostics,
@@ -25,6 +29,12 @@ export interface HostServerOptions extends HostSecurityOptions {
   readonly stopHosting?: () => Promise<void>;
   readonly hierarchy?: ProjectHierarchyService;
   readonly storageDiagnostics?: () => Promise<ProjectStorageDiagnostics>;
+  /** Builds the notebook health report; readable by every signed-in profile. */
+  readonly notebookHealth?: () => Promise<NotebookHealthReport>;
+  /** Removes unreferenced image assets older than the grace period; host only. */
+  readonly cleanupOrphanImages?: () => Promise<NotebookHealthCleanupResult>;
+  /** Saves one loaded page again after a failed save; host only. */
+  readonly retryPageSave?: (pageId: string) => Promise<void>;
   readonly synchronization?: HostSynchronizationService;
   readonly repositorySynchronization?: RepositorySynchronizationService;
   readonly webRoot?: string;

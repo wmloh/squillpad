@@ -461,7 +461,7 @@
   opacity: 0.78;
 }
 .topbar-status-group > .lan-sharing,
-.topbar-status-group > .storage-diagnostics,
+.topbar-status-group > .notebook-health,
 .topbar-status-group > .status-control {
   display: flex;
   flex-shrink: 0;
@@ -473,9 +473,9 @@ button.topbar-status-control:not(:disabled):focus-visible,
 .lan-sharing:not([aria-disabled="true"]) > .lan-sharing__summary:hover,
 .lan-sharing:not([aria-disabled="true"]) > .lan-sharing__summary:focus-visible,
 .lan-sharing:not([aria-disabled="true"])[open] > .lan-sharing__summary,
-.storage-diagnostics > .storage-diagnostics__summary:hover,
-.storage-diagnostics > .storage-diagnostics__summary:focus-visible,
-.storage-diagnostics[open] > .storage-diagnostics__summary {
+.notebook-health > .notebook-health__summary:hover,
+.notebook-health > .notebook-health__summary:focus-visible,
+.notebook-health[open] > .notebook-health__summary {
   border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
 }
@@ -537,7 +537,8 @@ button.topbar-status-control:not(:disabled):focus-visible,
 .save-status.save-status--shared:disabled {
   opacity: 0.78;
 }
-.storage-diagnostics {
+/* Notebook health: a top-bar chip with an issue count and a wide tabbed report. */
+.notebook-health {
   position: relative;
   display: flex;
   flex-shrink: 0;
@@ -549,40 +550,46 @@ button.topbar-status-control:not(:disabled):focus-visible,
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.storage-diagnostics > summary {
+.notebook-health > summary {
+  display: inline-flex;
+  gap: var(--ui-space-3);
+  align-items: center;
   opacity: 0.78;
   cursor: pointer;
   list-style: none;
 }
-.storage-diagnostics > summary::-webkit-details-marker {
+.notebook-health > summary::-webkit-details-marker {
   display: none;
 }
-.storage-diagnostics > summary::marker {
+.notebook-health > summary::marker {
   content: "";
 }
-.storage-diagnostics button {
-  padding: var(--ui-space-2) 0.4rem;
-  border: var(--ui-control-border-width) solid var(--app-topbar-control-border);
-  border-radius: 0.3rem;
-  color: var(--app-topbar-text);
-  font-size: var(--type-label-size);
-  font-weight: var(--type-label-weight);
-  line-height: var(--type-label-leading);
-  background: transparent;
+.notebook-health > summary.has-issues,
+.notebook-health[open] > summary {
+  opacity: 1;
 }
-.storage-diagnostics button:hover,
-.storage-diagnostics button:focus-visible {
-  background: var(--app-topbar-control-surface);
+.notebook-health__count,
+.notebook-health__tab-count {
+  min-width: 1.1rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  color: var(--app-text);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-badge-weight);
+  line-height: 1.1rem;
+  text-align: center;
+  background: color-mix(in srgb, var(--app-status-warning) 30%, transparent);
 }
-.storage-diagnostics > div {
+.notebook-health > .notebook-health__panel {
   position: absolute;
   z-index: 20;
   top: calc(100% + var(--ui-space-5));
   right: 0;
   display: grid;
-  gap: var(--ui-space-5);
-  min-width: 13rem;
-  max-width: min(17rem, calc(100vw - 1rem));
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--ui-space-6);
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: min(34rem, calc(100vh - 6rem));
   padding: var(--ui-space-8);
   border: var(--ui-control-border-width) solid var(--app-glass-border-color);
   border-radius: var(--ui-radius-popover);
@@ -594,11 +601,232 @@ button.topbar-status-control:not(:disabled):focus-visible,
   -webkit-backdrop-filter: var(--app-glass-backdrop);
   backdrop-filter: var(--app-glass-backdrop);
 }
-.storage-diagnostics > div small {
+.notebook-health__tabs {
+  display: flex;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  border-radius: var(--ui-radius-control);
+  background: color-mix(in srgb, var(--app-text) 6%, transparent);
+}
+.notebook-health__tabs [role="tab"] {
+  display: inline-flex;
+  flex: 1;
+  gap: var(--ui-space-3);
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-space-3) var(--ui-space-6);
+  border: var(--ui-control-border-width) solid transparent;
+  border-radius: var(--ui-radius-control);
+  color: var(--app-muted);
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.notebook-health__tabs [role="tab"]:hover {
+  border-color: var(--app-topbar-control-hover-border);
+  color: var(--app-text);
+}
+.notebook-health__tabs [role="tab"][aria-selected="true"] {
+  border-color: var(--app-glass-border-color);
+  color: var(--app-text);
+  background: var(--app-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--app-text) 12%, transparent);
+}
+.notebook-health__body {
+  min-height: 0;
+  overflow: auto;
+}
+.notebook-health__scroll {
+  display: grid;
+  gap: var(--ui-space-6);
+}
+.notebook-health__overview {
+  display: grid;
+  gap: var(--ui-space-7);
+}
+.notebook-health__stats,
+.notebook-health__storage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--ui-space-5);
+  margin: 0;
+}
+.notebook-health__stats > div,
+.notebook-health__storage > div {
+  display: grid;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-5) var(--ui-space-6);
+  border-radius: var(--ui-radius-control);
+  background: color-mix(in srgb, var(--app-text) 5%, transparent);
+}
+.notebook-health dt,
+.notebook-health small,
+.notebook-health__note,
+.notebook-health__footer {
   color: var(--app-muted);
   font-size: var(--type-caption-size);
   font-weight: var(--type-caption-weight);
   line-height: var(--type-caption-leading);
+}
+.notebook-health dd {
+  margin: 0;
+  font-size: var(--type-body-size, 0.95rem);
+  font-weight: 600;
+}
+.notebook-health__note {
+  margin: 0;
+}
+.notebook-health__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.notebook-health__table caption {
+  padding-bottom: var(--ui-space-3);
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  text-align: left;
+}
+.notebook-health__table th,
+.notebook-health__table td {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-bottom: var(--ui-control-border-width) solid
+    color-mix(in srgb, var(--app-text) 9%, transparent);
+  font-weight: inherit;
+  text-align: left;
+  vertical-align: middle;
+}
+.notebook-health__table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  background: color-mix(in srgb, var(--app-surface) 94%, transparent);
+}
+.notebook-health__table .is-numeric {
+  text-align: right;
+}
+.notebook-health__group th {
+  padding-top: var(--ui-space-6);
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+}
+.notebook-health__sort,
+.notebook-health__link,
+.notebook-health__expand {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.notebook-health__sort:hover,
+.notebook-health__link:hover {
+  color: var(--app-text);
+  text-decoration: underline;
+}
+.notebook-health__expand {
+  display: grid;
+  width: 1.4rem;
+  height: 1.4rem;
+  place-items: center;
+  border-radius: var(--ui-radius-control);
+}
+.notebook-health__expand:hover {
+  background: color-mix(in srgb, var(--app-text) 8%, transparent);
+}
+.notebook-health__tag {
+  margin-left: var(--ui-space-3);
+  padding: 0 var(--ui-space-3);
+  border-radius: 999px;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  background: color-mix(in srgb, var(--app-text) 7%, transparent);
+}
+.notebook-health__tag.is-error {
+  color: var(--app-status-error);
+}
+.notebook-health__table .notebook-health__breakdown td {
+  padding-block: var(--ui-space-1);
+  border-bottom: 0;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+}
+.notebook-health__issues {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notebook-health__issue {
+  display: flex;
+  gap: var(--ui-space-6);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ui-space-5) var(--ui-space-6);
+  border-left: 3px solid var(--app-status-warning);
+  border-radius: var(--ui-radius-control);
+  background: color-mix(in srgb, var(--app-text) 4%, transparent);
+}
+.notebook-health__issue[data-kind="failed-save"],
+.notebook-health__issue[data-kind="missing-image"],
+.notebook-health__issue[data-kind="unreadable-page"] {
+  border-left-color: var(--app-status-error);
+}
+.notebook-health__issue-text {
+  display: grid;
+  min-width: 0;
+}
+.notebook-health__issue-text small {
+  overflow-wrap: anywhere;
+}
+.notebook-health__issue-actions,
+.notebook-health__actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--ui-space-4);
+  align-items: center;
+}
+.notebook-health__panel
+  button:not(
+    [role="tab"],
+    .notebook-health__sort,
+    .notebook-health__link,
+    .notebook-health__expand
+  ) {
+  padding: var(--ui-space-2) var(--ui-space-5);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-control);
+  color: var(--app-accent);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  background: var(--app-surface);
+  cursor: pointer;
+}
+.notebook-health__panel
+  button:not(
+    [role="tab"],
+    .notebook-health__sort,
+    .notebook-health__link,
+    .notebook-health__expand
+  ):hover {
+  border-color: var(--app-topbar-control-hover-border);
+  background: var(--app-topbar-control-hover);
+}
+.notebook-health__panel button:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.notebook-health__footer {
+  display: flex;
+  gap: var(--ui-space-6);
+  align-items: center;
+  justify-content: space-between;
 }
 /* Save stages: a caret beside the save chip opens where the page's changes are kept. */
 .topbar-status-group > .save-stages {

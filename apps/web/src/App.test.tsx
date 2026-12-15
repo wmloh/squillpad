@@ -105,6 +105,33 @@ function notebookHierarchy(
 
 const hierarchy = notebookHierarchy("Test", [[SECTION_ID, "Section", [PAGE_ID]]]);
 
+function emptyHealthReport() {
+  const usage = { count: 0, bytes: 0 };
+  const elements = { strokes: usage, shapes: usage, markdown: usage, boards: usage, images: usage };
+  return {
+    measuredAt: "2026-12-15T00:00:00.000Z",
+    totals: {
+      sections: 1,
+      pages: 1,
+      archivedPages: 0,
+      bytes: 0,
+      elements,
+      sharedImages: 0,
+      sharedImageDuplicateBytes: 0,
+    },
+    storage: {
+      canonicalBytes: 0,
+      canonicalFileCount: 0,
+      runtimeCacheBytes: 0,
+      runtimeCacheFileCount: 0,
+      trashBytes: 0,
+      trashFileCount: 0,
+    },
+    pages: [],
+    issues: [],
+  };
+}
+
 /** Answers the startup requests of a signed-in host; `routes` override or add endpoints. */
 function mockHostApi(routes: Record<string, () => Response | Promise<Response>>): void {
   const defaults: Record<string, () => Response> = {
@@ -112,15 +139,7 @@ function mockHostApi(routes: Record<string, () => Response | Promise<Response>>)
       jsonResponse({ authenticated: true, hostAuthorized: true, username: "owner" }),
     "/api/sync/status": () => jsonResponse({ synchronizationGeneration: GENERATION }),
     "/api/sharing": () => jsonResponse({ enabled: false, connections: [] }),
-    "/api/storage/diagnostics": () =>
-      jsonResponse({
-        canonicalBytes: 0,
-        canonicalFileCount: 0,
-        runtimeCacheBytes: 0,
-        runtimeCacheFileCount: 0,
-        trashBytes: 0,
-        trashFileCount: 0,
-      }),
+    "/api/notebook-health": () => jsonResponse({ ...emptyHealthReport(), pages: [] }),
     "/api/presence": () => jsonResponse({ participants: [] }),
     "/api/repository-sync/status": () => jsonResponse({ error: "host only" }, 403),
   };
@@ -198,17 +217,10 @@ function appChromeProps(hostSession: boolean): AppChromeProps {
     saveCurrentPage: () => undefined,
     lanSharingRef: createRef<HTMLDetailsElement>(),
     onLanSharingEnabledChange: () => undefined,
-    storageDiagnosticsRef: createRef<HTMLDetailsElement>(),
-    storageDiagnostics: {
-      canonicalBytes: 120,
-      canonicalFileCount: 3,
-      runtimeCacheBytes: 40,
-      runtimeCacheFileCount: 2,
-      trashBytes: 0,
-      trashFileCount: 0,
-    },
-    cleaningRuntimeCache: false,
-    onClearRuntimeCache: () => undefined,
+    notebookHealthRef: createRef<HTMLDetailsElement>(),
+    notebookHealthAvailable: false,
+    notebookHealthRefreshKey: 0,
+    onRevealHealthProblem: () => undefined,
     repositorySynchronizationRef: createRef<RepositorySynchronizationHandle>(),
     authenticatedUsername: undefined,
     onLogout: () => undefined,
@@ -291,12 +303,9 @@ describe("App session and chrome", () => {
       ],
     },
     {
-      name: "storage diagnostics and runtime cache cleanup",
+      name: "host stop",
       render: (host: boolean) => staticDom(<AppChrome {...appChromeProps(host)} />),
-      present: (root: HTMLElement) => [
-        root.querySelector(".storage-diagnostics") !== null,
-        buttonWithText(root, "Clear runtime cache") !== undefined,
-      ],
+      present: (root: HTMLElement) => [root.querySelector(".host-stop-control") !== null],
     },
   ])("shows $name controls only to the host", ({ render, present }) => {
     expect(present(render(true)).every(Boolean)).toBe(true);

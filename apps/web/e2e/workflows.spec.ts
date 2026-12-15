@@ -426,22 +426,6 @@ test("keeps empty Markdown editor footer controls usable in windowed and fullscr
 });
 
 test("keeps a LAN client editable in fullscreen", async ({ page }) => {
-  let storageDiagnosticsRequests = 0;
-  await page.route("**/api/storage/diagnostics", async (route) => {
-    storageDiagnosticsRequests += 1;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        canonicalBytes: 120,
-        canonicalFileCount: 3,
-        runtimeCacheBytes: 40,
-        runtimeCacheFileCount: 2,
-        trashBytes: 0,
-        trashFileCount: 0,
-      }),
-    });
-  });
   await page.route("**/api/auth/status", async (route) => {
     const response = await route.fetch();
     const status = (await response.json()) as Record<string, unknown>;
@@ -459,11 +443,14 @@ test("keeps a LAN client editable in fullscreen", async ({ page }) => {
   });
   await gotoStarterPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
-  await expect(page.locator(".storage-diagnostics")).toHaveCount(0);
+  // A profile reads the health report but gets no host-only repairs.
+  await page.locator(".notebook-health__summary").click();
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Clear runtime cache", exact: true })).toHaveCount(
     0,
   );
-  expect(storageDiagnosticsRequests).toBe(0);
+  await expect(page.getByText("Repairs are available on the host")).toBeVisible();
+  await page.keyboard.press("Escape");
   await openNewPage(page);
 
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();

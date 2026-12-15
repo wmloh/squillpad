@@ -66,6 +66,7 @@ import type { NotebookDueCard, NotebookTask } from "./app-types";
 import { useProfilePreferences } from "./useProfilePreferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
+import type { HealthRevealTarget } from "./NotebookHealth";
 import type { RepositorySynchronizationHandle } from "./RepositorySynchronization";
 import { AppChrome, PowerIcon, type OperationFailureNotice } from "./AppChrome";
 import { AppNavigation } from "./AppNavigation";
@@ -76,9 +77,7 @@ import type {
   HierarchyCommand,
   ProjectPresenceMember,
   ProjectPresenceResponse,
-  RuntimeCacheCleanupResponse,
   SaveStatus,
-  StorageDiagnosticsResponse,
   SynchronizationStatusResponse,
 } from "./app-types";
 
@@ -201,7 +200,7 @@ export function App() {
   const sectionSettingsRef = useRef<HTMLDetailsElement>(null);
   const recycleBinRef = useRef<HTMLDetailsElement>(null);
   const lanSharingRef = useRef<HTMLDetailsElement>(null);
-  const storageDiagnosticsRef = useRef<HTMLDetailsElement>(null);
+  const notebookHealthRef = useRef<HTMLDetailsElement>(null);
   const saveStagesRef = useRef<HTMLDetailsElement>(null);
   const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
   const hostStopRef = useRef<HTMLDetailsElement>(null);
@@ -360,8 +359,6 @@ export function App() {
     });
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
   const [lanSharingEnabled, setLanSharingEnabled] = useState<boolean>();
-  const [storageDiagnostics, setStorageDiagnostics] = useState<StorageDiagnosticsResponse>();
-  const [cleaningRuntimeCache, setCleaningRuntimeCache] = useState(false);
   const [synchronizationGeneration, setSynchronizationGeneration] = useState<string>();
   const projectSettingsImportRef = useRef<HTMLInputElement>(null);
   const hostSessionRef = useRef(false);
@@ -663,7 +660,7 @@ export function App() {
       sectionSettingsRef.current,
       recycleBinRef.current,
       lanSharingRef.current,
-      storageDiagnosticsRef.current,
+      notebookHealthRef.current,
       saveStagesRef.current,
       hostStopRef.current,
     ],
@@ -834,50 +831,6 @@ export function App() {
       return changed ? next : current;
     });
   }, [hierarchy]);
-
-  useEffect(() => {
-    if (hierarchy === undefined || !hostSession) {
-      setStorageDiagnostics(undefined);
-      return;
-    }
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const diagnostics = await requestJson<StorageDiagnosticsResponse>(
-          "/api/storage/diagnostics",
-          { method: "GET" },
-        );
-        if (!cancelled) setStorageDiagnostics(diagnostics);
-      } catch {
-        // Storage diagnostics are helpful telemetry and do not block notebook editing.
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 5_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [hierarchy, hostSession]);
-
-  const clearRuntimeCache = async () => {
-    if (!hostSessionRef.current || clientReadOnlyRef.current) return;
-    setCleaningRuntimeCache(true);
-    try {
-      await requestJson<RuntimeCacheCleanupResponse>("/api/storage/runtime-cache/cleanup", {
-        method: "POST",
-      });
-      setStorageDiagnostics(
-        await requestJson<StorageDiagnosticsResponse>("/api/storage/diagnostics", {
-          method: "GET",
-        }),
-      );
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setCleaningRuntimeCache(false);
-    }
-  };
 
   const stopHosting = async () => {
     setStoppingHost(true);
@@ -1211,6 +1164,22 @@ export function App() {
     pendingTaskRevealRef.current = { pageId: task.pageId, objectId: task.objectId };
     navigateToPage(hierarchy.notebook.projectId, task.sectionId, task.pageId);
   };
+  const revealHealthProblem = (target: HealthRevealTarget) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    if (target.elementId === undefined) {
+      pendingTaskRevealRef.current = undefined;
+    } else if (selectedPage?.id === target.pageId && selectedPageReady) {
+      canvasRef.current?.centerElement(target.elementId, target.cardId);
+      return;
+    } else {
+      pendingTaskRevealRef.current = {
+        pageId: target.pageId,
+        objectId: target.elementId,
+        ...(target.cardId === undefined ? {} : { cardId: target.cardId }),
+      };
+    }
+    navigateToPage(hierarchy.notebook.projectId, target.sectionId, target.pageId);
+  };
   const openDashboardCard = (card: NotebookDueCard) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
     pendingTaskRevealRef.current = {
@@ -1291,10 +1260,10 @@ export function App() {
         saveCurrentPage={saveCurrentPage}
         lanSharingRef={lanSharingRef}
         onLanSharingEnabledChange={setLanSharingEnabled}
-        storageDiagnosticsRef={storageDiagnosticsRef}
-        storageDiagnostics={storageDiagnostics}
-        cleaningRuntimeCache={cleaningRuntimeCache}
-        onClearRuntimeCache={() => void clearRuntimeCache()}
+        notebookHealthRef={notebookHealthRef}
+        notebookHealthAvailable={hierarchy !== undefined}
+        notebookHealthRefreshKey={hierarchy}
+        onRevealHealthProblem={revealHealthProblem}
         repositorySynchronizationRef={repositorySynchronizationRef}
         authenticatedUsername={authenticatedUsername}
         onLogout={() => void logout()}

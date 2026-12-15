@@ -18,6 +18,11 @@ export * from "./project-lifecycle.js";
 export * from "./hierarchy.js";
 export { ProjectTemplateService, type TemplateSaveRequest } from "./templates.js";
 export * from "./diagnostics.js";
+export {
+  inspectNotebookHealth,
+  type NotebookHealthOptions,
+  type NotebookHealthSource,
+} from "./notebook-health.js";
 export * from "./profile-settings.js";
 export {
   OperationRecoveryError,

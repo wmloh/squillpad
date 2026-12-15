@@ -25,6 +25,7 @@ import { DEFAULT_CLIENT_LIMIT } from "@squillpad/synchronization";
 import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
 import { HostSynchronizationService } from "./host-synchronization.js";
+import { projectMaintenanceOptions } from "./notebook-health.js";
 import { RepositorySynchronizationService } from "./repository-synchronization.js";
 import { createAccessToken } from "./security.js";
 import type { StructuredLogger } from "./logging.js";
@@ -288,15 +289,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       ...(hierarchy === undefined ? {} : { hierarchy }),
       ...(projectSession === undefined
         ? {}
-        : {
-            cleanupRuntimeCache: async () => {
-              await synchronization?.flush();
-              return synchronization === undefined
-                ? projectSession.cleanupRuntimeCache()
-                : synchronization.cleanupRuntimeCache();
-            },
-            storageDiagnostics: () => projectSession.storageDiagnostics(),
-          }),
+        : projectMaintenanceOptions(projectSession, hierarchy, synchronization)),
       ...(synchronization === undefined ? {} : { synchronization }),
       ...(repositorySynchronization === undefined ? {} : { repositorySynchronization }),
       stopHosting: () => close(true),

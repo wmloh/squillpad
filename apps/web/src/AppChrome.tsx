@@ -10,10 +10,7 @@ import type { PageSaveProgress, SynchronizationStatus } from "@squillpad/synchro
 
 import {
   MOTION_MENU_EXIT_MS,
-  finishAnimatedMenu,
   prefersReducedMotion,
-  prepareAnimatedMenu,
-  prepareAnimatedMenuFromSummary,
   type CanvasOperationFailure,
 } from "@squillpad/ui";
 
@@ -24,7 +21,8 @@ import {
   RepositorySynchronization,
   type RepositorySynchronizationHandle,
 } from "./RepositorySynchronization";
-import type { ProjectPresenceMember, SaveStatus, StorageDiagnosticsResponse } from "./app-types";
+import { NotebookHealth, type HealthRevealTarget } from "./NotebookHealth";
+import type { ProjectPresenceMember, SaveStatus } from "./app-types";
 
 export interface AppChromeProps {
   readonly theme: "light" | "dark";
@@ -56,10 +54,11 @@ export interface AppChromeProps {
   readonly saveCurrentPage: (pageId: string) => Promise<void> | void;
   readonly lanSharingRef: RefObject<HTMLDetailsElement | null>;
   readonly onLanSharingEnabledChange: (enabled: boolean | undefined) => void;
-  readonly storageDiagnosticsRef: RefObject<HTMLDetailsElement | null>;
-  readonly storageDiagnostics: StorageDiagnosticsResponse | undefined;
-  readonly cleaningRuntimeCache: boolean;
-  readonly onClearRuntimeCache: () => void;
+  readonly notebookHealthRef: RefObject<HTMLDetailsElement | null>;
+  /** Shows the Health chip once a notebook is loaded. */
+  readonly notebookHealthAvailable: boolean;
+  readonly notebookHealthRefreshKey: unknown;
+  readonly onRevealHealthProblem: (target: HealthRevealTarget) => void;
   readonly repositorySynchronizationRef: RefObject<RepositorySynchronizationHandle | null>;
   readonly authenticatedUsername: string | undefined;
   readonly onLogout: () => void;
@@ -112,10 +111,10 @@ export function AppChrome({
   saveCurrentPage,
   lanSharingRef,
   onLanSharingEnabledChange,
-  storageDiagnosticsRef,
-  storageDiagnostics,
-  cleaningRuntimeCache,
-  onClearRuntimeCache,
+  notebookHealthRef,
+  notebookHealthAvailable,
+  notebookHealthRefreshKey,
+  onRevealHealthProblem,
   repositorySynchronizationRef,
   authenticatedUsername,
   onLogout,
@@ -220,38 +219,14 @@ export function AppChrome({
                 onEnabledChange={onLanSharingEnabledChange}
               />
             )}
-            {hostSession && storageDiagnostics !== undefined && (
-              <details
-                ref={storageDiagnosticsRef}
-                className="storage-diagnostics"
-                onToggle={(event) => prepareAnimatedMenu(event.currentTarget)}
-                onAnimationEnd={(event) =>
-                  finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
-                }
-              >
-                <summary
-                  className="topbar-status-control storage-diagnostics__summary"
-                  onClick={(event) => prepareAnimatedMenuFromSummary(event.currentTarget, event)}
-                >
-                  Storage
-                </summary>
-                <div data-animated-menu aria-label="Project storage">
-                  <span>Project files {formatByteCount(storageDiagnostics.canonicalBytes)}</span>
-                  <span>Recycle bin {formatByteCount(storageDiagnostics.trashBytes)}</span>
-                  <span>Runtime cache {formatByteCount(storageDiagnostics.runtimeCacheBytes)}</span>
-                  <small>
-                    Clearing removes stored sync history only. Project files and the recycle bin are
-                    kept.
-                  </small>
-                  <button
-                    type="button"
-                    disabled={cleaningRuntimeCache || clientReadOnly}
-                    onClick={onClearRuntimeCache}
-                  >
-                    {cleaningRuntimeCache ? "Clearing…" : "Clear runtime cache"}
-                  </button>
-                </div>
-              </details>
+            {notebookHealthAvailable && (
+              <NotebookHealth
+                detailsRef={notebookHealthRef}
+                hostSession={hostSession}
+                clientReadOnly={clientReadOnly}
+                refreshKey={notebookHealthRefreshKey}
+                onReveal={onRevealHealthProblem}
+              />
             )}
           </div>
           {!clientReadOnly && (
@@ -616,10 +591,4 @@ function SignOutIcon() {
       />
     </svg>
   );
-}
-
-export function formatByteCount(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }

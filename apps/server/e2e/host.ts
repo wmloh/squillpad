@@ -16,6 +16,7 @@ import {
   ProjectHierarchyService,
 } from "@squillpad/storage";
 import { createHostServer } from "../src/app.js";
+import { projectMaintenanceOptions } from "../src/notebook-health.js";
 import { AuthenticationService } from "../src/authentication.js";
 import { HostSynchronizationService } from "../src/host-synchronization.js";
 
@@ -202,6 +203,7 @@ async function createE2eHost() {
   return createHostServer({
     hierarchy,
     synchronization,
+    ...projectMaintenanceOptions(session, hierarchy, synchronization),
     sharing: () => ({
       available: lanHostingAvailable,
       enabled: lanHostingAvailable && sharingEnabled,

@@ -15,6 +15,7 @@ import {
   AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY,
   LAN_SHARING_DEFAULT_METADATA_KEY,
   type MarkdownColors,
+  type NotebookHealthReport,
 } from "@squillpad/core-model";
 
 import { createHostServer } from "./app.js";
@@ -37,6 +38,39 @@ import {
 } from "./test-support/host-fixtures.js";
 
 afterEach(releaseTestResources);
+
+const HEALTH_PAGE_ID = "c23e4567-e89b-42d3-a456-426614174001";
+const FAILING_PAGE_ID = "c23e4567-e89b-42d3-a456-426614174002";
+const EMPTY_USAGE = { count: 0, bytes: 0 };
+const EMPTY_ELEMENTS = {
+  strokes: EMPTY_USAGE,
+  shapes: EMPTY_USAGE,
+  markdown: EMPTY_USAGE,
+  boards: EMPTY_USAGE,
+  images: EMPTY_USAGE,
+};
+const EMPTY_HEALTH_REPORT: NotebookHealthReport = {
+  measuredAt: "2026-12-15T00:00:00.000Z",
+  totals: {
+    sections: 0,
+    pages: 0,
+    archivedPages: 0,
+    bytes: 0,
+    elements: EMPTY_ELEMENTS,
+    sharedImages: 0,
+    sharedImageDuplicateBytes: 0,
+  },
+  storage: {
+    canonicalBytes: 0,
+    canonicalFileCount: 0,
+    runtimeCacheBytes: 0,
+    runtimeCacheFileCount: 0,
+    trashBytes: 0,
+    trashFileCount: 0,
+  },
+  pages: [],
+  issues: [],
+};
 
 function markdownColors(light: string, dark: string): MarkdownColors {
   return Object.fromEntries(
@@ -164,6 +198,31 @@ describe("host server", () => {
       await (await fetch(`${base}/api/storage/runtime-cache/cleanup`, { method: "POST" })).json(),
     ).toEqual({ removedBytes: 36, removedFileCount: 1 });
     expect(cleaned).toBe(true);
+  });
+
+  it("serves the notebook health report and runs its repairs", async () => {
+    const retried: string[] = [];
+    const base = await startServer({
+      notebookHealth: () => Promise.resolve(EMPTY_HEALTH_REPORT),
+      cleanupOrphanImages: () => Promise.resolve({ removedBytes: 9, removedFileCount: 1 }),
+      retryPageSave: async (pageId) => {
+        if (pageId === FAILING_PAGE_ID) throw new Error("Canonical save failed");
+        retried.push(pageId);
+      },
+    });
+
+    expect(await (await fetch(`${base}/api/notebook-health`)).json()).toEqual(EMPTY_HEALTH_REPORT);
+    expect(
+      await (
+        await fetch(`${base}/api/notebook-health/orphan-images/cleanup`, { method: "POST" })
+      ).json(),
+    ).toEqual({ removedBytes: 9, removedFileCount: 1 });
+    const retry = (pageId: unknown) =>
+      postJson(`${base}/api/notebook-health/retry-save`, { pageId });
+    expect((await retry(HEALTH_PAGE_ID)).status).toBe(200);
+    expect((await retry("../page")).status).toBe(400);
+    expect((await retry(FAILING_PAGE_ID)).status).toBe(409);
+    expect(retried).toEqual([HEALTH_PAGE_ID]);
   });
 
   it("acknowledges a host stop request before running the shutdown callback", async () => {
@@ -310,6 +369,9 @@ describe("host server", () => {
       authenticate: (credential) => authentication.acceptsCredential(credential),
       hierarchy: project.hierarchy,
       sharing: () => ({ enabled: true, connections: [{ url: "secret" }] }),
+      notebookHealth: () => Promise.resolve(EMPTY_HEALTH_REPORT),
+      cleanupOrphanImages: () => Promise.resolve({ removedBytes: 0, removedFileCount: 0 }),
+      retryPageSave: () => Promise.resolve(),
       token,
     });
 
@@ -370,6 +432,9 @@ describe("host server", () => {
       drawingPalettes,
     });
     expect((await fetch(`${base}/api/hierarchy`, { headers: profile })).status).toBe(200);
+    expect(await (await fetch(`${base}/api/notebook-health`, { headers: profile })).json()).toEqual(
+      EMPTY_HEALTH_REPORT,
+    );
 
     // A profile cookie reads the notebook but never reaches host-only controls.
     const hostOnly = [
@@ -384,6 +449,11 @@ describe("host server", () => {
       fetch(`${base}/api/repository-sync/status`, { headers: profile }),
       fetch(`${base}/api/storage/diagnostics`, { headers: profile }),
       fetch(`${base}/api/storage/runtime-cache/cleanup`, { method: "POST", headers: profile }),
+      fetch(`${base}/api/notebook-health/orphan-images/cleanup`, {
+        method: "POST",
+        headers: profile,
+      }),
+      postJson(`${base}/api/notebook-health/retry-save`, { pageId: HEALTH_PAGE_ID }, profile),
     ];
     expect((await Promise.all(hostOnly)).map((response) => response.status)).toEqual(
       Array<number>(hostOnly.length).fill(403),

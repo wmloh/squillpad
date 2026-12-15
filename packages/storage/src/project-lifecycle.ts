@@ -28,6 +28,7 @@ import {
   withPasswordsRequired,
   type CanonicalMigrationRegistry,
   type CanvasRecord,
+  type NotebookHealthReport,
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
@@ -43,9 +44,11 @@ import {
   cleanupRuntimeCache as cleanupProjectRuntimeCache,
   inspectProjectStorage,
   type OrphanAssetCleanupResult,
+  type OrphanImageCleanupOptions,
   type ProjectStorageDiagnostics,
   type RuntimeCacheCleanupResult,
 } from "./diagnostics.js";
+import { inspectNotebookHealth, type NotebookHealthOptions } from "./notebook-health.js";
 import { OperationRecoveryError, recoverInterruptedOperations } from "./operation-journal.js";
 
 const RUNTIME_DIRECTORY = ".squillpad-runtime";
@@ -293,9 +296,15 @@ export class ProjectSession implements ProjectStorage {
   }
 
   /** Removes verified unreferenced page-local image assets across the project. */
-  cleanupOrphanImageAssets(): Promise<OrphanAssetCleanupResult> {
+  cleanupOrphanImageAssets(options?: OrphanImageCleanupOptions): Promise<OrphanAssetCleanupResult> {
     this.#assertOpen();
-    return cleanupProjectOrphanImageAssets(this.projectRoot);
+    return cleanupProjectOrphanImageAssets(this.projectRoot, options);
+  }
+
+  /** Builds the notebook health report from canonical files. */
+  notebookHealth(options?: NotebookHealthOptions): Promise<NotebookHealthReport> {
+    this.#assertOpen();
+    return inspectNotebookHealth(this, options);
   }
 
   /** Flushes in-flight canonical writes, then releases the owned project lock. */
