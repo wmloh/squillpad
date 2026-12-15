@@ -162,3 +162,9 @@ export {
   type CanvasTemplateInsertion,
   type CanvasTemplateServices,
 } from "./canvas-templates";
+export {
+  KeyboardShortcutsContext,
+  isApplePlatform,
+  shortcutHint,
+  useShortcutBindings,
+} from "./keyboard-shortcut-context";

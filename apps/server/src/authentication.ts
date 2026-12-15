@@ -860,6 +860,16 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
     ...(settings.favoritePageIds === undefined
       ? {}
       : { favoritePageIds: [...settings.favoritePageIds] }),
+    ...(settings.keyboardShortcuts === undefined
+      ? {}
+      : {
+          keyboardShortcuts: Object.fromEntries(
+            Object.entries(settings.keyboardShortcuts).map(([id, chords]) => [
+              id,
+              [...(chords ?? [])],
+            ]),
+          ),
+        }),
   };
 }
 

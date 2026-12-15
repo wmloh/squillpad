@@ -4,6 +4,7 @@ import { INK_PALETTE, type DrawingTool } from "./drawing-preferences";
 import type { Point } from "./canvas-camera";
 
 import { canvasToolAction } from "./canvas-tool-actions";
+import { useShortcutBindings } from "./keyboard-shortcut-context";
 
 export interface RadialMenuState {
   readonly anchor: Point;
@@ -66,6 +67,7 @@ export function CanvasRadialToolbar({
   onColorChange,
   onClose,
 }: CanvasRadialToolbarProps) {
+  const shortcuts = useShortcutBindings();
   if (radialMenu === undefined || readOnly) return null;
 
   const radialMenuStyle = {
@@ -118,7 +120,14 @@ export function CanvasRadialToolbar({
               angle,
               360 / RADIAL_TOOLS.length,
             );
-            const action = canvasToolAction(radialTool, tool, readOnly, false, onToolChange);
+            const action = canvasToolAction(
+              radialTool,
+              tool,
+              readOnly,
+              false,
+              onToolChange,
+              shortcuts,
+            );
             const selectTool = () => {
               action.select();
               onClose();

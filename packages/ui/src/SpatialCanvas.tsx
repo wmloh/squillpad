@@ -23,6 +23,9 @@ import {
   EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
   DEFAULT_LASER_POINTER_SETTINGS,
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
+  chordFromKeyEvent,
+  shortcutCommandsByChord,
+  type ShortcutCommandId,
   attachTextBoxGroupBlock,
   boardCardFromMarkdown,
   boardCardsFromText,
@@ -169,7 +172,8 @@ import {
   type RadialMenuState,
   type RadialSectorGlow,
 } from "./CanvasRadialToolbar";
-import { canUseCanvasTool, toolForShortcut, type CanvasTool as Tool } from "./canvas-tool-actions";
+import { canUseCanvasTool, toolForCommand, type CanvasTool as Tool } from "./canvas-tool-actions";
+import { useShortcutBindings } from "./keyboard-shortcut-context";
 import { CanvasToolbar } from "./CanvasToolbar";
 import { layerView, orderWithinLayers, onLayer } from "./canvas-layers";
 import { LayersPanel } from "./LayersPanel";
@@ -543,6 +547,15 @@ function SpatialCanvasImpl(
   );
   const profileDrawingPalettes = localProfileDrawingPalettes;
   const profileDrawingPalettesRef = useRef<ProfileDrawingPalettes>(profileDrawingPalettes);
+  const shortcutBindings = useShortcutBindings();
+  const commandsByChord = useMemo(
+    () => shortcutCommandsByChord(shortcutBindings),
+    [shortcutBindings],
+  );
+  const shortcutCommandFor = (event: KeyboardEvent | { nativeEvent: KeyboardEvent }) => {
+    const chord = chordFromKeyEvent("nativeEvent" in event ? event.nativeEvent : event);
+    return chord === undefined ? undefined : commandsByChord.get(chord);
+  };
   profileDrawingPalettesRef.current = profileDrawingPalettes;
   const lastControlledProfileDrawingPalettesRef = useRef(controlledProfileDrawingPalettes);
   const updateProfileDrawingPalettes = useCallback(
@@ -1455,9 +1468,10 @@ function SpatialCanvasImpl(
     const keyDown = (event: KeyboardEvent) => {
       if (isBehindModalDialog(surfaceRef.current)) return;
       const command = event.ctrlKey || event.metaKey;
-      const key = event.key.toLowerCase();
+      const shortcut = shortcutCommandFor(event);
       const canTravelHistoryFromControl =
-        command && (key === "z" || key === "y") && isCanvasHistoryControl(event.target);
+        (shortcut === "edit.undo" || shortcut === "edit.redo") &&
+        isCanvasHistoryControl(event.target);
       if (
         (isEditableTarget(event.target) && !canTravelHistoryFromControl) ||
         event.defaultPrevented
@@ -1484,7 +1498,7 @@ function SpatialCanvasImpl(
         if (surfaceRef.current?.contains(document.activeElement) === true) event.preventDefault();
         return;
       }
-      if (command && key === "f") {
+      if (shortcut === "view.search") {
         event.preventDefault();
         markdownSearchInputRef.current?.focus();
         markdownSearchInputRef.current?.select();
@@ -1499,38 +1513,36 @@ function SpatialCanvasImpl(
         startKeyboardPan(event.key);
         return;
       }
+      if (shortcut === undefined) return;
+      const nextTool = toolForCommand(shortcut);
       if (readOnlyRef.current) {
-        const nextTool = toolForShortcut(key);
         if (nextTool === undefined || !canUseCanvasTool(nextTool, true, allowLaserPointer)) return;
         event.preventDefault();
         setTool(nextTool);
         surfaceRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (command && (key === "z" || key === "y")) {
+      if (shortcut === "edit.undo" || shortcut === "edit.redo") {
         event.preventDefault();
-        travelHistory(key === "y" || event.shiftKey);
+        travelHistory(shortcut === "edit.redo");
         surfaceRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (command || event.altKey) return;
-      if (/^[1-6]$/u.test(key)) {
+      const slot = paletteSlot(shortcut);
+      if (slot !== undefined) {
         const paletteKind: DrawingPaletteKind = isShapeTool(tool)
           ? "shape"
           : tool === "highlighter"
             ? "highlighter"
             : "pen";
         const palette = profileDrawingPalettesRef.current[paletteKind];
-        const color = palette.custom
-          ? palette.slots[Number(key) - 1]?.color
-          : INK_PALETTE[Number(key) - 1];
+        const color = palette.custom ? palette.slots[slot]?.color : INK_PALETTE[slot];
         if (color !== undefined && selectPaletteColor(color)) {
           event.preventDefault();
           surfaceRef.current?.focus({ preventScroll: true });
         }
         return;
       }
-      const nextTool = toolForShortcut(key);
       if (nextTool === undefined) return;
       event.preventDefault();
       setTool(nextTool);
@@ -4113,32 +4125,31 @@ function SpatialCanvasImpl(
           }
           onKeyDown={(event) => {
             if (readOnlyRef.current || isEditableTarget(event.target)) return;
-            const command = event.ctrlKey || event.metaKey;
-            const key = event.key.toLowerCase();
-            if (command && ["z", "y", "a"].includes(key)) {
+            const shortcut = shortcutCommandFor(event);
+            if (shortcut === "edit.undo" || shortcut === "edit.redo") {
               event.preventDefault();
-              if (key === "z" || key === "y") travelHistory(key === "y" || event.shiftKey);
-              if (key === "a")
-                setSelectedIds(new Set(elementsRef.current.map((element) => element.id)));
+              travelHistory(shortcut === "edit.redo");
+              return;
+            }
+            if (shortcut === "edit.selectAll") {
+              event.preventDefault();
+              setSelectedIds(new Set(elementsRef.current.map((element) => element.id)));
               return;
             }
             const selectedId =
               effectiveSelectedIds.size === 1 ? [...effectiveSelectedIds][0] : undefined;
             const selected = elementsRef.current.find((element) => element.id === selectedId);
             if (
-              event.key === "Enter" &&
+              shortcut === "edit.editText" &&
               selected?.kind === "markdown" &&
               !isLockedElement(selected)
             ) {
               event.preventDefault();
               setEditingMarkdownId(selected.id);
-            } else if (
-              (event.key === "Delete" || event.key === "Backspace") &&
-              effectiveSelectedIds.size > 0
-            ) {
+            } else if (shortcut === "edit.delete" && effectiveSelectedIds.size > 0) {
               event.preventDefault();
               deleteSelection();
-            } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
+            } else if (shortcut === "edit.duplicate") {
               event.preventDefault();
               clipboardCommands.duplicateSelection();
             }
@@ -4487,6 +4498,12 @@ function normalizedBounds(start: Point, end: Point): Bounds {
     width: Math.abs(end.x - start.x),
     height: Math.abs(end.y - start.y),
   };
+}
+
+/** The zero-based palette slot a shortcut command picks. */
+function paletteSlot(command: ShortcutCommandId): number | undefined {
+  const match = /^palette\.([1-6])$/.exec(command);
+  return match === null ? undefined : Number(match[1]) - 1;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {

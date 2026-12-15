@@ -272,6 +272,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     onExportProjectSettings: () => undefined,
     onImportProjectSettings: () => undefined,
     onPasswordsRequiredChange: () => undefined,
+    onOpenKeyboardShortcuts: () => undefined,
     onLanHostingEnabledChange: () => undefined,
   };
 }

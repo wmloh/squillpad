@@ -7,6 +7,7 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from "./canonical-format.js";
+import { validateShortcutOverrides, type ShortcutOverrides } from "./keyboard-shortcuts.js";
 import { DRAWING_PALETTE_SLOT_COUNT, type ProfileDrawingPalettes } from "./profile-preferences.js";
 import {
   isHexColor,
@@ -114,6 +115,8 @@ export interface ProfileSettings {
    * reading older records; exports leave it out because page IDs belong to one project.
    */
   readonly favoritePageIds?: readonly string[];
+  /** Keyboard shortcut changes from the defaults; optional, and absent means all defaults. */
+  readonly keyboardShortcuts?: ShortcutOverrides;
 }
 
 /** Canonical file contents for one profile under `profiles/<username>.json`. */
@@ -204,7 +207,7 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
     ["application", "drawing", "drawingPalettes", "palmRejection", "toolbarHeight"],
     "$",
     issues,
-    ["favoritePageIds", "keyboardPanSpeedMultiplier"],
+    ["favoritePageIds", "keyboardPanSpeedMultiplier", "keyboardShortcuts"],
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -232,6 +235,9 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
         message: `must be between ${KEYBOARD_PAN_SPEED_MULTIPLIER_MIN} and ${KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}`,
       });
     }
+  }
+  if (value.keyboardShortcuts !== undefined) {
+    validateShortcutOverrides(value.keyboardShortcuts, "$.keyboardShortcuts", issues);
   }
   if (value.favoritePageIds !== undefined && !isFavoritePageIds(value.favoritePageIds)) {
     issues.push({

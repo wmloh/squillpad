@@ -4,7 +4,10 @@ import {
   isProfileSettingsExport,
   readFavoritePageIds,
   readKeyboardPanSpeedMultiplier,
+  resolveShortcutBindings,
   serializeProfileSettingsExport,
+  shortcutOverridesFromBindings,
+  type ShortcutBindings,
   type ProfileDrawingPalettes,
   type ProfileSettings,
   type ProfileSettingsExport,
@@ -53,6 +56,9 @@ export function useProfilePreferences({
   const [keyboardPanSpeedMultiplier, setKeyboardPanSpeedMultiplier] = useState(
     DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   );
+  const [keyboardShortcuts, setKeyboardShortcuts] = useState<ShortcutBindings>(() =>
+    resolveShortcutBindings(undefined),
+  );
   const [palmRejection, setPalmRejection] = useState(false);
   const [profileDrawingPalettes, setProfileDrawingPalettes] = useState(() =>
     normalizeProfileDrawingPalettes(undefined),
@@ -85,6 +91,7 @@ export function useProfilePreferences({
     setKeyboardPanSpeedMultiplier(
       readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
     );
+    setKeyboardShortcuts(resolveShortcutBindings(settings.keyboardShortcuts));
     setPalmRejection(settings.palmRejection);
     setProfileDrawingPalettes(normalizeProfileDrawingPalettes(settings.drawingPalettes));
     setCanvasToolbarHeight(clampCanvasToolbarHeight(settings.toolbarHeight));
@@ -120,6 +127,7 @@ export function useProfilePreferences({
         setApplicationPreferences(cachedApplication);
         setDrawingPreferences(cachedDrawing);
         setKeyboardPanSpeedMultiplier(DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER);
+        setKeyboardShortcuts(resolveShortcutBindings(undefined));
         setPalmRejection(status?.palmRejection ?? false);
         setProfileDrawingPalettes(normalizeProfileDrawingPalettes(status?.drawingPalettes));
         setCanvasToolbarHeight(
@@ -131,8 +139,9 @@ export function useProfilePreferences({
     [applyProfileSettings],
   );
 
-  const currentProfileSettings = useCallback(
-    (): ProfileSettings => ({
+  const currentProfileSettings = useCallback((): ProfileSettings => {
+    const shortcutOverrides = shortcutOverridesFromBindings(keyboardShortcuts);
+    return {
       application: applicationPreferences,
       drawing: drawingPreferences,
       keyboardPanSpeedMultiplier,
@@ -140,17 +149,21 @@ export function useProfilePreferences({
       palmRejection,
       drawingPalettes: profileDrawingPalettes,
       favoritePageIds,
-    }),
-    [
-      applicationPreferences,
-      drawingPreferences,
-      keyboardPanSpeedMultiplier,
-      canvasToolbarHeight,
-      palmRejection,
-      profileDrawingPalettes,
-      favoritePageIds,
-    ],
-  );
+      // Profiles that keep the defaults leave the field out.
+      ...(Object.keys(shortcutOverrides).length === 0
+        ? {}
+        : { keyboardShortcuts: shortcutOverrides }),
+    };
+  }, [
+    applicationPreferences,
+    drawingPreferences,
+    keyboardPanSpeedMultiplier,
+    keyboardShortcuts,
+    canvasToolbarHeight,
+    palmRejection,
+    profileDrawingPalettes,
+    favoritePageIds,
+  ]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = applicationPreferences.theme;
@@ -305,6 +318,10 @@ export function useProfilePreferences({
     updateKeyboardPanSpeedMultiplier: (multiplier: number) => {
       if (!clientReadOnlyRef.current)
         setKeyboardPanSpeedMultiplier(readKeyboardPanSpeedMultiplier(multiplier));
+    },
+    keyboardShortcuts,
+    saveKeyboardShortcuts: (bindings: ShortcutBindings) => {
+      if (!clientReadOnlyRef.current) setKeyboardShortcuts(bindings);
     },
     savePalmRejection: (enabled: boolean) => {
       if (!clientReadOnlyRef.current) setPalmRejection(enabled);

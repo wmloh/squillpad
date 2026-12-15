@@ -25,6 +25,7 @@ import {
   type MarkdownColorStyleLibrary,
   type ShapeCanvasRecord,
   type ShapeStyle,
+  type ShortcutCommandId,
 } from "@squillpad/core-model";
 
 import { LockIcon, ToolIcon } from "./ToolIcon";
@@ -65,6 +66,7 @@ const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
 };
 
 import { canvasToolAction, type CanvasTool } from "./canvas-tool-actions";
+import { shortcutAria, titleWithShortcut, useShortcutBindings } from "./keyboard-shortcut-context";
 
 type CanvasToolAction = ReturnType<typeof canvasToolAction>;
 
@@ -76,7 +78,7 @@ const MORE_TOOLS = [
     title: "Table: drag to draw a grid of cells; Shift makes square cells",
     icon: <TableToolIcon />,
   },
-  { tool: "laser", label: "Laser", title: "Laser pointer (L)", icon: <LaserToolIcon /> },
+  { tool: "laser", label: "Laser", title: "Laser pointer", icon: <LaserToolIcon /> },
   {
     tool: "insert-space",
     label: "Insert space",
@@ -333,8 +335,9 @@ export function CanvasToolbar({
   const fillStyle = fillableShapes[0]?.style ?? activeShapeStyle;
   const toolbarRef = useRef<HTMLDivElement>(null);
   useToolbarDensity(toolbarRef, `${fullscreen}|${readOnly}|${allowLaserPointer}|${toolbarHeight}`);
+  const shortcuts = useShortcutBindings();
   const getToolAction = (candidate: CanvasTool) =>
-    canvasToolAction(candidate, tool, readOnly, allowLaserPointer, onToolChange);
+    canvasToolAction(candidate, tool, readOnly, allowLaserPointer, onToolChange, shortcuts);
   const activeShapeTool = isShapeTool(tool) ? tool : undefined;
   const shapeToolButtons = (["line", "arrow", "rectangle", "ellipse"] as const).map((shapeTool) => {
     const action = getToolAction(shapeTool);
@@ -380,7 +383,7 @@ export function CanvasToolbar({
         <ToolButton
           action={{ ...getToolAction("select"), active: !layersOpen && tool === "select" }}
           label="Select"
-          title="Select or lasso (S)"
+          title={titleWithShortcut("Select or lasso", shortcuts, "tool.select")}
           icon={<SelectToolIcon />}
         />
         <button
@@ -401,7 +404,7 @@ export function CanvasToolbar({
         <ToolButton
           action={{ ...getToolAction("pan"), active: !layersOpen && tool === "pan" }}
           label="Hand"
-          title="Hand (M; hold Space to drag or scroll; add Shift to scroll sideways)"
+          title={`${titleWithShortcut("Hand", shortcuts, "tool.pan")}; hold Space to drag or scroll; add Shift to scroll sideways`}
           icon={<HandToolIcon />}
         />
       </div>
@@ -414,25 +417,25 @@ export function CanvasToolbar({
         <ToolButton
           action={getToolAction("text")}
           label="Text"
-          title="Text (T)"
+          title={titleWithShortcut("Text", shortcuts, "tool.text")}
           icon={<TextToolIcon />}
         />
         <ToolButton
           action={getToolAction("pen")}
           label="Pen"
-          title="Pen (P)"
+          title={titleWithShortcut("Pen", shortcuts, "tool.pen")}
           icon={<PenToolIcon />}
         />
         <ToolButton
           action={getToolAction("highlighter")}
           label="Highlighter"
-          title="Highlighter (H)"
+          title={titleWithShortcut("Highlighter", shortcuts, "tool.highlighter")}
           icon={<HighlighterToolIcon />}
         />
         <ToolButton
           action={getToolAction("eraser")}
           label="Erase"
-          title="Erase (E)"
+          title={titleWithShortcut("Erase", shortcuts, "tool.eraser")}
           icon={<EraserToolIcon />}
         />
         <details
@@ -534,7 +537,9 @@ export function CanvasToolbar({
                 disabled={action.disabled}
                 aria-pressed={action.active}
                 aria-keyshortcuts={action.shortcut}
-                title={title}
+                title={
+                  moreTool === "laser" ? titleWithShortcut(title, shortcuts, "tool.laser") : title
+                }
                 onClick={action.select}
               >
                 {icon}
@@ -598,9 +603,9 @@ export function CanvasToolbar({
           >
             <button
               className="canvas-edit-history"
-              aria-keyshortcuts="Control+Z Meta+Z"
+              aria-keyshortcuts={shortcutAria(shortcuts, "edit.undo")}
               disabled={undo.disabled}
-              title="Undo (Ctrl/Cmd+Z)"
+              title={titleWithShortcut("Undo", shortcuts, "edit.undo")}
               onClick={undo.onClick}
             >
               <UndoIcon />
@@ -608,9 +613,9 @@ export function CanvasToolbar({
             </button>
             <button
               className="canvas-edit-history"
-              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+              aria-keyshortcuts={shortcutAria(shortcuts, "edit.redo")}
               disabled={redo.disabled}
-              title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
+              title={titleWithShortcut("Redo", shortcuts, "edit.redo")}
               onClick={redo.onClick}
             >
               <RedoIcon />
@@ -639,8 +644,8 @@ export function CanvasToolbar({
             <button
               disabled={selectionDisabled}
               aria-label="Delete selected objects"
-              aria-keyshortcuts="Delete Backspace"
-              title="Delete selected objects (Delete/Backspace)"
+              aria-keyshortcuts={shortcutAria(shortcuts, "edit.delete")}
+              title={titleWithShortcut("Delete selected objects", shortcuts, "edit.delete")}
               onClick={onDeleteSelection}
             >
               <DeleteIcon />
@@ -711,9 +716,9 @@ export function CanvasToolbar({
       >
         <button
           className="canvas-toolbar-button"
-          aria-keyshortcuts="Control+Z Meta+Z"
+          aria-keyshortcuts={shortcutAria(shortcuts, "edit.undo")}
           disabled={undo.disabled}
-          title="Undo (Ctrl/Cmd+Z)"
+          title={titleWithShortcut("Undo", shortcuts, "edit.undo")}
           onClick={undo.onClick}
         >
           <UndoIcon />
@@ -721,9 +726,9 @@ export function CanvasToolbar({
         </button>
         <button
           className="canvas-toolbar-button"
-          aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+          aria-keyshortcuts={shortcutAria(shortcuts, "edit.redo")}
           disabled={redo.disabled}
-          title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
+          title={titleWithShortcut("Redo", shortcuts, "edit.redo")}
           onClick={redo.onClick}
         >
           <RedoIcon />
@@ -832,8 +837,8 @@ export function CanvasToolbar({
               className="color-swatch"
               style={{ backgroundColor: color }}
               aria-label={`Use ink color ${color}`}
-              aria-keyshortcuts={String(index + 1)}
-              title={`Use ink color ${color} (${index + 1})`}
+              aria-keyshortcuts={shortcutAria(shortcuts, paletteCommand(index))}
+              title={titleWithShortcut(`Use ink color ${color}`, shortcuts, paletteCommand(index))}
               aria-pressed={
                 inkPaletteForControls.custom
                   ? inkPaletteForControls.selectedIndex === index
@@ -983,8 +988,12 @@ export function CanvasToolbar({
               className="color-swatch"
               style={{ backgroundColor: color }}
               aria-label={`Use shape color ${color}`}
-              aria-keyshortcuts={String(index + 1)}
-              title={`Use shape color ${color} (${index + 1})`}
+              aria-keyshortcuts={shortcutAria(shortcuts, paletteCommand(index))}
+              title={titleWithShortcut(
+                `Use shape color ${color}`,
+                shortcuts,
+                paletteCommand(index),
+              )}
               aria-pressed={
                 shapePaletteForControls.custom
                   ? shapePaletteForControls.selectedIndex === index
@@ -2115,4 +2124,8 @@ function FullscreenExitIcon() {
       <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />
     </ToolIcon>
   );
+}
+
+function paletteCommand(index: number): ShortcutCommandId {
+  return `palette.${index + 1}` as ShortcutCommandId;
 }

@@ -265,7 +265,18 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
     },
     keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
     ...optionalFavorites(settings.favoritePageIds),
+    ...(settings.keyboardShortcuts === undefined
+      ? {}
+      : { keyboardShortcuts: cloneShortcutOverrides(settings.keyboardShortcuts) }),
   };
+}
+
+function cloneShortcutOverrides(
+  overrides: NonNullable<ProfileSettings["keyboardShortcuts"]>,
+): NonNullable<ProfileSettings["keyboardShortcuts"]> {
+  return Object.fromEntries(
+    Object.entries(overrides).map(([id, chords]) => [id, [...(chords ?? [])]]),
+  );
 }
 
 function clonePalette(

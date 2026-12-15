@@ -298,6 +298,21 @@
 .settings-select-control select {
   max-width: 9rem;
 }
+.settings-row-button {
+  min-height: var(--ui-control-height-menu);
+  padding: var(--ui-space-2) var(--ui-control-padding-inline);
+  border: var(--ui-control-border-width) solid var(--app-neutral-border-color);
+  border-radius: var(--ui-control-radius);
+  color: var(--app-text);
+  font: inherit;
+  white-space: nowrap;
+  background: var(--floating-control-fill);
+}
+.settings-row-button:hover,
+.settings-row-button:focus-visible {
+  border-color: var(--app-accent-border);
+  background: var(--floating-control-fill-strong);
+}
 .settings-fineprint {
   color: var(--app-muted);
   font-size: var(--type-caption-size);

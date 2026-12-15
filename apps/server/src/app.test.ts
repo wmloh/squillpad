@@ -490,6 +490,7 @@ describe("host server", () => {
       ...DEFAULT_PROFILE_SETTINGS,
       application: { theme: "dark" as const, pageBackground: "ruled" as const },
       keyboardPanSpeedMultiplier: 2.5,
+      keyboardShortcuts: { "tool.pen": ["Alt+P"], "navigation.home": ["Alt+Shift+H"] },
     };
     const saved = await fetch(`${base}/api/profile/settings`, {
       method: "PUT",
@@ -516,7 +517,11 @@ describe("host server", () => {
       headers: profile,
     });
     const exported = (await exportedResponse.json()) as Record<string, unknown>;
-    expect(exported).toMatchObject({ format: "squillpad-profile-settings", schemaVersion: 1 });
+    expect(exported).toMatchObject({
+      format: "squillpad-profile-settings",
+      schemaVersion: 1,
+      settings: { keyboardShortcuts: settings.keyboardShortcuts },
+    });
     expect(exported).not.toHaveProperty("username");
     expect(exported).not.toHaveProperty("password");
 

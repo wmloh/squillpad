@@ -413,6 +413,200 @@
   color: var(--app-muted);
   font-size: var(--type-secondary-size);
 }
+/* Keyboard shortcuts: a searchable command list with key recording. */
+.shortcuts-dialog {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+}
+.shortcuts-dialog__icon {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.shortcuts-dialog__toolbar,
+.shortcuts-dialog__notice,
+.shortcuts-dialog__list {
+  grid-column: 1 / -1;
+}
+.shortcuts-dialog__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-4);
+}
+.shortcuts-dialog__search {
+  flex: 1 1 12rem;
+}
+.shortcuts-dialog__toolbar input,
+.shortcuts-dialog__toolbar select,
+.shortcuts-dialog__toolbar button,
+.shortcuts-dialog__notice button,
+.shortcuts-dialog__row-actions button {
+  min-height: var(--ui-control-height-menu);
+  padding: var(--ui-space-2) var(--ui-control-padding-inline);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  font: inherit;
+  background: var(--app-surface-muted);
+}
+.shortcuts-dialog__toolbar :is(input, select, button):hover:not(:disabled),
+.shortcuts-dialog__toolbar :is(input, select, button):focus-visible,
+.shortcuts-dialog__notice button:hover,
+.shortcuts-dialog__notice button:focus-visible,
+.shortcuts-dialog__row-actions button:hover:not(:disabled),
+.shortcuts-dialog__row-actions button:focus-visible {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.shortcuts-dialog :is(input, select, button):focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.shortcuts-dialog button:disabled,
+.shortcuts-dialog select:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.shortcuts-dialog__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  margin: 0;
+  padding: var(--ui-space-4) var(--ui-space-8);
+  border: var(--ui-control-border-width) solid var(--app-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-muted);
+  background: var(--app-surface-muted);
+}
+.shortcuts-dialog__notice.is-warning {
+  border-color: color-mix(in srgb, var(--app-status-warning) 55%, transparent);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-status-warning) 14%, var(--app-surface-muted));
+}
+.shortcuts-dialog__notice.is-error {
+  border-color: color-mix(in srgb, var(--app-danger) 45%, transparent);
+  color: var(--app-text);
+  background: var(--app-danger-background);
+}
+.shortcuts-dialog__notice-actions {
+  display: inline-flex;
+  gap: var(--ui-space-3);
+}
+.shortcuts-dialog__list {
+  min-height: 0;
+  max-height: min(28rem, 55vh);
+  overflow-y: auto;
+  padding-right: var(--ui-space-2);
+}
+.shortcuts-dialog__group + .shortcuts-dialog__group {
+  margin-top: var(--ui-space-8);
+}
+.shortcuts-dialog__group h3 {
+  margin: 0 0 var(--ui-space-3);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
+}
+.shortcuts-dialog__group ul {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shortcuts-dialog__group li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ui-space-6);
+  min-height: 2.4rem;
+  padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-2) var(--ui-space-8);
+  border: var(--ui-control-border-width) solid transparent;
+  border-radius: var(--ui-radius-action);
+}
+.shortcuts-dialog__group li:hover,
+.shortcuts-dialog__group li:focus-within {
+  border-color: var(--app-border);
+  background: color-mix(in srgb, var(--app-surface-muted) 70%, transparent);
+}
+.shortcuts-dialog__group li.is-changed .shortcuts-dialog__label::after {
+  content: " •";
+  color: var(--app-accent);
+}
+.shortcuts-dialog__chords {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ui-space-3);
+}
+.shortcuts-dialog__chord {
+  display: inline-flex;
+  align-items: center;
+}
+.shortcuts-dialog__key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: 1.9rem;
+  padding: 0 var(--ui-space-4);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action) 0 0 var(--ui-radius-action);
+  color: var(--app-text);
+  background: var(--app-surface);
+}
+.shortcuts-dialog__key.is-recording {
+  border-radius: var(--ui-radius-action);
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.shortcuts-dialog__key kbd {
+  font-family: var(--app-font-family-mono);
+  font-size: var(--type-secondary-size);
+}
+.shortcuts-dialog__key:hover:not(:disabled),
+.shortcuts-dialog__remove:hover:not(:disabled) {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.shortcuts-dialog__remove {
+  min-height: 1.9rem;
+  padding: 0 var(--ui-space-3);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-left: 0;
+  border-radius: 0 var(--ui-radius-action) var(--ui-radius-action) 0;
+  color: var(--app-muted);
+  background: var(--app-surface);
+}
+.shortcuts-dialog__reserved {
+  display: inline-grid;
+  width: 1rem;
+  height: 1rem;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--app-background);
+  background: var(--app-status-warning);
+  font-size: 0.7rem;
+  font-weight: var(--type-weight-strong);
+}
+.shortcuts-dialog__unbound,
+.shortcuts-dialog__empty {
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.shortcuts-dialog__row-actions {
+  display: inline-flex;
+  gap: var(--ui-space-2);
+}
+.shortcuts-dialog__row-actions button {
+  width: 2rem;
+  padding: 0;
+}
 /* Shared template library: a list with a preview, or the save form. */
 .template-dialog {
   width: min(46rem, calc(100vw - 2rem));

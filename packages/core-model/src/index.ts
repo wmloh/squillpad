@@ -14,6 +14,7 @@ export * from "./recycle-bin.js";
 export * from "./templates.js";
 export * from "./starter-templates.js";
 export * from "./profile-settings.js";
+export * from "./keyboard-shortcuts.js";
 export * from "./project-preferences.js";
 export * from "./project-settings.js";
 export * from "./value-normalization.js";

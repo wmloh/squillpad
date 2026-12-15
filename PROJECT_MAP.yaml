@@ -10,6 +10,7 @@ apps/:
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
+      "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
       "{NotebookHome.tsx,useNotebookDashboard.ts}": Home dashboard with due board cards, open tasks, recent changes, shortcuts and create actions
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
@@ -51,7 +52,8 @@ packages/:
       kanban-board.ts: Kanban board layout, order keys, Done column and WIP limits, card details and chips, edits and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion, and due-card listing
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, spatial queries, and rotated, triangle or table shape geometry
-      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages
+      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
+      keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown and board ordering and export
       markdown-tasks.ts: Unchecked Markdown task items and ticking
@@ -90,6 +92,7 @@ packages/:
       "canvas-{navigation-gesture,two-finger-tap,radial-hold,selection-gesture}.ts": Pointer navigation, two-finger undo tap, long press, and grouped selection
       "canvas-{clipboard-commands,file-commands,operation-failure}.ts": Clipboard, import, export, and retries
       "canvas-{history,clipboard,tool-actions,types}.ts": Undo, clipboard data, tool availability, and UI types
+      keyboard-shortcut-context.ts: Active shortcut bindings for canvas key matching and control hints
       "canvas-template{s,-context}.ts": Template capture, insertion with remapped IDs, and the /template command context
       "{drawing-*,ink-*,geometry-preview}.ts": Drawing tools, preferences, ink, shapes, and tables
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls

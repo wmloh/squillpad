@@ -29,6 +29,7 @@ import { hasUnacknowledgedEdits, type SynchronizationStatus } from "@squillpad/s
 import {
   CanvasSession,
   KanbanBoardContext,
+  KeyboardShortcutsContext,
   MOTION_LAYOUT_MS,
   PageLinkContext,
   closeAnimatedMenuOnEscape,
@@ -58,6 +59,9 @@ import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
 import { usePageShortcuts } from "./usePageShortcuts";
 import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./PageLinks";
 import { TemplateDialog, type TemplateRequest } from "./TemplateDialog";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
+import { useAppShortcuts, type AppShortcutHandlers } from "./useAppShortcuts";
+import { isPageHidden, listedPages } from "./hierarchy-visibility";
 import { loadTemplate, loadTemplateAsset } from "./template-api";
 import { navigateToHome, navigateToPage } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
@@ -304,6 +308,7 @@ export function App() {
     setOperationFailure(undefined);
   }, [selection.pageId]);
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
+  const [keyboardShortcutsOpen, setKeyboardShortcutsOpen] = useState(false);
   /** The open page as template commands see it when they run. */
   const templateTargetRef = useRef<{ sectionId: string; pageId: string; title: string }>(undefined);
   templateTargetRef.current =
@@ -463,6 +468,8 @@ export function App() {
     savePalmRejection,
     profileDrawingPalettes,
     saveProfileDrawingPalettes,
+    keyboardShortcuts,
+    saveKeyboardShortcuts,
     canvasToolbarHeight,
     canvasToolbarHeightDraft,
     setCanvasToolbarHeightDraft,
@@ -853,6 +860,9 @@ export function App() {
     synchronization.syncNow();
   };
 
+  const appShortcutHandlersRef = useRef<AppShortcutHandlers>({});
+  useAppShortcuts(keyboardShortcuts, appShortcutHandlersRef);
+
   if (loading) {
     return (
       <main className="loading-screen">
@@ -1218,8 +1228,35 @@ export function App() {
       ? `${selectedSaveSnapshot.error}\n${saveTooltip}`
       : saveTooltip;
   const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus, lanSharingEnabled);
+  const stepSelectedPage = (step: -1 | 1) => {
+    if (selectedSection === undefined || selectedPage === undefined) return false;
+    if (navigationDisabled) return true;
+    const filter = isPageHidden(selectedSection, selectedPage) ? "archived" : "active";
+    const pages = listedPages(selectedSection, filter);
+    const index = pages.findIndex((page) => page.id === selectedPage.id);
+    const next = index < 0 ? undefined : pages[index + step];
+    if (next !== undefined) navigateToSelectedSectionPage(next.id);
+    return true;
+  };
+  appShortcutHandlersRef.current = {
+    "page.save": () => {
+      if (selectedPage === undefined) return false;
+      // The browser's own Save page dialog never applies inside a notebook page.
+      if (manualSaveActive && hostSession && !clientReadOnly) void saveCurrentPage(selectedPage.id);
+      return true;
+    },
+    "view.fullscreen": () => {
+      if (selectedPage === undefined) return false;
+      toggleCanvasFullscreen(!canvasFullscreen);
+      return true;
+    },
+    "view.sidebar": () => toggleNavigation(),
+    "navigation.home": () => openHome(),
+    "navigation.previousPage": () => stepSelectedPage(-1),
+    "navigation.nextPage": () => stepSelectedPage(1),
+  };
 
-  return (
+  const notebookApp = (
     <main
       ref={notebookAppRef}
       className={`notebook-app ${canvasFullscreen ? "is-canvas-fullscreen" : ""}`}
@@ -1344,6 +1381,7 @@ export function App() {
             if (hostSessionRef.current) void command({ action: "update-lan-hosting", enabled });
           },
           onPasswordsRequiredChange: (required) => void updatePasswordsRequired(required),
+          onOpenKeyboardShortcuts: () => setKeyboardShortcutsOpen(true),
         }}
         onCreateSection={createSection}
         onCreatePage={createPage}
@@ -1606,7 +1644,21 @@ export function App() {
         onCancel={() => setPendingPurge(undefined)}
         fallbackFocus={() => recycleBinRef.current?.querySelector("summary")}
       />
+      <KeyboardShortcutsDialog
+        open={keyboardShortcutsOpen}
+        bindings={keyboardShortcuts}
+        readOnly={clientReadOnly}
+        onChange={saveKeyboardShortcuts}
+        onClose={() => setKeyboardShortcutsOpen(false)}
+        fallbackFocus={() => sectionSettingsRef.current?.querySelector("summary")}
+      />
     </main>
+  );
+
+  return (
+    <KeyboardShortcutsContext.Provider value={keyboardShortcuts}>
+      {notebookApp}
+    </KeyboardShortcutsContext.Provider>
   );
 }
 

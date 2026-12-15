@@ -20,6 +20,7 @@ import {
   ANIMATED_MENU_CLOSE,
   CANVAS_TOOLBAR_HEIGHT_MAX,
   CANVAS_TOOLBAR_HEIGHT_MIN,
+  closeAnimatedMenu,
   finishAnimatedMenu,
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
@@ -66,6 +67,7 @@ export interface AppSettingsProps {
   readonly onImportProjectSettings: (event: ChangeEvent<HTMLInputElement>) => void;
   readonly onLanHostingEnabledChange: (enabled: boolean) => void;
   readonly onPasswordsRequiredChange: (required: boolean) => void;
+  readonly onOpenKeyboardShortcuts: () => void;
 }
 
 export function AppSettings({
@@ -101,6 +103,7 @@ export function AppSettings({
   onImportProjectSettings,
   onLanHostingEnabledChange,
   onPasswordsRequiredChange,
+  onOpenKeyboardShortcuts,
 }: AppSettingsProps) {
   useFooterMenuPosition(detailsRef);
 
@@ -212,6 +215,25 @@ export function AppSettings({
               />
               <output>{formatKeyboardPanSpeedMultiplier(keyboardPanSpeedMultiplier)}</output>
             </label>
+            <div className="settings-select-control">
+              <span>Keyboard shortcuts</span>
+              <button
+                type="button"
+                className="settings-row-button"
+                aria-label="Keyboard shortcuts"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  // The dialog grows from and returns focus to the Settings button.
+                  const details = detailsRef.current;
+                  const summary = details?.querySelector("summary");
+                  summary?.focus({ preventScroll: true });
+                  if (details !== null) closeAnimatedMenu(details);
+                  onOpenKeyboardShortcuts();
+                }}
+              >
+                Customize…
+              </button>
+            </div>
           </SettingsGroup>
           <SettingsGroup id="settings-profile-input" title="Pen and touch">
             <ToggleSwitch

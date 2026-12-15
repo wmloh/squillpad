@@ -1,0 +1,46 @@
+import { createContext, useContext } from "react";
+import {
+  DEFAULT_SHORTCUT_BINDINGS,
+  ariaKeyShortcuts,
+  formatShortcutChord,
+  type ShortcutBindings,
+  type ShortcutCommandId,
+} from "@squillpad/core-model";
+
+/** The keyboard shortcuts in effect; canvases and toolbars read them for matching and hints. */
+export const KeyboardShortcutsContext = createContext<ShortcutBindings>(DEFAULT_SHORTCUT_BINDINGS);
+
+export function useShortcutBindings(): ShortcutBindings {
+  return useContext(KeyboardShortcutsContext);
+}
+
+/** Whether chords should be shown with Apple modifier names. */
+export function isApplePlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+}
+
+/** A command's chords for display, such as `Ctrl+Shift+Z or Ctrl+Y`. */
+export function shortcutHint(
+  bindings: ShortcutBindings,
+  id: ShortcutCommandId,
+): string | undefined {
+  const chords = bindings[id];
+  if (chords.length === 0) return undefined;
+  const apple = isApplePlatform();
+  return chords.map((chord) => formatShortcutChord(chord, apple)).join(" or ");
+}
+
+/** A control title followed by its shortcut hint, when the command has one. */
+export function titleWithShortcut(
+  title: string,
+  bindings: ShortcutBindings,
+  id: ShortcutCommandId,
+): string {
+  const hint = shortcutHint(bindings, id);
+  return hint === undefined ? title : `${title} (${hint})`;
+}
+
+export function shortcutAria(bindings: ShortcutBindings, id: ShortcutCommandId) {
+  return ariaKeyShortcuts(bindings[id]);
+}
