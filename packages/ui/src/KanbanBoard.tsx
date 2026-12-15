@@ -1,7 +1,9 @@
 import {
   addBoardCard,
+  addBoardCardFromTemplate,
   addBoardColumn,
   BOARD_CARD_LINE_HEIGHT,
+  BOARD_CARD_MAX,
   BOARD_COLUMN_GAP,
   BOARD_COLUMN_HEADER_HEIGHT,
   BOARD_COLUMN_MAX,
@@ -15,6 +17,7 @@ import {
   boardDoneColumnId,
   boardFilterMatches,
   boardLayout,
+  cardTemplateViolations,
   EMPTY_BOARD_FILTER,
   isBoardFilterActive,
   localIsoDate,
@@ -33,10 +36,12 @@ import {
   type BoardCanvasRecord,
   type BoardFilter,
   type BoardLayout,
+  type CardTemplate,
   type PageLinkTarget,
 } from "@squillpad/core-model";
 import {
   memo,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -49,7 +54,12 @@ import {
 
 import { dismissAnimatedMenuFromInteraction } from "./animated-menu";
 import { KanbanBoardFilter } from "./KanbanBoardFilter";
-import { KanbanCardChips, KanbanCardDetails, openKanbanCardDetails } from "./KanbanCardDetails";
+import {
+  KanbanBoardContext,
+  KanbanCardChips,
+  KanbanCardDetails,
+  openKanbanCardDetails,
+} from "./KanbanCardDetails";
 import { KanbanMenu } from "./KanbanMenu";
 import { usePageLinks, type PageLinkServices } from "./page-links";
 
@@ -208,6 +218,11 @@ const KanbanBoardView = memo(function KanbanBoardView({
   dropTextOnBoard,
 }: KanbanBoardViewProps) {
   const links = usePageLinks();
+  const {
+    cardTemplates = [],
+    manageCardTemplates,
+    fillCardTemplate,
+  } = useContext(KanbanBoardContext);
   const today = localIsoDate();
   const detailed = boardDensity(board) === "detailed";
   const layout = boardLayout(board);
@@ -227,6 +242,21 @@ const KanbanBoardView = memo(function KanbanBoardView({
     [board, filter, today, noteSources],
   );
   const cardTotal = Object.keys(board.cards).length;
+  const templateChoices = fillCardTemplate === undefined ? [] : cardTemplates;
+
+  /** Asks the host for a template card's values, then adds the card as one undo step. */
+  const addFromTemplate = (columnId: string, template: CardTemplate) => {
+    void fillCardTemplate?.({ board, columnId, template }).then((result) => {
+      if (result === undefined) return;
+      const id = createId();
+      onUpdate((latest) =>
+        addBoardCardFromTemplate(latest, columnId, id, result.template, result.draft, createId),
+      );
+      const notes = result.draft.notes.trim();
+      if (notes.length > 0) onNoteChange?.(id, notes);
+      focusCardSoon(rootRef.current, id);
+    });
+  };
 
   useEffect(() => {
     if (!interactive) {
@@ -488,6 +518,13 @@ const KanbanBoardView = memo(function KanbanBoardView({
             <span>Detailed</span>
           </button>
         )}
+        {interactive && manageCardTemplates !== undefined && (
+          <KanbanMenu label="Board actions" className="kanban-board__menu">
+            <button type="button" onClick={() => manageCardTemplates()}>
+              Card templates…
+            </button>
+          </KanbanMenu>
+        )}
         {interactive && (
           <button
             type="button"
@@ -685,6 +722,12 @@ const KanbanBoardView = memo(function KanbanBoardView({
             );
           }
           const isEditing = editing?.kind === "card" && editing.id === card.id;
+          const template =
+            card.card.template === undefined
+              ? undefined
+              : cardTemplates.find((item) => item.id === card.card.template);
+          const problems =
+            template === undefined ? [] : cardTemplateViolations(template, board, card.card);
           const linked =
             card.card.pageId === undefined ? undefined : linkedPage(links, card.card.pageId);
           return (
@@ -716,6 +759,16 @@ const KanbanBoardView = memo(function KanbanBoardView({
                 setEditing({ kind: "card", id: card.id });
               }}
             >
+              {problems.length > 0 && (
+                <span
+                  className="kanban-card__warning"
+                  role="img"
+                  aria-label={`Does not follow template ${template!.name}: ${problems.map((problem) => problem.message).join("; ")}`}
+                  title={`Does not follow template ${template!.name}:\n${problems.map((problem) => `• ${problem.message}`).join("\n")}`}
+                >
+                  !
+                </span>
+              )}
               {isEditing ? (
                 <InlineText
                   multiline
@@ -888,23 +941,56 @@ const KanbanBoardView = memo(function KanbanBoardView({
               />
             </div>
           ) : (
-            <button
+            <div
               key={`add-${column.id}`}
-              type="button"
-              className="kanban-button kanban-add-card"
-              data-canvas-editor="active"
+              className={`kanban-add-card-group${templateChoices.length > 0 ? " has-templates" : ""}`}
               style={{
                 left: column.addCard.x,
                 top: column.addCard.y,
                 width: column.addCard.width,
                 height: column.addCard.height,
               }}
-              title={`Add a card to ${column.column.name}`}
-              onClick={() => setEditing({ kind: "add-card", columnId: column.id })}
             >
-              <PlusIcon />
-              <span>Add card</span>
-            </button>
+              <button
+                type="button"
+                className="kanban-button kanban-add-card"
+                data-canvas-editor="active"
+                title={`Add a blank card to ${column.column.name}`}
+                onClick={() => setEditing({ kind: "add-card", columnId: column.id })}
+              >
+                <PlusIcon />
+                <span>Add card</span>
+              </button>
+              {templateChoices.length > 0 && (
+                <KanbanMenu
+                  label={`Add a card to ${column.column.name} from a template`}
+                  className="kanban-add-card__templates"
+                  trigger={
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ kind: "add-card", columnId: column.id })}
+                  >
+                    Blank card
+                  </button>
+                  {templateChoices.map((template) => (
+                    <button
+                      key={template.id}
+                      type="button"
+                      disabled={cardTotal >= BOARD_CARD_MAX}
+                      title={template.description || `New ${template.name} card`}
+                      onClick={() => addFromTemplate(column.id, template)}
+                    >
+                      {template.name}
+                    </button>
+                  ))}
+                </KanbanMenu>
+              )}
+            </div>
           ),
         )}
       {target !== undefined && (

@@ -1734,14 +1734,23 @@
   font-weight: 650;
 }
 .kanban-column__count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   min-width: 20px;
+  height: 20px;
   padding: 0 6px;
   border-radius: 999px;
   color: var(--app-muted);
   background: color-mix(in srgb, var(--app-text) 8%, transparent);
   font-size: 12px;
-  line-height: 20px;
-  text-align: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  /* Centers the digits optically instead of on the font's ascent and descent. */
+  text-box: trim-both cap alphabetic;
+  white-space: nowrap;
 }
 .kanban-card {
   display: flex;
@@ -2475,4 +2484,68 @@
     outline: 3px solid var(--app-accent-border);
     outline-offset: 2px;
   }
+}
+/* Card templates on boards. */
+.kanban-add-card-group {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+}
+.kanban-add-card-group > .kanban-add-card {
+  position: static;
+  flex: 1;
+  min-width: 0;
+}
+.kanban-add-card__templates > summary {
+  height: 100%;
+}
+.kanban-menu > summary svg path[d^="M6 9"] {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.kanban-card__warning {
+  position: absolute;
+  z-index: 2;
+  top: -7px;
+  left: -7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--app-surface);
+  background: var(--app-danger);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.kanban-chip.is-field {
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--kanban-chip-color, var(--app-text)) 14%, transparent);
+}
+.kanban-details__blocked,
+.kanban-detail__violations {
+  margin: 0;
+  color: var(--app-danger);
+  font-size: 12px;
+}
+.kanban-detail__violations {
+  padding-left: 1rem;
+}
+.kanban-detail__template-name {
+  color: var(--app-muted);
+  font-size: 12px;
+}
+.kanban-template-field {
+  display: grid;
+  gap: 4px;
+}
+.kanban-template-field__name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.kanban-template-field__required {
+  color: var(--app-danger);
 }

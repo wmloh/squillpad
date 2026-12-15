@@ -47,7 +47,13 @@ export {
 } from "./motion";
 export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
 export { PageLinkContext, type PageLinkServices } from "./page-links";
-export { KanbanBoardContext, type KanbanBoardServices } from "./KanbanCardDetails";
+export {
+  BOARD_COLOR_PALETTE,
+  KanbanBoardContext,
+  type KanbanBoardServices,
+  type KanbanCardTemplateRequest,
+  type KanbanCardTemplateResult,
+} from "./KanbanCardDetails";
 export {
   MarkdownPreview,
   renderMarkdownPreviewHtml,
@@ -168,3 +174,4 @@ export {
   shortcutHint,
   useShortcutBindings,
 } from "./keyboard-shortcut-context";
+export { randomId } from "./random-id";

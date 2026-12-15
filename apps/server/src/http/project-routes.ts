@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   createProjectSettingsExport,
   isAutosaveIntervalSeconds,
+  isCardTemplate,
   isLaserPointerSettings,
   isMarkdownBoxAppearance,
   isMarkdownColorStyleLibrary,
@@ -13,6 +14,7 @@ import {
   MARKDOWN_FONT_SIZE_MAX,
   MARKDOWN_FONT_SIZE_MIN,
   type AutosaveIntervalSeconds,
+  type CardTemplate,
   type CanvasRecord,
   type CanvasLayer,
   type LaserPointerSettings,
@@ -517,6 +519,13 @@ async function executeHierarchyCommand(
       return hierarchy.updateMarkdownBoxAppearance(requiredMarkdownBoxAppearance(body));
     case "update-markdown-color-styles":
       return hierarchy.updateMarkdownColorStyles(requiredMarkdownColorStyles(body));
+    case "save-card-template":
+      return hierarchy.saveCardTemplate(requiredCardTemplate(body));
+    case "delete-card-template": {
+      const templateId = requiredString(body, "templateId");
+      assertId(templateId);
+      return hierarchy.deleteCardTemplate(templateId);
+    }
     case "update-laser-pointer-settings":
       return hierarchy.updateLaserPointerSettings(requiredLaserPointerSettings(body));
     case "update-lan-sharing-default":
@@ -581,6 +590,13 @@ function requiredMarkdownColorStyles(body: JsonBody): MarkdownColorStyleLibrary 
     throw new Error("library has an invalid Markdown color-style shape");
   }
   return body.library;
+}
+
+function requiredCardTemplate(body: JsonBody): CardTemplate {
+  if (!isCardTemplate(body.template)) {
+    throw new Error("template is not a valid card template");
+  }
+  return body.template;
 }
 
 function requiredLaserPointerSettings(body: JsonBody): LaserPointerSettings {

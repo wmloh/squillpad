@@ -5,10 +5,13 @@ import {
   EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   readAutosaveIntervalSeconds,
+  readCardTemplates,
+  sortCardTemplates,
   readLaserPointerSettings,
   readMarkdownBoxAppearance,
   readMarkdownColorStyles,
   type AutosaveIntervalSeconds,
+  type CardTemplate,
   type LaserPointerSettings,
   type MarkdownBoxAppearance,
   type MarkdownColorStyleLibrary,
@@ -25,6 +28,7 @@ export function projectPreferences(
     laserPointerSettings: readLaserPointerSettings(metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
     autosaveIntervalSeconds:
       readAutosaveIntervalSeconds(metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
+    cardTemplates: readCardTemplates(metadata),
   };
 }
 
@@ -90,8 +94,31 @@ export function useProjectPreferences(
     void command({ action: "update-autosave-frequency", intervalSeconds: seconds });
   };
 
+  const saveCardTemplate = (template: CardTemplate) => {
+    if (clientReadOnlyRef.current) return;
+    patch(
+      "cardTemplates",
+      sortCardTemplates([
+        ...preferences.cardTemplates.filter((item) => item.id !== template.id),
+        template,
+      ]),
+    );
+    void command({ action: "save-card-template", template });
+  };
+
+  const deleteCardTemplate = (templateId: string) => {
+    if (clientReadOnlyRef.current) return;
+    patch(
+      "cardTemplates",
+      preferences.cardTemplates.filter((item) => item.id !== templateId),
+    );
+    void command({ action: "delete-card-template", templateId });
+  };
+
   return {
     ...preferences,
+    saveCardTemplate,
+    deleteCardTemplate,
     updateMarkdownBoxAppearance,
     updateMarkdownColorStyles,
     updateLaserPointerSettings,

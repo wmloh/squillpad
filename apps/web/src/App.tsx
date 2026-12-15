@@ -70,6 +70,7 @@ import type { NotebookDueCard, NotebookTask } from "./app-types";
 import { useProfilePreferences } from "./useProfilePreferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
+import { useKanbanCardTemplates } from "./CardTemplates";
 import type { HealthRevealTarget } from "./NotebookHealth";
 import type { RepositorySynchronizationHandle } from "./RepositorySynchronization";
 import { AppChrome, PowerIcon, type OperationFailureNotice } from "./AppChrome";
@@ -528,6 +529,9 @@ export function App() {
     markdownColorStyles,
     laserPointerSettings,
     autosaveIntervalSeconds,
+    cardTemplates,
+    saveCardTemplate,
+    deleteCardTemplate,
     updateMarkdownBoxAppearance,
     updateMarkdownColorStyles,
     updateLaserPointerSettings,
@@ -815,7 +819,13 @@ export function App() {
       cancelled = true;
     };
   }, [authenticatedUsername, hierarchy?.notebook.projectId]);
-  const kanbanBoardServices = useMemo(() => ({ assignees: profileNames }), [profileNames]);
+  const { services: kanbanBoardServices, dialogs: cardTemplateDialogs } = useKanbanCardTemplates({
+    templates: cardTemplates,
+    assignees: profileNames,
+    canManage: !clientReadOnly,
+    onSave: saveCardTemplate,
+    onDelete: deleteCardTemplate,
+  });
 
   useEffect(() => {
     if (hierarchy === undefined) return;
@@ -1599,6 +1609,7 @@ export function App() {
         onRestore={restoreLinkedPage}
         onClose={() => setPageLinkPrompt(undefined)}
       />
+      {cardTemplateDialogs}
       <ConfirmationDialog
         open={pendingDeletion !== undefined}
         title={pendingDeletion?.kind === "section" ? "Delete section?" : "Delete page?"}

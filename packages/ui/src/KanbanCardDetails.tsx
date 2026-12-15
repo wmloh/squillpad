@@ -11,7 +11,18 @@ import {
   BOARD_LABEL_NAME_MAX,
   BOARD_TEXT_MAX,
   boardCardChipRows,
+  boardCardTemplateInfo,
   boardDueState,
+  boardLabelIdByName,
+  cardBuiltinRequirement,
+  cardTemplateEditBlock,
+  cardTemplateViolations,
+  setBoardCardField,
+  withBoardTemplateSnapshot,
+  type CardFieldValue,
+  type CardTemplate,
+  type CardTemplateDraft,
+  type CardTemplateField,
   deleteBoardChecklistItem,
   deleteBoardLabel,
   isBoardDate,
@@ -49,11 +60,34 @@ import {
 import { KanbanMenu } from "./KanbanMenu";
 import { MarkdownPreview } from "./MarkdownPreview";
 
+/** What a board asks the host for when a card is added from a template. */
+export interface KanbanCardTemplateRequest {
+  readonly board: BoardCanvasRecord;
+  readonly columnId: string;
+  readonly template: CardTemplate;
+}
+
+/** The filled-in form; `template` is the template as it was when the form was submitted. */
+export interface KanbanCardTemplateResult {
+  readonly template: CardTemplate;
+  readonly draft: CardTemplateDraft;
+}
+
 /** Board services from the host application, such as assignee suggestions. */
 export interface KanbanBoardServices {
   /** Names offered for the assignee field; free text is accepted too. */
   readonly assignees: readonly string[];
+  /** Project card templates; templated cards follow the live template with their ID. */
+  readonly cardTemplates?: readonly CardTemplate[];
+  /** Opens the project card template manager; absent when templates cannot be changed. */
+  readonly manageCardTemplates?: (() => void) | undefined;
+  /** Asks for a new card's values from a template; resolves undefined when cancelled. */
+  readonly fillCardTemplate?:
+    | ((request: KanbanCardTemplateRequest) => Promise<KanbanCardTemplateResult | undefined>)
+    | undefined;
 }
+
+const NO_TEMPLATES: readonly CardTemplate[] = [];
 
 export const KanbanBoardContext = createContext<KanbanBoardServices>({ assignees: [] });
 
@@ -127,7 +161,7 @@ export function KanbanCardChips({
             >
               <span className="visually-hidden">{chipDescription(chip, dueToday)}</span>
               <span className="kanban-chip__content" aria-hidden="true">
-                <ChipIcon kind={chip.kind} />
+                <ChipIcon chip={chip} />
                 {chip.text.length > 0 && <span className="kanban-chip__text">{chip.text}</span>}
               </span>
             </span>
@@ -157,8 +191,11 @@ function chipDescription(chip: BoardCardChip, today: string | undefined): string
       : chip.description;
 }
 
-function ChipIcon({ kind }: { readonly kind: BoardCardChip["kind"] }) {
-  if (kind === "label") return <span className="kanban-chip__dot" />;
+function ChipIcon({ chip }: { readonly chip: BoardCardChip }) {
+  const kind = chip.kind;
+  if (kind === "label" || (kind === "field" && chip.color !== undefined)) {
+    return <span className="kanban-chip__dot" />;
+  }
   const paths: Partial<Record<BoardCardChip["kind"], string>> = {
     due: "M7 3v3M17 3v3M4 9h16M5 5h14v15H5z",
     checklist: "M4 12l5 5L20 6",
@@ -209,14 +246,35 @@ export function KanbanCardDetails({
   const [added, setAdded] = useState<ReadonlySet<BoardCardDetailField>>(new Set());
   const [focusField, setFocusField] = useState<BoardCardDetailField>();
   const [editingNotes, setEditingNotes] = useState(false);
+  const [blocked, setBlocked] = useState<string>();
+  const { cardTemplates = NO_TEMPLATES } = useContext(KanbanBoardContext);
+  const info = boardCardTemplateInfo(board, card, cardTemplates);
+  const live = info?.template;
+  const violations = open && live !== undefined ? cardTemplateViolations(live, board, card) : [];
+  const requirement = (field: BoardCardDetailField) =>
+    live === undefined ? "optional" : cardBuiltinRequirement(live, field);
   const present = BOARD_CARD_DETAIL_FIELDS.filter((field) => card[field] !== undefined);
   const shown = BOARD_CARD_DETAIL_FIELDS.filter(
     (field) => card[field] !== undefined || added.has(field),
   );
-  const available = BOARD_CARD_DETAIL_FIELDS.filter((field) => !shown.includes(field));
+  const available = BOARD_CARD_DETAIL_FIELDS.filter(
+    (field) => !shown.includes(field) && requirement(field) !== "hidden",
+  );
   const title = card.title || "Untitled";
+  // Edits that would add a template violation are refused with the reason.
   const update = (change: (latest: BoardCanvasRecord) => BoardCanvasRecord) => {
-    if (editable) onUpdate(change);
+    if (!editable) return;
+    if (live !== undefined) {
+      const reason = cardTemplateEditBlock(cardTemplates, board, change(board), cardId);
+      setBlocked(reason);
+      if (reason !== undefined) return;
+    }
+    onUpdate((latest) => {
+      const next = change(latest);
+      if (live === undefined || next === latest) return next;
+      if (cardTemplateEditBlock(cardTemplates, latest, next, cardId) !== undefined) return latest;
+      return withBoardTemplateSnapshot(next, live);
+    });
   };
 
   // Content renders only while open, so the trigger origin is measured again once it exists.
@@ -290,6 +348,7 @@ export function KanbanCardDetails({
             setOpen(true);
             setAdded(new Set(present));
             setEditingNotes(false);
+            setBlocked(undefined);
           }
           prepareAnimatedMenuFromSummary(event.currentTarget, event);
         }}
@@ -308,7 +367,62 @@ export function KanbanCardDetails({
         {open && (
           <>
             <p className="kanban-details__heading">{title}</p>
-            {shown.length === 0 && (
+            {blocked !== undefined && (
+              <p className="kanban-details__blocked" role="alert">
+                {blocked}
+              </p>
+            )}
+            {info !== undefined && (
+              <section className="kanban-detail kanban-detail--template" aria-label="Template">
+                <header className="kanban-detail__header">
+                  <span className="kanban-detail__name">Template</span>
+                  <span
+                    className="kanban-detail__template-name"
+                    title={
+                      live === undefined
+                        ? "This template is no longer in the project, so its fields are read-only"
+                        : undefined
+                    }
+                  >
+                    {info.name}
+                    {live === undefined && " (removed)"}
+                  </span>
+                </header>
+                {violations.length > 0 && (
+                  <ul className="kanban-detail__violations" aria-label="Template problems">
+                    {violations.map((violation) => (
+                      <li key={violation.key}>{violation.message}</li>
+                    ))}
+                  </ul>
+                )}
+                {info.fields.map((field) => (
+                  <div
+                    key={field.id}
+                    className="kanban-template-field"
+                    data-detail-field={`field:${field.id}`}
+                  >
+                    <span className="kanban-template-field__name">
+                      {field.name}
+                      {field.required === true && live !== undefined && (
+                        <span className="kanban-template-field__required" title="Required">
+                          {" "}
+                          *
+                        </span>
+                      )}
+                    </span>
+                    <TemplateFieldEditor
+                      field={field}
+                      value={card.fields?.[field.id]}
+                      editable={editable && live !== undefined}
+                      onChange={(value) =>
+                        update((latest) => setBoardCardField(latest, cardId, field.id, value))
+                      }
+                    />
+                  </div>
+                ))}
+              </section>
+            )}
+            {shown.length === 0 && info === undefined && (
               <p className="kanban-details__empty">
                 {editable
                   ? "No details yet. Add a due date, labels, a checklist and more."
@@ -324,7 +438,7 @@ export function KanbanCardDetails({
               >
                 <header className="kanban-detail__header">
                   <span className="kanban-detail__name">{FIELD_NAMES[field]}</span>
-                  {editable && (
+                  {editable && requirement(field) !== "required" && (
                     <button
                       type="button"
                       className="kanban-detail__remove"
@@ -338,6 +452,7 @@ export function KanbanCardDetails({
                 </header>
                 <DetailEditor
                   field={field}
+                  template={live}
                   board={board}
                   cardId={cardId}
                   card={card}
@@ -393,6 +508,7 @@ export function openKanbanCardDetails(root: HTMLElement | null, cardId: string):
 
 function DetailEditor({
   field,
+  template,
   board,
   cardId,
   card,
@@ -405,6 +521,8 @@ function DetailEditor({
   createId,
 }: {
   readonly field: BoardCardDetailField;
+  /** The card's live template, which may restrict the choices. */
+  readonly template: CardTemplate | undefined;
   readonly board: BoardCanvasRecord;
   readonly cardId: string;
   readonly card: BoardCard;
@@ -450,7 +568,11 @@ function DetailEditor({
           }}
         >
           {card.priority === undefined && <option value="">None</option>}
-          {BOARD_CARD_PRIORITIES.map((priority) => (
+          {BOARD_CARD_PRIORITIES.filter(
+            (priority) =>
+              priority === card.priority ||
+              (template?.builtins.priority?.allowed ?? BOARD_CARD_PRIORITIES).includes(priority),
+          ).map((priority) => (
             <option key={priority} value={priority}>
               {PRIORITY_NAMES[priority]}
             </option>
@@ -460,6 +582,7 @@ function DetailEditor({
     case "labels":
       return (
         <LabelEditor
+          template={template}
           board={board}
           cardId={cardId}
           card={card}
@@ -468,7 +591,34 @@ function DetailEditor({
           createId={createId}
         />
       );
-    case "assignee":
+    case "assignee": {
+      const allowed = template?.builtins.assignee?.allowed;
+      if (allowed !== undefined) {
+        const current = card.assignee?.trim() ?? "";
+        const choices =
+          current.length > 0 && !allowed.includes(current) ? [current, ...allowed] : allowed;
+        return (
+          <select
+            className="kanban-input"
+            aria-label="Assignee"
+            disabled={!editable}
+            value={current}
+            onChange={(event) => {
+              const name = event.currentTarget.value;
+              update((latest) =>
+                setBoardCardDetail(latest, cardId, "assignee", name.length > 0 ? name : undefined),
+              );
+            }}
+          >
+            <option value="">Unassigned</option>
+            {choices.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        );
+      }
       return (
         <>
           <CommittedInput
@@ -492,6 +642,7 @@ function DetailEditor({
           </datalist>
         </>
       );
+    }
     case "checklist":
       return (
         <ChecklistEditor
@@ -573,6 +724,7 @@ function DetailEditor({
 }
 
 function LabelEditor({
+  template,
   board,
   cardId,
   card,
@@ -580,6 +732,7 @@ function LabelEditor({
   update,
   createId,
 }: {
+  readonly template: CardTemplate | undefined;
   readonly board: BoardCanvasRecord;
   readonly cardId: string;
   readonly card: BoardCard;
@@ -589,8 +742,21 @@ function LabelEditor({
 }) {
   const [name, setName] = useState("");
   const [color, setColor] = useState<string>(BOARD_COLOR_PALETTE[4]);
-  const labels = orderedBoardLabels(board);
+  const options = template?.builtins.labels?.options ?? [];
+  const restrict = template?.builtins.labels?.restrict === true;
+  const sameName = (left: string, right: string) =>
+    left.trim().toLocaleLowerCase("en") === right.trim().toLocaleLowerCase("en");
+  const labels = orderedBoardLabels(board).filter(
+    ([id, label]) =>
+      !restrict ||
+      card.labels?.[id] === true ||
+      options.some((option) => sameName(option.name, label.name)),
+  );
   const visible = editable ? labels : labels.filter(([id]) => card.labels?.[id] === true);
+  // Template labels the board does not have yet are created when first chosen.
+  const missing = editable
+    ? options.filter((option) => boardLabelIdByName(board, option.name) === undefined)
+    : [];
   const create = () => {
     const trimmed = name.trim().slice(0, BOARD_LABEL_NAME_MAX);
     if (trimmed.length === 0) return;
@@ -635,7 +801,38 @@ function LabelEditor({
           ))}
         </div>
       )}
-      {editable && labels.length < BOARD_LABEL_MAX && (
+      {missing.length > 0 && Object.keys(board.labels ?? {}).length < BOARD_LABEL_MAX && (
+        <div className="kanban-detail__label-list">
+          {missing.map((option) => (
+            <span
+              key={option.name}
+              className="kanban-label-option"
+              style={{ "--kanban-chip-color": option.color } as CSSProperties}
+            >
+              <button
+                type="button"
+                className="kanban-label-option__toggle"
+                aria-pressed={false}
+                title="Adds this template label to the board"
+                onClick={() => {
+                  const id = createId();
+                  update((latest) =>
+                    toggleBoardCardLabel(
+                      addBoardLabel(latest, id, { name: option.name, color: option.color }),
+                      cardId,
+                      id,
+                    ),
+                  );
+                }}
+              >
+                <span className="kanban-chip__dot" aria-hidden="true" />
+                <span>{option.name}</span>
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {editable && !restrict && Object.keys(board.labels ?? {}).length < BOARD_LABEL_MAX && (
         <div className="kanban-detail__new-label">
           <input
             type="text"
@@ -789,6 +986,8 @@ function CommittedInput({
   maxLength,
   placeholder,
   list,
+  min = 0,
+  max = BOARD_ESTIMATE_MAX,
   onCommit,
 }: {
   readonly label: string;
@@ -798,6 +997,8 @@ function CommittedInput({
   readonly maxLength?: number;
   readonly placeholder?: string;
   readonly list?: string;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
   readonly onCommit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
@@ -816,7 +1017,7 @@ function CommittedInput({
       aria-label={label}
       disabled={!editable}
       value={draft}
-      {...(type === "number" ? { min: 0, max: BOARD_ESTIMATE_MAX, step: "any" } : {})}
+      {...(type === "number" ? { min, max, step: "any" } : {})}
       {...(maxLength === undefined ? {} : { maxLength })}
       {...(placeholder === undefined ? {} : { placeholder })}
       {...(list === undefined ? {} : { list })}
@@ -838,4 +1039,106 @@ function CommittedInput({
       }}
     />
   );
+}
+
+/** Editor for one custom field of a templated card. */
+function TemplateFieldEditor({
+  field,
+  value,
+  editable,
+  onChange,
+}: {
+  readonly field: CardTemplateField;
+  readonly value: CardFieldValue | undefined;
+  readonly editable: boolean;
+  readonly onChange: (value: CardFieldValue | undefined) => void;
+}): ReactNode {
+  const options = field.options ?? [];
+  switch (field.type) {
+    case "single":
+      return (
+        <select
+          className="kanban-input"
+          aria-label={field.name}
+          disabled={!editable}
+          value={typeof value === "string" ? value : ""}
+          onChange={(event) => onChange(event.currentTarget.value || undefined)}
+        >
+          <option value="">None</option>
+          {typeof value === "string" && !options.some((option) => option.id === value) && (
+            <option value={value}>Removed option</option>
+          )}
+          {options.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.name}
+            </option>
+          ))}
+        </select>
+      );
+    case "multi": {
+      const chosen = Array.isArray(value) ? (value as readonly string[]) : [];
+      return (
+        <div className="kanban-detail__label-list" role="group" aria-label={field.name}>
+          {options.map((option) => {
+            const pressed = chosen.includes(option.id);
+            return (
+              <span
+                key={option.id}
+                className="kanban-label-option"
+                style={
+                  option.color === undefined
+                    ? undefined
+                    : ({ "--kanban-chip-color": option.color } as CSSProperties)
+                }
+              >
+                <button
+                  type="button"
+                  className="kanban-label-option__toggle"
+                  aria-pressed={pressed}
+                  disabled={!editable}
+                  onClick={() =>
+                    onChange(
+                      pressed
+                        ? chosen.filter((item) => item !== option.id)
+                        : [...chosen, option.id],
+                    )
+                  }
+                >
+                  {option.color !== undefined && (
+                    <span className="kanban-chip__dot" aria-hidden="true" />
+                  )}
+                  <span>{option.name}</span>
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      );
+    }
+    case "text":
+      return (
+        <CommittedInput
+          label={field.name}
+          value={typeof value === "string" ? value : ""}
+          editable={editable}
+          maxLength={BOARD_TEXT_MAX}
+          onCommit={(text) => onChange(text.trim().length > 0 ? text.trim() : undefined)}
+        />
+      );
+    case "number":
+      return (
+        <CommittedInput
+          label={field.name}
+          type="number"
+          value={typeof value === "number" ? String(value) : ""}
+          editable={editable}
+          min={field.min}
+          max={field.max}
+          onCommit={(text) => {
+            const number = Number(text);
+            onChange(text.trim().length > 0 && Number.isFinite(number) ? number : undefined);
+          }}
+        />
+      );
+  }
 }

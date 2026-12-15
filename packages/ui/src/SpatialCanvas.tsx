@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -100,6 +101,7 @@ import { CanvasTwoFingerTap } from "./canvas-two-finger-tap";
 import { keyboardPanDelta, useCanvasCamera } from "./useCanvasCamera";
 import { selectCanvasElement, selectCanvasLasso } from "./canvas-selection-gesture";
 import { randomId } from "./random-id";
+import { KanbanBoardContext } from "./KanbanCardDetails";
 import type { CanvasExportRegionMode } from "./CanvasFileMenu";
 import { createCanvasClipboardCommands } from "./canvas-clipboard-commands";
 import { applyClipboardBatch } from "./canvas-clipboard";
@@ -481,6 +483,7 @@ function SpatialCanvasImpl(
   const editorOverlayRef = useRef<HTMLDivElement>(null);
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  const { cardTemplates } = useContext(KanbanBoardContext);
   const markdownImportRef = useRef<HTMLInputElement>(null);
   const shapeMenuRef = useRef<HTMLDetailsElement>(null);
   const shapeOpacityMenuRef = useRef<HTMLDetailsElement>(null);
@@ -1876,7 +1879,14 @@ function SpatialCanvasImpl(
     const board = elementsRef.current.find((element) => element.id === boardId);
     if (board?.kind !== "board" || isLockedElement(board)) return false;
     const entries = drafts.map((draft) => [randomId(), draft] as const);
-    const nextBoard = insertBoardCardDrafts(board, columnId, index, entries);
+    const nextBoard = insertBoardCardDrafts(
+      board,
+      columnId,
+      index,
+      entries,
+      cardTemplates ?? [],
+      randomId,
+    );
     if (nextBoard === board) return false;
     const before = snapshot();
     const replaced = elementsRef.current.map((element) =>

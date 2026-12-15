@@ -9,6 +9,7 @@ import {
   LASER_POINTER_SETTINGS_METADATA_KEY,
   MARKDOWN_BOX_APPEARANCE_METADATA_KEY,
   MARKDOWN_COLOR_KEYS,
+  CARD_TEMPLATES_METADATA_KEY,
   MARKDOWN_COLOR_STYLES_METADATA_KEY,
   SECTION_COLOR_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
@@ -149,6 +150,23 @@ const metadataCommands: readonly {
     expected: () =>
       notebookMetadata({
         [MARKDOWN_COLOR_STYLES_METADATA_KEY]: { styles: [{ id: MARKDOWN_ID, name: "Lecture" }] },
+      }),
+  },
+  {
+    name: "card template",
+    command: () => ({
+      action: "save-card-template",
+      template: {
+        id: MARKDOWN_ID,
+        name: "Bug",
+        builtins: { priority: { requirement: "required" } },
+        fields: [],
+        rules: [],
+      },
+    }),
+    expected: () =>
+      notebookMetadata({
+        [CARD_TEMPLATES_METADATA_KEY]: { templates: [{ id: MARKDOWN_ID, name: "Bug" }] },
       }),
   },
   {

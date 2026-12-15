@@ -13,6 +13,7 @@ import {
   type BoardDensity,
   type BoardLabel,
 } from "./canonical-format.js";
+import { cardFieldValueText, type CardTemplateField } from "./card-template-format.js";
 
 /** Fixed board metrics in world units; every client derives the same layout from them. */
 export const BOARD_PADDING = 12;
@@ -197,6 +198,7 @@ export type BoardCardChipKind =
   | "estimate"
   | "assignee"
   | "notes"
+  | "field"
   | "more";
 
 /** One filled detail as shown on a card face. */
@@ -334,7 +336,35 @@ export function boardCardChips(board: BoardCanvasRecord, card: BoardCard): Board
   if (card.notes === true) {
     chips.push({ kind: "notes", text: detailed ? "Notes" : "", description: "Has notes" });
   }
+  for (const { field, text } of boardCardFieldValues(board, card)) {
+    if (field.chip !== true) continue;
+    const value = card.fields![field.id]!;
+    const option =
+      field.type === "single" ? field.options?.find((item) => item.id === value) : undefined;
+    chips.push({
+      kind: "field",
+      text: truncate(detailed ? `${field.name}: ${text}` : text, detailed ? 28 : 14),
+      description: `${field.name}: ${text}`,
+      ...(option?.color === undefined ? {} : { color: option.color }),
+    });
+  }
   return chips;
+}
+
+/**
+ * A card's filled custom fields in template order, read with the field definitions the board
+ * keeps for the card's template.
+ */
+export function boardCardFieldValues(
+  board: BoardCanvasRecord,
+  card: BoardCard,
+): readonly { readonly field: CardTemplateField; readonly text: string }[] {
+  if (card.template === undefined || card.fields === undefined) return [];
+  const fields = board.cardTemplates?.[card.template]?.fields ?? [];
+  return fields.flatMap((field) => {
+    const value = card.fields?.[field.id];
+    return value === undefined ? [] : [{ field, text: cardFieldValueText(field, value) }];
+  });
 }
 
 /**
@@ -394,7 +424,13 @@ function withOverflowChip(
 }
 
 function boardChipWidth(chip: BoardCardChip): number {
-  const icon = chip.kind === "priority" || chip.kind === "estimate" || chip.kind === "more" ? 0 : 1;
+  const icon =
+    chip.kind === "priority" ||
+    chip.kind === "estimate" ||
+    chip.kind === "more" ||
+    (chip.kind === "field" && chip.color === undefined)
+      ? 0
+      : 1;
   const width =
     BOARD_CHIP_PADDING_X * 2 +
     icon * BOARD_CHIP_ICON_WIDTH +
@@ -597,11 +633,11 @@ export function deleteBoardColumn(board: BoardCanvasRecord, columnId: string): B
   if (board.columns[columnId] === undefined || columns.length <= 1) return board;
   const removedCards = new Set(boardColumnCards(board, columnId).map(([id]) => id));
   const { [columnId]: _removed, ...rest } = board.columns;
-  return {
+  return pruneBoardTemplateSnapshots({
     ...board,
     columns: rest,
     cards: Object.fromEntries(Object.entries(board.cards).filter(([id]) => !removedCards.has(id))),
-  };
+  });
 }
 
 /** Appends a card to a column. */
@@ -633,7 +669,17 @@ export function renameBoardCard(
 export function deleteBoardCard(board: BoardCanvasRecord, cardId: string): BoardCanvasRecord {
   if (board.cards[cardId] === undefined) return board;
   const { [cardId]: _removed, ...cards } = board.cards;
-  return { ...board, cards };
+  return pruneBoardTemplateSnapshots({ ...board, cards });
+}
+
+/** Drops kept template definitions that no card on the board uses any more. */
+export function pruneBoardTemplateSnapshots(board: BoardCanvasRecord): BoardCanvasRecord {
+  if (board.cardTemplates === undefined) return board;
+  const used = new Set(Object.values(board.cards).map((card) => card.template));
+  const kept = Object.entries(board.cardTemplates).filter(([id]) => used.has(id));
+  if (kept.length === Object.keys(board.cardTemplates).length) return board;
+  const { cardTemplates: _previous, ...rest } = board;
+  return kept.length === 0 ? rest : { ...rest, cardTemplates: Object.fromEntries(kept) };
 }
 
 export type BoardCardDetailField =
@@ -887,7 +933,10 @@ export function boardMarkdown(
     const cards = boardColumnCards(board, id).map(([, card]) => {
       const title = singleLine(card.title);
       const target = card.pageId === undefined ? undefined : linkTarget(card.pageId);
-      return `- ${title}${target === undefined ? "" : ` ([[${target}]])`}`;
+      const fields = boardCardFieldValues(board, card)
+        .map(({ field, text }) => `${singleLine(field.name)}: ${singleLine(text)}`)
+        .join("; ");
+      return `- ${title}${target === undefined ? "" : ` ([[${target}]])`}${fields.length > 0 ? ` — ${fields}` : ""}`;
     });
     sections.push(
       [`### ${singleLine(column.name) || "Untitled"}`, cards.length ? cards.join("\n") : "_Empty_"]

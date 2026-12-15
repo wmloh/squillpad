@@ -1438,8 +1438,8 @@
           </li>
           <li>
             <strong>Filter:</strong> choose <strong>Filter</strong> in the board header to match
-            cards by text, label, assignee, or due window. Cards that do not match are dimmed. The
-            filter is yours alone and is not saved with the page.
+            cards by text, label, assignee, due window, or a template field's choice. Cards that do
+            not match are dimmed. The filter is yours alone and is not saved with the page.
           </li>
           <li>
             <strong>Link pages:</strong> a card menu can <strong>Link to page…</strong> or
@@ -1447,11 +1447,44 @@
             the link on the card to open the page. Links survive page renames.
           </li>
         </ul>
+        <h3>Card templates</h3>
+        <ul>
+          <li>
+            <strong>Make a template:</strong> in the board header menu (<strong>⋯</strong>), choose
+            <strong>Card templates…</strong>. Templates belong to the project, so every board can
+            use them. A template can set a starting title (<code>{{date}}</code> becomes today),
+            mark each built-in detail as required, optional, or hidden, give defaults such as a due
+            date some days ahead, and limit priorities, labels, or assignees to a list.
+          </li>
+          <li>
+            <strong>Custom fields:</strong> add single choice, multiple choice, text, or number
+            fields. Mark a field <strong>Required</strong>, or <strong>On card</strong> to show its
+            value as a chip. Template labels are matched by name and added to a board the first
+            time a card uses them.
+          </li>
+          <li>
+            <strong>Rules:</strong> a rule forbids a combination. When all of its conditions hold,
+            its last condition must not, for example “when Severity is S1, deny an empty
+            assignee”. A message can explain the rule.
+          </li>
+          <li>
+            <strong>Add a card from a template:</strong> open the arrow beside
+            <strong>Add card</strong> and choose <strong>Blank card</strong> or a template. The
+            form lists what is still missing and creates the card once everything is in order.
+          </li>
+          <li>
+            <strong>Stay valid:</strong> an edit that would break a card's template is refused
+            with the reason. A card that no longer follows its template, after the template
+            changed or a collaborator's edit, shows a red <strong>!</strong> and lists the problems
+            in its details. Deleting a template keeps its cards' values, shown read-only.
+          </li>
+        </ul>
         <h3>Move work between the board and the canvas</h3>
         <ul>
           <li>
             Drag a card beyond the board's edge to turn it into a Markdown note with its details,
-            notes, and checklist.
+            notes, and checklist. A card made from a template keeps its template and fields when
+            the note is dragged back onto a board.
           </li>
           <li>
             Drag a single Markdown box onto a column to turn it into a card: the first line becomes

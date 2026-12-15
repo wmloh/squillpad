@@ -1,3 +1,11 @@
+import {
+  CARD_TEMPLATE_FIELD_MAX,
+  CARD_TEMPLATE_MAX,
+  isCardFieldValueShape,
+  isCardTemplateSnapshot,
+  type CardFieldValue,
+  type CardTemplateSnapshot,
+} from "./card-template-format.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 
 /** Current canonical project schema version. */
@@ -213,6 +221,10 @@ export interface BoardCard {
   readonly estimate?: number;
   /** The card has Markdown notes stored like a Markdown block, under the card's ID. */
   readonly notes?: true;
+  /** ID of the project card template the card was made from. */
+  readonly template?: string;
+  /** Custom field values keyed by template field ID. */
+  readonly fields?: Readonly<Record<string, CardFieldValue>>;
 }
 
 export type BoardDensity = "compact" | "detailed";
@@ -229,6 +241,11 @@ export interface BoardCanvasRecord extends CanvasRecordBase {
   readonly labels?: Readonly<Record<string, BoardLabel>>;
   /** Card faces are compact unless the board stores `detailed`. */
   readonly density?: "detailed";
+  /**
+   * Field definitions of the card templates its cards use, keyed by template ID, so cards show
+   * their fields when the project template is gone or the board is in another project.
+   */
+  readonly cardTemplates?: Readonly<Record<string, CardTemplateSnapshot>>;
 }
 
 /** Limits that keep a board legible and its record small. */
@@ -426,11 +443,15 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "locked",
       "labels",
       "density",
+      "cardTemplates",
     ]);
     boardText(value.title, "$.title", issues);
     boardColumns(value.columns, "$.columns", issues);
     boardCards(value.cards, "$.cards", issues);
     if (value.labels !== undefined) boardLabels(value.labels, "$.labels", issues);
+    if (value.cardTemplates !== undefined) {
+      boardCardTemplates(value.cardTemplates, "$.cardTemplates", issues);
+    }
     if (value.density !== undefined && value.density !== "detailed") {
       issues.push({ path: "$.density", message: "must be detailed when present" });
     }
@@ -792,6 +813,8 @@ function boardCards(value: unknown, path: string, issues: ValidationIssue[]): vo
       "color",
       "estimate",
       "notes",
+      "template",
+      "fields",
     ]);
     stableId(card.columnId, `${itemPath}.columnId`, issues);
     boardOrderKey(card.order, `${itemPath}.order`, issues);
@@ -847,6 +870,31 @@ function boardCards(value: unknown, path: string, issues: ValidationIssue[]): vo
     }
     if (card.notes !== undefined && card.notes !== true) {
       issues.push({ path: `${itemPath}.notes`, message: "must be true when present" });
+    }
+    if (card.template !== undefined) stableId(card.template, `${itemPath}.template`, issues);
+    if (card.fields !== undefined) {
+      for (const [fieldId, fieldValue] of boardEntries(
+        card.fields,
+        `${itemPath}.fields`,
+        CARD_TEMPLATE_FIELD_MAX,
+        issues,
+        true,
+      )) {
+        if (!isCardFieldValueShape(fieldValue)) {
+          issues.push({
+            path: `${itemPath}.fields.${fieldId}`,
+            message: "must be text, a number, or a non-empty list of option IDs",
+          });
+        }
+      }
+    }
+  }
+}
+
+function boardCardTemplates(value: unknown, path: string, issues: ValidationIssue[]): void {
+  for (const [id, snapshot] of boardEntries(value, path, CARD_TEMPLATE_MAX, issues, true)) {
+    if (!isCardTemplateSnapshot(snapshot)) {
+      issues.push({ path: `${path}.${id}`, message: "must be a valid card template snapshot" });
     }
   }
 }

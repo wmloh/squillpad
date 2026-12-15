@@ -37,6 +37,9 @@ import {
   type TrashManifest,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
+  withCardTemplate,
+  withoutCardTemplate,
+  type CardTemplate,
   withArchived,
   withAutosaveIntervalSeconds,
   withLanHostingEnabled,
@@ -163,6 +166,34 @@ export class ProjectHierarchyService {
         settings: {
           ...notebook.settings,
           metadata: withMarkdownColorStyles(notebook.settings.metadata, library),
+        },
+      });
+    });
+  }
+
+  /** Adds a project card template or replaces the one with its ID. */
+  saveCardTemplate(template: CardTemplate): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withCardTemplate(notebook.settings.metadata, template),
+        },
+      });
+    });
+  }
+
+  /** Deletes a project card template; cards made from it keep their values. */
+  deleteCardTemplate(templateId: string): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withoutCardTemplate(notebook.settings.metadata, templateId),
         },
       });
     });

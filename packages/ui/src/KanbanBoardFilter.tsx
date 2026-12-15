@@ -1,5 +1,6 @@
 import {
   boardAssignees,
+  boardFilterFields,
   isBoardFilterActive,
   orderedBoardLabels,
   type BoardCanvasRecord,
@@ -40,6 +41,11 @@ export function KanbanBoardFilter({
   const active = isBoardFilterActive(filter);
   const labels = orderedBoardLabels(board);
   const assignees = boardAssignees(board);
+  const fields = boardFilterFields(board);
+  const fieldValue =
+    filter.field === undefined
+      ? ""
+      : `${filter.field.templateId}/${filter.field.fieldId}/${filter.field.optionId}`;
   const set = <Key extends keyof BoardFilter>(key: Key, value: BoardFilter[Key] | undefined) => {
     const { [key]: _previous, ...rest } = filter;
     onChange((value === undefined ? rest : { ...rest, [key]: value }) as BoardFilter);
@@ -144,6 +150,42 @@ export function KanbanBoardFilter({
             ))}
           </select>
         </label>
+        {fields.length > 0 && (
+          <label className="kanban-filter__field" htmlFor={`${id}-field`}>
+            <span>Field</span>
+            <select
+              id={`${id}-field`}
+              className="kanban-input"
+              value={fieldValue}
+              onChange={(event) => {
+                const [templateId, fieldId, optionId] = event.currentTarget.value.split("/");
+                set(
+                  "field",
+                  templateId === undefined ||
+                    templateId === "" ||
+                    fieldId === undefined ||
+                    optionId === undefined
+                    ? undefined
+                    : { templateId, fieldId, optionId },
+                );
+              }}
+            >
+              <option value="">Any value</option>
+              {fields.map(({ templateId, templateName, field }) => (
+                <optgroup
+                  key={`${templateId}/${field.id}`}
+                  label={`${templateName}: ${field.name}`}
+                >
+                  {(field.options ?? []).map((option) => (
+                    <option key={option.id} value={`${templateId}/${field.id}/${option.id}`}>
+                      {option.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <button type="button" disabled={!active} onClick={() => onChange({ text: "" })}>
         Clear filter
