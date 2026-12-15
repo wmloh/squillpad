@@ -1,10 +1,15 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { DEFAULT_LAYER, type CanvasLayer, type CanvasRecord } from "@squillpad/core-model";
+import {
+  DEFAULT_LAYER,
+  STARTER_TEMPLATES,
+  type CanvasLayer,
+  type CanvasRecord,
+} from "@squillpad/core-model";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ProjectHierarchyService, createProject } from "./index.js";
+import { ProjectHierarchyService, createProject, validatePageContent } from "./index.js";
 import { removeTemporaryDirectories, temporaryProjectRoot } from "./test-support.js";
 
 const NOTE_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -164,6 +169,50 @@ describe("project templates", () => {
         date: "2026-12-14",
       }),
     ).rejects.toMatchObject({ code: "not-found" });
+    await session.close();
+  });
+
+  it("offers valid read-only starters and creates pages from them", async () => {
+    const { session, hierarchy, sectionId } = await setup();
+    const catalog = await hierarchy.templates.catalog();
+    expect(catalog.map((template) => [template.name, template.builtIn])).toEqual([
+      ["Kanban board", true],
+      ["Meeting notes", true],
+      ["Cornell notes", true],
+    ]);
+    for (const starter of STARTER_TEMPLATES) {
+      expect(validatePageContent(starter).success, starter.manifest.name).toBe(true);
+    }
+    const kanban = STARTER_TEMPLATES[0]!;
+    for (const attempt of [
+      hierarchy.templates.rename(kanban.manifest.id, "Mine"),
+      hierarchy.templates.delete(kanban.manifest.id),
+      hierarchy.templates.save({
+        name: "Kanban board",
+        scope: "page",
+        canvas: [],
+        markdown: {},
+        replaceId: kanban.manifest.id,
+      }),
+    ]) {
+      await expect(attempt).rejects.toMatchObject({ code: "conflict" });
+    }
+    // A project template may reuse a starter's name.
+    await hierarchy.templates.save({
+      name: "Kanban board",
+      scope: "page",
+      canvas: [],
+      markdown: {},
+    });
+    expect((await hierarchy.templates.catalog()).length).toBe(4);
+
+    const created = await hierarchy.createPage(sectionId, "Launch", 0, {
+      templateId: kanban.manifest.id,
+      date: "2026-12-14",
+    });
+    const page = await session.loadPage(sectionId, created.createdId);
+    expect(page.canvas).toEqual(kanban.canvas);
+    expect(Object.values(page.markdown)).toEqual(["# Launch\n\nStarted 2026-12-14\n"]);
     await session.close();
   });
 });

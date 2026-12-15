@@ -534,6 +534,8 @@
           <li><a href="#narrow-workflows">Small workflows with a big payoff</a></li>
           <li><a href="#everyday-use">Everyday use</a></li>
           <li><a href="#text-box-groups">Markdown text box groups</a></li>
+          <li><a href="#kanban-boards">Kanban boards</a></li>
+          <li><a href="#templates">Templates</a></li>
           <li><a href="#focus-and-pip">Fullscreen and Picture in picture</a></li>
           <li><a href="#import-export">Bring things in and take things out</a></li>
           <li><a href="#settings">Make the notebook fit you</a></li>
@@ -1369,6 +1371,129 @@
           <strong>Add text box below</strong> extends it; <strong>Detach</strong>
           removes only the current box from the group. These actions do not flatten your Markdown
           into one hard-to-edit block.
+        </p>
+      </section>
+
+      <section class="card" aria-labelledby="kanban-boards">
+        <h2 id="kanban-boards">Track work with Kanban boards</h2>
+        <p class="section-lead">
+          A Kanban board sits on the canvas beside your notes and ink. It starts light: a title,
+          three columns, and cards that are just a line of text until you choose to add more. The
+          board grows to fit its tallest column, so every card stays visible in exports and the
+          minimap.
+        </p>
+        <h3>Build a board</h3>
+        <ul>
+          <li>
+            <strong>Add a board:</strong> open <strong>More tools</strong> and choose
+            <strong>Board</strong>. A board with To do, Doing, and Done columns appears in the
+            middle of the view. Edit board content with <strong>Select</strong>; a locked board, or
+            a board on a locked layer, cannot be changed.
+          </li>
+          <li>
+            <strong>Cards and columns:</strong> choose <strong>Add card</strong> under a column, and
+            use the button at the right of the columns to add another. Click a title to rename it.
+            Card and column menus rename, move, and delete them. Drag a card to move it within or
+            between columns. With a card focused, press <kbd>Enter</kbd> or <kbd>F2</kbd> to rename
+            it, <kbd>Delete</kbd> to remove it, or <kbd>Alt</kbd> with the arrow keys to move it.
+            Each change is one undo step.
+          </li>
+          <li>
+            <strong>Card details:</strong> choose <strong>Edit details…</strong> in a card menu, then
+            <strong>Add detail</strong> to add only what the card needs: a due date, priority,
+            labels, assignee, checklist, notes in Markdown, accent color, or estimate. Labels are
+            defined per board. Assignee suggests the project's profiles and also accepts any name.
+            Filled details show as small chips on the card; due dates turn amber when they are close
+            and red when overdue. <strong>Detailed</strong> in the board header shows more chips per
+            card.
+          </li>
+          <li>
+            <strong>Done and WIP limits:</strong> in a column menu, choose
+            <strong>Mark as Done column</strong> for finished work. Cards there have no due
+            warnings and are not listed on Home. <strong>Set WIP limit…</strong> highlights a column
+            when it holds more cards than its limit.
+          </li>
+          <li>
+            <strong>Filter:</strong> choose <strong>Filter</strong> in the board header to match
+            cards by text, label, assignee, or due window. Cards that do not match are dimmed. The
+            filter is yours alone and is not saved with the page.
+          </li>
+          <li>
+            <strong>Link pages:</strong> a card menu can <strong>Link to page…</strong> or
+            <strong>Promote to new page</strong>, which creates a page named after the card. Select
+            the link on the card to open the page. Links survive page renames.
+          </li>
+        </ul>
+        <h3>Move work between the board and the canvas</h3>
+        <ul>
+          <li>
+            Drag a card beyond the board's edge to turn it into a Markdown note with its details,
+            notes, and checklist.
+          </li>
+          <li>
+            Drag a single Markdown box onto a column to turn it into a card: the first line becomes
+            the title and the rest becomes notes. Hold <kbd>Alt</kbd> while dropping to keep it as
+            a box. Dragging selected text, such as open task lines, from a Markdown editor onto a
+            column creates one card per task.
+          </li>
+          <li>
+            Home lists cards that are due soon or overdue from every board, outside Done columns
+            and archived pages. Select one to jump to it on its board.
+          </li>
+        </ul>
+        <p class="note">
+          When zoomed far out, cards appear as simple bars. Zoom in to edit them. Exported page
+          Markdown includes each board as a heading with its columns and cards as lists.
+        </p>
+      </section>
+
+      <section class="card" aria-labelledby="templates">
+        <h2 id="templates">Reuse layouts with templates</h2>
+        <p class="section-lead">
+          Templates save a page or a selection so you can start the next one from it. They are
+          stored in the project, so everyone using the notebook, and anyone restoring it from a
+          GitHub snapshot, shares the same library.
+        </p>
+        <ul>
+          <li>
+            <strong>Save a template:</strong> choose <strong>Page → Save page as template</strong>
+            to keep a whole page at its positions, or select objects and choose
+            <strong>Edit → Save as template</strong>. Images, layers, grouped text boxes, and board
+            card notes are included. To update a template, insert it, edit it, then save it again
+            and choose <em>Replace</em> in the <strong>Save as</strong> list.
+          </li>
+          <li>
+            <strong>Insert a template:</strong> choose <strong>More tools → Template…</strong>, or
+            type <code>/template</code> in a Markdown box. The content lands at the pointer, or in
+            the middle of the view, as one undo step; from <code>/template</code> it goes below the
+            box you were editing. Objects on named layers join the page's layer with the same name,
+            or a new layer when there is none.
+          </li>
+          <li>
+            <strong>Start a page from a template:</strong> use the <strong>New page from
+            template</strong> button in the sidebar's Pages panel or <strong>From template</strong>
+            on Home. The new page
+            keeps the template's layout.
+          </li>
+          <li>
+            <strong>Fill in the date and title:</strong> write <code>{{date}}</code> or
+            <code>{{title}}</code> in a template's Markdown. Inserting it fills in today's date and
+            the page title.
+          </li>
+          <li>
+            <strong>Manage templates:</strong> the template picker previews the selected template
+            and can rename or delete it. Deleting removes it for everyone.
+          </li>
+          <li>
+            <strong>Starters:</strong> SquillPad includes <em>Kanban board</em>,
+            <em>Meeting notes</em>, and <em>Cornell notes</em> starters, marked
+            <em>Starter</em> in the picker. They cannot be renamed, replaced, or deleted. To make
+            your own version, insert one, change it, and save it as a new template.
+          </li>
+        </ul>
+        <p class="note">
+          Template previews leave images out. Older SquillPad versions cannot read GitHub snapshots
+          that contain templates.
         </p>
       </section>
 

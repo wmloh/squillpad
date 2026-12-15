@@ -4,9 +4,12 @@ import {
   TEMPLATE_COUNT_MAX,
   TEMPLATE_SCHEMA_VERSION,
   normalizeTemplateName,
+  starterTemplate,
+  STARTER_TEMPLATES,
   type CanvasLayer,
   type CanvasRecord,
   type TemplateManifest,
+  type TemplateSummary,
 } from "@squillpad/core-model";
 
 import { HierarchyError } from "./hierarchy-error.js";
@@ -56,7 +59,18 @@ export class ProjectTemplateService {
       );
   }
 
+  /** Lists the project's templates followed by the built-in starters. */
+  async catalog(): Promise<readonly TemplateSummary[]> {
+    return [
+      ...(await this.list()),
+      ...STARTER_TEMPLATES.map(({ manifest }) => ({ ...manifest, builtIn: true as const })),
+    ];
+  }
+
+  /** Loads a project template or a built-in starter. */
   async load(templateId: string): Promise<StoredTemplate> {
+    const starter = starterTemplate(templateId);
+    if (starter !== undefined) return starter;
     return this.#session.loadTemplate(templateId).catch((error: unknown) => {
       throw notFound(error, templateId);
     });
@@ -68,6 +82,7 @@ export class ProjectTemplateService {
 
   save(request: TemplateSaveRequest): Promise<TemplateManifest> {
     return this.#mutate(async () => {
+      if (request.replaceId !== undefined) assertEditable(request.replaceId);
       const name = requiredName(request.name);
       const existing = await this.list();
       const replaced =
@@ -113,6 +128,7 @@ export class ProjectTemplateService {
 
   rename(templateId: string, name: string): Promise<TemplateManifest> {
     return this.#mutate(async () => {
+      assertEditable(templateId);
       const nextName = requiredName(name);
       const { manifest } = await this.load(templateId);
       assertUniqueName(await this.list(), nextName, templateId);
@@ -124,6 +140,7 @@ export class ProjectTemplateService {
 
   delete(templateId: string): Promise<void> {
     return this.#mutate(async () => {
+      assertEditable(templateId);
       await this.load(templateId);
       await this.#session.removeTemplate(templateId);
     });
@@ -144,6 +161,12 @@ export class ProjectTemplateService {
     }
     if (replacedId !== undefined) return this.#session.loadTemplateAsset(replacedId, asset);
     throw new HierarchyError("conflict", "Template images need the page they came from");
+  }
+}
+
+function assertEditable(templateId: string): void {
+  if (starterTemplate(templateId) !== undefined) {
+    throw new HierarchyError("conflict", "Starter templates are read-only");
   }
 }
 

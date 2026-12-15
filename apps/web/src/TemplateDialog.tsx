@@ -1,6 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 
-import { normalizeTemplateName, type TemplateManifest } from "@squillpad/core-model";
+import {
+  normalizeTemplateName,
+  type TemplateManifest,
+  type TemplateSummary,
+} from "@squillpad/core-model";
 import { exportPageToSvg } from "@squillpad/ui";
 
 import { errorMessage } from "./host-api";
@@ -106,7 +110,7 @@ export function TemplateDialog({
 }
 
 function useTemplateList() {
-  const [templates, setTemplates] = useState<readonly TemplateManifest[]>();
+  const [templates, setTemplates] = useState<readonly TemplateSummary[]>();
   const [error, setError] = useState<string>();
   const refresh = () =>
     listTemplates().then(
@@ -225,7 +229,11 @@ function TemplatePicker({
                   >
                     <span className="template-dialog__title">{template.name}</span>
                     <span className="template-dialog__detail">
-                      {template.scope === "page" ? "Page" : "Selection"}
+                      {template.builtIn === true
+                        ? "Starter"
+                        : template.scope === "page"
+                          ? "Page"
+                          : "Selection"}
                     </span>
                   </button>
                 </li>
@@ -241,66 +249,72 @@ function TemplatePicker({
               ) : (
                 <img src={preview} alt={`Preview of ${selected?.name ?? "template"}`} />
               )}
-              {selected !== undefined && (
-                <div className="template-dialog__manage">
-                  {renaming !== undefined ? (
-                    <form className="template-dialog__rename" onSubmit={commitRename}>
-                      <input
-                        aria-label="Template name"
-                        value={renaming}
-                        maxLength={100}
-                        autoFocus
-                        disabled={busy}
-                        onChange={(event) => setRenaming(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Escape") return;
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setRenaming(undefined);
-                        }}
-                      />
-                      <button type="submit" disabled={busy}>
-                        Save name
-                      </button>
-                    </form>
-                  ) : confirmingDelete ? (
-                    <div className="template-dialog__confirm-delete" role="group">
-                      <span>Delete “{selected.name}” for everyone?</span>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setConfirmingDelete(false)}
-                      >
-                        Keep
-                      </button>
-                      <button
-                        type="button"
-                        className="is-danger"
-                        disabled={busy}
-                        onClick={confirmDelete}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy || readOnly}
-                        onClick={() => setRenaming(selected.name)}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || readOnly}
-                        onClick={() => setConfirmingDelete(true)}
-                      >
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </div>
+              {selected?.builtIn === true ? (
+                <p className="template-dialog__manage template-dialog__starter-note">
+                  Built-in starter. Insert it and save your version to customize it.
+                </p>
+              ) : (
+                selected !== undefined && (
+                  <div className="template-dialog__manage">
+                    {renaming !== undefined ? (
+                      <form className="template-dialog__rename" onSubmit={commitRename}>
+                        <input
+                          aria-label="Template name"
+                          value={renaming}
+                          maxLength={100}
+                          autoFocus
+                          disabled={busy}
+                          onChange={(event) => setRenaming(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Escape") return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setRenaming(undefined);
+                          }}
+                        />
+                        <button type="submit" disabled={busy}>
+                          Save name
+                        </button>
+                      </form>
+                    ) : confirmingDelete ? (
+                      <div className="template-dialog__confirm-delete" role="group">
+                        <span>Delete “{selected.name}” for everyone?</span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmingDelete(false)}
+                        >
+                          Keep
+                        </button>
+                        <button
+                          type="button"
+                          className="is-danger"
+                          disabled={busy}
+                          onClick={confirmDelete}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy || readOnly}
+                          onClick={() => setRenaming(selected.name)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || readOnly}
+                          onClick={() => setConfirmingDelete(true)}
+                        >
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )
               )}
             </div>
           </div>
@@ -385,7 +399,9 @@ function TemplateSaveForm({
   readonly onClose: () => void;
   readonly onSaved?: (template: TemplateManifest, replaced: boolean) => void;
 }) {
-  const { templates, error, setError } = useTemplateList();
+  const { templates: allTemplates, error, setError } = useTemplateList();
+  // Starters are read-only and may share a name with a project template.
+  const templates = allTemplates?.filter((template) => template.builtIn !== true);
   const [name, setName] = useState(request.defaultName);
   const [replaceId, setReplaceId] = useState("");
   const normalized = normalizeTemplateName(name);

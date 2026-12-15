@@ -1,4 +1,9 @@
-import type { CanvasLayer, CanvasRecord, TemplateManifest } from "@squillpad/core-model";
+import type {
+  CanvasLayer,
+  CanvasRecord,
+  TemplateManifest,
+  TemplateSummary,
+} from "@squillpad/core-model";
 
 import { accessHeaders } from "./host-access";
 import { requestJson } from "./host-api";
@@ -23,8 +28,9 @@ export interface TemplateSaveBody {
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
-export async function listTemplates(): Promise<readonly TemplateManifest[]> {
-  return (await requestJson<{ templates: TemplateManifest[] }>("/api/templates", {})).templates;
+/** Lists the project's templates followed by the built-in read-only starters. */
+export async function listTemplates(): Promise<readonly TemplateSummary[]> {
+  return (await requestJson<{ templates: TemplateSummary[] }>("/api/templates", {})).templates;
 }
 
 export function loadTemplate(templateId: string): Promise<TemplateContent> {

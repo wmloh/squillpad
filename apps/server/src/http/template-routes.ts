@@ -40,7 +40,7 @@ async function handleTemplateRequest(
   try {
     if (request.url === "/api/templates") {
       if (request.method === "GET") {
-        sendJson(response, 200, { templates: await templates.list() });
+        sendJson(response, 200, { templates: await templates.catalog() });
       } else if (request.method === "POST") {
         sendJson(response, 201, await templates.save(await readSaveRequest(request)));
       } else {

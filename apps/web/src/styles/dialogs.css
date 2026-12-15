@@ -509,6 +509,11 @@
   align-items: center;
   gap: var(--ui-space-4);
 }
+.template-dialog__starter-note {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 0.875rem;
+}
 .template-dialog__confirm-delete span {
   flex: 1 1 100%;
   color: var(--app-muted);

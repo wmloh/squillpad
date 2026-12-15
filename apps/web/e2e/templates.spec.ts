@@ -1,4 +1,4 @@
-import type { CanvasLayer, CanvasRecord, TemplateManifest } from "@squillpad/core-model";
+import type { CanvasLayer, CanvasRecord, TemplateSummary } from "@squillpad/core-model";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -28,10 +28,12 @@ function today(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-async function templates(page: Page): Promise<readonly TemplateManifest[]> {
+/** The project's own templates, leaving out the built-in starters. */
+async function templates(page: Page): Promise<readonly TemplateSummary[]> {
   const response = await page.request.get(`${HOST}/api/templates`);
   expect(response).toBeOK();
-  return ((await response.json()) as { templates: TemplateManifest[] }).templates;
+  const listed = ((await response.json()) as { templates: TemplateSummary[] }).templates;
+  return listed.filter((template) => template.builtIn !== true);
 }
 
 function templateDialog(page: Page) {
@@ -99,22 +101,46 @@ test("saves a selection as a template, inserts it as one undo step and manages t
   await expect(pageElements(page)).toHaveCount(2);
   await expectSaved(page, (canonical) => canonical.canvas.length === 2);
 
-  // Rename and delete from the picker; the library then explains how to add one.
+  // Rename and delete from the picker; the read-only starters remain.
   await chooseMoreTool(page, "Template…");
   await dialog.getByRole("button", { name: "Rename", exact: true }).click();
   await dialog.getByRole("textbox", { name: "Template name" }).fill("Daily");
   await dialog.getByRole("button", { name: "Save name" }).click();
-  await expect(dialog.locator(".template-dialog__title")).toHaveText(["Daily"]);
+  await expect(dialog.locator(".template-dialog__title")).toHaveText([
+    "Daily",
+    "Kanban board",
+    "Meeting notes",
+    "Cornell notes",
+  ]);
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog.getByText("Delete “Daily” for everyone?")).toBeVisible();
   await dialog
     .locator(".template-dialog__confirm-delete")
     .getByRole("button", { name: "Delete" })
     .click();
-  await expect(dialog.getByText("No templates yet.", { exact: false })).toBeVisible();
+  await expect(dialog.locator(".template-dialog__title")).toHaveText([
+    "Kanban board",
+    "Meeting notes",
+    "Cornell notes",
+  ]);
   expect(await templates(page)).toEqual([]);
-  await page.keyboard.press("Escape");
+
+  // A starter cannot be renamed or deleted, and inserts like any template.
+  const cornell = dialog.getByRole("button", { name: /Cornell notes/u });
+  await expect(cornell).toContainText("Starter");
+  await cornell.click();
+  await expect(dialog.locator(".template-dialog__starter-note")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Rename", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+  await expect(dialog.locator(".template-dialog__preview img")).toBeVisible();
+  await dialog.screenshot({ path: "test-results/template-starter.png" });
+  await dialog.getByRole("button", { name: "Insert", exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(pageElements(page)).toHaveCount(9);
+  await expectSaved(page, (canonical) =>
+    Object.values(canonical.markdown).includes(`# ${title}\n\n${today()}\n`),
+  );
+  await page.screenshot({ path: "test-results/template-starter-inserted.png" });
   expect(errors).toEqual([]);
 });
 
@@ -173,6 +199,10 @@ test("saves a page as a template and creates and fills pages from it with layers
   await expect(dialog.getByRole("heading")).toHaveText("Save page as template");
   const pageTitle = await page.getByRole("textbox", { name: "Page title" }).inputValue();
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(pageTitle);
+  // Starters are never offered for replacement.
+  await expect(dialog.getByRole("combobox", { name: "Save as" }).locator("option")).toHaveText([
+    "New template",
+  ]);
   await dialog.getByRole("textbox", { name: "Name" }).fill("Meeting");
   await dialog.screenshot({ path: "test-results/template-save.png" });
   await dialog.getByRole("button", { name: "Save template" }).click();

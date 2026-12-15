@@ -19,6 +19,7 @@ import {
   readMarkdownBoxAppearance,
   mergePortableProjectSettings,
   serializeCanonicalJson,
+  starterTemplate,
   substituteTemplateMarkdown,
   type CanonicalMetadata,
   type CanvasRecord,
@@ -459,11 +460,12 @@ export class ProjectHierarchyService {
       const source =
         template === undefined
           ? undefined
-          : await this.#session.loadTemplate(template.templateId).catch((error: unknown) => {
+          : (starterTemplate(template.templateId) ??
+            (await this.#session.loadTemplate(template.templateId).catch((error: unknown) => {
               throw isMissingPath(error)
                 ? new HierarchyError("not-found", "The template no longer exists")
                 : error;
-            });
+            })));
       const manifest: PageManifest = {
         schemaVersion: CANONICAL_SCHEMA_VERSION,
         id: randomUUID(),

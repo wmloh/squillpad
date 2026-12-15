@@ -9,7 +9,7 @@ apps/:
       "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
-      "{TemplateDialog.tsx,template-api.ts}": Shared template picker with preview, rename and delete, and the save or replace dialog
+      "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
       "{NotebookHome.tsx,useNotebookDashboard.ts}": Home dashboard with due board cards, open tasks, recent changes, shortcuts and create actions
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
@@ -55,7 +55,7 @@ packages/:
       notebook-organization.ts: Section and page icon and archive metadata
       page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion
       recycle-bin.ts: Recycle bin manifest items and validation
-      templates.ts: Template manifests, date and title placeholders, bounds and layer matching
+      "{templates,starter-templates}.ts": Template manifests, date and title placeholders, bounds, layer matching, and built-in read-only starters
       repository-snapshots.ts: Snapshot API response types shared by host and browser
   storage/:
     src/:
@@ -64,7 +64,7 @@ packages/:
       "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
       project-lifecycle.ts: Project creation, sessions, locking, and recovery
       hierarchy.ts: Section and page filesystem operations, including pages from templates and recycle bin delete, restore and purge
-      "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete
+      "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
       "{profile-settings,diagnostics}.ts": Profile persistence and storage maintenance
   synchronization/:
