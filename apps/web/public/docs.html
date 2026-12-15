@@ -395,6 +395,10 @@
       .table-wrap {
         overflow-x: auto;
       }
+      .table-wrap + h3,
+      .role-grid + h3 {
+        margin-top: 1rem;
+      }
       .button-guide {
         width: 100%;
         border-collapse: collapse;
@@ -538,6 +542,7 @@
           <li><a href="#templates">Templates</a></li>
           <li><a href="#focus-and-pip">Fullscreen and Picture in picture</a></li>
           <li><a href="#import-export">Bring things in and take things out</a></li>
+          <li><a href="#saves-and-health">Saves and notebook health</a></li>
           <li><a href="#settings">Make the notebook fit you</a></li>
           <li><a href="#shortcuts">Helpful keyboard shortcuts</a></li>
           <li><a href="#github-snapshots">GitHub snapshots</a></li>
@@ -789,6 +794,21 @@
             </ul>
           </article>
         </div>
+        <h3>Keep a list of hosts on your network</h3>
+        <p>
+          The project manager opened by <code>./start-squillpad.sh</code> has a
+          <strong>Network hosts</strong> list for SquillPad hosts on other computers. Enter the
+          host's IP address or hostname, such as <code>192.168.1.20</code> or
+          <code>studio.local</code>, and choose <strong>Add host</strong>. Leave the port empty to
+          try the usual SquillPad ports. Only addresses on a private or local network are accepted.
+        </p>
+        <p>
+          Each saved host shows its project name, computer name, address, whether passwords are
+          required, and whether it is <strong>Online</strong>. A host appears online only while its
+          LAN sharing is on. Choose <strong>Open</strong> to open it in a new tab, where you connect
+          and sign in as usual, <strong>Refresh</strong> to check every host again, or
+          <strong>Remove</strong> to forget one. The list is kept on this computer only.
+        </p>
         <p class="note">
           LAN sharing uses unencrypted HTTP, including password login. Use a trusted network. Keep
           invitation links private. With passwords off, anyone who can connect can create a profile
@@ -1573,6 +1593,67 @@
         </ul>
       </section>
 
+      <section class="card" aria-labelledby="saves-and-health">
+        <h2 id="saves-and-health">Check saves and notebook health</h2>
+        <p class="section-lead">
+          Two controls in the top bar answer “is my work safe?” and “is anything wrong with this
+          notebook?” without leaving the page.
+        </p>
+        <h3>See where a page's changes are saved</h3>
+        <p>
+          Select the small arrow beside the save status to open <strong>Save details</strong> for
+          the current page. It follows your latest changes through four stages, each with the time
+          they first got there:
+        </p>
+        <ul>
+          <li>
+            <strong>In this browser:</strong> the changes are stored on this device and survive a
+            reload or a lost connection.
+          </li>
+          <li><strong>Received by host:</strong> the host has confirmed it has the changes.</li>
+          <li>
+            <strong>Written to disk:</strong> the changes are in the project folder on the host.
+          </li>
+          <li>
+            <strong>In last snapshot:</strong> the page matches the latest GitHub snapshot, or shows
+            that it changed since then. Other devices see that this stage is shown on the host.
+          </li>
+        </ul>
+        <p>
+          The save status turns amber while a page has changes the host has not confirmed and the
+          connection is lost. While any page has unconfirmed changes, the browser asks before you
+          close or leave the tab. The save status itself still saves the page when you select it.
+        </p>
+        <h3>Check the notebook's health</h3>
+        <p>
+          Select <strong>Health</strong> in the top bar. It shows the number of problems found, if
+          any, and refreshes on its own every half minute.
+        </p>
+        <ul>
+          <li>
+            <strong>Overview:</strong> page and section counts, page content by kind of element, and
+            the space used by project files, the recycle bin, and the runtime cache.
+          </li>
+          <li>
+            <strong>Pages:</strong> each page's element count and approximate size, with pages in
+            the recycle bin listed separately. Select a column heading to sort.
+          </li>
+          <li>
+            <strong>Issues:</strong> missing images, broken or ambiguous page links, links to pages
+            in the recycle bin, failed saves, unreadable pages, image files no page uses, and
+            unfinished page operations. Choose <strong>Show</strong> to jump to the affected object
+            or <strong>Open page</strong> to go to its page.
+          </li>
+        </ul>
+        <p>
+          Anyone signed in can read the report. Fixes are host-only and ask for confirmation first:
+          <strong>Retry save</strong> for a failed save, <strong>Remove unused images</strong>, and
+          <strong>Clear runtime cache</strong>, which removes stored sync history but keeps project
+          files and the recycle bin. Images added in the last few minutes are never treated as
+          unused.
+        </p>
+      </section>
+
       <section class="card" aria-labelledby="settings">
         <h2 id="settings">Make the notebook fit you</h2>
         <p>
@@ -1597,6 +1678,11 @@
           <li>
             <strong>Drawing comfort:</strong> set laser trace decay, arrow-key panning speed, and
             the canvas toolbar height.
+          </li>
+          <li>
+            <strong>Keyboard shortcuts:</strong> choose <strong>Keyboard shortcuts</strong> under
+            Canvas to change the keys for tools, colors, editing, and navigation. See
+            <a href="#shortcuts">Helpful keyboard shortcuts</a>.
           </li>
           <li>
             <strong>Autosave:</strong> when LAN sharing is disabled, a host can choose how often
@@ -1635,8 +1721,9 @@
       <section class="card" aria-labelledby="shortcuts">
         <h2 id="shortcuts">Helpful keyboard shortcuts</h2>
         <p>
-          Shortcuts apply when the canvas has focus. Inside the Markdown editor, text-editing
-          shortcuts take over.
+          These are the default keys. Canvas shortcuts apply when the canvas has focus, while page,
+          sidebar, and save shortcuts work anywhere in the notebook. Inside the Markdown editor,
+          text-editing shortcuts take over.
         </p>
         <div class="table-wrap">
           <table class="shortcut-table">
@@ -1697,7 +1784,8 @@
               </tr>
               <tr>
                 <td>
-                  <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Y</kbd>
+                  <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or
+                  <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Y</kbd>
                 </td>
                 <td>Redo</td>
               </tr>
@@ -1712,6 +1800,22 @@
               <tr>
                 <td><kbd>Delete</kbd> or <kbd>Backspace</kbd></td>
                 <td>Delete selected objects</td>
+              </tr>
+              <tr>
+                <td><kbd>F</kbd></td>
+                <td>Enter or leave fullscreen</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>\</kbd></td>
+                <td>Show or hide the sidebar</td>
+              </tr>
+              <tr>
+                <td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>↓</kbd></td>
+                <td>Open the previous or next page</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd></td>
+                <td>Save the page now</td>
               </tr>
               <tr>
                 <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>B</kbd></td>
@@ -1736,6 +1840,41 @@
             </tbody>
           </table>
         </div>
+        <h3>Choose your own keys</h3>
+        <p>
+          Open <strong>Settings</strong>, then choose <strong>Keyboard shortcuts</strong> under
+          Canvas. Search by command or key, select a key to record a new one, or use the buttons
+          beside it to add another key, remove one, or reset the command to its default. A command
+          can also be left without a key; <strong>Open Home</strong> starts that way.
+        </p>
+        <ul>
+          <li>
+            <strong>Conflicts:</strong> if the key already belongs to another command, SquillPad
+            asks whether to move it. Keys the browser usually keeps, and text-formatting keys that
+            still format text while a text box is being edited, show a warning.
+          </li>
+          <li>
+            <strong>Fixed keys:</strong> <kbd>Escape</kbd>, <kbd>Tab</kbd>, <kbd>Space</kbd>, the
+            arrow keys, and <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>C</kbd>, <kbd>V</kbd>, and
+            <kbd>X</kbd> keep their usual jobs and cannot be assigned. The Markdown editor's
+            formatting keys are not changed by this dialog.
+          </li>
+          <li>
+            <strong>Presets:</strong> <strong>Default</strong> uses single letters for tools and
+            digits for colors. <strong>Modifier-safe</strong> moves tools, colors, and fullscreen to
+            <kbd>Alt</kbd>+<kbd>Shift</kbd> combinations, so stray typing changes nothing.
+            <strong>Reset all</strong> returns to the defaults.
+          </li>
+          <li>
+            <strong>Profile files:</strong> <strong>Export</strong> downloads your shortcuts as a
+            file, and <strong>Import</strong> loads one, for example on another notebook.
+          </li>
+        </ul>
+        <p>
+          Your shortcuts are saved with your profile and included in profile settings exports.
+          Without a signed-in profile, changes last until the page is reloaded. Toolbar tooltips
+          show the keys currently assigned.
+        </p>
       </section>
 
       <section class="card" id="github-snapshots" aria-labelledby="github-heading">
@@ -2089,7 +2228,10 @@ pnpm build
                 Check that you are on the host and that its terminal is still running. If LAN
                 sharing is disabled, the host uses the autosave frequency in Settings and can also
                 save the current page with the header's <strong>Save</strong> control. Click it
-                again after checking the error message. Keep a copy of the project folder before
+                again after checking the error message. Open
+                <a href="#saves-and-health">Save details</a> to see which stage the changes have
+                reached, and check <strong>Health</strong> for failed saves; the host can choose
+                <strong>Retry save</strong> there. Keep a copy of the project folder before
                 investigating unusual storage problems.
               </p>
             </div>

@@ -25,6 +25,12 @@ There is no response-time or remediation SLA.
   grant no administrative authority. Administrative controls require the host token and a loopback
   connection. Treat invitation links as credentials and keep them within the trusted network.
   The built-in server uses unencrypted HTTP; it does not provide TLS for notebook traffic or password login. Do not port-forward it to the public internet.
+- So the project manager's Network hosts list can identify hosts, `GET /api/host/hello` answers
+  without credentials while LAN sharing is on. It reveals the project name, the host computer's
+  name, and whether profile passwords are required, but no notebook content or credentials. While
+  sharing is off, remote requests are refused and local ones get a not-found response. The project
+  manager only probes IPv4 private, link-local, or loopback addresses, checked after DNS
+  resolution, and saves its list beside the local launchers in `launchers/network-hosts.json`.
 - New projects have profile passwords off by default. Existing notebooks with no saved password
   setting require passwords. Only the local host can change the requirement, including through project
   settings imports. When passwords are off, anyone who can reach the project can create a profile
