@@ -145,6 +145,35 @@ describe("repository synchronization", () => {
     expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
   });
 
+  it("publishes shared templates and rejects a GitHub snapshot with an incomplete template", async () => {
+    const fixture = await createFixture();
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const template = await hierarchy.templates.save({
+      name: "Standup",
+      scope: "selection",
+      canvas: [markdownRecord({ id: "423e4567-e89b-42d3-a456-426614174003" })],
+      markdown: { "423e4567-e89b-42d3-a456-426614174003": "# {{title}}" },
+    });
+    const service = fixture.service();
+    await expect(service.configure(fixture.remoteUrl)).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const files = await gitOutput(fixture.projectRoot, ["ls-tree", "-r", "--name-only", "HEAD"]);
+    expect(files.split("\n").filter((path) => path.startsWith("templates/"))).toEqual([
+      `templates/${template.id}/canvas.jsonl`,
+      `templates/${template.id}/markdown/423e4567-e89b-42d3-a456-426614174003.md`,
+      `templates/${template.id}/template.json`,
+    ]);
+
+    const remoteClone = join(fixture.root, "template-remote-clone");
+    await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
+    await configureIdentity(remoteClone);
+    await git(remoteClone, ["rm", "-q", `templates/${template.id}/canvas.jsonl`]);
+    await git(remoteClone, ["commit", "-m", "Break template"]);
+    await git(remoteClone, ["push", "origin", "main"]);
+    await expect(service.check()).rejects.toThrow(/canvas\.jsonl/);
+  });
+
   it("checks remote changes without committing or applying them", async () => {
     const fixture = await createFixture();
     let flushes = 0;

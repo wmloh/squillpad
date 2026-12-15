@@ -387,6 +387,13 @@ function duplicateLiveContent(
   );
 }
 
+/** The viewer's local date for template `{{date}}` values, since the host may be elsewhere. */
+function requiredDate(body: JsonBody): string {
+  const date = requiredString(body, "date");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("date must be YYYY-MM-DD");
+  return date;
+}
+
 function optionalReceipts(body: JsonBody): ReadonlyMap<string, number> {
   const value = body.receipts;
   if (value === undefined) return new Map();
@@ -464,12 +471,15 @@ async function executeHierarchyCommand(
         body.confirmed === true,
         deletedBy,
       );
-    case "create-page":
+    case "create-page": {
+      const templateId = optionalString(body, "templateId");
       return hierarchy.createPage(
         requiredString(body, "sectionId"),
-        optionalString(body, "title") ?? "Untitled Page",
+        optionalString(body, "title") ?? (templateId === undefined ? "Untitled Page" : ""),
         optionalInteger(body, "targetIndex"),
+        templateId === undefined ? undefined : { templateId, date: requiredDate(body) },
       );
+    }
     case "rename-page":
       return hierarchy.renamePage(
         requiredString(body, "sectionId"),

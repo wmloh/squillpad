@@ -31,12 +31,13 @@ import {
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
+  type TemplateManifest,
   type TrashManifest,
 } from "@squillpad/core-model";
 
 import { CanonicalStorageError } from "./canonical-documents.js";
 import { FileSystemProjectStorage, type ProjectStorage } from "./filesystem-storage.js";
-import type { StoredPage, StoredPageContent } from "./page-content.js";
+import type { StoredPage, StoredPageContent, StoredTemplate } from "./page-content.js";
 import {
   cleanupOrphanImageAssets as cleanupProjectOrphanImageAssets,
   cleanupRuntimeCache as cleanupProjectRuntimeCache,
@@ -213,6 +214,33 @@ export class ProjectSession implements ProjectStorage {
 
   saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
     return this.#trackWrite(() => this.#storage.saveImageAsset(sectionId, pageId, bytes));
+  }
+
+  listTemplateIds(): Promise<readonly string[]> {
+    this.#assertOpen();
+    return this.#storage.listTemplateIds();
+  }
+
+  loadTemplate(templateId: string): Promise<StoredTemplate> {
+    this.#assertOpen();
+    return this.#storage.loadTemplate(templateId);
+  }
+
+  loadTemplateAsset(templateId: string, asset: string): Promise<Uint8Array> {
+    this.#assertOpen();
+    return this.#storage.loadTemplateAsset(templateId, asset);
+  }
+
+  saveTemplate(template: StoredTemplate, assets: ReadonlyMap<string, Uint8Array>): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveTemplate(template, assets));
+  }
+
+  saveTemplateManifest(manifest: TemplateManifest): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveTemplateManifest(manifest));
+  }
+
+  removeTemplate(templateId: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.removeTemplate(templateId));
   }
 
   /** Moves a page directory and writes both post-move section manifests recoverably. */

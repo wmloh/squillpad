@@ -413,6 +413,173 @@
   color: var(--app-muted);
   font-size: var(--type-secondary-size);
 }
+/* Shared template library: a list with a preview, or the save form. */
+.template-dialog {
+  width: min(46rem, calc(100vw - 2rem));
+}
+.template-dialog.is-save {
+  width: min(31rem, calc(100vw - 2rem));
+}
+.template-dialog__form {
+  display: contents;
+}
+.template-dialog__icon {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.template-dialog__browser {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: var(--ui-space-8);
+  margin-top: var(--ui-space-9);
+}
+.template-dialog__list {
+  display: grid;
+  align-content: start;
+  gap: var(--ui-space-3);
+  max-height: min(22rem, 55vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.template-dialog__option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--ui-space-6);
+  min-height: 2.4rem;
+  padding: var(--ui-space-4) var(--ui-space-8);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: var(--app-surface-muted);
+  text-align: left;
+}
+.template-dialog__option:hover:not(:disabled),
+.template-dialog__option[aria-pressed="true"] {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.template-dialog__option:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.template-dialog__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--type-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-dialog__detail {
+  flex: none;
+  margin-left: auto;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.template-dialog__preview {
+  display: grid;
+  grid-template-rows: minmax(10rem, 1fr) auto;
+  gap: var(--ui-space-6);
+  min-width: 0;
+  padding: var(--ui-space-6);
+  border: var(--ui-control-border-width) solid var(--app-border);
+  border-radius: var(--ui-radius-action);
+  background: color-mix(in srgb, var(--app-surface) 70%, transparent);
+}
+.template-dialog__preview img {
+  width: 100%;
+  height: 100%;
+  max-height: min(16rem, 40vh);
+  object-fit: contain;
+}
+.template-dialog__preview-empty {
+  display: grid;
+  place-items: center;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.template-dialog__manage,
+.template-dialog__rename,
+.template-dialog__confirm-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-4);
+}
+.template-dialog__confirm-delete span {
+  flex: 1 1 100%;
+  color: var(--app-muted);
+}
+.template-dialog__rename input {
+  flex: 1;
+  min-width: 0;
+}
+.template-dialog__manage button,
+.template-dialog__rename button {
+  min-height: 2rem;
+  padding: var(--ui-space-3) var(--ui-space-8);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: var(--app-surface-muted);
+}
+.template-dialog__manage button:hover:not(:disabled),
+.template-dialog__manage button:focus-visible,
+.template-dialog__rename button:hover:not(:disabled),
+.template-dialog__rename button:focus-visible {
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+.template-dialog__manage .is-danger {
+  border-color: var(--app-danger);
+  color: var(--app-danger);
+  background: var(--app-danger-background);
+}
+.template-dialog__field {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin-top: var(--ui-space-8);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+}
+.template-dialog__field input,
+.template-dialog__field select,
+.template-dialog__rename input {
+  min-height: 2.2rem;
+  padding: var(--ui-space-3) var(--ui-space-6);
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: var(--app-surface);
+  font: inherit;
+  font-weight: var(--type-label-weight);
+}
+.template-dialog__field input:focus-visible,
+.template-dialog__field select:focus-visible,
+.template-dialog__rename input:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.template-dialog__error {
+  margin: var(--ui-space-6) 0 0;
+  color: var(--app-danger);
+  font-size: var(--type-secondary-size);
+}
+.confirmation-dialog__actions .template-dialog__primary {
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+  font-weight: var(--type-weight-strong);
+}
+.confirmation-dialog__actions .template-dialog__primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 @keyframes confirmation-dialog-open {
   from {
     opacity: 0;

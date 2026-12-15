@@ -15,6 +15,7 @@ import {
 import { hierarchyRoutes, pageRoutes, projectSettingsRoutes } from "./http/project-routes.js";
 import { repositoryRoutes } from "./http/repository-routes.js";
 import { sendJson } from "./http/request-io.js";
+import { templateRoutes } from "./http/template-routes.js";
 import { webApplicationRoute } from "./http/web-assets.js";
 import { createRequestGuard } from "./security.js";
 
@@ -38,6 +39,7 @@ const API_ROUTES: readonly HostRoute[] = [
   runtimeCacheCleanupRoute,
   hierarchyRoutes,
   pageRoutes,
+  templateRoutes,
 ];
 
 /**

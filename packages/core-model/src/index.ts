@@ -11,6 +11,7 @@ export * from "./notebook-organization.js";
 export * from "./page-links.js";
 export * from "./profile-preferences.js";
 export * from "./recycle-bin.js";
+export * from "./templates.js";
 export * from "./profile-settings.js";
 export * from "./project-preferences.js";
 export * from "./project-settings.js";

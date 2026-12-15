@@ -28,6 +28,8 @@ export interface NotebookHomeProps {
   readonly navigationDisabled: boolean;
   readonly clientReadOnly: boolean;
   readonly onCreatePage: () => void;
+  /** Opens the template picker to create a page in the selected section. */
+  readonly onCreatePageFromTemplate: () => void;
   readonly onCreateSection: () => void;
   readonly onOpenPage: (sectionId: string, pageId: string) => void;
   readonly onOpenTask: (task: NotebookTask) => void;
@@ -46,6 +48,7 @@ export function NotebookHome({
   navigationDisabled,
   clientReadOnly,
   onCreatePage,
+  onCreatePageFromTemplate,
   onCreateSection,
   onOpenPage,
   onOpenTask,
@@ -89,6 +92,20 @@ export function NotebookHome({
                 in {selectedSection.manifest.title}
               </span>
             )}
+          </button>
+          <button
+            className="notebook-home__action"
+            type="button"
+            disabled={creationDisabled || selectedSection === undefined}
+            title={
+              selectedSection === undefined
+                ? "Create a section first"
+                : `Add a page from a shared template to ${selectedSection.manifest.title}`
+            }
+            onClick={onCreatePageFromTemplate}
+          >
+            <PlusGlyph />
+            From template
           </button>
           <button
             className="notebook-home__action"

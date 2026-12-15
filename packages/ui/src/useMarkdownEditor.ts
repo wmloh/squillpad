@@ -34,7 +34,12 @@ import {
   moveToMarkdownIssue,
   setMarkdownIssues,
 } from "./markdown-lint-marks";
-import { completionTabKeymap, slashCommandCompletionSource } from "./markdown-slash-commands";
+import { useCanvasTemplateCommands } from "./canvas-template-context";
+import {
+  completionTabKeymap,
+  createSlashCommandCompletionSource,
+  type SlashAction,
+} from "./markdown-slash-commands";
 import { pageLinkCompletionSource, usePageLinks } from "./page-links";
 
 const MARKDOWN_EDITOR_SETUP = [
@@ -114,6 +119,19 @@ export function useMarkdownEditor({
   const pageLinks = usePageLinks();
   const pageLinksRef = useRef(pageLinks);
   pageLinksRef.current = pageLinks;
+  const templateCommands = useCanvasTemplateCommands();
+  const slashActionsRef = useRef<readonly SlashAction[]>([]);
+  slashActionsRef.current =
+    templateCommands === undefined
+      ? []
+      : [
+          {
+            label: "Template",
+            detail: "Insert…",
+            keywords: ["template", "insert", "snippet"],
+            run: templateCommands.requestInsert,
+          },
+        ];
 
   useEffect(() => {
     const view = viewRef.current;
@@ -142,7 +160,7 @@ export function useMarkdownEditor({
           autocompletion({
             override: [
               pageLinkCompletionSource(() => pageLinksRef.current?.index),
-              slashCommandCompletionSource,
+              createSlashCommandCompletionSource(() => slashActionsRef.current),
             ],
             icons: false,
           }),

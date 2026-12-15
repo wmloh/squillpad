@@ -131,6 +131,8 @@ export interface ClipboardBatchOptions {
   /** Reports whether the paste target is still current after asynchronous work. */
   readonly isCurrent?: () => boolean;
   readonly readImageData?: (data: string) => Promise<Blob>;
+  /** World-space shift applied to the copies; a paste uses a small diagonal step. */
+  readonly offset?: { readonly x: number; readonly y: number };
 }
 
 const readDataUrl = async (data: string): Promise<Blob> => (await fetch(data)).blob();
@@ -149,6 +151,7 @@ export async function prepareClipboardBatch(
     clipboard.elements,
     new Set(clipboard.elements.map((element) => element.id)),
     options.createId,
+    options.offset,
   );
   const copies = new Map(result.elements.map((element) => [element.id, element]));
   // duplicateElements visits sources in z order and records copy IDs in the same order.

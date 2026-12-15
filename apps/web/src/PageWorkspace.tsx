@@ -13,6 +13,7 @@ import { readNotebookIcon } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
   type CanvasSession,
+  type CanvasTemplateServices,
   MarkdownSearchControl,
   SpatialCanvas,
   type CanvasExportRegionMode,
@@ -100,6 +101,9 @@ export interface PageWorkspaceProps {
     asset: string,
   ) => Promise<Blob>;
   readonly onOperationError: (failure: CanvasOperationFailure) => void;
+  /** Shared template picker and saver used by the canvas commands. */
+  readonly templates: CanvasTemplateServices;
+  readonly onSavePageAsTemplate: () => void;
 }
 
 export function PageWorkspace({
@@ -162,6 +166,8 @@ export function PageWorkspace({
   restoreImageAssets,
   loadPictureInPictureImageAsset,
   onOperationError,
+  templates,
+  onSavePageAsTemplate,
 }: PageWorkspaceProps) {
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
   const pageArchived =
@@ -230,6 +236,7 @@ export function PageWorkspace({
               onExportRegionModeChange={onExportRegionModeChange}
               onExportSvg={() => canvasRef.current?.exportSvg()}
               onExportPng={() => canvasRef.current?.exportPng()}
+              onSaveAsTemplate={clientReadOnly ? undefined : onSavePageAsTemplate}
             />
           </div>
           {selectedPageData === undefined || !pageReady ? (
@@ -271,6 +278,7 @@ export function PageWorkspace({
               allowLaserPointer={clientReadOnly}
               onFullscreenChange={onFullscreenChange}
               onSelectionChange={onSelectionChange}
+              templates={templates}
               onPictureInPictureCapture={onPictureInPictureCapture}
               elements={selectedPageData.canvas}
               layers={selectedPageData.layers}

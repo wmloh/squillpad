@@ -182,6 +182,8 @@ export interface AppNavigationProps {
   readonly onOpenHome: () => void;
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
+  /** Opens the template picker to create a page in the selected section. */
+  readonly onCreatePageFromTemplate: () => void;
   readonly onRenameSection: (title: string) => void;
   readonly onSectionColorChange: (sectionId: string, color: string | undefined) => void;
   /** Assigns or clears an icon on a section, or on a page when `pageId` is given. */
@@ -235,6 +237,7 @@ export function AppNavigation({
   pageShortcuts,
   onCreateSection,
   onCreatePage,
+  onCreatePageFromTemplate,
   homeActive,
   onOpenHome,
   onRenameSection,
@@ -1283,6 +1286,18 @@ export function AppNavigation({
                   <PlusIcon />
                   <span className="visually-hidden">New page</span>
                 </button>
+                <button
+                  className="new-navigation-button"
+                  type="button"
+                  title="New page from template"
+                  disabled={
+                    creationDisabled || selectedSection === undefined || !selectedSectionListed
+                  }
+                  onClick={onCreatePageFromTemplate}
+                >
+                  <TemplatePageIcon />
+                  <span className="visually-hidden">New page from template</span>
+                </button>
               </div>
               {selectedSection === undefined ? (
                 <p className="empty-message">
@@ -2270,6 +2285,23 @@ function PlusIcon() {
         strokeLinecap="round"
         strokeWidth="1.6"
       />
+    </svg>
+  );
+}
+
+function TemplatePageIcon() {
+  return (
+    <svg className="navigation-plus-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <g
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.6"
+      >
+        <rect x="5" y="4" width="11" height="13" rx="1.5" strokeDasharray="2.2 1.8" />
+        <path d="M9 8.5h9.5a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H10.5A1.5 1.5 0 0 1 9 18.5zM14.5 12v5M12 14.5h5" />
+      </g>
     </svg>
   );
 }

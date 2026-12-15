@@ -12,9 +12,11 @@ export {
   type PageContentValidation,
   type StoredPage,
   type StoredPageContent,
+  type StoredTemplate,
 } from "./page-content.js";
 export * from "./project-lifecycle.js";
 export * from "./hierarchy.js";
+export { ProjectTemplateService, type TemplateSaveRequest } from "./templates.js";
 export * from "./diagnostics.js";
 export * from "./profile-settings.js";
 export {

@@ -1,11 +1,20 @@
-import type { BoardCanvasRecord } from "@squillpad/core-model";
+import {
+  createBoardRecord,
+  insertBoardCardDrafts,
+  orderedBoardColumns,
+  type BoardCanvasRecord,
+} from "@squillpad/core-model";
+import { randomUUID } from "node:crypto";
 
 import {
   canonicalPage,
   chooseMoreTool,
+  HOST,
   expect,
   expectSaved,
+  openNavigation,
   openNewPage,
+  pageApiPath,
   pageElements,
   reopenHost,
   test,
@@ -235,4 +244,221 @@ test("adds opt-in card details, shows them as chips and keeps notes with the car
     return saved?.notes === undefined && canonical.markdown[id!] === undefined;
   });
   expect(errors).toEqual([]);
+});
+
+test("limits columns, filters cards, moves content between board and canvas and lists due cards", async ({
+  page,
+}) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  await chooseMoreTool(page, "Board");
+  const board = page.locator(".canvas-element.kind-board");
+  await board.getByRole("button", { name: "Add card" }).first().click();
+  const entry = board.getByRole("textbox", { name: "New card in To do" });
+  for (const title of ["Alpha", "Beta task", "Gamma"]) {
+    await entry.fill(title);
+    await entry.press("Enter");
+  }
+  await entry.press("Escape");
+  const cards = board.getByRole("article");
+  await expect(cards).toHaveCount(3);
+
+  // A WIP limit below the card count marks the column; the Done mark moves between columns.
+  const todo = board.getByRole("region", { name: "Column To do" });
+  const columnMenu = async (name: string, action: string) => {
+    const column = board.getByRole("region", { name: `Column ${name}` });
+    await column.locator(`summary[aria-label="Column actions: ${name}"]`).click();
+    await column.getByRole("button", { name: action, exact: true }).click();
+  };
+  await columnMenu("To do", "Set WIP limit…");
+  const limit = board.getByRole("spinbutton", { name: "Work-in-progress limit for To do" });
+  await limit.fill("2");
+  await limit.press("Enter");
+  await expect(todo).toHaveClass(/is-over-limit/);
+  await expect(todo.locator(".kanban-column__count")).toHaveText("3/2");
+  await columnMenu("Done", "Mark as Done column");
+  await expect(board.getByRole("region", { name: "Column Done" })).toHaveClass(/is-done/);
+  await expectSaved(page, (canonical) => {
+    const saved = savedBoard(canonical);
+    const columns = Object.values(saved?.columns ?? {});
+    return (
+      columns.find((column) => column.name === "To do")?.wipLimit === 2 &&
+      columns.find((column) => column.name === "Done")?.done === true
+    );
+  });
+
+  // The filter only dims cards, counts matches and is never saved.
+  await board.locator("summary", { hasText: "Filter" }).click();
+  await board.getByRole("searchbox", { name: "Text" }).fill("beta");
+  await expect(board.locator(".kanban-card.is-filtered-out")).toHaveCount(2);
+  await expect(board.locator(".kanban-filter__count")).toHaveText("1/3");
+  await expect(todo.locator(".kanban-column__count")).toHaveText("1 of 3");
+  await board.screenshot({ path: "test-results/kanban-board-workflow.png" });
+  await board.getByRole("button", { name: "Clear filter" }).click();
+  await expect(board.locator(".kanban-card.is-filtered-out")).toHaveCount(0);
+
+  // Dragging a card off the board leaves a Markdown note there, undone in one step.
+  const boardBox = (await board.boundingBox())!;
+  const gamma = board.getByRole("article", { name: "Card Gamma" });
+  await dragTo(page, center((await gamma.boundingBox())!), {
+    x: boardBox.x + boardBox.width + 120,
+    y: boardBox.y + 60,
+  });
+  const notes = page.locator(".canvas-element.kind-markdown");
+  await expect(notes).toHaveCount(1);
+  await expect(notes).toContainText("Gamma");
+  await expect(cards).toHaveCount(2);
+  await expectSaved(
+    page,
+    (canonical) =>
+      Object.keys(savedBoard(canonical)?.cards ?? {}).length === 2 &&
+      Object.values(canonical.markdown).some((source) => source === "- [ ] Gamma"),
+  );
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(notes).toHaveCount(0);
+  await expect(cards).toHaveCount(3);
+
+  // A Markdown block dropped on a column becomes a card with the rest as notes.
+  const canvasBox = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(canvasBox.x + 60, boardBox.y + boardBox.height + 60);
+  await page.keyboard.insertText("## Plan launch\n\nInvite the team");
+  await page.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
+  await expect(notes).toHaveCount(1);
+  const doing = board.getByRole("region", { name: "Column Doing" });
+  const doingBox = (await doing.boundingBox())!;
+  const blockBox = (await notes.boundingBox())!;
+  await page.mouse.move(blockBox.x + 30, blockBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(doingBox.x + doingBox.width / 2, doingBox.y + 70, { steps: 12 });
+  await expect(doing).toHaveClass(/is-drop-target/);
+  await page.mouse.up();
+  await expect(notes).toHaveCount(0);
+  const plan = doing.page().locator(".kanban-card", { hasText: "Plan launch" });
+  await expect(plan).toBeVisible();
+  await expect(plan.locator(".kanban-chip.is-notes")).toHaveCount(1);
+  await expectSaved(page, (canonical) => {
+    const entryValue = Object.entries(savedBoard(canonical)?.cards ?? {}).find(
+      ([, card]) => card.title === "Plan launch",
+    );
+    return entryValue !== undefined && canonical.markdown[entryValue[0]] === "Invite the team";
+  });
+
+  // Dropped text makes one card per open task line.
+  await doing.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const data = new DataTransfer();
+    data.setData("text/plain", "Notes\n- [ ] Call Sam\n- [x] Old\n- [ ] Book room");
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: data,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.bottom - 20,
+    };
+    element.dispatchEvent(new DragEvent("dragover", init));
+    element.dispatchEvent(new DragEvent("drop", init));
+  });
+  await expect(doing.page().locator(".kanban-card", { hasText: "Call Sam" })).toBeVisible();
+  await expect(cards).toHaveCount(6);
+  await expectSaved(page, (canonical) => cardColumn(canonical, "Book room") === "Doing");
+
+  // An overdue card outside the Done column is listed on Home and jumps back to its board.
+  const alpha = board.getByRole("article", { name: "Card Alpha" });
+  await alpha.hover();
+  await alpha.locator('summary[aria-label="Card details: Alpha"]').click();
+  const panel = alpha.getByRole("group", { name: "Details for Alpha" });
+  await panel.locator('summary[title="Add detail"]').click();
+  await panel.getByRole("button", { name: "Due date", exact: true }).click();
+  await panel.getByRole("textbox", { name: "Due date" }).fill("2020-01-02");
+  await panel.press("Escape");
+  await expectSaved(page, (canonical) =>
+    Object.values(savedBoard(canonical)?.cards ?? {}).some((card) => card.due === "2020-01-02"),
+  );
+  await openNavigation(page);
+  await page.locator(".navigation-home__button").click();
+  const due = page.getByRole("region", { name: "Due cards", exact: true });
+  await expect(due.locator(".notebook-home__card-title")).toHaveText(["Alpha"]);
+  await expect(due.locator(".notebook-home__due-state")).toHaveClass(/is-overdue/);
+  await page.screenshot({ path: "test-results/kanban-home-due-cards.png" });
+  await due.locator(".notebook-home__card").click();
+  await expect(
+    page.locator(".canvas-element.kind-board .kanban-card.is-revealed", { hasText: "Alpha" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
+  await page.waitForTimeout(600);
+  await page
+    .locator(".canvas-element.kind-board")
+    .screenshot({ path: "test-results/kanban-board-workflow-dark.png" });
+  expect(errors).toEqual([]);
+});
+
+test("renders and filters a 1000-card board within interactive time at UWQHD", async ({ page }) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  let board = createBoardRecord(randomUUID(), { x: 0, y: 0 }, randomUUID);
+  orderedBoardColumns(board).forEach(([columnId], column) => {
+    const drafts = Array.from({ length: column === 2 ? 332 : 334 }, (_, index) => {
+      const title = `Card ${column}-${index}${index % 50 === 0 ? " release" : ""}`;
+      return [randomUUID(), { title }] as const;
+    });
+    board = insertBoardCardDrafts(board, columnId, 0, drafts);
+  });
+  const response = await page.request.put(`${HOST}${pageApiPath(page)}`, {
+    data: { canvas: [board], markdown: {} },
+  });
+  expect(response).toBeOK();
+
+  const started = Date.now();
+  await page.reload();
+  const cards = page.locator(".canvas-element.kind-board .kanban-card");
+  await expect(cards).toHaveCount(1000, { timeout: 15_000 });
+  const loadMs = Date.now() - started;
+  // The opening fit shows the whole tall board at low zoom, where cards are plain bars.
+  await expect(page.locator(".kanban-card.is-bar")).toHaveCount(1000);
+
+  // Wheel zoom over the cards reaches the canvas; zooming at the board's corner keeps its header
+  // in view, and the filter then dims every non-matching card in one pass.
+  const boardBox = (await page.locator(".canvas-element.kind-board").boundingBox())!;
+  const canvasBox = (await canvas.boundingBox())!;
+  await page.mouse.move(boardBox.x + 8, Math.max(boardBox.y, canvasBox.y + 120) + 8);
+  await page.keyboard.down("Control");
+  let zoomMs = 0;
+  for (let step = 0; step < 40; step += 1) {
+    const stepStarted = Date.now();
+    await page.mouse.wheel(0, -200);
+    const zoom = Number.parseInt((await page.getByLabel("Zoom level").textContent()) ?? "0", 10);
+    zoomMs = Math.max(zoomMs, Date.now() - stepStarted);
+    if (zoom >= 60) break;
+  }
+  await page.keyboard.up("Control");
+  // Space with the wheel pans over the cards until the board header is in view.
+  const filter = page.locator(".canvas-element.kind-board summary", { hasText: "Filter" });
+  await expect(filter).toBeVisible();
+  await page.keyboard.down("Space");
+  for (let step = 0; step < 20; step += 1) {
+    if ((await filter.boundingBox())!.y > canvasBox.y + 80) break;
+    await page.mouse.wheel(0, -300);
+  }
+  await page.keyboard.up("Space");
+  await filter.click();
+  const filterStarted = Date.now();
+  await page
+    .locator(".canvas-element.kind-board")
+    .getByRole("searchbox", { name: "Text", exact: true })
+    .fill("release");
+  await expect(page.locator(".kanban-card.is-filtered-out")).toHaveCount(979);
+  const filterMs = Date.now() - filterStarted;
+  test.info().annotations.push({
+    type: "large board",
+    description: `load ${loadMs} ms, slowest zoom step ${zoomMs} ms, filter ${filterMs} ms`,
+  });
+  expect(loadMs).toBeLessThan(10_000);
+  expect(filterMs).toBeLessThan(2_000);
+  expect(zoomMs).toBeLessThan(1_000);
 });

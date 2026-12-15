@@ -6,7 +6,7 @@ import {
 } from "@codemirror/autocomplete";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, type EditorState, type TransactionSpec } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { keymap, type EditorView } from "@codemirror/view";
 
 /** Indentation, quote markers and list markers (with an optional task box) before a `/`. */
 const LINE_PREFIX =
@@ -191,7 +191,10 @@ function hasOpenInlineMath(text: string): boolean {
 }
 
 /** Ranks label word matches before keyword matches; undefined when neither matches. */
-function queryRank(command: SlashCommand, query: string): number | undefined {
+function queryRank(
+  command: Pick<SlashCommand, "label" | "keywords">,
+  query: string,
+): number | undefined {
   const needle = query.toLowerCase();
   if (
     command.label
@@ -243,29 +246,57 @@ export function applySlashCommand(
   };
 }
 
+/** A slash command that runs outside the text: it removes its `/query` and then acts. */
+export interface SlashAction {
+  readonly label: string;
+  readonly detail: string;
+  readonly keywords: readonly string[];
+  readonly run: () => void;
+}
+
 /**
  * Offers Markdown blocks after a `/` typed at the start of a line, after indentation or a list or
- * quote marker. Space, Escape or moving the caret closes the menu and keeps the `/`.
+ * quote marker, followed by any current actions. Space, Escape or moving the caret closes the
+ * menu and keeps the `/`.
  */
-export function slashCommandCompletionSource(context: CompletionContext): CompletionResult | null {
-  const trigger = slashCommandTrigger(context.state, context.pos);
-  if (trigger === undefined) return null;
-  // Our ranking, so CodeMirror keeps this order instead of refiltering the `/query` text.
-  const options: Completion[] = SLASH_COMMANDS.flatMap((command) => {
-    const rank = queryRank(command, trigger.query);
-    return rank === undefined ? [] : [{ command, rank }];
-  })
-    .sort((a, b) => a.rank - b.rank)
-    .map(({ command }) => ({
-      label: command.label,
-      detail: command.detail,
-      type: "slash-command",
-      apply: (view, _completion, from, to) =>
+export function createSlashCommandCompletionSource(
+  getActions: () => readonly SlashAction[],
+): (context: CompletionContext) => CompletionResult | null {
+  return (context) => {
+    const trigger = slashCommandTrigger(context.state, context.pos);
+    if (trigger === undefined) return null;
+    const insertions = SLASH_COMMANDS.map((command) => ({
+      command,
+      apply: (view: EditorView, from: number, to: number) =>
         view.dispatch(applySlashCommand(view.state, command, from, to, trigger.prefix)),
     }));
-  if (options.length === 0) return null;
-  return { from: trigger.from, options, filter: false };
+    const actions = getActions().map((command) => ({
+      command,
+      apply: (view: EditorView, from: number, to: number) => {
+        view.dispatch({ changes: { from, to, insert: "" }, userEvent: "input.complete" });
+        command.run();
+      },
+    }));
+    // Our ranking, so CodeMirror keeps this order instead of refiltering the `/query` text.
+    const options: Completion[] = [...insertions, ...actions]
+      .flatMap((entry) => {
+        const rank = queryRank(entry.command, trigger.query);
+        return rank === undefined ? [] : [{ ...entry, rank }];
+      })
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ command, apply }) => ({
+        label: command.label,
+        detail: command.detail,
+        type: "slash-command",
+        apply: (view, _completion, from, to) => apply(view, from, to),
+      }));
+    if (options.length === 0) return null;
+    return { from: trigger.from, options, filter: false };
+  };
 }
+
+/** The slash menu with Markdown insertions only. */
+export const slashCommandCompletionSource = createSlashCommandCompletionSource(() => []);
 
 /** Lets Tab accept a highlighted completion before it indents list lines. */
 export const completionTabKeymap = Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }]));

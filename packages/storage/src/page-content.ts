@@ -5,6 +5,7 @@ import {
   type CanvasRecord,
   type CanvasLayer,
   type PageManifest,
+  type TemplateManifest,
   type ValidationIssue,
 } from "@squillpad/core-model";
 
@@ -13,6 +14,14 @@ import { canvasPath, markdownPath } from "./canonical-paths.js";
 /** Fully loaded page data, with Markdown source keyed by permanent object ID. */
 export interface StoredPage {
   readonly manifest: PageManifest;
+  readonly layers?: readonly CanvasLayer[];
+  readonly canvas: readonly CanvasRecord[];
+  readonly markdown: Readonly<Record<string, string>>;
+}
+
+/** A shared template: its manifest and page-shaped content. Assets are stored beside it. */
+export interface StoredTemplate {
+  readonly manifest: TemplateManifest;
   readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
@@ -104,6 +113,18 @@ export function serializePageContentFiles(
     canvasPath(sectionId, pageId),
     serializeCanvasJsonLines(content.canvas, content.layers),
   );
+  return files;
+}
+
+/** Serializes validated content to paths relative to its own directory, as templates store it. */
+export function serializeStoredContentFiles(
+  content: StoredPageContent,
+): ReadonlyMap<string, string> {
+  const files = new Map<string, string>();
+  for (const objectId of markdownRecordIds(content.canvas)) {
+    files.set(`markdown/${objectId}.md`, canonicalMarkdown(content.markdown[objectId] as string));
+  }
+  files.set("canvas.jsonl", serializeCanvasJsonLines(content.canvas, content.layers));
   return files;
 }
 

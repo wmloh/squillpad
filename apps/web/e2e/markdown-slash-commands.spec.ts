@@ -27,7 +27,8 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
 
   // Escape and a space close the menu, keep the slash and leave the editor open.
   await page.keyboard.type("/");
-  await expect(list.locator("li")).toHaveCount(15);
+  // Fifteen Markdown insertions and the Template action.
+  await expect(list.locator("li")).toHaveCount(16);
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await expect(editor).toHaveCount(1);

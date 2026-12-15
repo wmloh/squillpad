@@ -30,6 +30,7 @@ import {
   createBoardRecord,
   deleteBoardCard,
   insertBoardCardDrafts,
+  matchTemplateLayers,
   type BoardCanvasRecord,
   type BoardCardDraft,
   boundsContainPoint,
@@ -99,6 +100,14 @@ import { randomId } from "./random-id";
 import type { CanvasExportRegionMode } from "./CanvasFileMenu";
 import { createCanvasClipboardCommands } from "./canvas-clipboard-commands";
 import { applyClipboardBatch } from "./canvas-clipboard";
+import {
+  captureTemplateSelection,
+  prepareTemplateBatch,
+  type CanvasTemplateInsertion,
+  type CanvasTemplateServices,
+  type TemplateAnchor,
+} from "./canvas-templates";
+import { CanvasTemplateContext, type CanvasTemplateCommands } from "./canvas-template-context";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
 import { TableSettingsPanel } from "./TableSettingsPanel";
@@ -232,6 +241,8 @@ export interface SpatialCanvasProps {
   readonly onGeometryPreviewChange?: (preview: GeometryPreview | undefined) => void;
   readonly onLaserPointerChange?: (pointers: readonly LaserPointer[]) => void;
   readonly onSelectionChange?: (selectedCount: number) => void;
+  /** Shared template picker and saver; template commands are hidden when omitted. */
+  readonly templates?: CanvasTemplateServices;
   readonly onPictureInPictureCapture?: (capture: PictureInPictureCapture) => void;
   readonly onPerformanceMetrics?: (metrics: CanvasPerformanceSnapshot) => void;
   /**
@@ -402,6 +413,7 @@ function SpatialCanvasImpl(
     readOnly = false,
     allowLaserPointer = false,
     onSelectionChange,
+    templates,
     onPictureInPictureCapture,
     toolbarHeight = DEFAULT_CANVAS_TOOLBAR_HEIGHT,
     pageId,
@@ -1695,6 +1707,121 @@ function SpatialCanvasImpl(
     setSelectedIds(new Set([id]));
     setTool("select");
   };
+
+  /**
+   * Places a chosen template as one undo step: fresh IDs, its images uploaded to this page and its
+   * layers matched by name. A template layer that matches a hidden or locked layer blocks it.
+   */
+  const insertTemplate = async (template: CanvasTemplateInsertion, anchor: TemplateAnchor) => {
+    if (!isCurrentCommandPage()) return;
+    let batch;
+    try {
+      batch = await prepareTemplateBatch(template, anchor, {
+        createId: randomId,
+        saveImageAsset,
+        isCurrent: isCurrentCommandPage,
+      });
+    } catch (error) {
+      reportOperationFailure("paste", error, () => void insertTemplate(template, anchor));
+      return;
+    }
+    if (batch === undefined || batch.elements.length === 0 || !isCurrentCommandPage()) return;
+    const match = matchTemplateLayers(
+      template.layers,
+      batch.elements,
+      layers,
+      activeLayer.id,
+      randomId,
+    );
+    const blocked = match.layers.find(
+      (layer) =>
+        [...match.layerIds.values()].includes(layer.id) && (!layer.visible || layer.locked),
+    );
+    if (blocked !== undefined) {
+      setNotice(
+        "Layer “" +
+          blocked.name +
+          "” is " +
+          (blocked.visible ? "locked" : "hidden") +
+          ". Show or unlock it to insert this template.",
+      );
+      return;
+    }
+    const before = snapshot();
+    let canonical = before.elements;
+    const copies: CanvasElement[] = [];
+    for (const copy of batch.elements) {
+      const placed = onLayer(copy, match.layerIds.get(layerIdOf(copy)) ?? activeLayer.id);
+      canonical = insertElement(canonical, placed);
+      copies.push(canonical.find((element) => element.id === placed.id)!);
+    }
+    const sources = { ...sourcesRef.current, ...batch.sources };
+    sourcesRef.current = sources;
+    for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
+    elementsRef.current = [...elementsRef.current, ...copies];
+    gestureHistoryRef.current = undefined;
+    canvasHistory.record(pageId, before, {
+      ...before,
+      layers: match.layers,
+      elements: canonical,
+      sources,
+    });
+    publishElements?.(canonical, match.changed ? match.layers : undefined);
+    setSelectedIds(new Set(copies.map((element) => element.id)));
+    setTool("select");
+  };
+
+  /** Opens the template picker; the template lands below `belowId`, at the pointer or centered. */
+  const requestTemplateInsert = (belowId?: string) => {
+    if (templates === undefined || readOnlyRef.current || !canInsert()) return;
+    const below = elementsRef.current.find((element) => element.id === belowId);
+    const belowBounds = below === undefined ? undefined : elementBounds(below);
+    const anchor: TemplateAnchor =
+      belowBounds !== undefined
+        ? {
+            point: { x: belowBounds.x, y: belowBounds.y + belowBounds.height + 24 },
+            align: "top-left",
+          }
+        : cursorVisible
+          ? { point: cursorWorld, align: "top-left" }
+          : {
+              point: viewportToWorld(
+                { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+                cameraRef.current,
+              ),
+              align: "center",
+            };
+    if (belowId !== undefined && belowId === effectiveEditingMarkdownId) {
+      // Finish the edit first, as closing the editor would, so focus returns to the canvas.
+      if ((sourcesRef.current[belowId] ?? "").trim().length === 0) removeMarkdown(belowId);
+      setEditingMarkdownId(undefined);
+      surfaceRef.current?.focus({ preventScroll: true });
+    }
+    templates.choose((template) => insertTemplate(template, anchor));
+  };
+
+  const saveSelectionAsTemplate = () => {
+    if (templates === undefined || effectiveSelectedIds.size === 0) return;
+    templates.saveSelection(
+      captureTemplateSelection(
+        view.canonical(elementsRef.current, activeLayer.id),
+        effectiveSelectedIds,
+        sourcesRef.current,
+        layers,
+      ),
+    );
+  };
+
+  // The `/template` command places the template below the block being edited.
+  const templateCommandsRef = useRef(requestTemplateInsert);
+  templateCommandsRef.current = () => requestTemplateInsert(effectiveEditingMarkdownId);
+  const templateContext = useMemo<CanvasTemplateCommands | undefined>(
+    () =>
+      templates === undefined || readOnly
+        ? undefined
+        : { requestInsert: () => templateCommandsRef.current() },
+    [readOnly, templates],
+  );
 
   /** An unlocked board under a world point that can take dropped content, topmost first. */
   const boardAtPoint = (point: Point, excludeId?: string) => {
@@ -3905,6 +4032,8 @@ function SpatialCanvasImpl(
           editableSelectedCount={editableSelectedIds.size}
           layersOpen={layersOpen}
           onInsertBoard={insertBoard}
+          onInsertTemplate={templates === undefined ? undefined : () => requestTemplateInsert()}
+          onSaveSelectionAsTemplate={templates === undefined ? undefined : saveSelectionAsTemplate}
           onLayers={() => {
             setTool(readOnly ? "pan" : "select");
             setPanelPage(layersOpen ? undefined : pageId);
@@ -4110,74 +4239,76 @@ function SpatialCanvasImpl(
               />
             </svg>
           )}
-          <CanvasElementLayer
-            pageId={pageId}
-            transform={transform}
-            visibleTextBoxGroups={visibleTextBoxGroups}
-            visibleElements={visibleElements}
-            visibleSelectedElements={visibleSelectedElements}
-            selectedElements={selectedElements}
-            displayElements={displayElements}
-            effectiveSelectedIds={effectiveSelectedIds}
-            selectedTextGroupId={selectedTextGroupId}
-            cursorVisible={cursorVisible}
-            cursorWorld={cursorWorld}
-            textGroupDropTargetId={textGroupDropTargetId}
-            selectionZIndex={selectionZIndex}
-            readOnly={readOnly}
-            dimmedElementIds={dimmedElementIds}
-            tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
-            hoveredId={hoveredId}
-            effectiveEditingMarkdownId={effectiveEditingMarkdownId}
-            markdownSearchBlocks={markdownSearchBlocks}
-            activeMarkdownSearchElementId={activeMarkdownSearchElementId}
-            activeMarkdownSearchMatch={activeMarkdownSearchMatch}
-            markdownSearchQuery={markdownSearchQuery}
-            effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
-            effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
-            theme={theme}
-            markdownSources={markdownSources}
-            surfaceRef={surfaceRef}
-            editorOverlayRef={editorOverlayRef}
-            elementsRef={elementsRef}
-            cameraRef={cameraRef}
-            gestureHistoryRef={gestureHistoryRef}
-            resizeDragRef={resizeDragRef}
-            shapeEditDragRef={shapeEditDragRef}
-            elementDragRef={elementDragRef}
-            localPoint={localPoint}
-            setSelectedTextGroupId={setSelectedTextGroupId}
-            setSelectedIds={setSelectedIds}
-            setHoveredId={setHoveredId}
-            setEditingMarkdownId={setEditingMarkdownId}
-            sourcesRef={sourcesRef}
-            onMarkdownSourceChange={onMarkdownSourceChange}
-            commitMarkdown={commitMarkdown}
-            removeMarkdown={removeMarkdown}
-            beginMarkdownEditing={beginMarkdownEditing}
-            createTextGroup={createTextGroup}
-            addTextGroupBlock={addTextGroupBlock}
-            detachTextGroupBlock={detachTextGroupBlock}
-            changeMarkdownStyle={changeMarkdownStyle}
-            updateBoard={updateBoard}
-            boardCanvas={boardCanvas}
-            onMarkdownHeightChange={handleMarkdownHeightChange}
-            {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
-            activeInkPreviewRef={activeInkPreviewRef}
-            activeInkPreviewSvgRef={activeInkPreviewSvgRef}
-            activeInkPreviewPathRef={activeInkPreviewPathRef}
-            activeShape={activeShape}
-            activePath={activePath}
-            activeSpace={activeSpace}
-            visibleWorldBounds={visibleWorldBounds}
-            cameraZoom={camera.zoom}
-            remoteLaserPointers={remoteLaserPointers}
-            localLaserPointers={localLaserPointers}
-            laserPointerDecaySeconds={laserPointerDecaySeconds}
-            laserZIndex={laserZIndex}
-          >
-            {children}
-          </CanvasElementLayer>
+          <CanvasTemplateContext.Provider value={templateContext}>
+            <CanvasElementLayer
+              pageId={pageId}
+              transform={transform}
+              visibleTextBoxGroups={visibleTextBoxGroups}
+              visibleElements={visibleElements}
+              visibleSelectedElements={visibleSelectedElements}
+              selectedElements={selectedElements}
+              displayElements={displayElements}
+              effectiveSelectedIds={effectiveSelectedIds}
+              selectedTextGroupId={selectedTextGroupId}
+              cursorVisible={cursorVisible}
+              cursorWorld={cursorWorld}
+              textGroupDropTargetId={textGroupDropTargetId}
+              selectionZIndex={selectionZIndex}
+              readOnly={readOnly}
+              dimmedElementIds={dimmedElementIds}
+              tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
+              hoveredId={hoveredId}
+              effectiveEditingMarkdownId={effectiveEditingMarkdownId}
+              markdownSearchBlocks={markdownSearchBlocks}
+              activeMarkdownSearchElementId={activeMarkdownSearchElementId}
+              activeMarkdownSearchMatch={activeMarkdownSearchMatch}
+              markdownSearchQuery={markdownSearchQuery}
+              effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
+              effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
+              theme={theme}
+              markdownSources={markdownSources}
+              surfaceRef={surfaceRef}
+              editorOverlayRef={editorOverlayRef}
+              elementsRef={elementsRef}
+              cameraRef={cameraRef}
+              gestureHistoryRef={gestureHistoryRef}
+              resizeDragRef={resizeDragRef}
+              shapeEditDragRef={shapeEditDragRef}
+              elementDragRef={elementDragRef}
+              localPoint={localPoint}
+              setSelectedTextGroupId={setSelectedTextGroupId}
+              setSelectedIds={setSelectedIds}
+              setHoveredId={setHoveredId}
+              setEditingMarkdownId={setEditingMarkdownId}
+              sourcesRef={sourcesRef}
+              onMarkdownSourceChange={onMarkdownSourceChange}
+              commitMarkdown={commitMarkdown}
+              removeMarkdown={removeMarkdown}
+              beginMarkdownEditing={beginMarkdownEditing}
+              createTextGroup={createTextGroup}
+              addTextGroupBlock={addTextGroupBlock}
+              detachTextGroupBlock={detachTextGroupBlock}
+              changeMarkdownStyle={changeMarkdownStyle}
+              updateBoard={updateBoard}
+              boardCanvas={boardCanvas}
+              onMarkdownHeightChange={handleMarkdownHeightChange}
+              {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
+              activeInkPreviewRef={activeInkPreviewRef}
+              activeInkPreviewSvgRef={activeInkPreviewSvgRef}
+              activeInkPreviewPathRef={activeInkPreviewPathRef}
+              activeShape={activeShape}
+              activePath={activePath}
+              activeSpace={activeSpace}
+              visibleWorldBounds={visibleWorldBounds}
+              cameraZoom={camera.zoom}
+              remoteLaserPointers={remoteLaserPointers}
+              localLaserPointers={localLaserPointers}
+              laserPointerDecaySeconds={laserPointerDecaySeconds}
+              laserZIndex={laserZIndex}
+            >
+              {children}
+            </CanvasElementLayer>
+          </CanvasTemplateContext.Provider>
           {activePath?.kind === "eraser" && (
             <svg
               className="canvas-path-preview canvas-eraser-trace kind-eraser"

@@ -1,10 +1,21 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  unlink,
+} from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
   EMPTY_TRASH_MANIFEST,
+  TEMPLATES_DIRECTORY,
   TRASH_MANIFEST_PATH,
   parseTrashManifest,
   serializeCanonicalJson,
@@ -14,6 +25,7 @@ import {
   validateNotebookManifest,
   validatePageManifest,
   validateSectionManifest,
+  validateTemplateManifest,
   type CanonicalDocumentKind,
   type CanonicalMigrationRegistry,
   type CanvasRecord,
@@ -21,6 +33,7 @@ import {
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
+  type TemplateManifest,
   type TrashManifest,
   type ValidationResult,
 } from "@squillpad/core-model";
@@ -45,6 +58,8 @@ import {
   pageDirectory,
   pageManifestPath,
   sectionManifestPath,
+  templateDirectory,
+  templateManifestPath,
 } from "./canonical-paths.js";
 import {
   completeOperation,
@@ -60,12 +75,15 @@ import {
   canonicalMarkdown,
   markdownRecordIds,
   serializePageContentFiles,
+  serializeStoredContentFiles,
   validatePageContent,
   type StoredPage,
   type StoredPageContent,
+  type StoredTemplate,
 } from "./page-content.js";
 
 const MAX_IMAGE_ASSET_BYTES = 25 * 1024 * 1024;
+const TEMPLATE_STAGING_DIRECTORY = ".squillpad-runtime/template-staging";
 
 /** Optional hooks used by tests and host integrations around atomic canonical writes. */
 export interface FileSystemProjectStorageOptions {
@@ -176,9 +194,12 @@ export class FileSystemProjectStorage implements ProjectStorage {
 
   async loadImageAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
     validateHierarchyIds(sectionId, pageId);
-    const bytes = new Uint8Array(
-      await readFile(await this.#safeExistingPath(pageAssetPath(sectionId, pageId, asset))),
-    );
+    return this.#loadVerifiedAsset(pageAssetPath(sectionId, pageId, asset), asset);
+  }
+
+  /** Reads an image asset and checks its size, raster type and content hash against its name. */
+  async #loadVerifiedAsset(relativePath: string, asset: string): Promise<Uint8Array> {
+    const bytes = new Uint8Array(await readFile(await this.#safeExistingPath(relativePath)));
     assertImageAssetSize(bytes, asset);
     const extension = rasterExtension(bytes);
     const storedExtension = asset.slice(asset.lastIndexOf(".") + 1);
@@ -413,6 +434,128 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const asset = `assets/${digest}.${extension}`;
     await this.#writeFileAtomically(pageAssetPath(sectionId, pageId, asset), bytes);
     return asset;
+  }
+
+  /** Lists the IDs of template directories, ignoring anything else under `templates/`. */
+  async listTemplateIds(): Promise<readonly string[]> {
+    const directory = await this.#safeWritePath(TEMPLATES_DIRECTORY);
+    await this.#assertNoSymlinks(directory);
+    try {
+      const entries = await readdir(directory, { withFileTypes: true });
+      return entries
+        .filter((entry) => entry.isDirectory() && UUID_PATTERN.test(entry.name))
+        .map((entry) => entry.name)
+        .sort();
+    } catch (error) {
+      if (isMissingFileError(error)) return [];
+      throw error;
+    }
+  }
+
+  async loadTemplate(templateId: string): Promise<StoredTemplate> {
+    assertStableId(templateId, "template ID");
+    const directory = templateDirectory(templateId);
+    const manifestPath = await this.#safeExistingPath(templateManifestPath(templateId));
+    // Templates have their own schema version, so canonical migrations do not apply.
+    const manifest = validated(
+      manifestPath,
+      validateTemplateManifest(parseJsonDocument(await readUtf8(manifestPath), manifestPath)),
+    );
+    if (manifest.id !== templateId) throw identityMismatch(manifestPath, templateId, manifest.id);
+    const canvasFile = await this.#safeExistingPath(`${directory}/canvas.jsonl`);
+    const content = validated(
+      canvasFile,
+      validateCanvasLines(parseJsonLines(await readUtf8(canvasFile), canvasFile)),
+    );
+    const markdown: Record<string, string> = {};
+    for (const objectId of markdownRecordIds(content.canvas)) {
+      markdown[objectId] = await readUtf8(
+        await this.#safeExistingPath(`${directory}/markdown/${objectId}.md`),
+      );
+    }
+    return { manifest, ...content, markdown };
+  }
+
+  async loadTemplateAsset(templateId: string, asset: string): Promise<Uint8Array> {
+    assertStableId(templateId, "template ID");
+    if (!isImageAssetPath(asset)) {
+      throw new CanonicalStorageError("Image asset path must be content-addressed", asset);
+    }
+    return this.#loadVerifiedAsset(`${templateDirectory(templateId)}/${asset}`, asset);
+  }
+
+  /**
+   * Writes a whole template, creating or replacing it. Files are staged under the runtime
+   * directory and the finished directory is renamed into place, so readers never see a template
+   * that mixes old and new files.
+   */
+  async saveTemplate(
+    template: StoredTemplate,
+    assets: ReadonlyMap<string, Uint8Array>,
+  ): Promise<void> {
+    const manifest = validated("template.json", validateTemplateManifest(template.manifest));
+    const content = validatePageContent(template);
+    if (!content.success) {
+      throw new CanonicalStorageError(content.message, "template", content.issues);
+    }
+    for (const record of content.data.canvas) {
+      if (record.kind === "image" && !assets.has(record.asset)) {
+        throw new CanonicalStorageError("Template image asset is missing", record.asset);
+      }
+    }
+    const staging = `${TEMPLATE_STAGING_DIRECTORY}/${randomUUID()}`;
+    const target = templateDirectory(manifest.id);
+    try {
+      for (const [path, contents] of serializeStoredContentFiles(content.data)) {
+        await this.#atomicWrite(`${staging}/${path}`, contents);
+      }
+      for (const [asset, bytes] of assets) {
+        if (!isImageAssetPath(asset)) {
+          throw new CanonicalStorageError("Image asset path must be content-addressed", asset);
+        }
+        assertImageAssetSize(bytes, asset);
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        if (asset !== `assets/${digest}.${rasterExtension(bytes)}`) {
+          throw new CanonicalStorageError("Image asset bytes do not match their name", asset);
+        }
+        await this.#writeFileAtomically(`${staging}/${asset}`, bytes);
+      }
+      await this.#atomicWrite(`${staging}/template.json`, serializeCanonicalJson(manifest));
+      const stagingPath = await this.#safeWritePath(staging);
+      const targetPath = await this.#safeWritePath(target);
+      await this.#assertNoSymlinks(targetPath);
+      await mkdir(dirname(targetPath), { recursive: true });
+      const replaced = await this.#safeWritePath(`${TEMPLATE_STAGING_DIRECTORY}/${randomUUID()}`);
+      let previous = false;
+      try {
+        await rename(targetPath, replaced);
+        previous = true;
+      } catch (error) {
+        if (!isMissingFileError(error)) throw error;
+      }
+      try {
+        await rename(stagingPath, targetPath);
+      } catch (error) {
+        if (previous) await rename(replaced, targetPath).catch(() => undefined);
+        throw error;
+      }
+      if (previous) await rm(replaced, { recursive: true, force: true });
+    } finally {
+      await rm(await this.#safeWritePath(staging), { recursive: true, force: true });
+    }
+  }
+
+  /** Rewrites only a template's manifest, for a rename. */
+  async saveTemplateManifest(manifest: TemplateManifest): Promise<void> {
+    const valid = validated("template.json", validateTemplateManifest(manifest));
+    await this.#safeExistingPath(templateManifestPath(valid.id));
+    await this.#atomicWrite(templateManifestPath(valid.id), serializeCanonicalJson(valid));
+  }
+
+  async removeTemplate(templateId: string): Promise<void> {
+    assertStableId(templateId, "template ID");
+    await this.#assertRealDirectory(templateDirectory(templateId));
+    await rm(await this.#safeWritePath(templateDirectory(templateId)), { recursive: true });
   }
 
   async #savePageRevision(
@@ -664,6 +807,17 @@ export class FileSystemProjectStorage implements ProjectStorage {
         throw error;
       }
     }
+  }
+}
+
+function parseJsonDocument(source: string, filePath: string): unknown {
+  try {
+    return JSON.parse(source) as unknown;
+  } catch (error) {
+    throw new CanonicalStorageError(
+      `Malformed JSON in ${filePath}: ${errorMessage(error)}`,
+      filePath,
+    );
   }
 }
 

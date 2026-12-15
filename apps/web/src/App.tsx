@@ -12,6 +12,8 @@ import {
 import {
   layerIdOf,
   createPageLinkIndex,
+  localDateString,
+  substituteTemplateMarkdown,
   isProjectSettingsExport,
   markdownSourceIds,
   readLanHostingEnabled,
@@ -35,6 +37,7 @@ import {
   searchMarkdown,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
+  type CanvasTemplateServices,
   type PictureInPictureCapture,
   type SpatialCanvasHandle,
 } from "@squillpad/ui";
@@ -54,6 +57,8 @@ import { pageStatusKey, useLivePages } from "./useLivePages";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
 import { usePageShortcuts } from "./usePageShortcuts";
 import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./PageLinks";
+import { TemplateDialog, type TemplateRequest } from "./TemplateDialog";
+import { loadTemplate, loadTemplateAsset } from "./template-api";
 import { navigateToHome, navigateToPage } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
 import { useNotebookDashboard } from "./useNotebookDashboard";
@@ -280,6 +285,7 @@ export function App() {
     mutateHierarchy,
     createSection,
     createPage,
+    createPageFromTemplate,
     createPageInBackground,
     duplicateSection,
     duplicatePage,
@@ -296,6 +302,60 @@ export function App() {
     // A canvas failure and its retry belong to the page where it happened.
     setOperationFailure(undefined);
   }, [selection.pageId]);
+  const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
+  /** The open page as template commands see it when they run. */
+  const templateTargetRef = useRef<{ sectionId: string; pageId: string; title: string }>(undefined);
+  templateTargetRef.current =
+    selectedSection === undefined || selectedPage === undefined
+      ? undefined
+      : {
+          sectionId: selectedSection.manifest.id,
+          pageId: selectedPage.id,
+          title: selectedPage.title,
+        };
+  const templateServices = useMemo<CanvasTemplateServices>(
+    () => ({
+      choose: (insert) =>
+        setTemplateRequest({
+          kind: "choose",
+          purpose: "insert",
+          onChoose: async (manifest) => {
+            const content = await loadTemplate(manifest.id);
+            await insert({
+              ...(content.layers === undefined ? {} : { layers: content.layers }),
+              elements: content.canvas,
+              sources: substituteTemplateMarkdown(content.markdown, {
+                date: localDateString(),
+                title: templateTargetRef.current?.title ?? "",
+              }),
+              loadAsset: (asset) => loadTemplateAsset(manifest.id, asset),
+            });
+          },
+        }),
+      saveSelection: (content) => {
+        const target = templateTargetRef.current;
+        if (target === undefined) return;
+        setTemplateRequest({
+          kind: "save",
+          defaultName: "",
+          content: {
+            scope: "selection",
+            ...(content.layers === undefined ? {} : { layers: content.layers }),
+            canvas: content.elements,
+            markdown: content.sources,
+            source: { sectionId: target.sectionId, pageId: target.pageId },
+          },
+        });
+      },
+    }),
+    [],
+  );
+  const chooseTemplateForNewPage = () =>
+    setTemplateRequest({
+      kind: "choose",
+      purpose: "page",
+      onChoose: (manifest) => createPageFromTemplate(manifest.id),
+    });
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
   const [lanSharingEnabled, setLanSharingEnabled] = useState<boolean>();
   const [storageDiagnostics, setStorageDiagnostics] = useState<StorageDiagnosticsResponse>();
@@ -1288,6 +1348,7 @@ export function App() {
         }}
         onCreateSection={createSection}
         onCreatePage={createPage}
+        onCreatePageFromTemplate={chooseTemplateForNewPage}
         onRenameSection={(title) =>
           void command({
             action: "rename-section",
@@ -1341,6 +1402,7 @@ export function App() {
                 navigationDisabled={navigationDisabled}
                 clientReadOnly={clientReadOnly}
                 onCreatePage={() => createPage()}
+                onCreatePageFromTemplate={chooseTemplateForNewPage}
                 onCreateSection={() => createSection()}
                 onOpenPage={openDashboardPage}
                 onOpenTask={openDashboardTask}
@@ -1456,11 +1518,35 @@ export function App() {
                   fetchImageAsset(sectionId, pageId, asset)
                 }
                 onOperationError={handleCanvasOperationError}
+                templates={templateServices}
+                onSavePageAsTemplate={() => {
+                  const target = templateTargetRef.current;
+                  if (target === undefined || selectedPageData === undefined) return;
+                  setTemplateRequest({
+                    kind: "save",
+                    defaultName: target.title,
+                    content: {
+                      scope: "page",
+                      ...(selectedPageData.layers === undefined
+                        ? {}
+                        : { layers: selectedPageData.layers }),
+                      canvas: selectedPageData.canvas,
+                      markdown: selectedPageData.markdown,
+                      source: { sectionId: target.sectionId, pageId: target.pageId },
+                    },
+                  });
+                }}
               />
             )}
           </KanbanBoardContext.Provider>
         </PageLinkContext.Provider>
       </AppNavigation>
+      <TemplateDialog
+        request={templateRequest}
+        theme={applicationPreferences.theme}
+        readOnly={clientReadOnly}
+        onClose={() => setTemplateRequest(undefined)}
+      />
       <PageLinkDialog
         prompt={pageLinkPrompt}
         restoreDisabled={mutationDisabled}

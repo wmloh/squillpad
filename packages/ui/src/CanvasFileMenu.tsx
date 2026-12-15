@@ -19,6 +19,8 @@ export interface CanvasFileMenuProps {
   readonly onExportRegionModeChange: (mode: CanvasExportRegionMode) => void;
   readonly onExportSvg: () => void;
   readonly onImportMarkdown: () => void;
+  /** Saves the whole page as a shared template; the entry is hidden when omitted. */
+  readonly onSaveAsTemplate?: (() => void) | undefined;
   readonly selectionAvailable: boolean;
 }
 
@@ -32,6 +34,7 @@ export function CanvasFileMenu({
   onExportRegionModeChange,
   onExportSvg,
   onImportMarkdown,
+  onSaveAsTemplate,
   selectionAvailable,
 }: CanvasFileMenuProps) {
   return (
@@ -51,7 +54,7 @@ export function CanvasFileMenu({
     >
       <summary
         aria-label="Page actions"
-        title="Import and export Markdown and images"
+        title="Import and export Markdown and images, or save the page as a template"
         onClick={(event) => {
           if (disabled) event.preventDefault();
           else prepareAnimatedMenuFromSummary(event.currentTarget, event);
@@ -114,6 +117,16 @@ export function CanvasFileMenu({
         >
           Export PNG
         </button>
+        {onSaveAsTemplate !== undefined && (
+          <button
+            type="button"
+            disabled={disabled}
+            title="Save this page as a template shared with everyone using the notebook"
+            onClick={onSaveAsTemplate}
+          >
+            Save page as template…
+          </button>
+        )}
       </div>
     </details>
   );

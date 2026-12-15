@@ -156,3 +156,9 @@ export {
   type SvgExportOptions,
   type SvgExportResult,
 } from "./visual-export";
+export {
+  captureTemplateSelection,
+  type CanvasTemplateContent,
+  type CanvasTemplateInsertion,
+  type CanvasTemplateServices,
+} from "./canvas-templates";

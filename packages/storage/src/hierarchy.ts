@@ -19,6 +19,7 @@ import {
   readMarkdownBoxAppearance,
   mergePortableProjectSettings,
   serializeCanonicalJson,
+  substituteTemplateMarkdown,
   type CanonicalMetadata,
   type CanvasRecord,
   type AutosaveIntervalSeconds,
@@ -45,22 +46,12 @@ import {
   withSynchronizedInkColors,
 } from "@squillpad/core-model";
 
+import { HierarchyError } from "./hierarchy-error.js";
 import type { StoredPage, StoredPageContent } from "./page-content.js";
 import type { ProjectSession } from "./project-lifecycle.js";
+import { ProjectTemplateService } from "./templates.js";
 
-/** Error raised when a hierarchy command is invalid or unsafe. */
-export class HierarchyError extends Error {
-  readonly code: "confirmation-required" | "conflict" | "not-found" | "invalid-order";
-
-  constructor(
-    code: "confirmation-required" | "conflict" | "not-found" | "invalid-order",
-    message: string,
-  ) {
-    super(message);
-    this.name = "HierarchyError";
-    this.code = code;
-  }
-}
+export { HierarchyError };
 
 /** Optional inputs for a page or section duplication. */
 export interface DuplicationOptions {
@@ -79,8 +70,14 @@ export class ProjectHierarchyService {
   readonly #session: ProjectSession;
   #pendingMutation: Promise<void> = Promise.resolve();
 
+  /** Shared templates, whose changes join this service's serialized mutations. */
+  readonly templates: ProjectTemplateService;
+
   constructor(session: ProjectSession) {
     this.#session = session;
+    this.templates = new ProjectTemplateService(session, (operation) =>
+      this.#mutateContent(operation),
+    );
   }
 
   /**
@@ -445,29 +442,61 @@ export class ProjectHierarchyService {
     });
   }
 
-  createPage(sectionId: string, title: string, targetIndex?: number): Promise<CreatedHierarchy> {
+  /**
+   * Creates a page, empty or filled from a template at its original coordinates. Template Markdown
+   * has `{{date}}` and `{{title}}` replaced, and its images are copied into the new page.
+   */
+  createPage(
+    sectionId: string,
+    title: string,
+    targetIndex?: number,
+    template?: { readonly templateId: string; readonly date: string },
+  ): Promise<CreatedHierarchy> {
     return this.#mutateCreating(async () => {
       await this.#assertSectionReferenced(sectionId);
       const section = await this.#session.loadSection(sectionId);
       const insertionIndex = validInsertionIndex(targetIndex, section.pageIds.length);
-      const page: StoredPage = {
-        manifest: {
-          schemaVersion: CANONICAL_SCHEMA_VERSION,
-          id: randomUUID(),
-          title: normalizedTitle(title, "Untitled Page"),
-          metadata: {},
-        },
-        canvas: [],
-        markdown: {},
+      const source =
+        template === undefined
+          ? undefined
+          : await this.#session.loadTemplate(template.templateId).catch((error: unknown) => {
+              throw isMissingPath(error)
+                ? new HierarchyError("not-found", "The template no longer exists")
+                : error;
+            });
+      const manifest: PageManifest = {
+        schemaVersion: CANONICAL_SCHEMA_VERSION,
+        id: randomUUID(),
+        title: normalizedTitle(title, source?.manifest.name ?? "Untitled Page"),
+        metadata: {},
       };
-      await this.#session.savePage(sectionId, page);
-      const pageIds = [...section.pageIds];
-      pageIds.splice(insertionIndex, 0, page.manifest.id);
-      await this.#session.saveSection({
-        ...section,
-        pageIds,
+      const page: StoredPage =
+        source === undefined || template === undefined
+          ? { manifest, canvas: [], markdown: {} }
+          : {
+              manifest,
+              ...(source.layers === undefined ? {} : { layers: source.layers }),
+              canvas: source.canvas,
+              markdown: substituteTemplateMarkdown(source.markdown, {
+                date: template.date,
+                title: manifest.title,
+              }),
+            };
+      await this.#withPartialCleanup(pageDirectory(sectionId, manifest.id), async () => {
+        if (source !== undefined) {
+          const assets = new Set<string>();
+          for (const record of source.canvas) if (record.kind === "image") assets.add(record.asset);
+          for (const asset of assets) {
+            const bytes = await this.#session.loadTemplateAsset(source.manifest.id, asset);
+            await this.#session.saveImageAsset(sectionId, manifest.id, bytes);
+          }
+        }
+        await this.#session.savePage(sectionId, page);
+        const pageIds = [...section.pageIds];
+        pageIds.splice(insertionIndex, 0, manifest.id);
+        await this.#session.saveSection({ ...section, pageIds });
       });
-      return page.manifest.id;
+      return manifest.id;
     });
   }
 

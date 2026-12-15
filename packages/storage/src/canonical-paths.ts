@@ -27,3 +27,11 @@ export function markdownPath(sectionId: string, pageId: string, objectId: string
 export function isImageAssetPath(asset: string): boolean {
   return /^assets\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/.test(asset);
 }
+
+export function templateDirectory(templateId: string): string {
+  return `templates/${templateId}`;
+}
+
+export function templateManifestPath(templateId: string): string {
+  return `${templateDirectory(templateId)}/template.json`;
+}

@@ -128,6 +128,10 @@ export interface CanvasToolbarProps {
   readonly onLayers: () => void;
   /** Places a new Kanban board at the center of the view. */
   readonly onInsertBoard: () => void;
+  /** Opens the template picker; the menu entry is hidden when omitted. */
+  readonly onInsertTemplate?: (() => void) | undefined;
+  /** Saves the selection as a template; the menu entry is hidden when omitted. */
+  readonly onSaveSelectionAsTemplate?: (() => void) | undefined;
   readonly canUnlock: boolean;
   readonly lockedSelectedCount: number;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
@@ -230,6 +234,8 @@ export function CanvasToolbar({
   layersOpen,
   onLayers,
   onInsertBoard,
+  onInsertTemplate,
+  onSaveSelectionAsTemplate,
   canUnlock,
   lockedSelectedCount,
   markdownColorStyles,
@@ -503,7 +509,7 @@ export function CanvasToolbar({
             }
             title={
               activeMoreTool === undefined
-                ? "More tools: board, table, laser, space and picture in picture"
+                ? "More tools: board, template, table, laser, space and picture in picture"
                 : `More tools: ${activeMoreTool.label} selected`
             }
             onClick={(event) => {
@@ -544,6 +550,17 @@ export function CanvasToolbar({
               <BoardToolIcon />
               <span>Board</span>
             </button>
+            {onInsertTemplate !== undefined && (
+              <button
+                type="button"
+                disabled={readOnly}
+                title="Template: insert a saved template at the pointer or the center of the view"
+                onClick={onInsertTemplate}
+              >
+                <TemplateIcon />
+                <span>Template…</span>
+              </button>
+            )}
           </div>
         </details>
         <details
@@ -654,6 +671,16 @@ export function CanvasToolbar({
               {hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
               <span>{hasGroupedSelection ? "Ungroup selection" : "Group selection"}</span>
             </button>
+            {onSaveSelectionAsTemplate !== undefined && (
+              <button
+                disabled={readOnly || selectedCount === 0}
+                title="Save the selected objects as a shared template"
+                onClick={onSaveSelectionAsTemplate}
+              >
+                <TemplateIcon />
+                <span>Save as template…</span>
+              </button>
+            )}
             <hr className="canvas-tool-menu__separator" />
             <button
               disabled={readOnly || selectedCount === lockedSelectedCount}
@@ -1877,6 +1904,16 @@ function BoardToolIcon() {
     <ToolIcon>
       <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
       <path d="M9.2 4.5v15M14.8 4.5v15M5.5 8h2M11 8h2M16.5 8h2M5.5 11h2M11 11h2" />
+    </ToolIcon>
+  );
+}
+
+function TemplateIcon() {
+  return (
+    <ToolIcon>
+      <rect x="3.5" y="3.5" width="12" height="14" rx="1.5" strokeDasharray="2.4 1.8" />
+      <rect x="8.5" y="7" width="12" height="13.5" rx="1.5" />
+      <path d="M11.5 11h6M11.5 14h6M11.5 17h3.5" />
     </ToolIcon>
   );
 }

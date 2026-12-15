@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { NotebookHierarchy } from "@squillpad/core-model";
+import { localDateString, type NotebookHierarchy } from "@squillpad/core-model";
 import type { HierarchyCommand, HierarchyCommandResult, Selection } from "./app-types";
 import {
   containsRoute,
@@ -249,6 +249,25 @@ export function useNotebookHierarchy({
     );
   };
 
+  /**
+   * Creates a page in the open section from a shared template, named after it, and opens it.
+   * `{{date}}` in the template uses this viewer's local date.
+   */
+  const createPageFromTemplate = (templateId: string, targetIndex?: number): Promise<void> => {
+    if (selectedSection === undefined || navigationBlocked()) return Promise.resolve();
+    flushSync(() => setBusy(true));
+    return command(
+      {
+        action: "create-page",
+        sectionId: selectedSection.manifest.id,
+        templateId,
+        date: localDateString(),
+        ...(targetIndex === undefined ? {} : { targetIndex }),
+      },
+      (next) => selectCreatedItem(next, "page"),
+    );
+  };
+
   /** Creates a titled page at the end of the open section without opening it. */
   const createPageInBackground = async (title: string): Promise<string | undefined> => {
     const sectionId = selectedSection?.manifest.id;
@@ -386,6 +405,7 @@ export function useNotebookHierarchy({
     mutateHierarchy,
     createSection,
     createPage,
+    createPageFromTemplate,
     createPageInBackground,
     duplicateSection,
     duplicatePage,

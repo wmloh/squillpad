@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useState, useRef, type ReactNode } from "react";
 
 import {
   closeAnimatedMenu,
@@ -25,12 +25,17 @@ export function KanbanMenu({
   readonly children: ReactNode;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  // Contents render from the first opening on, so large boards keep closed menus empty.
+  const [rendered, setRendered] = useState(false);
   return (
     <details
       ref={ref}
       className={`kanban-menu${className === undefined ? "" : ` ${className}`}`}
       data-canvas-editor="active"
-      onToggle={(event) => prepareAnimatedMenu(event.currentTarget)}
+      onToggle={(event) => {
+        if (event.currentTarget.open) setRendered(true);
+        prepareAnimatedMenu(event.currentTarget);
+      }}
       onAnimationEnd={(event) =>
         finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
       }
@@ -47,7 +52,10 @@ export function KanbanMenu({
         className="kanban-button kanban-menu__trigger"
         aria-label={trigger === undefined ? label : undefined}
         title={label}
-        onClick={(event) => prepareAnimatedMenuFromSummary(event.currentTarget, event)}
+        onClick={(event) => {
+          setRendered(true);
+          prepareAnimatedMenuFromSummary(event.currentTarget, event);
+        }}
       >
         {trigger ?? (
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -58,7 +66,7 @@ export function KanbanMenu({
         )}
       </summary>
       <div className="kanban-menu__content" data-animated-menu role="group" aria-label={label}>
-        {children}
+        {rendered && children}
       </div>
     </details>
   );

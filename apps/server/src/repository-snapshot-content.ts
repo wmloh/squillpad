@@ -9,6 +9,7 @@ import {
   validatePageManifest,
   validateProfileSettingsRecord,
   validateSectionManifest,
+  validateTemplateManifest,
   type NotebookHierarchy,
   type PageManifest,
   type ValidationResult,
@@ -106,7 +107,51 @@ export async function loadSnapshotHierarchy(
       `GitHub snapshot contains unreferenced project files: ${unreferenced.join(", ")}`,
     );
   }
+  await validateSnapshotTemplates(git, commit, paths);
   return { notebook, sections };
+}
+
+/**
+ * Requires every `templates/<id>/` directory to be a complete template: a manifest naming its
+ * directory, valid canvas records and exactly their Markdown files. Assets are optional extras.
+ */
+async function validateSnapshotTemplates(
+  git: GitRepository,
+  commit: string,
+  paths: ReadonlySet<string>,
+): Promise<void> {
+  const byTemplate = new Map<string, string[]>();
+  for (const path of paths) {
+    if (!path.startsWith("templates/")) continue;
+    const id = path.split("/")[1] as string;
+    byTemplate.set(id, [...(byTemplate.get(id) ?? []), path]);
+  }
+  for (const [id, files] of byTemplate) {
+    const directory = `templates/${id}`;
+    const manifest = await readValidated(
+      git,
+      commit,
+      `${directory}/template.json`,
+      "template",
+      validateTemplateManifest,
+    );
+    if (manifest.id !== id) throw new Error(`Template identity mismatch in ${directory}`);
+    const canvasPath = `${directory}/canvas.jsonl`;
+    const content = validated(
+      canvasPath,
+      validateCanvasLines(parseJsonLines(await git.showText(commit, canvasPath), canvasPath)),
+    );
+    const expected = new Set([`${directory}/template.json`, canvasPath]);
+    for (const objectId of markdownSourceIds(content.canvas)) {
+      const path = `${directory}/markdown/${objectId}.md`;
+      if (!paths.has(path)) throw new Error(`Template ${id} is missing ${path}`);
+      expected.add(path);
+    }
+    const unexpected = files.filter((path) => !expected.has(path) && !path.includes("/assets/"));
+    if (unexpected.length > 0) {
+      throw new Error(`Snapshot contains unreferenced template files: ${unexpected.join(", ")}`);
+    }
+  }
 }
 
 export async function loadSnapshotPage(
@@ -238,6 +283,13 @@ export function isAllowedProjectPath(path: string): boolean {
   if (isProfileSettingsPath(path)) return true;
   if (/^assets\/(?:[0-9a-f-]{36}|[0-9a-f]{64})\.[A-Za-z0-9]+$/.test(path)) return true;
   if (/^sections\/[0-9a-f-]{36}\/section\.json$/.test(path)) return true;
+  if (
+    /^templates\/[0-9a-f-]{36}\/(?:template\.json|canvas\.jsonl|markdown\/[0-9a-f-]{36}\.md|assets\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp))$/.test(
+      path,
+    )
+  ) {
+    return true;
+  }
   return /^sections\/[0-9a-f-]{36}\/pages\/[0-9a-f-]{36}\/(?:page\.json|canvas\.jsonl|markdown\/[0-9a-f-]{36}\.md|assets\/(?:[0-9a-f-]{36}|[0-9a-f]{64})\.[A-Za-z0-9]+)$/.test(
     path,
   );
@@ -252,6 +304,8 @@ function isAllowedProjectDirectory(path: string): boolean {
     path === "assets" ||
     path === "profiles" ||
     path === "sections" ||
+    path === "templates" ||
+    /^templates\/[0-9a-f-]{36}(?:\/(?:markdown|assets))?$/.test(path) ||
     /^sections\/[0-9a-f-]{36}$/.test(path) ||
     /^sections\/[0-9a-f-]{36}\/pages$/.test(path) ||
     /^sections\/[0-9a-f-]{36}\/pages\/[0-9a-f-]{36}$/.test(path) ||
