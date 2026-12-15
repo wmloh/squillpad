@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import {
   HOST,
   canonicalPage,
-  canvasOf,
   chooseMoreTool,
   expect,
   expectSaved,
@@ -232,18 +231,9 @@ test("saves a page as a template and creates and fills pages from it with layers
   ]);
   expect(await page.request.get(`${HOST}${pageApiPath(page)}/${asset}`)).toBeOK();
 
-  // The /template command places it below the edited block; the Ink layer is reused, not added.
-  const box = (await canvasOf(page).boundingBox())!;
-  await page.getByRole("button", { name: "Text", exact: true }).click();
-  await page.mouse.click(box.x + 120, box.y + box.height - 260);
-  await page.keyboard.type("/templ");
-  const list = page.locator(".markdown-editor-popover .cm-tooltip-autocomplete");
-  await expect(list.locator("li[aria-selected]")).toContainText("Template");
-  await page.waitForTimeout(150);
-  await page.keyboard.press("Enter");
+  // Inserting again reuses the Ink layer instead of adding one.
+  await chooseMoreTool(page, "Template…");
   await expect(dialog).toHaveAttribute("data-confirmation-phase", "open");
-  // The command removed its own text and closed the editor, discarding the emptied text box.
-  await expect(page.locator(".markdown-editor-popover")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Insert", exact: true }).click();
   await expect(pageElements(page)).toHaveCount(4);
   await expect(page.locator(".canvas-element.is-selected")).toHaveCount(2);

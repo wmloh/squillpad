@@ -10,6 +10,7 @@ import {
   MARKDOWN_BOX_APPEARANCE_METADATA_KEY,
   MARKDOWN_COLOR_KEYS,
   CARD_TEMPLATES_METADATA_KEY,
+  MARKDOWN_TEMPLATES_METADATA_KEY,
   MARKDOWN_COLOR_STYLES_METADATA_KEY,
   SECTION_COLOR_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
@@ -167,6 +168,17 @@ const metadataCommands: readonly {
     expected: () =>
       notebookMetadata({
         [CARD_TEMPLATES_METADATA_KEY]: { templates: [{ id: MARKDOWN_ID, name: "Bug" }] },
+      }),
+  },
+  {
+    name: "Markdown template",
+    command: () => ({
+      action: "save-markdown-template",
+      template: { id: MARKDOWN_ID, name: "Standup", body: "## {{date}}" },
+    }),
+    expected: () =>
+      notebookMetadata({
+        [MARKDOWN_TEMPLATES_METADATA_KEY]: { templates: [{ id: MARKDOWN_ID, name: "Standup" }] },
       }),
   },
   {

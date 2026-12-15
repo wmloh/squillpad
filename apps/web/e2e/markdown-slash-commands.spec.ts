@@ -27,8 +27,8 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
 
   // Escape and a space close the menu, keep the slash and leave the editor open.
   await page.keyboard.type("/");
-  // Fifteen Markdown insertions and the Template action.
-  await expect(list.locator("li")).toHaveCount(16);
+  // Fifteen Markdown insertions; canvas templates are not offered here.
+  await expect(list.locator("li")).toHaveCount(15);
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await expect(editor).toHaveCount(1);
@@ -89,5 +89,84 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
     Object.values(canonical.markdown).includes(
       "/ and/or\n## Title\n\n| Name | Column 2 |\n| --- | --- |\n|  |  |\n\n> [!WARNING]\n> Careful",
     ),
+  );
+});
+
+test("manages Markdown templates from the editor and inserts them and sized tables inline at FHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  await page.getByRole("textbox", { name: "Page title" }).fill("Weekly");
+  await page.getByRole("textbox", { name: "Page title" }).press("Enter");
+  const bounds = await canvas.boundingBox();
+  if (bounds === null) throw new Error("Canvas bounds are unavailable");
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(bounds.x + 320, bounds.y + 200);
+  const editor = page.locator(".markdown-editor-popover");
+  const content = editor.locator(".cm-content");
+  const list = editor.locator(".cm-tooltip-autocomplete");
+  await page.keyboard.type("Intro");
+
+  // The footer opens the manager; the editor stays open behind it.
+  await editor.getByRole("button", { name: "Templates…" }).click();
+  const manager = page.getByRole("dialog", { name: "Markdown templates" });
+  await expect(manager).toHaveAttribute("data-dialog-phase", "open");
+  await manager.getByRole("button", { name: "New template" }).click();
+  const create = manager.getByRole("button", { name: "Create template" });
+  await expect(create).toBeDisabled();
+  await manager.getByRole("textbox", { name: "Name" }).fill("Standup");
+  await manager
+    .getByRole("textbox", { name: "Markdown" })
+    .fill("## {{title}} standup\n\n- Yesterday: {{cursor}}\n- Today:");
+  await create.click();
+  await expect(manager.getByRole("button", { name: /Standup/u })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await manager.getByRole("button", { name: "Close" }).click();
+  await expect(manager).toHaveCount(0);
+  await expect(editor).toHaveCount(1);
+
+  // The template is inserted inline at the caret, with the caret at its marker.
+  await content.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/stan");
+  await expect(list.locator("li[aria-selected]")).toContainText("Standup");
+  await expect(list.locator("li[aria-selected]")).toContainText("Template");
+  await pressAfterCompletion(page, "Enter");
+  await page.keyboard.type("tests");
+
+  // A sized table query inserts that many columns and body rows.
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/table3x2");
+  await expect(list.locator("li")).toHaveText([/Table 3×2/u]);
+  await pressAfterCompletion(page, "Enter");
+  await expect(content.locator(".cm-line")).toHaveText([
+    "Intro",
+    "## Weekly standup",
+    "",
+    "- Yesterday: tests",
+    "- Today:",
+    "",
+    "| Column 1 | Column 2 | Column 3 |",
+    "| --- | --- | --- |",
+    "|  |  |  |",
+    "|  |  |  |",
+  ]);
+  await pressAfterCompletion(page, "Escape");
+  await expect(editor).toHaveCount(0);
+  // Still a single text box: nothing was placed on the canvas besides it.
+  await expectSaved(
+    page,
+    (canonical) =>
+      canonical.canvas.length === 1 &&
+      Object.values(canonical.markdown).some((source) =>
+        source.includes("- Yesterday: tests\n- Today:"),
+      ),
   );
 });

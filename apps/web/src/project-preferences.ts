@@ -6,13 +6,16 @@ import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   readAutosaveIntervalSeconds,
   readCardTemplates,
+  readMarkdownTemplates,
   sortCardTemplates,
+  sortMarkdownTemplates,
   readLaserPointerSettings,
   readMarkdownBoxAppearance,
   readMarkdownColorStyles,
   type AutosaveIntervalSeconds,
   type CardTemplate,
   type LaserPointerSettings,
+  type MarkdownTemplate,
   type MarkdownBoxAppearance,
   type MarkdownColorStyleLibrary,
   type NotebookHierarchy,
@@ -29,6 +32,7 @@ export function projectPreferences(
     autosaveIntervalSeconds:
       readAutosaveIntervalSeconds(metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
     cardTemplates: readCardTemplates(metadata),
+    markdownTemplates: readMarkdownTemplates(metadata),
   };
 }
 
@@ -115,10 +119,33 @@ export function useProjectPreferences(
     void command({ action: "delete-card-template", templateId });
   };
 
+  const saveMarkdownTemplate = (template: MarkdownTemplate) => {
+    if (clientReadOnlyRef.current) return;
+    patch(
+      "markdownTemplates",
+      sortMarkdownTemplates([
+        ...preferences.markdownTemplates.filter((item) => item.id !== template.id),
+        template,
+      ]),
+    );
+    void command({ action: "save-markdown-template", template });
+  };
+
+  const deleteMarkdownTemplate = (templateId: string) => {
+    if (clientReadOnlyRef.current) return;
+    patch(
+      "markdownTemplates",
+      preferences.markdownTemplates.filter((item) => item.id !== templateId),
+    );
+    void command({ action: "delete-markdown-template", templateId });
+  };
+
   return {
     ...preferences,
     saveCardTemplate,
     deleteCardTemplate,
+    saveMarkdownTemplate,
+    deleteMarkdownTemplate,
     updateMarkdownBoxAppearance,
     updateMarkdownColorStyles,
     updateLaserPointerSettings,

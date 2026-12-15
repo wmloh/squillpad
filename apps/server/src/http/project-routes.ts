@@ -4,6 +4,7 @@ import {
   createProjectSettingsExport,
   isAutosaveIntervalSeconds,
   isCardTemplate,
+  isMarkdownTemplate,
   isLaserPointerSettings,
   isMarkdownBoxAppearance,
   isMarkdownColorStyleLibrary,
@@ -15,6 +16,7 @@ import {
   MARKDOWN_FONT_SIZE_MIN,
   type AutosaveIntervalSeconds,
   type CardTemplate,
+  type MarkdownTemplate,
   type CanvasRecord,
   type CanvasLayer,
   type LaserPointerSettings,
@@ -526,6 +528,13 @@ async function executeHierarchyCommand(
       assertId(templateId);
       return hierarchy.deleteCardTemplate(templateId);
     }
+    case "save-markdown-template":
+      return hierarchy.saveMarkdownTemplate(requiredMarkdownTemplate(body));
+    case "delete-markdown-template": {
+      const templateId = requiredString(body, "templateId");
+      assertId(templateId);
+      return hierarchy.deleteMarkdownTemplate(templateId);
+    }
     case "update-laser-pointer-settings":
       return hierarchy.updateLaserPointerSettings(requiredLaserPointerSettings(body));
     case "update-lan-sharing-default":
@@ -595,6 +604,13 @@ function requiredMarkdownColorStyles(body: JsonBody): MarkdownColorStyleLibrary 
 function requiredCardTemplate(body: JsonBody): CardTemplate {
   if (!isCardTemplate(body.template)) {
     throw new Error("template is not a valid card template");
+  }
+  return body.template;
+}
+
+function requiredMarkdownTemplate(body: JsonBody): MarkdownTemplate {
+  if (!isMarkdownTemplate(body.template)) {
+    throw new Error("template is not a valid Markdown template");
   }
   return body.template;
 }

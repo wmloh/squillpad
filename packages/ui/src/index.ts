@@ -48,6 +48,10 @@ export {
 export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
 export { PageLinkContext, type PageLinkServices } from "./page-links";
 export {
+  MarkdownTemplateContext,
+  type MarkdownTemplateServices,
+} from "./markdown-template-context";
+export {
   BOARD_COLOR_PALETTE,
   KanbanBoardContext,
   type KanbanBoardServices,

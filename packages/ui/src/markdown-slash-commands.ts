@@ -7,6 +7,11 @@ import {
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { keymap, type EditorView } from "@codemirror/view";
+import {
+  expandMarkdownTemplate,
+  type MarkdownTemplate,
+  type TemplateValues,
+} from "@squillpad/core-model";
 
 /** Indentation, quote markers and list markers (with an optional task box) before a `/`. */
 const LINE_PREFIX =
@@ -54,7 +59,49 @@ function callout(type: string, label: string, keywords: readonly string[]): Slas
   };
 }
 
-const TABLE_HEADER = "Column 1";
+export const TABLE_MAX_COLUMNS = 20;
+export const TABLE_MAX_ROWS = 100;
+/** `table3x4`: three columns and four body rows. */
+const TABLE_SIZE_QUERY = /^table(\d{1,3})x(\d{1,3})$/iu;
+/** A table query still being typed, such as `table3` or `table3x`. */
+const TABLE_PARTIAL_QUERY = /^table\d{0,3}x?$/iu;
+
+/** A Markdown table with numbered headers, the first header selected. */
+function tableCommand(columns: number, rows: number, label: string, detail: string): SlashCommand {
+  return {
+    label,
+    detail,
+    keywords: ["grid"],
+    blankLineBefore: true,
+    ownLine: true,
+    build: (continuation) => {
+      const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+      const count = Array.from({ length: columns }, (_value, index) => index);
+      const lines = [
+        line(count.map((index) => `Column ${index + 1}`)),
+        line(count.map(() => "---")),
+        ...Array.from({ length: rows }, () => line(count.map(() => ""))),
+      ];
+      return { text: lines.join(`\n${continuation}`), from: 2, to: 2 + "Column 1".length };
+    },
+  };
+}
+
+/** The sized table a `/table3x4` query asks for, or undefined outside the table limits. */
+export function tableSizeFromQuery(
+  query: string,
+): { readonly columns: number; readonly rows: number } | undefined {
+  const match = TABLE_SIZE_QUERY.exec(query);
+  if (match === null) return undefined;
+  const columns = Number(match[1]);
+  const rows = Number(match[2]);
+  if (columns < 1 || rows < 1 || columns > TABLE_MAX_COLUMNS || rows > TABLE_MAX_ROWS) {
+    return undefined;
+  }
+  return { columns, rows };
+}
+
+const DEFAULT_TABLE = tableCommand(2, 1, "Table", "/table3x4 sets the size");
 
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { label: "Heading 1", detail: "#", keywords: ["h1", "title"], build: () => caretAfter("# ") },
@@ -96,18 +143,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
       return { text: `${opening}\n${continuation}\`\`\``, from: opening.length };
     },
   },
-  {
-    label: "Table",
-    detail: "| |",
-    keywords: ["grid"],
-    blankLineBefore: true,
-    ownLine: true,
-    build: (continuation) => ({
-      text: `| ${TABLE_HEADER} | Column 2 |\n${continuation}| --- | --- |\n${continuation}|  |  |`,
-      from: 2,
-      to: 2 + TABLE_HEADER.length,
-    }),
-  },
+  DEFAULT_TABLE,
   callout("NOTE", "Note", ["info"]),
   callout("TIP", "Tip", ["hint"]),
   callout("IMPORTANT", "Important", []),
@@ -246,41 +282,79 @@ export function applySlashCommand(
   };
 }
 
-/** A slash command that runs outside the text: it removes its `/query` and then acts. */
-export interface SlashAction {
-  readonly label: string;
-  readonly detail: string;
-  readonly keywords: readonly string[];
-  readonly run: () => void;
+/** Project Markdown templates the slash menu offers after its built-in entries. */
+export interface SlashTemplateSource {
+  readonly templates: readonly Pick<MarkdownTemplate, "id" | "name" | "body">[];
+  /** Values for `{{date}}` and `{{title}}`, read when a template is inserted. */
+  readonly values: () => TemplateValues;
+}
+
+/** Builds the change that replaces a `/query` trigger with a template's text, inline. */
+export function applySlashTemplate(
+  template: Pick<MarkdownTemplate, "body">,
+  values: TemplateValues,
+  from: number,
+  to: number,
+): TransactionSpec {
+  const { text, caret } = expandMarkdownTemplate(template.body, values);
+  return {
+    changes: { from, to, insert: text },
+    selection: EditorSelection.cursor(from + caret),
+    scrollIntoView: true,
+    userEvent: "input.complete",
+  };
+}
+
+/** Built-in entries for a query: a `/table3x4` query offers only that sized table. */
+function builtinCommands(query: string): readonly SlashCommand[] {
+  const size = tableSizeFromQuery(query);
+  if (size !== undefined) {
+    return [
+      tableCommand(
+        size.columns,
+        size.rows,
+        `Table ${size.columns}×${size.rows}`,
+        `${size.columns} ${size.columns === 1 ? "column" : "columns"}, ${size.rows} ${
+          size.rows === 1 ? "row" : "rows"
+        }`,
+      ),
+    ];
+  }
+  return SLASH_COMMANDS;
 }
 
 /**
  * Offers Markdown blocks after a `/` typed at the start of a line, after indentation or a list or
- * quote marker, followed by any current actions. Space, Escape or moving the caret closes the
- * menu and keeps the `/`.
+ * quote marker, followed by the project's Markdown templates. Everything is inserted inline.
+ * Space, Escape or moving the caret closes the menu and keeps the `/`.
  */
 export function createSlashCommandCompletionSource(
-  getActions: () => readonly SlashAction[],
+  getTemplates: () => SlashTemplateSource | undefined,
 ): (context: CompletionContext) => CompletionResult | null {
   return (context) => {
     const trigger = slashCommandTrigger(context.state, context.pos);
     if (trigger === undefined) return null;
-    const insertions = SLASH_COMMANDS.map((command) => ({
+    const partialTable =
+      tableSizeFromQuery(trigger.query) === undefined && TABLE_PARTIAL_QUERY.test(trigger.query);
+    const insertions = builtinCommands(trigger.query).map((command) => ({
       command,
+      // The sized table and a table query still being typed always match their table entry.
+      forced: command === DEFAULT_TABLE ? partialTable : command.label.startsWith("Table "),
       apply: (view: EditorView, from: number, to: number) =>
         view.dispatch(applySlashCommand(view.state, command, from, to, trigger.prefix)),
     }));
-    const actions = getActions().map((command) => ({
-      command,
-      apply: (view: EditorView, from: number, to: number) => {
-        view.dispatch({ changes: { from, to, insert: "" }, userEvent: "input.complete" });
-        command.run();
-      },
+    const source = getTemplates();
+    const templates = (source?.templates ?? []).map((template) => ({
+      command: { label: template.name, detail: "Template", keywords: [] as readonly string[] },
+      forced: false,
+      apply: (view: EditorView, from: number, to: number) =>
+        view.dispatch(applySlashTemplate(template, source!.values(), from, to)),
     }));
     // Our ranking, so CodeMirror keeps this order instead of refiltering the `/query` text.
-    const options: Completion[] = [...insertions, ...actions]
+    // Built-ins come before templates of the same rank.
+    const options: Completion[] = [...insertions, ...templates]
       .flatMap((entry) => {
-        const rank = queryRank(entry.command, trigger.query);
+        const rank = entry.forced ? 0 : queryRank(entry.command, trigger.query);
         return rank === undefined ? [] : [{ ...entry, rank }];
       })
       .sort((a, b) => a.rank - b.rank)
@@ -296,7 +370,7 @@ export function createSlashCommandCompletionSource(
 }
 
 /** The slash menu with Markdown insertions only. */
-export const slashCommandCompletionSource = createSlashCommandCompletionSource(() => []);
+export const slashCommandCompletionSource = createSlashCommandCompletionSource(() => undefined);
 
 /** Lets Tab accept a highlighted completion before it indents list lines. */
 export const completionTabKeymap = Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }]));

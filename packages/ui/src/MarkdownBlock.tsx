@@ -724,6 +724,7 @@ function CodeMirrorEditor({
     finishEditing,
     runTextGroupAction,
     keepEditorOpenForFooterInteraction,
+    manageMarkdownTemplates,
     undo,
     redo,
   } = useMarkdownEditor({
@@ -848,6 +849,17 @@ function CodeMirrorEditor({
             <MarkdownIssueArrowIcon direction="down" />
           </button>
         </div>
+        {manageMarkdownTemplates !== undefined && (
+          <button
+            className="markdown-editor-templates-button"
+            type="button"
+            title="Create, edit or delete the Markdown templates offered after typing /"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={manageMarkdownTemplates}
+          >
+            Templates…
+          </button>
+        )}
         {textGroupId === undefined ? (
           <button
             type="button"

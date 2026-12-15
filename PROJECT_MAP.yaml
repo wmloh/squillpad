@@ -11,6 +11,7 @@ apps/:
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
       "CardTemplate{s,sDialog,FormDialog,Controls}.tsx": Project card template manager, new-card-from-template form and their board services
+      MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
       "{NotebookHome.tsx,useNotebookDashboard.ts}": Home dashboard with due board cards, open tasks, recent changes, shortcuts and create actions
@@ -60,6 +61,7 @@ packages/:
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown and board ordering and export
       markdown-tasks.ts: Unchecked Markdown task items and ticking
+      markdown-templates.ts: Project Markdown templates for the slash menu, storage, import merging and placeholder expansion
       notebook-organization.ts: Section and page icon and archive metadata
       page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion
       recycle-bin.ts: Recycle bin manifest items and validation
@@ -97,12 +99,13 @@ packages/:
       "canvas-{clipboard-commands,file-commands,operation-failure}.ts": Clipboard, import, export, and retries
       "canvas-{history,clipboard,tool-actions,types}.ts": Undo, clipboard data, tool availability, and UI types
       keyboard-shortcut-context.ts: Active shortcut bindings for canvas key matching and control hints
-      "canvas-template{s,-context}.ts": Template capture, insertion with remapped IDs, and the /template command context
+      canvas-templates.ts: Template capture and insertion with remapped IDs
+      markdown-template-context.ts: Project Markdown templates and page title offered to Markdown editors
       "{drawing-*,ink-*,geometry-preview,palette-interaction-group}.ts": Drawing tools, preferences and editable palettes, ink, shapes, and tables
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
-      "markdown-*.ts": Markdown formatting, slash commands, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
+      "markdown-*.ts": Markdown formatting, slash commands with sized tables and project templates, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:

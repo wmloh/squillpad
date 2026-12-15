@@ -1,14 +1,17 @@
-import { CompletionContext } from "@codemirror/autocomplete";
+import { CompletionContext, type Completion } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { MarkdownPreview } from "./MarkdownPreview";
 import {
   applySlashCommand,
+  createSlashCommandCompletionSource,
   SLASH_COMMANDS,
   slashCommandCompletionSource,
+  type SlashTemplateSource,
 } from "./markdown-slash-commands";
 
 /** Builds a state with the caret at `|`, or at the end. */
@@ -29,6 +32,43 @@ function complete(doc: string) {
   );
 }
 
+const TEMPLATES: SlashTemplateSource = {
+  templates: [
+    { id: "a", name: "Standup", body: "## Standup {{date}}\n\n- {{cursor}}\n\n{{title}}" },
+    { id: "b", name: "Table", body: "| a |" },
+  ],
+  values: () => ({ date: "2026-12-15", title: "Plans" }),
+};
+const withTemplates = createSlashCommandCompletionSource(() => TEMPLATES);
+
+function selectionMarked(state: EditorState): string {
+  const { from, to } = state.selection.main;
+  const text = state.doc.toString();
+  return from === to
+    ? `${text.slice(0, from)}|${text.slice(from)}`
+    : `${text.slice(0, from)}[${text.slice(from, to)}]${text.slice(to)}`;
+}
+
+/** Runs a menu option the way CodeMirror does, through a minimal view. */
+function choose(doc: string, pick: (options: readonly Completion[]) => Completion | undefined) {
+  let state = stateAt(doc);
+  const result = withTemplates(new CompletionContext(state, state.selection.main.head, false));
+  const option = result === null ? undefined : pick(result.options);
+  if (result === null || option === undefined || typeof option.apply !== "function") {
+    throw new Error(`No option for ${doc}`);
+  }
+  const view = {
+    get state() {
+      return state;
+    },
+    dispatch: (spec: TransactionSpec) => {
+      state = state.update(spec).state;
+    },
+  } as unknown as EditorView;
+  option.apply(view, option, result.from, state.selection.main.head);
+  return selectionMarked(state);
+}
+
 /** Applies the named command at the caret and marks the resulting selection with `|` or `[]`. */
 function insert(doc: string, label: string): string {
   const state = stateAt(doc);
@@ -38,12 +78,9 @@ function insert(doc: string, label: string): string {
   if (result === null || command === undefined) throw new Error(`No ${label} command`);
   const line = state.doc.lineAt(result.from);
   const prefix = state.sliceDoc(line.from, result.from);
-  const next = state.update(applySlashCommand(state, command, result.from, pos, prefix)).state;
-  const { from, to } = next.selection.main;
-  const text = next.doc.toString();
-  return from === to
-    ? `${text.slice(0, from)}|${text.slice(from)}`
-    : `${text.slice(0, from)}[${text.slice(from, to)}]${text.slice(to)}`;
+  return selectionMarked(
+    state.update(applySlashCommand(state, command, result.from, pos, prefix)).state,
+  );
 }
 
 describe("slash command completion", () => {
@@ -111,6 +148,34 @@ describe("slash command completion", () => {
     );
     expect(insert("> /", "Warning callout")).toBe("> > [!WARNING]\n> > |");
     expect(insert("1. /", "Note callout")).toBe("1. > [!NOTE]\n   > |");
+  });
+
+  it("sizes tables from the query, within limits", () => {
+    const labels = (doc: string) => complete(doc)?.options.map((option) => option.label);
+    expect(labels("/table3")).toEqual(["Table"]);
+    expect(labels("/table3x")).toEqual(["Table"]);
+    expect(labels("/Table3x2")).toEqual(["Table 3×2"]);
+    expect(labels("/table21x1")).toBeUndefined();
+    expect(labels("/table0x1")).toBeUndefined();
+    expect(choose("Intro\n/table3x2", (options) => options[0])).toBe(
+      "Intro\n\n| [Column 1] | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |",
+    );
+  });
+
+  it("offers project templates after built-ins and inserts them inline", () => {
+    const labels = withTemplates(new CompletionContext(stateAt("/ta"), 3, false))?.options.map(
+      (option) => [option.label, option.detail],
+    );
+    expect(labels).toEqual([
+      ["Task list", "- [ ]"],
+      ["Table", "/table3x4 sets the size"],
+      ["Table", "Template"],
+    ]);
+    expect(choose("Notes\n- /st|", (options) => options[0])).toBe(
+      "Notes\n- ## Standup 2026-12-15\n\n- |\n\nPlans",
+    );
+    // Without a cursor marker the caret goes after the text.
+    expect(choose("/ta", (options) => options[2])).toBe("| a ||");
   });
 });
 

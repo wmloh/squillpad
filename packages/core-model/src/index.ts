@@ -9,6 +9,7 @@ export * from "./kanban-board.js";
 export * from "./kanban-workflow.js";
 export * from "./markdown-interoperability.js";
 export * from "./markdown-tasks.js";
+export * from "./markdown-templates.js";
 export * from "./notebook-organization.js";
 export * from "./page-links.js";
 export * from "./profile-preferences.js";

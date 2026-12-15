@@ -39,7 +39,10 @@ import {
   withMarkdownColorStyles,
   withCardTemplate,
   withoutCardTemplate,
+  withMarkdownTemplate,
+  withoutMarkdownTemplate,
   type CardTemplate,
+  type MarkdownTemplate,
   withArchived,
   withAutosaveIntervalSeconds,
   withLanHostingEnabled,
@@ -194,6 +197,34 @@ export class ProjectHierarchyService {
         settings: {
           ...notebook.settings,
           metadata: withoutCardTemplate(notebook.settings.metadata, templateId),
+        },
+      });
+    });
+  }
+
+  /** Adds a project Markdown template or replaces the one with its ID. */
+  saveMarkdownTemplate(template: MarkdownTemplate): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withMarkdownTemplate(notebook.settings.metadata, template),
+        },
+      });
+    });
+  }
+
+  /** Deletes a project Markdown template; text already inserted from it is unaffected. */
+  deleteMarkdownTemplate(templateId: string): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withoutMarkdownTemplate(notebook.settings.metadata, templateId),
         },
       });
     });

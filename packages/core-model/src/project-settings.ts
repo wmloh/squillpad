@@ -2,6 +2,13 @@ import { serializeCanonicalJson, type NotebookSettings } from "./canonical-forma
 import { CARD_TEMPLATE_MAX, isCardTemplate, type CardTemplate } from "./card-template-format.js";
 import { readCardTemplates, sortCardTemplates, withCardTemplates } from "./card-templates.js";
 import {
+  isMarkdownTemplateList,
+  mergeMarkdownTemplates,
+  readMarkdownTemplates,
+  withMarkdownTemplates,
+  type MarkdownTemplate,
+} from "./markdown-templates.js";
+import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_LAN_SHARING_ENABLED,
   DEFAULT_LASER_POINTER_SETTINGS,
@@ -49,6 +56,8 @@ export interface PortableProjectSettings {
   readonly autosaveIntervalSeconds?: AutosaveIntervalSeconds;
   /** Project card templates; omitted when the project has none. */
   readonly cardTemplates?: readonly CardTemplate[];
+  /** Project Markdown templates; omitted when the project has none. */
+  readonly markdownTemplates?: readonly MarkdownTemplate[];
 }
 
 export interface ProjectSettingsExport {
@@ -61,6 +70,7 @@ export interface ProjectSettingsExport {
 export function createProjectSettingsExport(settings: NotebookSettings): ProjectSettingsExport {
   const synchronizedInkColors = readSynchronizedInkColors(settings.metadata);
   const cardTemplates = readCardTemplates(settings.metadata);
+  const markdownTemplates = readMarkdownTemplates(settings.metadata);
   return {
     format: PROJECT_SETTINGS_EXPORT_FORMAT,
     schemaVersion: PROJECT_SETTINGS_EXPORT_SCHEMA_VERSION,
@@ -78,6 +88,7 @@ export function createProjectSettingsExport(settings: NotebookSettings): Project
       autosaveIntervalSeconds:
         readAutosaveIntervalSeconds(settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
       ...(cardTemplates.length === 0 ? {} : { cardTemplates }),
+      ...(markdownTemplates.length === 0 ? {} : { markdownTemplates }),
     },
   };
 }
@@ -113,6 +124,7 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
         "passwordsRequired",
         "autosaveIntervalSeconds",
         "cardTemplates",
+        "markdownTemplates",
       ],
     )
   ) {
@@ -132,7 +144,8 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
     (value.passwordsRequired === undefined || typeof value.passwordsRequired === "boolean") &&
     (value.autosaveIntervalSeconds === undefined ||
       isAutosaveIntervalSeconds(value.autosaveIntervalSeconds)) &&
-    (value.cardTemplates === undefined || isCardTemplateList(value.cardTemplates))
+    (value.cardTemplates === undefined || isCardTemplateList(value.cardTemplates)) &&
+    (value.markdownTemplates === undefined || isMarkdownTemplateList(value.markdownTemplates))
   );
 }
 
@@ -174,6 +187,12 @@ export function mergePortableProjectSettings(
     metadata = withCardTemplates(
       metadata,
       mergeCardTemplates(readCardTemplates(metadata), imported.cardTemplates),
+    );
+  }
+  if (imported.markdownTemplates !== undefined) {
+    metadata = withMarkdownTemplates(
+      metadata,
+      mergeMarkdownTemplates(readMarkdownTemplates(metadata), imported.markdownTemplates),
     );
   }
   return {

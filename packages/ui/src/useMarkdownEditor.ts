@@ -19,6 +19,7 @@ import {
   tooltips,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { localDateString } from "@squillpad/core-model";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
@@ -34,12 +35,12 @@ import {
   moveToMarkdownIssue,
   setMarkdownIssues,
 } from "./markdown-lint-marks";
-import { useCanvasTemplateCommands } from "./canvas-template-context";
 import {
   completionTabKeymap,
   createSlashCommandCompletionSource,
-  type SlashAction,
+  type SlashTemplateSource,
 } from "./markdown-slash-commands";
+import { useMarkdownTemplates } from "./markdown-template-context";
 import { pageLinkCompletionSource, usePageLinks } from "./page-links";
 
 const MARKDOWN_EDITOR_SETUP = [
@@ -119,19 +120,15 @@ export function useMarkdownEditor({
   const pageLinks = usePageLinks();
   const pageLinksRef = useRef(pageLinks);
   pageLinksRef.current = pageLinks;
-  const templateCommands = useCanvasTemplateCommands();
-  const slashActionsRef = useRef<readonly SlashAction[]>([]);
-  slashActionsRef.current =
-    templateCommands === undefined
-      ? []
-      : [
-          {
-            label: "Template",
-            detail: "Insert…",
-            keywords: ["template", "insert", "snippet"],
-            run: templateCommands.requestInsert,
-          },
-        ];
+  const markdownTemplates = useMarkdownTemplates();
+  const slashTemplatesRef = useRef<SlashTemplateSource | undefined>(undefined);
+  slashTemplatesRef.current =
+    markdownTemplates === undefined
+      ? undefined
+      : {
+          templates: markdownTemplates.templates,
+          values: () => ({ date: localDateString(), title: markdownTemplates.pageTitle }),
+        };
 
   useEffect(() => {
     const view = viewRef.current;
@@ -175,7 +172,7 @@ export function useMarkdownEditor({
           autocompletion({
             override: [
               pageLinkCompletionSource(() => pageLinksRef.current?.index),
-              createSlashCommandCompletionSource(() => slashActionsRef.current),
+              createSlashCommandCompletionSource(() => slashTemplatesRef.current),
             ],
             icons: false,
           }),
@@ -355,6 +352,7 @@ export function useMarkdownEditor({
     finishEditing,
     runTextGroupAction,
     keepEditorOpenForFooterInteraction,
+    manageMarkdownTemplates: markdownTemplates?.manage,
     undo: () => runHistoryCommand(undo),
     redo: () => runHistoryCommand(redo),
   };

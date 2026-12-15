@@ -1931,3 +1931,24 @@
   border-radius: 50%;
   background: var(--card-template-swatch);
 }
+/* Markdown template manager: the body editor fills the remaining height. */
+.markdown-template-body {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+.markdown-template-body textarea {
+  min-height: 18rem;
+  resize: vertical;
+  font-family: var(--app-font-family-mono);
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+}
+.markdown-template-manager code {
+  font-family: var(--app-font-family-mono);
+}
+.markdown-template-manager .card-template-manager__list small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

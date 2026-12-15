@@ -112,7 +112,6 @@ import {
   type CanvasTemplateServices,
   type TemplateAnchor,
 } from "./canvas-templates";
-import { CanvasTemplateContext, type CanvasTemplateCommands } from "./canvas-template-context";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
 import { TableSettingsPanel } from "./TableSettingsPanel";
@@ -1784,32 +1783,18 @@ function SpatialCanvasImpl(
     setTool("select");
   };
 
-  /** Opens the template picker; the template lands below `belowId`, at the pointer or centered. */
-  const requestTemplateInsert = (belowId?: string) => {
+  /** Opens the template picker; the template lands at the pointer or centered in the view. */
+  const requestTemplateInsert = () => {
     if (templates === undefined || readOnlyRef.current || !canInsert()) return;
-    const below = elementsRef.current.find((element) => element.id === belowId);
-    const belowBounds = below === undefined ? undefined : elementBounds(below);
-    const anchor: TemplateAnchor =
-      belowBounds !== undefined
-        ? {
-            point: { x: belowBounds.x, y: belowBounds.y + belowBounds.height + 24 },
-            align: "top-left",
-          }
-        : cursorVisible
-          ? { point: cursorWorld, align: "top-left" }
-          : {
-              point: viewportToWorld(
-                { x: viewportSize.width / 2, y: viewportSize.height / 2 },
-                cameraRef.current,
-              ),
-              align: "center",
-            };
-    if (belowId !== undefined && belowId === effectiveEditingMarkdownId) {
-      // Finish the edit first, as closing the editor would, so focus returns to the canvas.
-      if ((sourcesRef.current[belowId] ?? "").trim().length === 0) removeMarkdown(belowId);
-      setEditingMarkdownId(undefined);
-      surfaceRef.current?.focus({ preventScroll: true });
-    }
+    const anchor: TemplateAnchor = cursorVisible
+      ? { point: cursorWorld, align: "top-left" }
+      : {
+          point: viewportToWorld(
+            { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+            cameraRef.current,
+          ),
+          align: "center",
+        };
     templates.choose((template) => insertTemplate(template, anchor));
   };
 
@@ -1824,17 +1809,6 @@ function SpatialCanvasImpl(
       ),
     );
   };
-
-  // The `/template` command places the template below the block being edited.
-  const templateCommandsRef = useRef(requestTemplateInsert);
-  templateCommandsRef.current = () => requestTemplateInsert(effectiveEditingMarkdownId);
-  const templateContext = useMemo<CanvasTemplateCommands | undefined>(
-    () =>
-      templates === undefined || readOnly
-        ? undefined
-        : { requestInsert: () => templateCommandsRef.current() },
-    [readOnly, templates],
-  );
 
   /** An unlocked board under a world point that can take dropped content, topmost first. */
   const boardAtPoint = (point: Point, excludeId?: string) => {
@@ -4241,76 +4215,74 @@ function SpatialCanvasImpl(
               />
             </svg>
           )}
-          <CanvasTemplateContext.Provider value={templateContext}>
-            <CanvasElementLayer
-              pageId={pageId}
-              transform={transform}
-              visibleTextBoxGroups={visibleTextBoxGroups}
-              visibleElements={visibleElements}
-              visibleSelectedElements={visibleSelectedElements}
-              selectedElements={selectedElements}
-              displayElements={displayElements}
-              effectiveSelectedIds={effectiveSelectedIds}
-              selectedTextGroupId={selectedTextGroupId}
-              cursorVisible={cursorVisible}
-              cursorWorld={cursorWorld}
-              textGroupDropTargetId={textGroupDropTargetId}
-              selectionZIndex={selectionZIndex}
-              readOnly={readOnly}
-              dimmedElementIds={dimmedElementIds}
-              tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
-              hoveredId={hoveredId}
-              effectiveEditingMarkdownId={effectiveEditingMarkdownId}
-              markdownSearchBlocks={markdownSearchBlocks}
-              activeMarkdownSearchElementId={activeMarkdownSearchElementId}
-              activeMarkdownSearchMatch={activeMarkdownSearchMatch}
-              markdownSearchQuery={markdownSearchQuery}
-              effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
-              effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
-              theme={theme}
-              markdownSources={markdownSources}
-              surfaceRef={surfaceRef}
-              editorOverlayRef={editorOverlayRef}
-              elementsRef={elementsRef}
-              cameraRef={cameraRef}
-              gestureHistoryRef={gestureHistoryRef}
-              resizeDragRef={resizeDragRef}
-              shapeEditDragRef={shapeEditDragRef}
-              elementDragRef={elementDragRef}
-              localPoint={localPoint}
-              setSelectedTextGroupId={setSelectedTextGroupId}
-              setSelectedIds={setSelectedIds}
-              setHoveredId={setHoveredId}
-              setEditingMarkdownId={setEditingMarkdownId}
-              sourcesRef={sourcesRef}
-              onMarkdownSourceChange={onMarkdownSourceChange}
-              commitMarkdown={commitMarkdown}
-              removeMarkdown={removeMarkdown}
-              beginMarkdownEditing={beginMarkdownEditing}
-              createTextGroup={createTextGroup}
-              addTextGroupBlock={addTextGroupBlock}
-              detachTextGroupBlock={detachTextGroupBlock}
-              changeMarkdownStyle={changeMarkdownStyle}
-              updateBoard={updateBoard}
-              boardCanvas={boardCanvas}
-              onMarkdownHeightChange={handleMarkdownHeightChange}
-              {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
-              activeInkPreviewRef={activeInkPreviewRef}
-              activeInkPreviewSvgRef={activeInkPreviewSvgRef}
-              activeInkPreviewPathRef={activeInkPreviewPathRef}
-              activeShape={activeShape}
-              activePath={activePath}
-              activeSpace={activeSpace}
-              visibleWorldBounds={visibleWorldBounds}
-              cameraZoom={camera.zoom}
-              remoteLaserPointers={remoteLaserPointers}
-              localLaserPointers={localLaserPointers}
-              laserPointerDecaySeconds={laserPointerDecaySeconds}
-              laserZIndex={laserZIndex}
-            >
-              {children}
-            </CanvasElementLayer>
-          </CanvasTemplateContext.Provider>
+          <CanvasElementLayer
+            pageId={pageId}
+            transform={transform}
+            visibleTextBoxGroups={visibleTextBoxGroups}
+            visibleElements={visibleElements}
+            visibleSelectedElements={visibleSelectedElements}
+            selectedElements={selectedElements}
+            displayElements={displayElements}
+            effectiveSelectedIds={effectiveSelectedIds}
+            selectedTextGroupId={selectedTextGroupId}
+            cursorVisible={cursorVisible}
+            cursorWorld={cursorWorld}
+            textGroupDropTargetId={textGroupDropTargetId}
+            selectionZIndex={selectionZIndex}
+            readOnly={readOnly}
+            dimmedElementIds={dimmedElementIds}
+            tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
+            hoveredId={hoveredId}
+            effectiveEditingMarkdownId={effectiveEditingMarkdownId}
+            markdownSearchBlocks={markdownSearchBlocks}
+            activeMarkdownSearchElementId={activeMarkdownSearchElementId}
+            activeMarkdownSearchMatch={activeMarkdownSearchMatch}
+            markdownSearchQuery={markdownSearchQuery}
+            effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
+            effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
+            theme={theme}
+            markdownSources={markdownSources}
+            surfaceRef={surfaceRef}
+            editorOverlayRef={editorOverlayRef}
+            elementsRef={elementsRef}
+            cameraRef={cameraRef}
+            gestureHistoryRef={gestureHistoryRef}
+            resizeDragRef={resizeDragRef}
+            shapeEditDragRef={shapeEditDragRef}
+            elementDragRef={elementDragRef}
+            localPoint={localPoint}
+            setSelectedTextGroupId={setSelectedTextGroupId}
+            setSelectedIds={setSelectedIds}
+            setHoveredId={setHoveredId}
+            setEditingMarkdownId={setEditingMarkdownId}
+            sourcesRef={sourcesRef}
+            onMarkdownSourceChange={onMarkdownSourceChange}
+            commitMarkdown={commitMarkdown}
+            removeMarkdown={removeMarkdown}
+            beginMarkdownEditing={beginMarkdownEditing}
+            createTextGroup={createTextGroup}
+            addTextGroupBlock={addTextGroupBlock}
+            detachTextGroupBlock={detachTextGroupBlock}
+            changeMarkdownStyle={changeMarkdownStyle}
+            updateBoard={updateBoard}
+            boardCanvas={boardCanvas}
+            onMarkdownHeightChange={handleMarkdownHeightChange}
+            {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
+            activeInkPreviewRef={activeInkPreviewRef}
+            activeInkPreviewSvgRef={activeInkPreviewSvgRef}
+            activeInkPreviewPathRef={activeInkPreviewPathRef}
+            activeShape={activeShape}
+            activePath={activePath}
+            activeSpace={activeSpace}
+            visibleWorldBounds={visibleWorldBounds}
+            cameraZoom={camera.zoom}
+            remoteLaserPointers={remoteLaserPointers}
+            localLaserPointers={localLaserPointers}
+            laserPointerDecaySeconds={laserPointerDecaySeconds}
+            laserZIndex={laserZIndex}
+          >
+            {children}
+          </CanvasElementLayer>
           {activePath?.kind === "eraser" && (
             <svg
               className="canvas-path-preview canvas-eraser-trace kind-eraser"
