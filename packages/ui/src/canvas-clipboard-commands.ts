@@ -228,7 +228,10 @@ export function createCanvasClipboardCommands(getContext: () => ClipboardCommand
   };
 }
 
-async function captureSelection(context: ClipboardCommandContext): Promise<PageSnapshot> {
+/** Captures objects with their Markdown sources and image data, ready to paste as new copies. */
+export async function captureSelection(
+  context: Pick<ClipboardCommandContext, "elements" | "selectedIds" | "sources" | "loadImage">,
+): Promise<PageSnapshot> {
   const { elements, selectedIds, sources, loadImage } = context;
   const ids = expandGroupedSelection(elements, selectedIds);
   const copiedElements = elementsByZ(elements).filter((element) => ids.has(element.id));

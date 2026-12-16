@@ -398,7 +398,7 @@ export function CanvasToolbar({
         data-toolbar-primary
       >
         <ToolButton
-          action={{ ...getToolAction("select"), active: !layersOpen && tool === "select" }}
+          action={{ ...getToolAction("select"), active: tool === "select" }}
           label="Select"
           shortcut={shortcutHint(shortcuts, "tool.select")}
           icon={<SelectToolIcon />}
@@ -409,7 +409,6 @@ export function CanvasToolbar({
           className={layersOpen ? "canvas-toolbar-button is-active" : "canvas-toolbar-button"}
           aria-label="Layers"
           aria-pressed={layersOpen}
-          aria-expanded={layersOpen}
           onClick={onLayers}
         >
           <ToolIcon>
@@ -419,7 +418,7 @@ export function CanvasToolbar({
           <ToolbarTooltip label="Layers" />
         </button>
         <ToolButton
-          action={{ ...getToolAction("pan"), active: !layersOpen && tool === "pan" }}
+          action={{ ...getToolAction("pan"), active: tool === "pan" }}
           label="Hand"
           shortcut={shortcutHint(shortcuts, "tool.pan")}
           icon={<HandToolIcon />}

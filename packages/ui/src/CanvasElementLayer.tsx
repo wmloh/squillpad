@@ -100,6 +100,8 @@ export interface CanvasElementLayerProps {
   readonly selectionZIndex: number;
   readonly readOnly: boolean;
   readonly dimmedElementIds: ReadonlySet<string> | undefined;
+  /** The opacity of an object's layer, or undefined when the layer is fully opaque. */
+  readonly layerOpacity?: (element: CanvasElement) => number | undefined;
   readonly tool: string;
   readonly hoveredId: string | undefined;
   readonly effectiveEditingMarkdownId: string | undefined;
@@ -227,6 +229,7 @@ export function CanvasElementLayer({
   selectionZIndex,
   readOnly,
   dimmedElementIds,
+  layerOpacity,
   tool,
   hoveredId,
   effectiveEditingMarkdownId,
@@ -359,7 +362,7 @@ export function CanvasElementLayer({
               width: Math.max(1, bounds.width),
               height: Math.max(1, bounds.height),
               zIndex: element.z,
-              opacity: isDimmed ? 0.25 : undefined,
+              opacity: elementOpacity(isDimmed, layerOpacity?.(element)),
             }}
             aria-label={`${locked ? "Locked " : ""}${element.kind} element`}
             onPointerEnter={() => {
@@ -1129,4 +1132,9 @@ function pointNearBounds(point: Point, bounds: CanvasBounds, padding: number): b
     },
     point,
   );
+}
+
+function elementOpacity(dimmed: boolean, layer: number | undefined): number | undefined {
+  if (!dimmed && layer === undefined) return undefined;
+  return (dimmed ? 0.25 : 1) * (layer ?? 1);
 }

@@ -1070,7 +1070,11 @@ export interface CanvasLayer {
   readonly visible: boolean;
   readonly locked: boolean;
   readonly order: number;
+  /** Display opacity from just above 0 to below 1; omitted when the layer is fully opaque. */
+  readonly opacity?: number;
 }
+/** Lowest opacity a layer can be given, so a layer never disappears without being hidden. */
+export const LAYER_OPACITY_MIN = 0.05;
 export const DEFAULT_LAYER: CanvasLayer = {
   id: "default",
   name: "Default",
@@ -1107,7 +1111,15 @@ export function validateCanvasContent(
         issues.push({ path, message: "expected a layer" });
         return;
       }
-      exactKeys(item, ["id", "name", "order", "visible", "locked"], path, issues);
+      exactKeys(item, ["id", "name", "order", "visible", "locked"], path, issues, ["opacity"]);
+      if (
+        item.opacity !== undefined &&
+        (typeof item.opacity !== "number" ||
+          !Number.isFinite(item.opacity) ||
+          item.opacity < LAYER_OPACITY_MIN ||
+          item.opacity >= 1)
+      )
+        issues.push({ path: path + ".opacity", message: "expected an opacity below 1" });
       if (item.id !== DEFAULT_LAYER.id) stableId(item.id, path + ".id", issues);
       if (typeof item.id === "string") {
         if (ids.has(item.id)) issues.push({ path, message: "duplicate layer ID" });

@@ -95,6 +95,9 @@ export function useModalDialog({
       closeDialog(dialog);
       closingRef.current = false;
     }
+    // The native close event arrives after this returns, possibly before React re-renders; it
+    // must see the dialog as closed, or it reopens the dialog and takes focus back.
+    phaseRef.current = "closed";
     if (focusWasInside || document.activeElement === document.body) {
       const trigger = triggerRef.current;
       const target = isFocusable(trigger) ? trigger : latest.current.fallbackFocus?.();

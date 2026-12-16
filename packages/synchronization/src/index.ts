@@ -278,11 +278,16 @@ function reconcileLayers(
       shared = new Y.Map();
       target.set(id, shared);
       reconcileMap(shared, { ...layer });
-    } else
+    } else {
       for (const key of Object.keys(layer) as (keyof CanvasLayer)[]) {
         if (old?.[key] !== layer[key] && shared.get(key) !== layer[key])
           shared.set(key, layer[key]);
       }
+      // Optional fields such as opacity are removed rather than stored with a default value.
+      // Without a previous state this is a replacement, so every field the layer lacks goes.
+      for (const key of old ? Object.keys(old) : [...shared.keys()])
+        if (!(key in layer) && shared.has(key)) shared.delete(key);
+    }
   }
 }
 function reconcileMap(target: Y.Map<unknown>, source: Record<string, unknown>): void {

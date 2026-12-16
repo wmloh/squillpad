@@ -103,8 +103,8 @@ import { selectCanvasElement, selectCanvasLasso } from "./canvas-selection-gestu
 import { randomId } from "./random-id";
 import { KanbanBoardContext } from "./KanbanCardDetails";
 import type { CanvasExportRegionMode } from "./CanvasFileMenu";
-import { createCanvasClipboardCommands } from "./canvas-clipboard-commands";
-import { applyClipboardBatch } from "./canvas-clipboard";
+import { captureSelection, createCanvasClipboardCommands } from "./canvas-clipboard-commands";
+import { applyClipboardBatch, prepareClipboardBatch } from "./canvas-clipboard";
 import {
   captureTemplateSelection,
   prepareTemplateBatch,
@@ -190,8 +190,15 @@ import {
 import { canUseCanvasTool, toolForCommand, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { useShortcutBindings } from "./keyboard-shortcut-context";
 import { CanvasToolbar } from "./CanvasToolbar";
-import { layerView, orderWithinLayers, onLayer } from "./canvas-layers";
+import {
+  copyLayerName,
+  insertLayerAbove,
+  layerView,
+  orderWithinLayers,
+  onLayer,
+} from "./canvas-layers";
 import { LayersPanel } from "./LayersPanel";
+import { ActiveLayerPicker } from "./ActiveLayerPicker";
 import { CanvasMinimap } from "./CanvasMinimap";
 import { cameraCenteredOn } from "./canvas-minimap";
 import { usePageLinks } from "./page-links";
@@ -374,6 +381,7 @@ interface ActivePictureInPicture {
 
 const CULLING_MARGIN_SCREEN_PX = 320;
 const TABLE_MINIMUM_DRAG_SCREEN_PX = 6;
+const LAYERS_PANEL_STORAGE_KEY = "squillpad:layers-panel";
 /** Cell size of a table placed from the context menu, which has no drag to size it. */
 const TABLE_PLACED_CELL_WIDTH = 96;
 const TABLE_PLACED_CELL_HEIGHT = 40;
@@ -444,8 +452,24 @@ function SpatialCanvasImpl(
 ) {
   const view = useMemo(() => layerView(allElements, layers), [allElements, layers]);
   const elements = view.elements;
-  const [panelPage, setPanelPage] = useState<string>();
-  const layersOpen = panelPage === pageId && !presentationOnly;
+  const [layersPinned, setLayersPinnedState] = useState(() => {
+    try {
+      return window.localStorage.getItem(LAYERS_PANEL_STORAGE_KEY) === "open";
+    } catch {
+      return false;
+    }
+  });
+  const setLayersPinned = useCallback((next: boolean) => {
+    setLayersPinnedState(next);
+    try {
+      if (next) window.localStorage.setItem(LAYERS_PANEL_STORAGE_KEY, "open");
+      else window.localStorage.removeItem(LAYERS_PANEL_STORAGE_KEY);
+    } catch {
+      /* Keep the panel state in memory when storage is unavailable. */
+    }
+  }, []);
+  /** The layers panel is a toggle, not a tool: it stays open while any tool is in use. */
+  const layersOpen = layersPinned && !presentationOnly;
   const storageKey = "squillpad:active-layer:" + pageId;
   const [active, setActive] = useState<{ key: string; id: string }>();
   const savedLayer = useMemo(() => {
@@ -466,6 +490,14 @@ function SpatialCanvasImpl(
     }
   };
   const [notice, setNotice] = useState<string>();
+  /** The layer row an object drag is over, where releasing moves the objects to that layer. */
+  const [layerDropTarget, setLayerDropTarget] = useState<string>();
+  const layerDropTargetRef = useRef<string>(undefined);
+  const updateLayerDropTarget = (next: string | undefined) => {
+    if (layerDropTargetRef.current === next) return;
+    layerDropTargetRef.current = next;
+    setLayerDropTarget(next);
+  };
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(undefined), 3000);
@@ -747,7 +779,6 @@ function SpatialCanvasImpl(
   const effectiveMarkdownColorStyles = markdownColorStyles;
   const setTool = useCallback(
     (next: Tool) => {
-      setPanelPage(undefined);
       if (next === "picture-in-picture") {
         if (tool !== "picture-in-picture") previousDrawingToolRef.current = tool;
         setToolState(next);
@@ -2815,6 +2846,7 @@ function SpatialCanvasImpl(
       elementDragRef.current = { ...elementDrag, point: world };
       updateTextGroupDropTarget(elementDrag.attachableMarkdownId, world);
       updateBoardBlockDrop(elementDrag.attachableMarkdownId, world, event.altKey);
+      updateLayerDropTarget(layerDropAt(event.clientX, event.clientY, elementDrag.ids));
       return;
     }
     const nextCamera = navigationGesture.move(
@@ -2828,6 +2860,7 @@ function SpatialCanvasImpl(
 
   const endNavigationPointer = (event: React.PointerEvent<HTMLDivElement>) => {
     finishGesture();
+    updateLayerDropTarget(undefined);
     setTextGroupDropTarget(undefined);
     setBoardBlockDrop(undefined);
     if (pendingElementDragRef.current?.pointerId === event.pointerId) {
@@ -2914,6 +2947,15 @@ function SpatialCanvasImpl(
     }
     const elementDrag = elementDragRef.current;
     if (elementDrag?.pointerId === event.pointerId) {
+      const layerDrop = layerDropAt(event.clientX, event.clientY, elementDrag.ids);
+      if (layerDrop !== undefined) {
+        // Dropping onto a layer row moves the objects to that layer and keeps them in place.
+        updateGeometryPreview(undefined);
+        moveToLayer(elementDrag.ids, layerDrop);
+        setTextGroupDropTarget(undefined);
+        endNavigationPointer(event);
+        return;
+      }
       const point = localPoint(event.clientX, event.clientY);
       const world = viewportToWorld(point, cameraRef.current);
       const attachableMarkdownId = elementDrag.attachableMarkdownId;
@@ -3217,6 +3259,10 @@ function SpatialCanvasImpl(
     if (markdownSearchQuery.trim().length === 0) return;
     centerMarkdownSearchMatch(activeMarkdownSearchMatchRef.current);
   }, [activeMarkdownSearchMatchIndex, centerMarkdownSearchMatch, markdownSearchQuery]);
+  const layerOpacity = useCallback(
+    (element: CanvasElement) => view.layerOf(element).opacity,
+    [view],
+  );
   const displayElements = useMemo(
     () =>
       view.display(
@@ -3814,6 +3860,125 @@ function SpatialCanvasImpl(
   const [clipboardCommands] = useState(() =>
     createCanvasClipboardCommands(() => clipboardContext.current()),
   );
+  /** Records one layer edit as an undoable step and publishes it with the layer list. */
+  const commitLayers = (
+    nextLayers: readonly CanvasLayer[],
+    nextElements: readonly CanvasElement[],
+    group?: string,
+    newSources?: Readonly<Record<string, string>>,
+  ) => {
+    if (readOnlyRef.current) return;
+    const before = snapshot();
+    if (newSources !== undefined) {
+      sourcesRef.current = { ...sourcesRef.current, ...newSources };
+      for (const [id, source] of Object.entries(newSources)) emitSource?.(id, source);
+    }
+    const sources = Object.fromEntries(
+      nextElements
+        .filter((element) => element.kind === "markdown")
+        .map((element) => [element.id, sourcesRef.current[element.id] ?? ""]),
+    );
+    canvasHistory.record(
+      pageId,
+      before,
+      { ...before, layers: nextLayers, elements: nextElements, sources },
+      group,
+    );
+    publishElements?.(nextElements, nextLayers);
+    if (!nextLayers.some((layer) => layer.id === activeLayer.id)) activate(DEFAULT_LAYER.id);
+    setSelectedIds(
+      new Set(
+        nextElements
+          .filter(
+            (e) =>
+              effectiveSelectedIds.has(e.id) &&
+              nextLayers.some((layer) => layer.id === layerIdOf(e) && layer.visible),
+          )
+          .map((e) => e.id),
+      ),
+    );
+  };
+  const commitLayersRef = useRef(commitLayers);
+  commitLayersRef.current = commitLayers;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const canonicalNowRef = useRef(() => view.canonical(elementsRef.current, activeLayer.id));
+  canonicalNowRef.current = () => view.canonical(elementsRef.current, activeLayer.id);
+  /** Moves the given unlocked objects to a layer without changing where they sit on the page. */
+  const moveToLayer = (ids: ReadonlySet<string>, id: string) => {
+    if (readOnlyRef.current) return;
+    onElementsChange(
+      elementsRef.current.map((element) =>
+        ids.has(element.id) && !isLockedElement(element) ? onLayer(element, id) : element,
+      ),
+    );
+  };
+  /** The visible, unlocked layer row under a point that would take at least one dragged object. */
+  const layerDropAt = (x: number, y: number, ids: ReadonlySet<string>) => {
+    if (!layersOpen || readOnlyRef.current) return undefined;
+    const row = document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>(".layers-panel [data-layer-drop]");
+    const layer = layers.find((candidate) => candidate.id === row?.dataset.layerDrop);
+    if (!layer?.visible || layer.locked) return undefined;
+    return elementsRef.current.some(
+      (element) =>
+        ids.has(element.id) && !isLockedElement(element) && layerIdOf(element) !== layer.id,
+    )
+      ? layer.id
+      : undefined;
+  };
+  /** Copies a layer and its objects, including Markdown text and image files, directly above it. */
+  const duplicateLayer = async (id: string) => {
+    const source = layers.find((layer) => layer.id === id);
+    if (readOnlyRef.current || source === undefined) return;
+    const current = view.canonical(elementsRef.current, activeLayer.id);
+    const onSource = current.filter((element) => layerIdOf(element) === id);
+    const copyId = randomId();
+    const { order: _order, ...rest } = source;
+    const copy = { ...rest, id: copyId, name: copyLayerName(layers, source.name), locked: false };
+    const finish = (elements: readonly CanvasElement[], sources?: Record<string, string>) => {
+      commitLayersRef.current(
+        insertLayerAbove(layersRef.current, id, copy),
+        elements,
+        undefined,
+        sources,
+      );
+      activate(copyId);
+    };
+    if (onSource.length === 0) {
+      finish(current);
+      return;
+    }
+    try {
+      const copied = await captureSelection({
+        elements: current,
+        selectedIds: new Set(onSource.map((element) => element.id)),
+        sources: sourcesRef.current,
+        loadImage: loadImageForCanvas,
+      });
+      if (!isCurrentCommandPage()) return;
+      const batch = await prepareClipboardBatch(
+        // Grouped selection can reach objects on other layers; only this layer is copied.
+        { ...copied, elements: copied.elements.filter((element) => layerIdOf(element) === id) },
+        {
+          createId: randomId,
+          saveImageAsset,
+          isCurrent: isCurrentCommandPage,
+          offset: { x: 0, y: 0 },
+        },
+      );
+      if (batch === undefined || !isCurrentCommandPage()) return;
+      const latest = applyClipboardBatch(
+        { elements: canonicalNowRef.current(), sources: sourcesRef.current },
+        { ...batch, elements: batch.elements.map((element) => onLayer(element, copyId)) },
+      );
+      finish(latest.elements, batch.sources);
+    } catch (error) {
+      if (isCurrentCommandPage())
+        reportOperationFailure("duplicate", error, () => void duplicateLayer(id));
+    }
+  };
   const pageLinks = usePageLinks();
   const fileContext = useRef<Parameters<typeof createCanvasFileCommands>[0]>(null!);
   fileContext.current = () => ({
@@ -4108,10 +4273,7 @@ function SpatialCanvasImpl(
           onInsertBoard={() => insertBoard()}
           onInsertTemplate={templates === undefined ? undefined : () => requestTemplateInsert()}
           onSaveSelectionAsTemplate={templates === undefined ? undefined : saveSelectionAsTemplate}
-          onLayers={() => {
-            setTool(readOnly ? "pan" : "select");
-            setPanelPage(layersOpen ? undefined : pageId);
-          }}
+          onLayers={() => setLayersPinned(!layersOpen)}
           canUnlock={selectedElements.some(
             (element) => !view.layerOf(element).locked && isLockedElement(element),
           )}
@@ -4335,6 +4497,7 @@ function SpatialCanvasImpl(
             selectionZIndex={selectionZIndex}
             readOnly={readOnly}
             dimmedElementIds={dimmedElementIds}
+            layerOpacity={layerOpacity}
             tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
             hoveredId={hoveredId}
             effectiveEditingMarkdownId={effectiveEditingMarkdownId}
@@ -4473,45 +4636,20 @@ function SpatialCanvasImpl(
               elements={allElements}
               selected={selectedElements}
               editableIds={editableSelectedIds}
+              dropTarget={layerDropTarget}
               onActivate={activate}
-              onClose={() => setPanelPage(undefined)}
-              onChange={(nextLayers, nextElements) => {
-                if (readOnlyRef.current) return;
-                const before = snapshot();
-                const sources = Object.fromEntries(
-                  nextElements
-                    .filter((element) => element.kind === "markdown")
-                    .map((element) => [element.id, before.sources[element.id] ?? ""]),
-                );
-                canvasHistory.record(pageId, before, {
-                  ...before,
-                  layers: nextLayers,
-                  elements: nextElements,
-                  sources,
-                });
-                publishElements?.(nextElements, nextLayers);
-                if (!nextLayers.some((layer) => layer.id === activeLayer.id))
-                  activate(DEFAULT_LAYER.id);
-                setSelectedIds(
-                  new Set(
-                    nextElements
-                      .filter(
-                        (e) =>
-                          effectiveSelectedIds.has(e.id) &&
-                          nextLayers.some((layer) => layer.id === layerIdOf(e) && layer.visible),
-                      )
-                      .map((e) => e.id),
-                  ),
-                );
-              }}
-              onMove={(id) => {
-                if (!readOnlyRef.current)
-                  onElementsChange(
-                    elements.map((element) =>
-                      editableSelectedIds.has(element.id) ? onLayer(element, id) : element,
-                    ),
-                  );
-              }}
+              onClose={() => setLayersPinned(false)}
+              onChange={commitLayers}
+              onDuplicate={(id) => void duplicateLayer(id)}
+              onMove={(id) => moveToLayer(editableSelectedIds, id)}
+            />
+          )}
+          {!presentationOnly && !layersOpen && layers.length > 1 && (
+            <ActiveLayerPicker
+              layers={layers}
+              active={activeLayer}
+              onActivate={activate}
+              onShowPanel={() => setLayersPinned(true)}
             />
           )}
           {notice && (
@@ -4562,7 +4700,7 @@ function SpatialCanvasImpl(
           )}
           {!presentationOnly && (
             <TableSettingsPanel
-              open={!layersOpen && !readOnly && (tool === "table" || selectedTables.length > 0)}
+              open={!readOnly && (tool === "table" || selectedTables.length > 0)}
               heading={
                 selectedTables.length === 0
                   ? "New table"

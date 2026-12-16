@@ -75,6 +75,19 @@ describe("page synchronization document", () => {
     reconcilePageContentById(a, merged, initial);
     expect(materializePageDocument(a)).toEqual(initial);
   });
+  it("removes a layer's opacity when it returns to fully opaque", () => {
+    const layer = { ...DEFAULT_LAYER, id: IMAGE_ID, name: "Sketch", order: 1 };
+    const page = { ...initial, layers: [DEFAULT_LAYER, layer] };
+    const faded = { ...page, layers: [DEFAULT_LAYER, { ...layer, opacity: 0.3 }] };
+    const document = createPageDocument(page);
+    replacePageContent(document, faded);
+    expect(materializePageDocument(document).layers).toEqual(faded.layers);
+    replacePageContent(document, page);
+    expect(materializePageDocument(document).layers).toEqual(page.layers);
+    reconcilePageContentById(document, page, faded);
+    reconcilePageContentById(document, faded, page);
+    expect(materializePageDocument(document).layers).toEqual(page.layers);
+  });
   it("round-trips canonical page content without leaking Yjs metadata", () => {
     const document = createPageDocument(initial);
 
