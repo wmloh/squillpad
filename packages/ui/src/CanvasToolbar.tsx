@@ -133,6 +133,8 @@ export interface CanvasToolbarProps {
   readonly inkPaletteKind: DrawingPaletteKind;
   readonly inkPaletteForControls: DrawingPalettePreferences;
   readonly shapePaletteForControls: DrawingPalettePreferences;
+  /** Whether selected ink and shapes share the shape style controls. */
+  readonly combinedStyleSelection: boolean;
   /** Whether fullscreen colors live in the floating palette instead of the toolbar. */
   readonly paletteFloating: boolean;
   readonly shapeStyleForControls: ShapeStyle;
@@ -241,6 +243,7 @@ export function CanvasToolbar({
   inkPaletteKind,
   inkPaletteForControls,
   shapePaletteForControls,
+  combinedStyleSelection,
   paletteFloating,
   shapeStyleForControls,
   shapeStrokeWidthForControls,
@@ -826,7 +829,9 @@ export function CanvasToolbar({
           onMove={onMoveMarkdownSearch}
         />
       )}
-      {(tool === "pen" || tool === "highlighter" || selectedInk.length > 0) && (
+      {(tool === "pen" ||
+        tool === "highlighter" ||
+        (selectedInk.length > 0 && !combinedStyleSelection)) && (
         <div className="tool-group tool-style" role="group" aria-label="Ink style">
           <PaletteControls
             kind={inkPaletteKind}
@@ -917,7 +922,11 @@ export function CanvasToolbar({
         </div>
       )}
       {(isShapeTool(tool) || selectedShapes.length > 0) && (
-        <div className="tool-group tool-style" role="group" aria-label="Shape style">
+        <div
+          className="tool-group tool-style"
+          role="group"
+          aria-label={combinedStyleSelection ? "Selection style" : "Shape style"}
+        >
           <PaletteControls
             kind="shape"
             palette={shapePaletteForControls}
@@ -2024,7 +2033,8 @@ function PictureInPictureIcon() {
 function SelectToolIcon() {
   return (
     <ToolIcon>
-      <path d="M5 3.5 20 14h-7l3.5 6-3 1.5-3.5-6L5 20Z" />
+      {/* A tailless arrowhead: a cursor tail is too thin to read cleanly at toolbar size. */}
+      <path d="M4.5 4.5 19.8 10.7l-6.6 2.5-2.5 6.6Z" />
     </ToolIcon>
   );
 }

@@ -3384,9 +3384,15 @@ function SpatialCanvasImpl(
   const inkPaletteForControls = profileDrawingPalettes[inkPaletteKind];
   const shapePaletteForControls = profileDrawingPalettes.shape;
   const shapeStyleForControls = selectedShapes[0]?.style ?? activeShapeStyle;
+  // Ink and shapes selected together share the shape palette, which restyles both.
+  const combinedStyleSelection =
+    selectedInk.length > 0 &&
+    selectedShapes.length > 0 &&
+    tool !== "pen" &&
+    tool !== "highlighter";
   // The floating palette follows the toolbar's style groups: ink first, then shapes.
   const floatingPaletteKind: DrawingPaletteKind | undefined =
-    tool === "pen" || tool === "highlighter" || selectedInk.length > 0
+    tool === "pen" || tool === "highlighter" || (selectedInk.length > 0 && !combinedStyleSelection)
       ? inkPaletteKind
       : isShapeTool(tool) || selectedShapes.length > 0
         ? "shape"
@@ -3592,6 +3598,13 @@ function SpatialCanvasImpl(
     };
     if (selectedShapes.length === 0) return undefined;
     let next = updateSelectedShapeStyle(elementsRef.current, editableSelectedIds, shapePatch);
+    if (combinedStyleSelection) {
+      next = updateSelectedInkStyle(next, editableSelectedIds, {
+        ...(style.color === undefined ? {} : { color: style.color }),
+        ...(style.width === undefined ? {} : { width: style.width }),
+        ...(style.opacity === undefined ? {} : { opacity: style.opacity }),
+      });
+    }
     if (style.color !== undefined) {
       const filledShapeIds = new Set(
         selectedShapes.filter((shape) => shape.style.fillColor !== null).map((shape) => shape.id),
@@ -3733,7 +3746,7 @@ function SpatialCanvasImpl(
         ? "highlighter"
         : "pen";
     }
-    return isShapeTool(tool) || (selectedShapes.length > 0 && selectedInk.length === 0)
+    return isShapeTool(tool) || selectedShapes.length > 0
       ? "shape"
       : undefined;
   };
@@ -4255,6 +4268,7 @@ function SpatialCanvasImpl(
           inkPaletteKind={inkPaletteKind}
           inkPaletteForControls={inkPaletteForControls}
           shapePaletteForControls={shapePaletteForControls}
+          combinedStyleSelection={combinedStyleSelection}
           paletteFloating={floatingPaletteLayout.floating}
           shapeStyleForControls={shapeStyleForControls}
           shapeStrokeWidthForControls={shapeStrokeWidthForControls}

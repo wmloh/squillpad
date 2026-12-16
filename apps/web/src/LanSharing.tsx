@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   DEFAULT_CLIENT_LIMIT,
   isClientLimit,
@@ -44,7 +52,9 @@ export function LanSharing({
   const [clientSlotsUsed, setClientSlotsUsed] = useState(host ? 1 : 0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [copiedUrl, setCopiedUrl] = useState<string>();
   const clientLimitDraftDirtyRef = useRef(false);
+  const copiedTimerRef = useRef<number>(undefined);
   const unavailable = status === "unavailable";
 
   const applySharing = useCallback(
@@ -101,6 +111,19 @@ export function LanSharing({
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [host, refreshSharing, unavailable]);
+
+  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
+
+  const copyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedUrl(undefined), 1_600);
+    } catch {
+      setActionError("Could not copy the link. Open it and copy it from the address bar.");
+    }
+  };
 
   const enabled = status === "enabled";
   const statusLabel =
@@ -205,6 +228,9 @@ export function LanSharing({
   };
 
   const parsedClientLimit = parseClientLimit(clientLimitDraft);
+  const capacityFull = clientSlotsUsed >= configuredClientLimit;
+  const capacitySentence = `${clientSlotsUsed} of ${configuredClientLimit} connections in use, including this host.`;
+  const limitHelp = `Use a whole number from ${MIN_CLIENT_LIMIT} to ${MAX_CLIENT_LIMIT}. The limit returns to ${DEFAULT_CLIENT_LIMIT} when the host restarts.`;
 
   if (!host || unavailable) return null;
 
@@ -238,123 +264,252 @@ export function LanSharing({
       </summary>
       {(enabled || host) && status !== "pending" && status !== "error" && (
         <div className="lan-sharing__content" data-animated-menu>
+          <header className="lan-sharing__header">
+            <ToggleSwitch
+              className="lan-sharing__toggle lan-sharing__toggle--primary"
+              checked={enabled}
+              disabled={busy}
+              label="LAN sharing"
+              title={
+                enabled
+                  ? "Stop other devices from editing. They become read-only after they reload."
+                  : "Let devices on this network open and edit this notebook."
+              }
+              onChange={(checked) => void updateSharing(checked)}
+            />
+            {enabled ? (
+              <p className="lan-sharing__status">
+                Anyone with the link can edit.
+                <span
+                  className="lan-sharing__badge"
+                  tabIndex={0}
+                  title="The connection is unencrypted HTTP. Use only a trusted network unless you have set up HTTPS yourself."
+                >
+                  Trusted network only
+                </span>
+              </p>
+            ) : (
+              <p
+                className="lan-sharing__status"
+                title="You can keep editing here. Other devices stay read-only until you turn sharing on and they reload."
+              >
+                Other devices are read-only.
+              </p>
+            )}
+          </header>
           {actionError !== undefined && (
             <p className="lan-sharing__error" role="alert">
               {actionError}
             </p>
           )}
-          <p>
-            {enabled
-              ? "Anyone on this network with a link below can read and edit this notebook. The connection is unencrypted HTTP, so use only a trusted network unless you have set up HTTPS yourself."
-              : "LAN sharing is off. You can keep editing here; other devices stay read-only until you turn it on and they reload."}
-          </p>
-          {host && (
-            <div className="lan-sharing__controls">
-              <ToggleSwitch
-                className="lan-sharing__toggle"
-                checked={enabled}
-                disabled={busy}
-                label="LAN sharing"
-                onChange={(checked) => void updateSharing(checked)}
-              />
-              <ToggleSwitch
-                className="lan-sharing__toggle"
-                checked={defaultEnabled}
-                disabled={busy}
-                label="Turn on LAN sharing when the host starts"
-                onChange={(checked) => void updateDefault(checked)}
-              />
-            </div>
-          )}
-          {host && (
-            <section className="lan-sharing__client-limit" aria-label="Client capacity">
-              <p className="lan-sharing__capacity" role="status">
-                {clientSlotsUsed} of {configuredClientLimit} connections in use, including this
-                host.
-                {clientSlotsUsed >= configuredClientLimit &&
-                  " New devices cannot connect until one disconnects or you raise the limit."}
-              </p>
-              <form
-                className="lan-sharing__limit-form"
-                onSubmit={(event) => void updateClientLimit(event)}
-              >
-                <label htmlFor="lan-sharing-client-limit">
-                  Maximum connections (including host)
-                </label>
-                <div className="lan-sharing__limit-control">
-                  <input
-                    id="lan-sharing-client-limit"
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_CLIENT_LIMIT}
-                    max={MAX_CLIENT_LIMIT}
-                    step="1"
-                    required
-                    value={clientLimitDraft}
-                    aria-invalid={clientLimitDraft.length > 0 && parsedClientLimit === undefined}
-                    aria-describedby="lan-sharing-client-limit-help"
-                    disabled={busy}
-                    onChange={(event) => {
-                      clientLimitDraftDirtyRef.current = true;
-                      setClientLimitDraft(event.target.value);
-                      setActionError(undefined);
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy || parsedClientLimit === configuredClientLimit}
-                  >
-                    Apply
-                  </button>
-                </div>
-                <p className="lan-sharing__limit-help" id="lan-sharing-client-limit-help">
-                  Use a whole number from {MIN_CLIENT_LIMIT} to {MAX_CLIENT_LIMIT}. The limit
-                  returns to {DEFAULT_CLIENT_LIMIT} when the host restarts.
-                </p>
-              </form>
+          {enabled && connections.length > 0 && (
+            <section className="lan-sharing__section" aria-labelledby="lan-sharing-links-title">
+              <h3 className="lan-sharing__section-title" id="lan-sharing-links-title">
+                Connect a device
+              </h3>
+              {connections.map(({ url, qr }, index) => {
+                const qrId = `lan-sharing-qr-${index}`;
+                const qrVisible = visibleQrUrls.has(url);
+                const copied = copiedUrl === url;
+                return (
+                  <div className="lan-sharing__connection" key={url}>
+                    <div className="lan-sharing__link-row">
+                      <a
+                        className="lan-sharing__url"
+                        href={url}
+                        referrerPolicy="no-referrer"
+                        title="Open this link. It includes the access token that lets a device connect."
+                      >
+                        {linkHost(url)}
+                      </a>
+                      <button
+                        type="button"
+                        className="lan-sharing__icon-button lan-sharing__copy"
+                        aria-label={copied ? "Link copied" : "Copy link"}
+                        title={
+                          copied ? "Link copied" : "Copy the full link, including its access token"
+                        }
+                        onClick={() => void copyUrl(url)}
+                      >
+                        {copied ? <CheckIcon /> : <CopyIcon />}
+                      </button>
+                      <button
+                        type="button"
+                        className={`lan-sharing__icon-button lan-sharing__qr-toggle${qrVisible ? " is-active" : ""}`}
+                        aria-label={qrVisible ? "Hide QR code" : "Show QR code"}
+                        title={
+                          qrVisible ? "Hide QR code" : "Show a QR code to scan with another device"
+                        }
+                        aria-controls={qrId}
+                        aria-expanded={qrVisible}
+                        onClick={() =>
+                          setVisibleQrUrls((current) => {
+                            const next = new Set(current);
+                            if (next.has(url)) next.delete(url);
+                            else next.add(url);
+                            return next;
+                          })
+                        }
+                      >
+                        <QrIcon />
+                      </button>
+                    </div>
+                    {qrVisible && (
+                      <img
+                        id={qrId}
+                        className="lan-sharing__qr"
+                        src={qr}
+                        width="240"
+                        height="240"
+                        alt="Scan to connect to this shared notebook"
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </section>
           )}
-          {enabled &&
-            connections.map(({ url, qr }, index) => {
-              const qrId = `lan-sharing-qr-${index}`;
-              const qrVisible = visibleQrUrls.has(url);
-              return (
-                <div className="lan-sharing__connection" key={url}>
-                  <a className="lan-sharing__url" href={url} referrerPolicy="no-referrer">
-                    {url}
-                  </a>
-                  <button
-                    type="button"
-                    className="lan-sharing__qr-toggle"
-                    aria-controls={qrId}
-                    aria-expanded={qrVisible}
-                    onClick={() =>
-                      setVisibleQrUrls((current) => {
-                        const next = new Set(current);
-                        if (next.has(url)) next.delete(url);
-                        else next.add(url);
-                        return next;
-                      })
-                    }
-                  >
-                    {qrVisible ? "Hide QR code" : "Show QR code"}
-                  </button>
-                  {qrVisible && (
-                    <img
-                      id={qrId}
-                      className="lan-sharing__qr"
-                      src={qr}
-                      width="240"
-                      height="240"
-                      alt="Scan to connect to this shared notebook"
-                    />
-                  )}
-                </div>
-              );
-            })}
+          <section
+            className="lan-sharing__section lan-sharing__client-limit"
+            aria-labelledby="lan-sharing-capacity-title"
+          >
+            <div className="lan-sharing__section-heading">
+              <h3 className="lan-sharing__section-title" id="lan-sharing-capacity-title">
+                Connections
+              </h3>
+              <span
+                className={`lan-sharing__capacity${capacityFull ? " is-full" : ""}`}
+                role="status"
+                title={capacitySentence}
+              >
+                <span className="visually-hidden">{capacitySentence}</span>
+                <span aria-hidden="true">
+                  {clientSlotsUsed} / {configuredClientLimit}
+                </span>
+              </span>
+            </div>
+            <div
+              className="lan-sharing__meter"
+              aria-hidden="true"
+              title={capacitySentence}
+              style={{
+                ["--lan-sharing-usage" as string]: `${Math.min(100, (clientSlotsUsed / configuredClientLimit) * 100)}%`,
+              }}
+            >
+              <span className={capacityFull ? "is-full" : undefined} />
+            </div>
+            {capacityFull && (
+              <p className="lan-sharing__note">
+                Full. New devices wait until one disconnects or you raise the limit.
+              </p>
+            )}
+            <form
+              className="lan-sharing__limit-form"
+              onSubmit={(event) => void updateClientLimit(event)}
+            >
+              <label htmlFor="lan-sharing-client-limit" title={limitHelp}>
+                Limit
+              </label>
+              <input
+                id="lan-sharing-client-limit"
+                type="number"
+                inputMode="numeric"
+                min={MIN_CLIENT_LIMIT}
+                max={MAX_CLIENT_LIMIT}
+                step="1"
+                required
+                value={clientLimitDraft}
+                aria-label="Maximum connections (including host)"
+                aria-invalid={clientLimitDraft.length > 0 && parsedClientLimit === undefined}
+                aria-describedby="lan-sharing-client-limit-help"
+                title={`Maximum connections, including this host. ${limitHelp}`}
+                disabled={busy}
+                onChange={(event) => {
+                  clientLimitDraftDirtyRef.current = true;
+                  setClientLimitDraft(event.target.value);
+                  setActionError(undefined);
+                }}
+              />
+              <button
+                type="submit"
+                title="Apply the new connection limit"
+                disabled={busy || parsedClientLimit === configuredClientLimit}
+              >
+                Apply
+              </button>
+              <span hidden id="lan-sharing-client-limit-help">
+                {limitHelp}
+              </span>
+            </form>
+          </section>
+          <footer className="lan-sharing__footer">
+            <ToggleSwitch
+              className="lan-sharing__toggle"
+              checked={defaultEnabled}
+              disabled={busy}
+              label="Turn on when the host starts"
+              title="Choose whether LAN sharing is on the next time the host starts."
+              onChange={(checked) => void updateDefault(checked)}
+            />
+          </footer>
         </div>
       )}
     </details>
+  );
+}
+
+/** Shows the address a person can recognize; the full link with its token stays in the href. */
+function linkHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function LanSharingIcon({ children }: { readonly children: ReactNode }) {
+  return (
+    <svg
+      className="lan-sharing__glyph"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.8"
+    >
+      {children}
+    </svg>
+  );
+}
+
+function CopyIcon() {
+  return (
+    <LanSharingIcon>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
+    </LanSharingIcon>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <LanSharingIcon>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </LanSharingIcon>
+  );
+}
+
+function QrIcon() {
+  return (
+    <LanSharingIcon>
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <path d="M14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2" />
+    </LanSharingIcon>
   );
 }
 

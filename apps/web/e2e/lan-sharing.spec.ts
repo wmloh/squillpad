@@ -12,12 +12,14 @@ test("configures the host-only client limit from the Sharing panel", async ({ pa
   await expect(limitInput).toHaveValue("5");
   await expect(limitInput).toHaveAttribute("min", "1");
   await expect(limitInput).toHaveAttribute("max", "20");
-  await expect(page.getByText(/1 of 5 connections in use, including this host\./)).toBeVisible();
+  const capacity = page.locator(".lan-sharing__capacity");
+  await expect(capacity).toHaveText(/1 of 5 connections in use, including this host\./);
+  await expect(capacity).toHaveAttribute("title", /including this host/);
 
   await limitInput.fill("6");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(limitInput).toHaveValue("6");
-  await expect(page.getByText(/\d+ of 6 connections in use, including this host\./)).toBeVisible();
+  await expect(capacity).toHaveText(/\d+ of 6 connections in use, including this host\./);
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(page.locator('.notebook-app[data-theme="dark"]')).toBeVisible();

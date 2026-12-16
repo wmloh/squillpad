@@ -1,9 +1,13 @@
 import {
   gotoStarterPage,
+  chooseRectangle,
+  drag,
   expect,
+  expectSaved,
   openNewPage,
   openToolbarMenu,
   shapesMenuTrigger,
+  stroke,
   test,
 } from "./support";
 
@@ -286,3 +290,46 @@ for (const theme of ["light", "dark"] as const) {
     await page.keyboard.press("Escape");
   });
 }
+
+test("restyles selected ink and shapes together from one palette", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await gotoStarterPage(page);
+  const canvas = page.getByLabel("Infinite page canvas", { exact: true });
+  await expect(canvas).toBeVisible();
+  await openNewPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Pen", exact: true }).click();
+  await stroke(page, [
+    [bounds.x + 120, bounds.y + 200],
+    [bounds.x + 200, bounds.y + 140],
+    [bounds.x + 280, bounds.y + 220],
+  ]);
+  await chooseRectangle(page);
+  await drag(page, bounds.x + 360, bounds.y + 140, 160, 100);
+  await expectSaved(page, (canonical) => canonical.canvas.length === 2);
+
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await canvas.focus();
+  await page.keyboard.press("Control+a");
+  const groupNamed = (name: string) => page.getByRole("group", { name, exact: true });
+  await expect(groupNamed("Selection style")).toBeVisible();
+  await expect(groupNamed("Ink style")).toHaveCount(0);
+  await expect(groupNamed("Shape style")).toHaveCount(0);
+  await page.locator(".canvas-toolbar").screenshot({
+    path: testInfo.outputPath("selection-style-toolbar.png"),
+  });
+
+  const swatch = groupNamed("Shape colors").locator('button[aria-pressed="false"]').first();
+  const color = (await swatch.getAttribute("aria-label"))!.replace("Use shape color ", "");
+  await swatch.click();
+  await page.getByRole("slider", { name: "Shape thickness", exact: true }).fill("12");
+  await expectSaved(page, (canonical) =>
+    canonical.canvas.every((record) =>
+      record.kind === "ink"
+        ? record.style.color === color && record.style.width === 12
+        : record.kind === "shape" &&
+          record.style.strokeColor === color &&
+          record.style.strokeWidth === 12,
+    ),
+  );
+});
