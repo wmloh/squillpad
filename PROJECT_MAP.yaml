@@ -107,6 +107,7 @@ packages/:
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
       "markdown-*.ts": Markdown formatting, slash commands with sized tables and project templates, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
+      Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
   project-manager.mjs: Local project discovery, creation with access settings, launching, and network host routes

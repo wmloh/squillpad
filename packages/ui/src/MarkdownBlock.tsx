@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { markdownBlockHeightFromContent } from "./markdown-layout";
+import { Dropdown } from "./Dropdown";
 import { MarkdownPreview } from "./MarkdownPreview";
 import {
   useMarkdownEditor,
@@ -794,18 +795,15 @@ function CodeMirrorEditor({
       >
         <label className="markdown-editor-style-select">
           <span>Color style</span>
-          <select
-            aria-label="Markdown color style"
+          <Dropdown
+            ariaLabel="Markdown color style"
             value={markdownStyleId ?? ""}
-            onChange={(event) => onMarkdownStyleChange?.(event.target.value || undefined)}
-          >
-            <option value="">Original</option>
-            {colorStyles.map((style) => (
-              <option key={style.id} value={style.id}>
-                {style.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "Original" },
+              ...colorStyles.map((style) => ({ value: style.id, label: style.name })),
+            ]}
+            onChange={(value) => onMarkdownStyleChange?.(value || undefined)}
+          />
         </label>
         <div className="markdown-editor-check" role="group" aria-label="Markdown checks">
           <button

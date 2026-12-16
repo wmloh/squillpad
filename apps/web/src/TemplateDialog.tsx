@@ -8,6 +8,7 @@ import {
 import { exportPageToSvg } from "@squillpad/ui";
 
 import { errorMessage } from "./host-api";
+import { Dropdown } from "./Dropdown";
 import {
   deleteTemplate,
   listTemplates,
@@ -447,23 +448,23 @@ function TemplateSaveForm({
         </p>
         <label className="template-dialog__field">
           <span>Save as</span>
-          <select
+          <Dropdown
+            ariaLabel="Save as"
             value={replaceId}
             disabled={busy}
-            onChange={(event) => {
-              const id = event.target.value;
+            options={[
+              { value: "", label: "New template" },
+              ...(templates ?? []).map((template) => ({
+                value: template.id,
+                label: `Replace “${template.name}”`,
+              })),
+            ]}
+            onChange={(id) => {
               setReplaceId(id);
               const target = templates?.find((template) => template.id === id);
               if (target !== undefined) setName(target.name);
             }}
-          >
-            <option value="">New template</option>
-            {(templates ?? []).map((template) => (
-              <option key={template.id} value={template.id}>
-                Replace “{template.name}”
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="template-dialog__field">
           <span>Name</span>

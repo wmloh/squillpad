@@ -262,9 +262,8 @@
   gap: var(--ui-space-3);
   color: var(--app-muted);
 }
-/* Inputs and selects share one neutral field style within Settings. */
-.settings-number-control input,
-.settings-select-control select {
+/* Number inputs share the neutral field style; dropdowns keep the shared dropdown look. */
+.settings-number-control input {
   min-height: var(--ui-control-height-menu);
   padding: var(--ui-space-2) var(--ui-control-padding-inline);
   border: var(--ui-control-border-width) solid var(--app-neutral-border-color);
@@ -278,13 +277,8 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.settings-number-control input:not(:disabled):hover,
-.settings-select-control select:not(:disabled):hover {
+.settings-number-control input:not(:disabled):hover {
   border-color: var(--app-accent-border);
-}
-.settings-select-control select option {
-  color: var(--app-text);
-  background: var(--app-surface);
 }
 .settings-select-control {
   display: flex;
@@ -295,7 +289,10 @@
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
 }
-.settings-select-control select {
+.settings-select-control .dropdown {
+  --dropdown-height: var(--ui-control-height-menu);
+  flex: 0 0 auto;
+  min-width: 7.5rem;
   max-width: 9rem;
 }
 .settings-row-button {
@@ -368,8 +365,7 @@
   stroke-linejoin: round;
   stroke-width: 1.6;
 }
-.canvas-export-menu__content button,
-.canvas-export-menu__content select {
+.canvas-export-menu__content button {
   display: inline-flex;
   align-items: center;
   min-height: var(--ui-control-height);
@@ -384,9 +380,7 @@
   white-space: nowrap;
 }
 .canvas-export-menu__content button:not(:disabled):hover,
-.canvas-export-menu__content button:focus-visible,
-.canvas-export-menu__content select:not(:disabled):hover,
-.canvas-export-menu__content select:focus-visible {
+.canvas-export-menu__content button:focus-visible {
   border-color: var(--app-accent);
   color: var(--app-accent);
   background: var(--app-accent-soft);

@@ -2,6 +2,8 @@ import type { BoardCardPriority, CardFieldValue, CardTemplateField } from "@squi
 import { BOARD_COLOR_PALETTE } from "@squillpad/ui";
 import { useEffect, useState, type CSSProperties } from "react";
 
+import { Dropdown } from "./Dropdown";
+
 export const PRIORITY_NAMES: Readonly<Record<BoardCardPriority, string>> = {
   low: "Low",
   medium: "Medium",
@@ -142,18 +144,19 @@ export function FieldValueInput({
   switch (field.type) {
     case "single":
       return (
-        <select
+        <Dropdown
           id={id}
           value={typeof value === "string" ? value : ""}
-          onChange={(event) => onChange(event.currentTarget.value || undefined)}
-        >
-          <option value="">None</option>
-          {options.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.name || "Unnamed"}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "None" },
+            ...options.map((option) => ({
+              value: option.id,
+              label: option.name || "Unnamed",
+              swatch: option.color,
+            })),
+          ]}
+          onChange={(next) => onChange(next || undefined)}
+        />
       );
     case "multi": {
       const chosen = Array.isArray(value) ? (value as readonly string[]) : [];

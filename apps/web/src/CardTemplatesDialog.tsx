@@ -35,6 +35,7 @@ import {
   ToggleChoices,
 } from "./CardTemplateControls";
 import { ConfirmationDialog } from "./ConfirmationDialog";
+import { Dropdown } from "./Dropdown";
 import { useModalDialog } from "./useModalDialog";
 
 export interface CardTemplatesDialogProps {
@@ -396,21 +397,18 @@ function BuiltinSettings({
       <div className="card-template-stack">
         <label className="card-template-inline">
           <span>Default</span>
-          <select
+          <Dropdown<BoardCardPriority | "">
+            ariaLabel="Default priority"
             value={builtins.priority?.default ?? ""}
-            onChange={(event) =>
-              update("priority", {
-                default: (event.currentTarget.value || undefined) as BoardCardPriority | undefined,
-              })
-            }
-          >
-            <option value="">None</option>
-            {BOARD_CARD_PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>
-                {PRIORITY_NAMES[priority]}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "None" },
+              ...BOARD_CARD_PRIORITIES.map((priority) => ({
+                value: priority,
+                label: PRIORITY_NAMES[priority],
+              })),
+            ]}
+            onChange={(value) => update("priority", { default: value || undefined })}
+          />
         </label>
         <div className="card-template-inline">
           <span>Allowed</span>
@@ -522,21 +520,15 @@ function BuiltinSettings({
         {CARD_BUILTIN_FIELDS.map((field) => (
           <div key={field} className="card-template-builtin" data-builtin-field={field}>
             <label htmlFor={`${id}-${field}`}>{CARD_BUILTIN_NAMES[field]}</label>
-            <select
+            <Dropdown<CardBuiltinRequirement>
               id={`${id}-${field}`}
               value={builtins[field]?.requirement ?? "optional"}
-              onChange={(event) =>
-                update(field, {
-                  requirement: event.currentTarget.value as CardBuiltinRequirement,
-                })
-              }
-            >
-              {(["optional", "required", "hidden"] as const).map((requirement) => (
-                <option key={requirement} value={requirement}>
-                  {REQUIREMENT_NAMES[requirement]}
-                </option>
-              ))}
-            </select>
+              options={(["optional", "required", "hidden"] as const).map((requirement) => ({
+                value: requirement,
+                label: REQUIREMENT_NAMES[requirement],
+              }))}
+              onChange={(requirement) => update(field, { requirement })}
+            />
             <div className="card-template-builtin__settings">{settings[field]}</div>
           </div>
         ))}
@@ -579,23 +571,20 @@ function LabelSettings({
                 );
               }}
             />
-            <select
-              aria-label={`Label ${index + 1} color`}
+            <Dropdown
+              ariaLabel={`Label ${index + 1} color`}
               value={option.color}
-              style={{ color: option.color }}
-              onChange={(event) => {
-                const color = event.currentTarget.value;
+              options={BOARD_COLOR_PALETTE.map((color) => ({
+                value: color,
+                label: color,
+                swatch: color,
+              }))}
+              onChange={(color) =>
                 setOptions(
                   options.map((item, position) => (position === index ? { ...item, color } : item)),
-                );
-              }}
-            >
-              {BOARD_COLOR_PALETTE.map((color) => (
-                <option key={color} value={color} style={{ color }}>
-                  ● {color}
-                </option>
-              ))}
-            </select>
+                )
+              }
+            />
             <label className="card-template-check">
               <input
                 type="checkbox"
@@ -699,11 +688,14 @@ function FieldSettings({
                 value={field.name}
                 onChange={(event) => replace(index, { ...field, name: event.currentTarget.value })}
               />
-              <select
-                aria-label={`Field ${index + 1} type`}
+              <Dropdown<CardFieldType>
+                ariaLabel={`Field ${index + 1} type`}
                 value={field.type}
-                onChange={(event) => {
-                  const type = event.currentTarget.value as CardFieldType;
+                options={(Object.keys(FIELD_TYPE_NAMES) as CardFieldType[]).map((type) => ({
+                  value: type,
+                  label: FIELD_TYPE_NAMES[type],
+                }))}
+                onChange={(type) => {
                   const {
                     options: _options,
                     min: _min,
@@ -721,13 +713,7 @@ function FieldSettings({
                       : {}),
                   });
                 }}
-              >
-                {(Object.keys(FIELD_TYPE_NAMES) as CardFieldType[]).map((type) => (
-                  <option key={type} value={type}>
-                    {FIELD_TYPE_NAMES[type]}
-                  </option>
-                ))}
-              </select>
+              />
               <label className="card-template-check">
                 <input
                   type="checkbox"
@@ -984,34 +970,29 @@ function ConditionEditor({
   let valueControl: ReactNode = null;
   if (needsValue && field?.options !== undefined) {
     valueControl = (
-      <select
-        aria-label={`${label} value`}
+      <Dropdown
+        ariaLabel={`${label} value`}
         value={String(condition.value ?? "")}
-        onChange={(event) => onChange({ ...condition, value: event.currentTarget.value })}
-      >
-        {!field.options.some((option) => option.id === condition.value) && (
-          <option value="">Choose…</option>
-        )}
-        {field.options.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.name || "Unnamed"}
-          </option>
-        ))}
-      </select>
+        placeholder="Choose…"
+        options={field.options.map((option) => ({
+          value: option.id,
+          label: option.name || "Unnamed",
+          swatch: option.color,
+        }))}
+        onChange={(value) => onChange({ ...condition, value })}
+      />
     );
   } else if (needsValue && condition.subject === "priority") {
     valueControl = (
-      <select
-        aria-label={`${label} value`}
+      <Dropdown
+        ariaLabel={`${label} value`}
         value={String(condition.value ?? "")}
-        onChange={(event) => onChange({ ...condition, value: event.currentTarget.value })}
-      >
-        {BOARD_CARD_PRIORITIES.map((priority) => (
-          <option key={priority} value={priority}>
-            {PRIORITY_NAMES[priority]}
-          </option>
-        ))}
-      </select>
+        options={BOARD_CARD_PRIORITIES.map((priority) => ({
+          value: priority,
+          label: PRIORITY_NAMES[priority],
+        }))}
+        onChange={(value) => onChange({ ...condition, value })}
+      />
     );
   } else if (needsValue && kind === "number") {
     valueControl = (
@@ -1046,31 +1027,27 @@ function ConditionEditor({
   }
   return (
     <div className="card-template-inline card-template-condition">
-      <select
-        aria-label={`${label} detail`}
+      <Dropdown
+        ariaLabel={`${label} detail`}
         value={condition.subject}
-        onChange={(event) => onChange(startCondition(template, event.currentTarget.value))}
-      >
-        {kind === undefined && <option value={condition.subject}>Removed field</option>}
-        {ruleSubjects(template).map((subject) => (
-          <option key={subject.value} value={subject.value}>
-            {subject.name}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label={`${label} test`}
+        options={[
+          ...(kind === undefined ? [{ value: condition.subject, label: "Removed field" }] : []),
+          ...ruleSubjects(template).map((subject) => ({
+            value: subject.value,
+            label: subject.name,
+          })),
+        ]}
+        onChange={(subject) => onChange(startCondition(template, subject))}
+      />
+      <Dropdown<CardRuleOperator>
+        ariaLabel={`${label} test`}
         value={condition.operator}
-        onChange={(event) =>
-          onChange(withOperator(template, condition, event.currentTarget.value as CardRuleOperator))
-        }
-      >
-        {operators.map((operator) => (
-          <option key={operator} value={operator}>
-            {OPERATOR_NAMES[operator]}
-          </option>
-        ))}
-      </select>
+        options={operators.map((operator) => ({
+          value: operator,
+          label: OPERATOR_NAMES[operator],
+        }))}
+        onChange={(operator) => onChange(withOperator(template, condition, operator))}
+      />
       {valueControl}
     </div>
   );

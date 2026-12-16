@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AuthenticationStatusResponse } from "./app-types";
+import { Dropdown } from "./Dropdown";
 import { accessHeaders, clearAccessToken, validateHostUrl } from "./host-access";
 import { requestJson } from "./host-api";
 
@@ -230,32 +231,27 @@ export function ConnectionScreen({
               }}
             >
               <label htmlFor="account-profile">Profile</label>
-              <select
+              <Dropdown
                 id="account-profile"
-                name="username"
-                autoComplete="username"
                 value={selectedProfile}
-                onChange={(event) => selectProfile(event.target.value)}
+                onChange={selectProfile}
                 disabled={
                   busy ||
                   authenticationStatus === undefined ||
                   (profiles.length === 0 && !canRegister)
                 }
-              >
-                <option value="" disabled>
-                  {authenticationStatus === undefined
+                placeholder={
+                  authenticationStatus === undefined
                     ? "Loading profiles…"
                     : profiles.length === 0 && !canRegister
                       ? "No profiles available"
-                      : "Select a profile"}
-                </option>
-                {profiles.map((profile) => (
-                  <option key={profile} value={profile}>
-                    {profile}
-                  </option>
-                ))}
-                {canRegister && <option value={NEW_PROFILE}>New profile</option>}
-              </select>
+                      : "Select a profile"
+                }
+                options={[
+                  ...profiles.map((profile) => ({ value: profile, label: profile })),
+                  ...(canRegister ? [{ value: NEW_PROFILE, label: "New profile" }] : []),
+                ]}
+              />
               {authenticationStatus !== undefined && profiles.length === 0 && !canRegister && (
                 <p className="field-fineprint">
                   Open an invitation from the host to create a profile.

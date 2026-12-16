@@ -21,6 +21,7 @@ import {
   PRIORITY_NAMES,
   ToggleChoices,
 } from "./CardTemplateControls";
+import { Dropdown } from "./Dropdown";
 import { useModalDialog } from "./useModalDialog";
 
 export interface CardTemplateFormDialogProps {
@@ -160,20 +161,15 @@ export function CardTemplateFormDialog({
           {row(
             "priority",
             "Priority",
-            <select
+            <Dropdown<BoardCardPriority | "">
               id={`${titleId}-priority`}
               value={draft.priority ?? ""}
-              onChange={(event) =>
-                set("priority", (event.currentTarget.value || undefined) as BoardCardPriority)
-              }
-            >
-              <option value="">None</option>
-              {allowedPriorities.map((item) => (
-                <option key={item} value={item}>
-                  {PRIORITY_NAMES[item]}
-                </option>
-              ))}
-            </select>,
+              options={[
+                { value: "", label: "None" },
+                ...allowedPriorities.map((item) => ({ value: item, label: PRIORITY_NAMES[item] })),
+              ]}
+              onChange={(value) => set("priority", value || undefined)}
+            />,
           )}
           {row(
             "labels",
@@ -198,18 +194,15 @@ export function CardTemplateFormDialog({
             "assignee",
             "Assignee",
             assignee?.allowed !== undefined ? (
-              <select
+              <Dropdown
                 id={`${titleId}-assignee`}
                 value={draft.assignee ?? ""}
-                onChange={(event) => set("assignee", event.currentTarget.value || undefined)}
-              >
-                <option value="">Unassigned</option>
-                {assignee.allowed.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: "Unassigned" },
+                  ...assignee.allowed.map((name) => ({ value: name, label: name })),
+                ]}
+                onChange={(value) => set("assignee", value || undefined)}
+              />
             ) : (
               <>
                 <input

@@ -2,6 +2,7 @@ import type { BoardCanvasRecord } from "@squillpad/core-model";
 
 import {
   chooseMoreTool,
+  chooseOption,
   expect,
   expectSaved,
   openNewPage,
@@ -35,7 +36,7 @@ test("creates a card template, makes a card from it and enforces its rule", asyn
   await expect(create).toBeDisabled();
   await expect(manager.getByText("Give the template a name")).toBeVisible();
   await manager.getByLabel("Name", { exact: true }).fill("Bug");
-  await manager.getByLabel("Priority", { exact: true }).selectOption("required");
+  await chooseOption(manager.getByLabel("Priority", { exact: true }), "Required");
   await manager.getByRole("button", { name: "Add field" }).click();
   await manager.getByLabel("Field 1 name").fill("Severity");
   await manager.getByLabel("Severity choice 1", { exact: true }).fill("S1");
@@ -60,8 +61,8 @@ test("creates a card template, makes a card from it and enforces its rule", asyn
   await expect(submit).toBeDisabled();
   await expect(form.getByText("Title is required")).toBeVisible();
   await form.getByLabel(/^Title/).fill("Crash on launch");
-  await form.getByLabel(/^Priority/).selectOption("high");
-  await form.getByLabel("Severity").selectOption({ label: "S1" });
+  await chooseOption(form.getByLabel(/^Priority/), "High");
+  await chooseOption(form.getByLabel("Severity"), "S1");
   await expect(form.getByText("S1 bugs need an assignee")).toBeVisible();
   await expect(submit).toBeDisabled();
   await form.getByLabel("Assignee").fill("Alice");

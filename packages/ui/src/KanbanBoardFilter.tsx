@@ -9,6 +9,7 @@ import {
 } from "@squillpad/core-model";
 import { useId } from "react";
 
+import { Dropdown } from "./Dropdown";
 import { KanbanMenu } from "./KanbanMenu";
 
 const DUE_WINDOWS: readonly (readonly [BoardDueWindow, string])[] = [
@@ -91,26 +92,26 @@ export function KanbanBoardFilter({
         </label>
         <label className="kanban-filter__field" htmlFor={`${id}-label`}>
           <span>Label</span>
-          <select
+          <Dropdown
             id={`${id}-label`}
-            className="kanban-input"
+            className="kanban-dropdown"
             value={filter.labelId ?? ""}
             disabled={labels.length === 0}
-            onChange={(event) => set("labelId", event.currentTarget.value || undefined)}
-          >
-            <option value="">Any label</option>
-            {labels.map(([labelId, label]) => (
-              <option key={labelId} value={labelId}>
-                {label.name || "Label"}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "Any label" },
+              ...labels.map(([labelId, label]) => ({
+                value: labelId,
+                label: label.name || "Label",
+              })),
+            ]}
+            onChange={(value) => set("labelId", value || undefined)}
+          />
         </label>
         <label className="kanban-filter__field" htmlFor={`${id}-assignee`}>
           <span>Assignee</span>
-          <select
+          <Dropdown
             id={`${id}-assignee`}
-            className="kanban-input"
+            className="kanban-dropdown"
             value={
               filter.assignee === undefined
                 ? ""
@@ -118,47 +119,48 @@ export function KanbanBoardFilter({
                   ? UNASSIGNED
                   : filter.assignee
             }
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              set("assignee", value === "" ? undefined : value === UNASSIGNED ? null : value);
-            }}
-          >
-            <option value="">Anyone</option>
-            <option value={UNASSIGNED}>Unassigned</option>
-            {assignees.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "Anyone" },
+              { value: UNASSIGNED, label: "Unassigned" },
+              ...assignees.map((name) => ({ value: name, label: name })),
+            ]}
+            onChange={(value) =>
+              set("assignee", value === "" ? undefined : value === UNASSIGNED ? null : value)
+            }
+          />
         </label>
         <label className="kanban-filter__field" htmlFor={`${id}-due`}>
           <span>Due</span>
-          <select
+          <Dropdown<BoardDueWindow | "">
             id={`${id}-due`}
-            className="kanban-input"
+            className="kanban-dropdown"
             value={filter.due ?? ""}
-            onChange={(event) =>
-              set("due", (event.currentTarget.value || undefined) as BoardDueWindow | undefined)
-            }
-          >
-            <option value="">Any time</option>
-            {DUE_WINDOWS.map(([value, name]) => (
-              <option key={value} value={value}>
-                {name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "Any time" },
+              ...DUE_WINDOWS.map(([value, name]) => ({ value, label: name })),
+            ]}
+            onChange={(value) => set("due", value || undefined)}
+          />
         </label>
         {fields.length > 0 && (
           <label className="kanban-filter__field" htmlFor={`${id}-field`}>
             <span>Field</span>
-            <select
+            <Dropdown
               id={`${id}-field`}
-              className="kanban-input"
+              className="kanban-dropdown"
               value={fieldValue}
-              onChange={(event) => {
-                const [templateId, fieldId, optionId] = event.currentTarget.value.split("/");
+              options={[
+                { value: "", label: "Any value" },
+                ...fields.flatMap(({ templateId, templateName, field }) =>
+                  (field.options ?? []).map((option) => ({
+                    value: `${templateId}/${field.id}/${option.id}`,
+                    label: option.name,
+                    group: `${templateName}: ${field.name}`,
+                  })),
+                ),
+              ]}
+              onChange={(value) => {
+                const [templateId, fieldId, optionId] = value.split("/");
                 set(
                   "field",
                   templateId === undefined ||
@@ -169,21 +171,7 @@ export function KanbanBoardFilter({
                     : { templateId, fieldId, optionId },
                 );
               }}
-            >
-              <option value="">Any value</option>
-              {fields.map(({ templateId, templateName, field }) => (
-                <optgroup
-                  key={`${templateId}/${field.id}`}
-                  label={`${templateName}: ${field.name}`}
-                >
-                  {(field.options ?? []).map((option) => (
-                    <option key={option.id} value={`${templateId}/${field.id}/${option.id}`}>
-                      {option.name}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            />
           </label>
         )}
       </div>

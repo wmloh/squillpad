@@ -48,6 +48,33 @@ describe("Dropdown", () => {
     expect(container.querySelector('[role="listbox"]')).toBeNull();
   });
 
+  it("stays closed after a pick inside a wrapping label and shows group headings", async () => {
+    const onChange = vi.fn();
+    const { container } = await mount(
+      <label>
+        <span>Field</span>
+        <Dropdown
+          value=""
+          options={[
+            { value: "", label: "Any" },
+            { value: "t/f/1", label: "One", group: "Template: Size" },
+            { value: "t/f/2", label: "Two", group: "Template: Size" },
+          ]}
+          onChange={onChange}
+        />
+      </label>,
+    );
+    await click(container.querySelector<HTMLElement>("label > span"));
+    expect(container.querySelector('[role="listbox"]')).not.toBeNull();
+    expect([...container.querySelectorAll(".dropdown__group")].map((g) => g.textContent)).toEqual([
+      "Template: Size",
+    ]);
+
+    await click(container.querySelectorAll<HTMLElement>('[role="option"]')[2]);
+    expect(onChange).toHaveBeenCalledWith("t/f/2");
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+  });
+
   it("supports arrow keys that skip disabled options, Enter, and Escape", async () => {
     const onChange = vi.fn();
     const { container } = await mount(

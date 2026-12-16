@@ -46,6 +46,14 @@ export const test = base.extend<{ notebook: void; lightThemeSeed: boolean }>({
   },
 });
 
+/** Opens a themed dropdown (a `combobox` trigger) and picks the option with this exact name. */
+export async function chooseOption(combobox: Locator, name: string): Promise<void> {
+  await combobox.click();
+  const listbox = combobox.locator("xpath=..").getByRole("listbox");
+  await listbox.getByRole("option", { name, exact: true }).click();
+  await expect(listbox).toHaveCount(0);
+}
+
 /** Elements on the selected page's canvas, excluding picture-in-picture reference views. */
 export function pageElements(page: Page): Locator {
   return page.locator(

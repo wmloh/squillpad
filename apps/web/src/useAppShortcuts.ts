@@ -57,8 +57,8 @@ const NON_TEXT_INPUT_TYPES = new Set([
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.has(target.type);
-  // A list (<select>) consumes letters for type-ahead but no Ctrl/Cmd chords.
-  if (target instanceof HTMLSelectElement) return true;
+  // A list (<select> or themed dropdown) consumes letters for type-ahead but no Ctrl/Cmd chords.
+  if (target instanceof HTMLSelectElement || target.closest(".dropdown") !== null) return true;
   return (
     target.closest("textarea, [contenteditable='true'], [data-canvas-editor='active']") !== null
   );

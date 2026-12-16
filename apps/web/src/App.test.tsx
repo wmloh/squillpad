@@ -185,7 +185,7 @@ function accessibleText(control: Element): string | undefined {
 }
 
 function controlNames(root: ParentNode): string[] {
-  return [...root.querySelectorAll("button, summary, input, select, a")].flatMap((control) =>
+  return [...root.querySelectorAll("button, summary, input, a")].flatMap((control) =>
     [
       control.getAttribute("aria-label"),
       control.getAttribute("title"),
@@ -447,7 +447,7 @@ describe("App session and chrome", () => {
     const root = staticDom(<ConnectionScreen authentication />);
 
     expect(root.querySelector('label[for="account-profile"]')?.textContent).toBe("Profile");
-    expect(root.querySelector("select:disabled")?.textContent).toBe("Loading profiles…");
+    expect(root.querySelector('[role="combobox"]:disabled')?.textContent).toBe("Loading profiles…");
     expect(root.querySelector("input")).toBeNull();
   });
 
@@ -1391,18 +1391,17 @@ describe("Markdown editing", () => {
           onMarkdownStyleChange: () => undefined,
         }),
       );
-      const options = [...root.querySelectorAll("option")];
+      const styleChoice = root.querySelector(
+        '[role="combobox"][aria-label="Markdown color style"]',
+      );
 
       expect(source).toBe("**Unchanged**");
       expect(root.querySelector("strong")?.textContent).toBe("Unchanged");
       expect(
         root.querySelector(`[style*="--markdown-color-bold:${colors.bold[theme]}"]`),
       ).not.toBeNull();
-      expect(options.map((option) => [option.value, option.textContent])).toEqual([
-        ["", "Original"],
-        [SECTION_ID, "Lecture"],
-      ]);
-      expect(options.find((option) => option.selected)?.value).toBe(SECTION_ID);
+      expect(styleChoice?.getAttribute("data-value")).toBe(SECTION_ID);
+      expect(styleChoice?.textContent).toBe("Lecture");
     },
   );
 

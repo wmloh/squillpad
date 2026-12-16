@@ -57,6 +57,7 @@ import {
   prepareAnimatedMenuFromSummary,
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
+import { Dropdown } from "./Dropdown";
 import { KanbanMenu } from "./KanbanMenu";
 import { MarkdownPreview } from "./MarkdownPreview";
 
@@ -555,29 +556,25 @@ function DetailEditor({
       );
     case "priority":
       return (
-        <select
-          className="kanban-input"
-          aria-label="Priority"
+        <Dropdown<BoardCardPriority | "">
+          className="kanban-dropdown"
+          ariaLabel="Priority"
           disabled={!editable}
           value={card.priority ?? ""}
-          onChange={(event) => {
-            const value = event.currentTarget.value as BoardCardPriority | "";
+          options={[
+            ...(card.priority === undefined ? [{ value: "" as const, label: "None" }] : []),
+            ...BOARD_CARD_PRIORITIES.filter(
+              (priority) =>
+                priority === card.priority ||
+                (template?.builtins.priority?.allowed ?? BOARD_CARD_PRIORITIES).includes(priority),
+            ).map((priority) => ({ value: priority, label: PRIORITY_NAMES[priority] })),
+          ]}
+          onChange={(value) =>
             update((latest) =>
               setBoardCardDetail(latest, cardId, "priority", value === "" ? undefined : value),
-            );
-          }}
-        >
-          {card.priority === undefined && <option value="">None</option>}
-          {BOARD_CARD_PRIORITIES.filter(
-            (priority) =>
-              priority === card.priority ||
-              (template?.builtins.priority?.allowed ?? BOARD_CARD_PRIORITIES).includes(priority),
-          ).map((priority) => (
-            <option key={priority} value={priority}>
-              {PRIORITY_NAMES[priority]}
-            </option>
-          ))}
-        </select>
+            )
+          }
+        />
       );
     case "labels":
       return (
@@ -598,25 +595,21 @@ function DetailEditor({
         const choices =
           current.length > 0 && !allowed.includes(current) ? [current, ...allowed] : allowed;
         return (
-          <select
-            className="kanban-input"
-            aria-label="Assignee"
+          <Dropdown
+            className="kanban-dropdown"
+            ariaLabel="Assignee"
             disabled={!editable}
             value={current}
-            onChange={(event) => {
-              const name = event.currentTarget.value;
+            options={[
+              { value: "", label: "Unassigned" },
+              ...choices.map((name) => ({ value: name, label: name })),
+            ]}
+            onChange={(name) =>
               update((latest) =>
                 setBoardCardDetail(latest, cardId, "assignee", name.length > 0 ? name : undefined),
-              );
-            }}
-          >
-            <option value="">Unassigned</option>
-            {choices.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+              )
+            }
+          />
         );
       }
       return (
@@ -1057,23 +1050,24 @@ function TemplateFieldEditor({
   switch (field.type) {
     case "single":
       return (
-        <select
-          className="kanban-input"
-          aria-label={field.name}
+        <Dropdown
+          className="kanban-dropdown"
+          ariaLabel={field.name}
           disabled={!editable}
           value={typeof value === "string" ? value : ""}
-          onChange={(event) => onChange(event.currentTarget.value || undefined)}
-        >
-          <option value="">None</option>
-          {typeof value === "string" && !options.some((option) => option.id === value) && (
-            <option value={value}>Removed option</option>
-          )}
-          {options.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.name}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "None" },
+            ...(typeof value === "string" && !options.some((option) => option.id === value)
+              ? [{ value, label: "Removed option" }]
+              : []),
+            ...options.map((option) => ({
+              value: option.id,
+              label: option.name,
+              swatch: option.color,
+            })),
+          ]}
+          onChange={(next) => onChange(next || undefined)}
+        />
       );
     case "multi": {
       const chosen = Array.isArray(value) ? (value as readonly string[]) : [];

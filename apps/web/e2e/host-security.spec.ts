@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, openNavigation, test } from "./support";
+import { chooseOption, expect, openNavigation, test } from "./support";
 
 /** Signing in opens the notebook on its Home view, where no page is live yet. */
 async function expectNotebookHome(page: Page): Promise<void> {
@@ -29,7 +29,7 @@ for (const mode of ["host", "invitation"] as const) {
     await expect(page.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Create profile" })).toBeDisabled();
     const profiles = page.getByRole("combobox", { name: "Profile", exact: true });
-    await expect(profiles).toHaveValue(":new");
+    await expect(profiles).toHaveAttribute("data-value", ":new");
     await page.evaluate(() =>
       localStorage.setItem(
         "squillpad:application-preferences:v1",
@@ -64,7 +64,7 @@ for (const mode of ["host", "invitation"] as const) {
     ).toBeVisible();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
-    await expect(profiles).toHaveValue(`collaborator-${mode}`);
+    await expect(profiles).toHaveAttribute("data-value", `collaborator-${mode}`);
     await expect(name).toBeHidden();
     await page.getByLabel("Password", { exact: true }).fill("x");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -107,18 +107,18 @@ test("supports passwordless profile creation, revocation and first-password setu
     await guest.goto(base);
     const profiles = guest.getByRole("combobox", { name: "Profile", exact: true });
     await expect(profiles).toBeEnabled();
-    await expect(profiles).toHaveValue("");
-    expect(await profiles.ariaSnapshot()).toContain('option "owner"');
-    await profiles.selectOption("owner");
+    await expect(profiles).toHaveAttribute("data-value", "");
+    await chooseOption(profiles, "owner");
     await guest.reload();
-    await expect(profiles).toHaveValue("owner");
+    await expect(profiles).toHaveAttribute("data-value", "owner");
     await guest.keyboard.press("Tab");
     await expect(profiles).toBeFocused();
     expect(await profiles.evaluate((control) => getComputedStyle(control).outlineStyle)).toBe(
       "solid",
     );
     await profiles.press("End");
-    await expect(profiles).toHaveValue(":new");
+    await profiles.press("Enter");
+    await expect(profiles).toHaveAttribute("data-value", ":new");
     await guest.keyboard.press("Tab");
     const name = guest.getByRole("textbox", { name: "Profile name" });
     await expect(name).toBeFocused();
@@ -132,7 +132,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
     await expect(guest.getByRole("checkbox", { name: "Allow LAN hosting" })).toHaveCount(0);
     await guest.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(profiles).toHaveValue("lan-writer");
+    await expect(profiles).toHaveAttribute("data-value", "lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
     await expectNotebookHome(guest);
 
@@ -142,11 +142,11 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible({
       timeout: 15_000,
     });
-    await expect(profiles).toHaveValue("lan-writer");
+    await expect(profiles).toHaveAttribute("data-value", "lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(guest.getByRole("alert")).toContainText("Open a current invitation");
     await guest.goto(invitation);
-    await expect(profiles).toHaveValue("lan-writer");
+    await expect(profiles).toHaveAttribute("data-value", "lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
     const password = guest.getByLabel("Choose a password", { exact: true });
     await expect(password).toBeFocused();
@@ -159,8 +159,10 @@ test("supports passwordless profile creation, revocation and first-password setu
       data: { username: "lan-writer" },
     });
     expect(removal).toBeOK();
-    await expect(profiles).toHaveValue("");
-    await expect(profiles.locator('option[value="lan-writer"]')).toHaveCount(0);
+    // The guest notices at its next five-second presence check.
+    await expect(profiles).toHaveAttribute("data-value", "", { timeout: 15_000 });
+    await profiles.click();
+    await expect(guest.getByRole("option", { name: "lan-writer" })).toHaveCount(0);
   } finally {
     await guestContext.close();
   }

@@ -41,6 +41,7 @@ import {
 import { DockIcon, FLOATING_PALETTE_TRIGGER_ATTRIBUTE, FloatIcon } from "./CanvasFloatingPalette";
 import { usePaletteInteractionGroup } from "./palette-interaction-group";
 import { MarkdownSearchControl } from "./MarkdownSearchControl";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 import {
   ANIMATED_MENU_CLOSE,
   closeAnimatedMenu,
@@ -69,6 +70,11 @@ let nextPaletteInteractionId = 0;
 let nextMarkdownColorInteractionId = 0;
 
 type ShapeToolName = "line" | "arrow" | "rectangle" | "ellipse";
+
+const ERASER_MODE_OPTIONS: readonly DropdownOption<DrawingPreferences["eraserMode"]>[] = [
+  { value: "stroke", label: "Whole stroke" },
+  { value: "segment", label: "Segment" },
+];
 
 const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
   line: "Line",
@@ -882,20 +888,16 @@ export function CanvasToolbar({
             />
             <output>{eraserWidthForControls}px</output>
           </label>
-          <select
-            aria-label="Eraser mode"
+          <Dropdown
+            ariaLabel="Eraser mode"
+            title="Eraser mode"
             value={preferences.eraserMode}
             disabled={readOnly}
-            onChange={(event) =>
-              onUpdatePreferences((current) => ({
-                ...current,
-                eraserMode: event.target.value === "segment" ? "segment" : "stroke",
-              }))
+            options={ERASER_MODE_OPTIONS}
+            onChange={(eraserMode) =>
+              onUpdatePreferences((current) => ({ ...current, eraserMode }))
             }
-          >
-            <option value="stroke">Whole stroke</option>
-            <option value="segment">Segment</option>
-          </select>
+          />
         </div>
       )}
       {tool === "insert-space" && (

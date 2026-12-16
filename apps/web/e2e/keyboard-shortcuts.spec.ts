@@ -1,6 +1,6 @@
 import { DEFAULT_PROFILE_SETTINGS, type ProfileSettings } from "@squillpad/core-model";
 
-import { canvasOf, expect, gotoStarterPage, test, type Page } from "./support";
+import { canvasOf, chooseOption, expect, gotoStarterPage, test, type Page } from "./support";
 
 test.use({ viewport: { width: 1920, height: 1080 } });
 
@@ -51,7 +51,7 @@ test("rebinds, reassigns and imports keyboard shortcuts at FHD", async ({ page }
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel("Search shortcuts")).toBeFocused();
-  await expect(dialog.getByLabel("Shortcut preset")).toHaveValue("default");
+  await expect(dialog.getByLabel("Shortcut preset")).toHaveAttribute("data-value", "default");
 
   await dialog.getByLabel("Search shortcuts").fill("highlight");
   await expect(dialog.locator("li")).toHaveCount(1);
@@ -74,7 +74,7 @@ test("rebinds, reassigns and imports keyboard shortcuts at FHD", async ({ page }
   await expect
     .poll(() => profile.current().keyboardShortcuts)
     .toEqual({ "tool.pen": ["Mod+D"], "edit.duplicate": [] });
-  await expect(dialog.getByLabel("Shortcut preset")).toHaveValue("custom");
+  await expect(dialog.getByLabel("Shortcut preset")).toHaveAttribute("data-value", "custom");
 
   // Fixed keys are refused and browser-reserved ones are flagged.
   await row(page, "Eraser").getByRole("button", { name: "Add a shortcut for Eraser" }).click();
@@ -122,7 +122,7 @@ test("rebinds, reassigns and imports keyboard shortcuts at FHD", async ({ page }
     });
 
   // Presets and Reset all replace the whole set.
-  await dialog.getByLabel("Shortcut preset").selectOption("modifier-safe");
+  await chooseOption(dialog.getByLabel("Shortcut preset"), "Modifier-safe");
   await expect(row(page, "Highlighter").locator("kbd")).toHaveText(["Alt+Shift+H"]);
   await dialog.getByRole("button", { name: "Reset all" }).click();
   await expect(row(page, "Pen").locator("kbd")).toHaveText(["P"]);

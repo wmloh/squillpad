@@ -29,10 +29,16 @@ import {
 } from "@squillpad/ui";
 
 import { SettingsIcon } from "./AppChrome";
+import { Dropdown } from "./Dropdown";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 const SETTINGS_MENU_GUTTER = 8;
 const SETTINGS_MENU_GAP = 6;
+const PAGE_BACKGROUND_OPTIONS = [
+  { value: "blank", label: "Blank" },
+  { value: "ruled", label: "Ruled" },
+  { value: "grid", label: "Grid" },
+] as const;
 
 export interface AppSettingsProps {
   readonly detailsRef: RefObject<HTMLDetailsElement | null>;
@@ -166,22 +172,13 @@ export function AppSettings({
           <SettingsGroup id="settings-profile-canvas" title="Canvas">
             <label className="settings-select-control">
               <span>Page background</span>
-              <select
-                aria-label="Page background"
+              <Dropdown
+                ariaLabel="Page background"
                 title="Page background"
                 value={applicationPageBackground}
-                onChange={(event) =>
-                  onPageBackgroundChange(
-                    event.target.value === "blank" || event.target.value === "ruled"
-                      ? event.target.value
-                      : "grid",
-                  )
-                }
-              >
-                <option value="blank">Blank</option>
-                <option value="ruled">Ruled</option>
-                <option value="grid">Grid</option>
-              </select>
+                options={PAGE_BACKGROUND_OPTIONS}
+                onChange={onPageBackgroundChange}
+              />
             </label>
             <label className="settings-number-control">
               <span>Toolbar height</span>
@@ -364,24 +361,20 @@ export function AppSettings({
               <SettingsGroup id="settings-project-hosting" title="Saving and access">
                 <label className="settings-select-control">
                   <span>Autosave</span>
-                  <select
-                    aria-label="Autosave frequency"
-                    aria-describedby="settings-autosave-note"
+                  <Dropdown
+                    ariaLabel="Autosave frequency"
+                    ariaDescribedBy="settings-autosave-note"
                     title="Autosave frequency while LAN sharing is off"
-                    value={autosaveIntervalSeconds}
+                    value={String(autosaveIntervalSeconds)}
                     disabled={clientReadOnly}
-                    onChange={(event) =>
-                      onAutosaveIntervalChange(
-                        Number(event.target.value) as AutosaveIntervalSeconds,
-                      )
+                    options={AUTOSAVE_INTERVAL_SECONDS.map((seconds) => ({
+                      value: String(seconds),
+                      label: autosaveIntervalLabel(seconds),
+                    }))}
+                    onChange={(value) =>
+                      onAutosaveIntervalChange(Number(value) as AutosaveIntervalSeconds)
                     }
-                  >
-                    {AUTOSAVE_INTERVAL_SECONDS.map((seconds) => (
-                      <option key={seconds} value={seconds}>
-                        {autosaveIntervalLabel(seconds)}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
                 <small className="settings-fineprint" id="settings-autosave-note">
                   Used only while LAN sharing is off. With sharing on, changes save at once.

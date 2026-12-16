@@ -574,9 +574,9 @@
   backdrop-filter: var(--app-frosted-backdrop);
 }
 .canvas-export-menu__content button,
-.canvas-export-menu__content select,
+.canvas-export-menu__content .dropdown,
 .canvas-tool-menu__content button,
-.canvas-tool-menu__content select {
+.canvas-tool-menu__content .dropdown {
   width: 100%;
   text-align: left;
 }
@@ -731,7 +731,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .page-markdown-box-control input[type="range"] {
   width: 7rem;
-  accent-color: var(--app-accent-strong);
 }
 .page-markdown-box-control output {
   min-width: 3.25rem;
@@ -757,7 +756,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .range-control input[type="range"] {
   width: 7rem;
-  accent-color: var(--app-accent-strong);
 }
 .tool-style {
   position: relative;
@@ -933,8 +931,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .table-settings-panel__row input[type="range"] {
   width: 100%;
   min-width: 0;
-  margin: 0;
-  accent-color: var(--app-accent-strong);
 }
 .table-settings-panel__value {
   color: var(--app-muted);
@@ -1104,7 +1100,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .palette-editor__range input[type="range"] {
   min-width: 0;
   flex: 1;
-  accent-color: var(--app-accent);
 }
 .palette-editor__range output {
   min-width: 2.6rem;
@@ -1371,9 +1366,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .canvas-floating-palette__width input[type="range"] {
   width: 1.5rem;
   height: 7rem;
-  margin: 0;
-  accent-color: var(--app-accent-strong);
-  cursor: pointer;
   /* Vertical, with the thick end at the top. */
   writing-mode: vertical-lr;
   direction: rtl;
@@ -1400,19 +1392,10 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   width: 2rem;
   height: 2rem;
 }
-.tool-style select,
-.tool-group select {
-  height: var(--canvas-control-height);
-  min-height: var(--canvas-control-height);
-  border: 1px solid var(--app-control-border);
-  border-radius: var(--ui-control-radius);
-  background: var(--app-surface);
-}
-.canvas-export-menu__content select {
-  border: 1px solid transparent;
-  border-radius: var(--ui-radius-action);
-  color: var(--app-muted);
-  background: transparent;
+.tool-style .dropdown,
+.tool-group .dropdown {
+  --dropdown-height: var(--canvas-control-height);
+  min-width: 8.5rem;
 }
 .touch-policy-toggle {
   display: inline-flex;
@@ -1918,9 +1901,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   gap: 0.5rem;
 }
 .layers-panel .layer-opacity input {
-  min-height: 1.25rem;
-  padding: 0;
-  accent-color: var(--app-accent);
+  min-width: 0;
 }
 .layer-opacity output {
   text-align: right;

@@ -1117,7 +1117,7 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     target.closest(
-      "input, textarea, select, [contenteditable='true'], [data-canvas-editor='active']",
+      "input, textarea, select, .dropdown, [contenteditable='true'], [data-canvas-editor='active']",
     ) !== null
   );
 }

@@ -86,17 +86,16 @@
   font-weight: var(--type-secondary-weight);
   line-height: var(--type-secondary-leading);
 }
-.connection-card input,
-.connection-card select {
+.connection-card .dropdown {
+  --dropdown-height: var(--ui-control-height-large);
+  width: 100%;
+}
+.connection-card input {
   width: 100%;
   min-height: var(--ui-control-height-large);
   padding: var(--ui-space-7) 0.7rem;
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-control-radius);
-}
-.connection-card select:focus-visible {
-  outline: 2px solid var(--app-accent);
-  outline-offset: 2px;
 }
 .connection-card button {
   min-height: var(--ui-control-height-large);
@@ -171,41 +170,47 @@
   border: 0;
 }
 
-/* Themed dropdown (replaces native <select>; see Dropdown.tsx). */
+/* Themed dropdown (replaces native <select>; see packages/ui Dropdown.tsx). Contexts size the
+   `.dropdown` root and may set `--dropdown-height`; the look stays the same everywhere. */
 .dropdown {
   position: relative;
   display: inline-flex;
   min-width: 0;
+  vertical-align: middle;
 }
-/* Doubled class beats contextual rules such as `.some-dialog button`. */
-.dropdown .dropdown__trigger {
+/* The attributes outrank contextual and theme button rules (toolbars, dialogs, dark mode). */
+.dropdown > .dropdown__trigger[role="combobox"][aria-haspopup] {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 2.25rem;
+  height: auto;
+  min-height: var(--dropdown-height, 2.25rem);
   align-items: center;
   gap: var(--ui-space-5);
+  margin: 0;
   padding: 0.35rem 0.5rem 0.35rem 0.65rem;
   border: var(--ui-control-border-width) solid var(--app-control-border);
   border-radius: var(--ui-radius-small);
   color: var(--app-text);
   background: var(--app-surface);
+  box-shadow: none;
   font: inherit;
+  font-weight: var(--type-label-weight);
   text-align: left;
   cursor: pointer;
 }
-.dropdown .dropdown__trigger:hover:not(:disabled),
-.dropdown.is-open .dropdown__trigger,
-.dropdown .dropdown__trigger:focus-visible {
+.dropdown > .dropdown__trigger[role="combobox"][aria-haspopup]:hover:not(:disabled),
+.dropdown.is-open > .dropdown__trigger[role="combobox"][aria-haspopup],
+.dropdown > .dropdown__trigger[role="combobox"][aria-haspopup]:focus-visible {
   border-color: var(--app-accent);
   color: var(--app-text);
   background: var(--app-surface);
 }
-.dropdown .dropdown__trigger:focus-visible {
+.dropdown > .dropdown__trigger[role="combobox"][aria-haspopup]:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
 }
-.dropdown .dropdown__trigger:disabled {
+.dropdown > .dropdown__trigger[role="combobox"][aria-haspopup]:disabled {
   cursor: default;
   opacity: 0.6;
 }
@@ -229,34 +234,66 @@
 .dropdown.is-open .dropdown__chevron {
   transform: rotate(180deg);
 }
+/* In-flow fallback; where popovers exist the list is placed in the top layer by script. */
 .dropdown__list {
   position: absolute;
   z-index: 40;
   top: calc(100% + 4px);
   left: 0;
   display: grid;
+  box-sizing: border-box;
   min-width: 100%;
+  max-width: min(28rem, calc(100vw - 1rem));
   max-height: min(20rem, 50vh);
   margin: 0;
   padding: var(--ui-space-3);
   overflow: auto;
   border: var(--ui-control-border-width) solid var(--app-control-border);
   border-radius: var(--ui-radius-action);
+  color: var(--app-text);
   background: var(--app-frosted-surface);
   box-shadow: var(--app-frosted-shadow);
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   list-style: none;
+  text-align: left;
+  user-select: none;
+  transform-origin: var(--dropdown-origin-x, 50%) top;
   animation: dropdown-open var(--ui-motion-menu-in) ease both;
+}
+.dropdown__list:popover-open {
+  position: fixed;
+  inset: auto;
+  max-height: none;
+}
+.dropdown__list[data-placement="top"] {
+  --dropdown-shift: 0.25rem;
+  transform-origin: var(--dropdown-origin-x, 50%) bottom;
+}
+.dropdown__list.is-closing {
+  pointer-events: none;
+  animation: dropdown-close var(--ui-motion-menu-out) ease both;
 }
 .dropdown__option {
   display: flex;
   align-items: center;
-  gap: var(--ui-space-9);
+  gap: var(--ui-space-5);
   padding: 0.4rem 0.6rem;
   border-radius: var(--ui-radius-small);
   white-space: nowrap;
   cursor: pointer;
+}
+.dropdown__option.is-grouped {
+  padding-left: 1.1rem;
+}
+.dropdown__group {
+  padding: 0.45rem 0.6rem 0.2rem;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  white-space: nowrap;
 }
 .dropdown__option.is-active {
   background: var(--app-accent-soft);
@@ -279,6 +316,14 @@
   font-size: var(--type-caption-size);
   font-weight: var(--type-label-weight);
 }
+.dropdown__swatch {
+  width: 0.7rem;
+  height: 0.7rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--dropdown-swatch);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-text) 18%, transparent);
+}
 .line-count-badge {
   display: inline-flex;
   gap: var(--ui-space-3);
@@ -292,11 +337,18 @@
 @keyframes dropdown-open {
   from {
     opacity: 0;
-    transform: translateY(-0.2rem);
+    transform: translateY(var(--dropdown-shift, -0.25rem)) scale(0.97);
+  }
+}
+@keyframes dropdown-close {
+  to {
+    opacity: 0;
+    transform: translateY(var(--dropdown-shift, -0.25rem)) scale(0.97);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .dropdown__list,
+  .dropdown__list.is-closing,
   .dropdown__chevron {
     animation: none;
     transition: none;

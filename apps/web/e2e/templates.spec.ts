@@ -199,9 +199,12 @@ test("saves a page as a template and creates and fills pages from it with layers
   const pageTitle = await page.getByRole("textbox", { name: "Page title" }).inputValue();
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(pageTitle);
   // Starters are never offered for replacement.
-  await expect(dialog.getByRole("combobox", { name: "Save as" }).locator("option")).toHaveText([
-    "New template",
-  ]);
+  const saveAs = dialog.getByRole("combobox", { name: "Save as" });
+  await saveAs.click();
+  await expect(dialog.getByRole("option")).toHaveText(["New template"]);
+  await saveAs.press("Escape");
+  await expect(dialog.getByRole("listbox")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await dialog.getByRole("textbox", { name: "Name" }).fill("Meeting");
   await dialog.screenshot({ path: "test-results/template-save.png" });
   await dialog.getByRole("button", { name: "Save template" }).click();

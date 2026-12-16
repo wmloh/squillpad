@@ -6,6 +6,7 @@ import {
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
 } from "./animated-menu";
+import { Dropdown } from "./Dropdown";
 
 export type CanvasExportRegionMode = "content" | "visible" | "selection";
 
@@ -84,23 +85,18 @@ export function CanvasFileMenu({
         >
           Export page Markdown
         </button>
-        <select
-          aria-label="Export region"
+        <Dropdown
+          ariaLabel="Export region"
+          title="Region to export as an image or SVG"
           disabled={disabled}
           value={exportRegionMode}
-          onChange={(event) => {
-            const mode = event.target.value;
-            if (mode === "content" || mode === "visible" || mode === "selection") {
-              onExportRegionModeChange(mode);
-            }
-          }}
-        >
-          <option value="content">Content bounds</option>
-          <option value="visible">Visible viewport</option>
-          <option value="selection" disabled={!selectionAvailable}>
-            Selected objects
-          </option>
-        </select>
+          options={[
+            { value: "content", label: "Content bounds" },
+            { value: "visible", label: "Visible viewport" },
+            { value: "selection", label: "Selected objects", disabled: !selectionAvailable },
+          ]}
+          onChange={onExportRegionModeChange}
+        />
         <button
           type="button"
           disabled={disabled}

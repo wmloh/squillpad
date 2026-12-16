@@ -1,6 +1,7 @@
 import {
   gotoStarterPage,
   chooseMoreTool,
+  chooseOption,
   chooseRectangle,
   drag,
   expect,
@@ -1221,10 +1222,12 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
   await expect(importButton).toHaveCSS("background-color", "rgb(228, 239, 232)");
 
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  // The export region is a themed dropdown: a framed field that keeps the Page menu open.
+  await expect(exportRegion).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
   await expect(exportRegion).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
-  await exportRegion.click();
+  await chooseOption(exportRegion, "Visible viewport");
+  await expect(exportRegion).toHaveAttribute("data-value", "visible");
   await expect(menu).toBeVisible();
 
   await trigger.click();
@@ -1238,10 +1241,13 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
   await expect(importButton).toHaveCSS("background-color", "rgb(31, 53, 41)");
 
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  await expect(exportRegion).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
+  await expect(exportRegion).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.click();
+  await expect(menu.getByRole("listbox", { name: "Export region" })).toBeVisible();
+  await exportRegion.press("Escape");
+  await expect(menu.getByRole("listbox")).toHaveCount(0);
   await expect(menu).toBeVisible();
 });
 

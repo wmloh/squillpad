@@ -32,6 +32,7 @@ import {
 } from "@squillpad/core-model";
 import { downloadExport, isApplePlatform } from "@squillpad/ui";
 
+import { Dropdown } from "./Dropdown";
 import { useModalDialog } from "./useModalDialog";
 
 const SHORTCUT_PROFILE_IMPORT_MAX_BYTES = 64 * 1024;
@@ -247,12 +248,20 @@ export function KeyboardShortcutsDialog({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <select
-          aria-label="Shortcut preset"
+        <Dropdown
+          ariaLabel="Shortcut preset"
           value={preset?.id ?? "custom"}
           disabled={readOnly}
-          onChange={(event) => {
-            const chosen = SHORTCUT_PRESETS.find((item) => item.id === event.target.value);
+          options={[
+            ...(preset === undefined ? [{ value: "custom", label: "Custom", disabled: true }] : []),
+            ...SHORTCUT_PRESETS.map((item) => ({
+              value: item.id,
+              label: item.label,
+              title: item.description,
+            })),
+          ]}
+          onChange={(id) => {
+            const chosen = SHORTCUT_PRESETS.find((item) => item.id === id);
             if (chosen === undefined) return;
             setPending(undefined);
             apply(resolveShortcutBindings(chosen.overrides), {
@@ -260,18 +269,7 @@ export function KeyboardShortcutsDialog({
               text: `${chosen.label}: ${chosen.description}`,
             });
           }}
-        >
-          {preset === undefined && (
-            <option value="custom" disabled>
-              Custom
-            </option>
-          )}
-          {SHORTCUT_PRESETS.map((item) => (
-            <option key={item.id} value={item.id} title={item.description}>
-              {item.label}
-            </option>
-          ))}
-        </select>
+        />
         <button
           type="button"
           disabled={readOnly}

@@ -439,7 +439,6 @@
   flex: 1 1 12rem;
 }
 .shortcuts-dialog__toolbar input,
-.shortcuts-dialog__toolbar select,
 .shortcuts-dialog__toolbar button,
 .shortcuts-dialog__notice button,
 .shortcuts-dialog__row-actions button {
@@ -451,8 +450,8 @@
   font: inherit;
   background: var(--app-surface-muted);
 }
-.shortcuts-dialog__toolbar :is(input, select, button):hover:not(:disabled),
-.shortcuts-dialog__toolbar :is(input, select, button):focus-visible,
+.shortcuts-dialog__toolbar :is(input, button):hover:not(:disabled),
+.shortcuts-dialog__toolbar :is(input, button):focus-visible,
 .shortcuts-dialog__notice button:hover,
 .shortcuts-dialog__notice button:focus-visible,
 .shortcuts-dialog__row-actions button:hover:not(:disabled),
@@ -460,14 +459,17 @@
   border-color: var(--app-accent);
   background: var(--app-accent-soft);
 }
-.shortcuts-dialog :is(input, select, button):focus-visible {
+.shortcuts-dialog :is(input, button):focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
 }
-.shortcuts-dialog button:disabled,
-.shortcuts-dialog select:disabled {
+.shortcuts-dialog button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+.shortcuts-dialog__toolbar .dropdown {
+  --dropdown-height: var(--ui-control-height-menu);
+  min-width: 11rem;
 }
 .shortcuts-dialog__notice {
   display: flex;
@@ -747,7 +749,6 @@
   font-weight: var(--type-weight-strong);
 }
 .template-dialog__field input,
-.template-dialog__field select,
 .template-dialog__rename input {
   min-height: 2.2rem;
   padding: var(--ui-space-3) var(--ui-space-6);
@@ -759,7 +760,6 @@
   font-weight: var(--type-label-weight);
 }
 .template-dialog__field input:focus-visible,
-.template-dialog__field select:focus-visible,
 .template-dialog__rename input:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
@@ -1078,8 +1078,7 @@
   padding: 0;
   border: 0;
 }
-.repository-sync-dialog input,
-.repository-sync-dialog select {
+.repository-sync-dialog input {
   min-height: 2.25rem;
   padding: 0.35rem 0.5rem;
   border: var(--ui-control-border-width) solid var(--app-control-border);
@@ -1996,11 +1995,14 @@
   pointer-events: none;
 }
 .card-template-dialog:focus-visible,
-.card-template-dialog :is(input, select, textarea, button):focus-visible {
+.card-template-dialog :is(input, textarea, button):focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
 }
-.card-template-dialog :is(input, select, textarea, button) {
+.card-template-dialog .dropdown {
+  --dropdown-height: var(--ui-control-height-menu);
+}
+.card-template-dialog :is(input, textarea, button) {
   min-height: var(--ui-control-height-menu);
   padding: var(--ui-space-2) var(--ui-control-padding-inline);
   border: var(--ui-control-border-width) solid var(--app-control-border);

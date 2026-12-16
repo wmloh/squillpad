@@ -248,8 +248,9 @@ test.describe("without a saved theme", () => {
     await page.getByRole("button", { name: "Text", exact: true }).click();
     await page.mouse.click(bounds.x + 200, bounds.y + 160);
     const styleSelect = page.locator(".markdown-editor-style-select");
-    await expect(styleSelect.locator("select")).toBeVisible();
-    for (const part of [styleSelect.locator("> span"), styleSelect.locator("select")]) {
+    const styleChoice = styleSelect.getByRole("combobox", { name: "Markdown color style" });
+    await expect(styleChoice).toBeVisible();
+    for (const part of [styleSelect.locator("> span"), styleChoice]) {
       await expect(part).toHaveCSS("font-size", "14px");
     }
   });

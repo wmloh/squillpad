@@ -1,4 +1,5 @@
 export { AppShell } from "./AppShell";
+export { Dropdown, type DropdownOption, type DropdownProps } from "./Dropdown";
 export {
   CanvasFileMenu,
   type CanvasExportRegionMode,

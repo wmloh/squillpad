@@ -1346,17 +1346,10 @@
 .markdown-editor-style-select > span {
   color: var(--app-muted);
 }
-.markdown-editor-style-select select {
-  min-width: 0;
+.markdown-editor-style-select .dropdown {
+  --dropdown-height: 1.75rem;
+  min-width: 7rem;
   max-width: 11rem;
-  min-height: 1.75rem;
-  border: 1px solid rgb(var(--markdown-editor-border) / 48%);
-  border-radius: 0.35rem;
-  color: var(--app-text);
-  font-size: var(--type-label-size);
-  font-weight: var(--type-label-weight);
-  line-height: var(--type-label-leading);
-  background: rgb(var(--markdown-editor-input) / 68%);
 }
 .markdown-editor-group-bar button {
   flex: 0 0 auto;
@@ -2526,6 +2519,12 @@
   font-size: 12px;
 }
 .kanban-filter__field .kanban-input {
+  font-size: 13px;
+}
+/* Kanban dropdowns match the board's field height and fill their cell like its inputs. */
+.kanban-dropdown {
+  --dropdown-height: 30px;
+  width: 100%;
   font-size: 13px;
 }
 .canvas-minimap__element.is-board {

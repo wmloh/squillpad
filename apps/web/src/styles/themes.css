@@ -88,8 +88,6 @@
   color: var(--app-muted);
 }
 [data-theme="dark"] .page-heading select,
-[data-theme="dark"] .tool-style select,
-[data-theme="dark"] .tool-group select,
 [data-theme="dark"] .markdown-editor-heading button,
 [data-theme="dark"] .connection-card button {
   border-color: var(--app-control-border);
@@ -115,16 +113,10 @@
 [data-theme="dark"] .editable-title:focus,
 [data-theme="dark"] .page-heading select,
 [data-theme="dark"] .connection-card input,
-[data-theme="dark"] .connection-card select,
 [data-theme="dark"] .tool-style input[type="color"],
 [data-theme="dark"] .markdown-search input[type="search"] {
   border-color: var(--app-control-border);
   background: var(--app-surface);
-}
-[data-theme="dark"] .canvas-export-menu__content select {
-  border-color: transparent;
-  color: var(--app-muted);
-  background: transparent;
 }
 [data-theme="dark"] .spatial-canvas {
   background-color: var(--canvas-background);
@@ -283,9 +275,4 @@
 }
 [data-theme="dark"] .topbar :focus-visible {
   outline-color: var(--app-accent-strong);
-}
-
-[data-theme="dark"] .range-control input[type="range"],
-[data-theme="dark"] .page-markdown-box-control input[type="range"] {
-  accent-color: var(--app-accent-strong);
 }
