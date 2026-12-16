@@ -1,4 +1,10 @@
+import type { Page } from "@playwright/test";
 import { expect, openNavigation, test } from "./support";
+
+/** Signing in opens the notebook on its Home view, where no page is live yet. */
+async function expectNotebookHome(page: Page): Promise<void> {
+  await expect(page.getByRole("region", { name: "Notebook home" })).toBeVisible();
+}
 
 for (const mode of ["host", "invitation"] as const) {
   test(`${mode} links register a persistent collaborator login`, async ({ page, request }) => {
@@ -41,7 +47,7 @@ for (const mode of ["host", "invitation"] as const) {
     await expect(createProfile).toBeFocused();
     await createProfile.hover();
     await createProfile.press("Enter");
-    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+    await expectNotebookHome(page);
     expect(page.url()).not.toContain(token);
     await page.getByRole("button", { name: "New page", exact: true }).click();
     await expect(page.getByText("Synced", { exact: true })).toBeVisible();
@@ -62,6 +68,7 @@ for (const mode of ["host", "invitation"] as const) {
     await expect(name).toBeHidden();
     await page.getByLabel("Password", { exact: true }).fill("x");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    // Signing in again reopens the page this profile last used.
     await expect(page.getByText("Synced", { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -87,7 +94,7 @@ test("supports passwordless profile creation, revocation and first-password setu
   const sharing = await page.request.get(`${base}/api/sharing`, { headers: hostHeaders });
   const invitation = (await sharing.json()).connections[0].url as string;
   await page.goto(`${base}/#access_token=${token}`);
-  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  await expectNotebookHome(page);
   await page.locator(".section-settings > summary").click();
   const requirePasswords = page.getByRole("checkbox", { name: "Require profile passwords" });
   await expect(requirePasswords).toBeChecked();
@@ -119,7 +126,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await name.fill("Lan-Writer");
     await expect(guest.getByLabel("Password", { exact: true })).toBeHidden();
     await name.press("Enter");
-    await expect(guest.getByText("Synced", { exact: true })).toBeVisible();
+    await expectNotebookHome(guest);
     await openNavigation(guest);
     await guest.locator(".section-settings > summary").click();
     await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
@@ -127,10 +134,14 @@ test("supports passwordless profile creation, revocation and first-password setu
     await guest.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(profiles).toHaveValue("lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(guest.getByText("Synced", { exact: true })).toBeVisible();
+    await expectNotebookHome(guest);
 
     await page.getByText("Require profile passwords", { exact: true }).click();
-    await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible();
+    // On Home no page connection is open to be closed, so the guest notices at its next
+    // five-second presence check.
+    await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(profiles).toHaveValue("lan-writer");
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(guest.getByRole("alert")).toContainText("Open a current invitation");
@@ -141,7 +152,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(password).toBeFocused();
     await password.fill("lan-password");
     await password.press("Enter");
-    await expect(guest.getByText("Synced", { exact: true })).toBeVisible();
+    await expectNotebookHome(guest);
 
     const removal = await page.request.post(`${base}/api/auth/remove-account`, {
       headers: hostHeaders,

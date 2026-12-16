@@ -438,8 +438,11 @@ export function AppNavigation({
   useEffect(() => {
     if (contextMenuKey === undefined) return;
     const frame = window.requestAnimationFrame(() => {
-      contextMenuElementRef.current
-        ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      const menu = contextMenuElementRef.current;
+      // Keep focus that already moved into the menu, such as onto a submenu, while it settles.
+      if (menu === null || menu.contains(document.activeElement)) return;
+      menu
+        .querySelector<HTMLButtonElement>("button:not(:disabled)")
         ?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);

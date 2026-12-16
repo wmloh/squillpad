@@ -40,6 +40,23 @@ interface ClipboardCommandContext {
 
 export function createCanvasClipboardCommands(getContext: () => ClipboardCommandContext) {
   let pendingCopy: Promise<void> | undefined;
+  // When the browser refuses a system clipboard write, the system clipboard still holds older
+  // text and the session copy is the newest one. The first paste after that remembers the older
+  // text, so pasting keeps using the session copy until different text is copied elsewhere.
+  let systemClipboardBehind = false;
+  let staleSystemText: string | undefined;
+
+  async function writeSystemClipboard(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      systemClipboardBehind = true;
+      staleSystemText = undefined;
+      throw error;
+    }
+    systemClipboardBehind = false;
+    staleSystemText = undefined;
+  }
 
   async function copySelection(context = getContext()) {
     const copied = await captureSelection(context);
@@ -121,6 +138,19 @@ export function createCanvasClipboardCommands(getContext: () => ClipboardCommand
     }
     const text = data.getData("text/plain");
     const copied = decodeClipboard(text);
+    if (text !== "" && systemClipboardBehind) {
+      if (staleSystemText === undefined || staleSystemText === text) {
+        if (context.session.clipboard !== undefined) {
+          staleSystemText = text;
+          pasteAfterCopy();
+          return;
+        }
+      } else {
+        // Different text arrived since the refused write: it was copied elsewhere, so it wins.
+        systemClipboardBehind = false;
+        staleSystemText = undefined;
+      }
+    }
     if (copied !== undefined) {
       event.preventDefault();
       context.session.clipboard = copied;
@@ -167,7 +197,7 @@ export function createCanvasClipboardCommands(getContext: () => ClipboardCommand
   function copyToSystemClipboard() {
     const context = getContext();
     const copy = copySelection(context)
-      .then((text) => navigator.clipboard.writeText(text))
+      .then(writeSystemClipboard)
       .catch((error: unknown) => context.reportFailure("copy", error, copyToSystemClipboard));
     pendingCopy = copy;
     void copy.finally(() => {
@@ -182,7 +212,7 @@ export function createCanvasClipboardCommands(getContext: () => ClipboardCommand
       const text = await copySelection(context);
       if (!context.isCurrent()) return;
       context.deleteSelection(context.effectiveSelectedIds);
-      await navigator.clipboard.writeText(text);
+      await writeSystemClipboard(text);
     } catch (error) {
       context.reportFailure("cut", error);
     }

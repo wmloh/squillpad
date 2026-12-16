@@ -476,8 +476,12 @@ export function useRepositorySynchronization(
         { method: "GET" },
       );
       setHistory(response.commits);
-      setOlderSnapshotId(response.commits[0]?.commit ?? CURRENT_SNAPSHOT_ID);
-      setNewerSnapshotId(CURRENT_SNAPSHOT_ID);
+      // Without a previous snapshot there is nothing to compare, so load no snapshots at all.
+      const latest = response.commits[0]?.commit;
+      if (latest !== undefined) {
+        setOlderSnapshotId(latest);
+        setNewerSnapshotId(CURRENT_SNAPSHOT_ID);
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {

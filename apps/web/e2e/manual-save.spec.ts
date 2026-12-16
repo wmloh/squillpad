@@ -42,7 +42,9 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
   let activeRoute: WebSocketRoute | undefined;
   let routeWithStatus: WebSocketRoute | undefined;
   let statusReplies = 0;
-  let releaseStatus: (() => void) | undefined;
+  // Every held status reply is kept: background status requests (the page poller, host
+  // confirmations) are held alongside the first, and dropping any of them stalls its requester.
+  const heldStatus: (() => void)[] = [];
   const queued: (Buffer | string)[] = [];
   let sendQueued: (() => void) | undefined;
   await page.routeWebSocket("**/sync/**", (socket) => {
@@ -64,7 +66,7 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
         statusReplies += 1;
         routeWithStatus = socket;
         if (holdStatus) {
-          releaseStatus = () => socket.send(frame);
+          heldStatus.push(() => socket.send(frame));
           return;
         }
       }
@@ -95,7 +97,7 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
   await expect(saved).toBeDisabled();
 
   holdStatus = true;
-  await expect.poll(() => releaseStatus !== undefined).toBe(true);
+  await expect.poll(() => heldStatus.length).toBeGreaterThan(0);
   holdDelivery = true;
   const { x, y } = (await canvas.boundingBox())!;
   await page.getByRole("button", { name: "Text", exact: true }).click();
@@ -154,7 +156,7 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
   });
   const repliesBeforeRelease = statusReplies;
   holdStatus = false;
-  releaseStatus?.();
+  for (const release of heldStatus.splice(0)) release();
   await expect.poll(() => statusReplies).toBeGreaterThan(repliesBeforeRelease);
   await expect(saveNow).toBeEnabled();
   await expect(saveButton).not.toHaveAttribute("data-stale-saved-status", "true");
@@ -212,5 +214,59 @@ test("a failed save never satisfies the saved-page check", async ({ page }) => {
   await drag(page, bounds.x + 140, bounds.y + 220, 180, 30);
   await expect(pageElements(page)).toHaveCount(2);
   await expectSaved(page);
+  expect((await canonicalPage(page)).canvas).toHaveLength(2);
+});
+
+test("Ctrl+S saves the page while a floating menu control has focus", async ({ page }) => {
+  expect(await page.request.post("/api/sharing", { data: { enabled: false } })).toBeOK();
+  expect(
+    await page.request.post("/api/hierarchy/commands", {
+      data: { action: "update-autosave-frequency", intervalSeconds: 0 },
+    }),
+  ).toBeOK();
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  const saveNow = page.getByRole("button", { name: "Save status: Save now", exact: true });
+  const saved = page.getByRole("button", { name: "Save status: Saved", exact: true });
+  const browserSaveAllowed = () =>
+    page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const listen = (event: KeyboardEvent) => {
+            if (event.key.toLowerCase() !== "s") return;
+            window.removeEventListener("keydown", listen);
+            resolve(!event.defaultPrevented);
+          };
+          window.addEventListener("keydown", listen);
+        }),
+    );
+
+  // A toggle in the Settings menu: the app saves instead of the browser's Save page dialog.
+  await page.getByRole("button", { name: "Pen", exact: true }).click();
+  await drag(page, bounds.x + 140, bounds.y + 140, 180, 30);
+  await expect(saveNow).toBeEnabled();
+  await page.locator("summary[aria-label='Settings']").click();
+  await page
+    .getByRole("group", { name: "Settings" })
+    .locator("input[type=checkbox]")
+    .first()
+    .focus();
+  let allowed = browserSaveAllowed();
+  await page.keyboard.press("ControlOrMeta+s");
+  expect(await allowed).toBe(false);
+  await expect(saved).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  // A list in the Page actions menu.
+  await canvas.focus();
+  await drag(page, bounds.x + 140, bounds.y + 220, 180, 30);
+  await expect(saveNow).toBeEnabled();
+  await page.locator("summary[aria-label='Page actions']").click();
+  await page.getByLabel("Export region").focus();
+  allowed = browserSaveAllowed();
+  await page.keyboard.press("ControlOrMeta+s");
+  expect(await allowed).toBe(false);
+  await expect(saved).toBeDisabled();
   expect((await canonicalPage(page)).canvas).toHaveLength(2);
 });

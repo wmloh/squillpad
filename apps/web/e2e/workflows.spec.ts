@@ -72,10 +72,9 @@ test("pans both axes with the wheel while Space is held", async ({ page }) => {
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
   await page.getByRole("button", { name: "Text", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Hand" })).toHaveAttribute(
-    "title",
-    "Hand (M; hold Space to drag or scroll; add Shift to scroll sideways)",
-  );
+  const handTooltip = page.getByRole("button", { name: "Hand" }).locator(".canvas-toolbar-tooltip");
+  await expect(handTooltip).toContainText("Hand");
+  await expect(handTooltip.locator("kbd")).toHaveText("M");
   await page.mouse.move(bounds.x + 180, bounds.y + 140);
   const before = await cameraPosition(canvas);
   const zoom = page.getByLabel("Zoom level");
@@ -199,6 +198,8 @@ test("centers fullscreen Markdown editing horizontally without vertical panning"
   await expect(markdown).toContainText("Fullscreen editor positioning");
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
+  // Measure and click only once the fullscreen layout has settled; the canvas resizes until then.
+  await expect(page.locator(".notebook-app")).toHaveAttribute("data-fullscreen-phase", "open");
 
   const beforeCanvasBounds = await canvas.boundingBox();
   const beforeMarkdownBounds = await markdown.boundingBox();
@@ -530,10 +531,9 @@ test("creates and reopens a complete mixed page workflow", async ({ browser, pag
   const shape = page.locator(".canvas-element.kind-shape");
   const shapeBounds = await shape.boundingBox();
   if (shapeBounds === null) throw new Error("Shape bounds are unavailable");
-  await page.mouse.click(
-    shapeBounds.x + shapeBounds.width / 2,
-    shapeBounds.y + shapeBounds.height / 2,
-  );
+  // Shapes are selected by their outline, so whatever they enclose stays selectable.
+  await page.mouse.click(shapeBounds.x + 2, shapeBounds.y + shapeBounds.height / 2);
+  await expect(shape).toHaveClass(/is-selected/u);
   await page.keyboard.press("Delete");
   await expect(shape).toHaveCount(0);
 
@@ -843,6 +843,9 @@ test("distinguishes resting, hovered, focused and active notebook controls", asy
     await expect(control).not.toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
   }
   await select.focus();
+  // Layers sits between Select and Hand in the navigation tools.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Layers", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(hand).toBeFocused();
   await expect(hand).toHaveCSS("outline-style", "solid");
@@ -1262,7 +1265,8 @@ test("exposes the profile-level arrow-key pan speed setting", async ({ page }) =
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await page.locator(".section-settings > summary").click();
   await expect(speed).toBeVisible();
-  expect(await speed.evaluate((element) => getComputedStyle(element).accentColor)).not.toBe("auto");
+  // The slider draws its own track and accent-colored thumb instead of the browser's default.
+  await expect(speed).toHaveCSS("appearance", "none");
 });
 
 test("reorders navigation and uses hierarchy context actions", async ({ page }) => {
@@ -1537,10 +1541,16 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
     draggedPageBounds.y + draggedPageBounds.height / 2,
   );
   await page.mouse.down();
+  // The row tracks the pointer until the drag starts, so the first step must stay on the row.
+  const dragDistance = Math.abs(
+    targetSectionBounds.y +
+      targetSectionBounds.height / 2 -
+      (draggedPageBounds.y + draggedPageBounds.height / 2),
+  );
   await page.mouse.move(
     targetSectionBounds.x + targetSectionBounds.width / 2,
     targetSectionBounds.y + targetSectionBounds.height / 2,
-    { steps: 12 },
+    { steps: Math.max(12, Math.ceil(dragDistance / 8)) },
   );
   await expect(targetSection).toHaveClass(/is-page-drop-target/);
   await page.mouse.up();

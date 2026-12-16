@@ -129,7 +129,7 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
   await expect(history.getByText("No previous snapshots are available.")).toBeVisible();
 
   // Escape closes only the top dialog and focus returns to the control that opened it.
-  // Loading the preview briefly marks the dialog busy again; wait until it can be dismissed.
+  // With no previous snapshots nothing more loads, so the dialog can be dismissed.
   await expect(history.getByRole("button", { name: "Close previous snapshots" })).toBeEnabled();
   await history.focus();
   await page.keyboard.press("Escape");
