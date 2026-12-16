@@ -139,12 +139,12 @@ test("manages Markdown templates from the editor and inserts them and sized tabl
   await pressAfterCompletion(page, "Enter");
   await page.keyboard.type("tests");
 
-  // A sized table query inserts that many columns and body rows.
+  // A sized table query inserts that many body rows and columns.
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("/table3x2");
-  await expect(list.locator("li")).toHaveText([/Table 3×2/u]);
+  await page.keyboard.type("/table2x3");
+  await expect(list.locator("li")).toHaveText([/Table 2×3/u]);
   await pressAfterCompletion(page, "Enter");
   await expect(content.locator(".cm-line")).toHaveText([
     "Intro",

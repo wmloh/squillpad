@@ -1,6 +1,6 @@
 import { ToolIcon, type ToolIconPlacement } from "./ToolIcon";
 
-/** Drawing tool icons shared by the canvas toolbar and the radial toolbar. */
+/** Tool icons shared by the canvas toolbar, the radial toolbar and the canvas context menu. */
 
 export function TextToolIcon(placement: ToolIconPlacement) {
   return (
@@ -40,6 +40,34 @@ export function LaserToolIcon(placement: ToolIconPlacement) {
     <ToolIcon {...placement}>
       <circle cx="15.5" cy="8.5" r="2" />
       <path d="M4 20 12 12M15.5 3v1.5M21 8.5h-1.5M19.4 4.6l-1 1M19.4 12.4l-1-1" />
+    </ToolIcon>
+  );
+}
+
+export function BoardToolIcon() {
+  return (
+    <ToolIcon>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <path d="M9.2 4.5v15M14.8 4.5v15M5.5 8h2M11 8h2M16.5 8h2M5.5 11h2M11 11h2" />
+    </ToolIcon>
+  );
+}
+
+export function TemplateIcon() {
+  return (
+    <ToolIcon>
+      <rect x="3.5" y="3.5" width="12" height="14" rx="1.5" strokeDasharray="2.4 1.8" />
+      <rect x="8.5" y="7" width="12" height="13.5" rx="1.5" />
+      <path d="M11.5 11h6M11.5 14h6M11.5 17h3.5" />
+    </ToolIcon>
+  );
+}
+
+export function TableToolIcon() {
+  return (
+    <ToolIcon>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.25" />
+      <path d="M3.5 9.5h17M3.5 14.5h17M9.2 4.5v15M14.8 4.5v15" />
     </ToolIcon>
   );
 }

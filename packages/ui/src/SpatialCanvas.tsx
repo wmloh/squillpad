@@ -176,6 +176,12 @@ import {
   pointsToSvgPath as canvasPointsToSvgPath,
 } from "./CanvasElementLayer";
 import {
+  CanvasContextMenu,
+  type CanvasContextMenuItem,
+  type CanvasContextMenuState,
+} from "./CanvasContextMenu";
+import { BoardToolIcon, TableToolIcon, TemplateIcon, TextToolIcon } from "./canvas-tool-icons";
+import {
   CanvasRadialToolbar,
   RADIAL_MENU_EXTENT_SCREEN_PX,
   type RadialMenuState,
@@ -368,6 +374,9 @@ interface ActivePictureInPicture {
 
 const CULLING_MARGIN_SCREEN_PX = 320;
 const TABLE_MINIMUM_DRAG_SCREEN_PX = 6;
+/** Cell size of a table placed from the context menu, which has no drag to size it. */
+const TABLE_PLACED_CELL_WIDTH = 96;
+const TABLE_PLACED_CELL_HEIGHT = 40;
 const MAX_LASER_TRACE_POINTS = 4096;
 const ELEMENT_DRAG_THRESHOLD_SCREEN_PX = 4;
 const ROTATION_SNAP_DEGREES = 15;
@@ -648,6 +657,9 @@ function SpatialCanvasImpl(
   const [activePictureInPicture, setActivePictureInPicture] = useState<ActivePictureInPicture>();
   const [activeSpace, setActiveSpace] = useState<ActiveSpace>();
   const [radialMenu, setRadialMenu] = useState<RadialMenuState>();
+  const [contextMenu, setContextMenu] = useState<
+    CanvasContextMenuState & { readonly key: number }
+  >();
   const [undoRipples, setUndoRipples] = useState<
     readonly { readonly id: string; readonly point: Point }[]
   >([]);
@@ -1418,6 +1430,9 @@ function SpatialCanvasImpl(
     }
   }, [fullscreen, preferences.radialToolbarEnabled, readOnly]);
 
+  // The context menu belongs to the page, view and permissions it was opened with.
+  useEffect(() => setContextMenu(undefined), [pageId, fullscreen, readOnly]);
+
   useEffect(
     () => () => {
       radialHold.cancel();
@@ -1700,23 +1715,44 @@ function SpatialCanvasImpl(
     );
   };
 
-  const insertBoard = () => {
+  /** Adds a board centered in the view, or with its top-left corner at a given point. */
+  const insertBoard = (topLeft?: Point) => {
     if (readOnlyRef.current || !canInsert()) return;
     const id = randomId();
-    const center = viewportToWorld(
-      { x: viewportSize.width / 2, y: viewportSize.height / 2 },
-      cameraRef.current,
-    );
-    const draft = createBoardRecord(id, center, randomId);
-    const { width, height } = elementBounds(draft);
-    const board = createBoardRecord(
-      id,
-      { x: center.x - width / 2, y: center.y - height / 2 },
-      randomId,
-    );
+    let position = topLeft;
+    if (position === undefined) {
+      const center = viewportToWorld(
+        { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+        cameraRef.current,
+      );
+      const { width, height } = elementBounds(createBoardRecord(id, center, randomId));
+      position = { x: center.x - width / 2, y: center.y - height / 2 };
+    }
+    const board = createBoardRecord(id, position, randomId);
     gestureHistoryRef.current = undefined;
     onElementsChange(insertElement(elementsRef.current, board));
     setSelectedIds(new Set([id]));
+    setTool("select");
+  };
+
+  /** Adds a table with the current table settings, its top-left corner at a point. */
+  const insertTableAt = (topLeft: Point) => {
+    if (readOnlyRef.current || !canInsert()) return;
+    const { rows, columns, gap } = activeTableSettings;
+    const end = {
+      x: topLeft.x + columns * TABLE_PLACED_CELL_WIDTH + gap * (columns - 1),
+      y: topLeft.y + rows * TABLE_PLACED_CELL_HEIGHT + gap * (rows - 1),
+    };
+    const table = createTableRecord(
+      randomId(),
+      elementsRef.current.length,
+      topLeft,
+      end,
+      activeTableSettings,
+    );
+    gestureHistoryRef.current = undefined;
+    onElementsChange(insertElement(elementsRef.current, table));
+    setSelectedIds(new Set([table.id]));
     setTool("select");
   };
 
@@ -1784,17 +1820,19 @@ function SpatialCanvasImpl(
   };
 
   /** Opens the template picker; the template lands at the pointer or centered in the view. */
-  const requestTemplateInsert = () => {
+  const requestTemplateInsert = (at?: Point) => {
     if (templates === undefined || readOnlyRef.current || !canInsert()) return;
-    const anchor: TemplateAnchor = cursorVisible
-      ? { point: cursorWorld, align: "top-left" }
-      : {
-          point: viewportToWorld(
-            { x: viewportSize.width / 2, y: viewportSize.height / 2 },
-            cameraRef.current,
-          ),
-          align: "center",
-        };
+    const point = at ?? (cursorVisible ? cursorWorld : undefined);
+    const anchor: TemplateAnchor =
+      point !== undefined
+        ? { point, align: "top-left" }
+        : {
+            point: viewportToWorld(
+              { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+              cameraRef.current,
+            ),
+            align: "center",
+          };
     templates.choose((template) => insertTemplate(template, anchor));
   };
 
@@ -3949,6 +3987,71 @@ function SpatialCanvasImpl(
       }),
     );
   };
+  const openContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (readOnlyRef.current || presentationOnly || isEditableTarget(event.target)) return;
+    // Touch and pen long presses belong to drawing and the radial toolbar.
+    const native = event.nativeEvent;
+    const pointerType = "pointerType" in native ? String(native.pointerType) : "mouse";
+    if (pointerType === "touch" || pointerType === "pen") return;
+    const size = effectiveViewportSize;
+    let anchor = localPoint(event.clientX, event.clientY);
+    // The context menu key reports a point that may lie off the canvas: open at its center then.
+    if (anchor.x < 0 || anchor.y < 0 || anchor.x > size.width || anchor.y > size.height) {
+      anchor = { x: size.width / 2, y: size.height / 2 };
+    }
+    setContextMenu({
+      anchor,
+      world: viewportToWorld(anchor, cameraRef.current),
+      key: event.timeStamp,
+    });
+  };
+  const contextMenuItems = (world: Point): readonly CanvasContextMenuItem[] => [
+    {
+      id: "markdown",
+      label: "Markdown text box",
+      title: "Add a Markdown text box here",
+      icon: <TextToolIcon />,
+      select: () => addMarkdownAt(world),
+    },
+    {
+      id: "table",
+      label: "Table",
+      title: "Add a table here with the current table settings",
+      icon: <TableToolIcon />,
+      select: () => insertTableAt(world),
+    },
+    {
+      id: "board",
+      label: "Board",
+      title: "Add a Kanban board here",
+      icon: <BoardToolIcon />,
+      select: () => insertBoard(world),
+    },
+    ...(templates === undefined
+      ? []
+      : [
+          {
+            id: "template",
+            label: "Template…",
+            title: "Insert a saved template here",
+            icon: <TemplateIcon />,
+            select: () => requestTemplateInsert(world),
+          },
+        ]),
+  ];
+  const contextMenuOverlay = contextMenu !== undefined && (
+    <CanvasContextMenu
+      key={contextMenu.key}
+      menu={contextMenu}
+      surfaceSize={effectiveViewportSize}
+      zIndex={laserZIndex + 3}
+      items={contextMenuItems(contextMenu.world)}
+      onClosed={() =>
+        setContextMenu((current) => (current?.key === contextMenu.key ? undefined : current))
+      }
+      onDismissWithKeyboard={() => surfaceRef.current?.focus({ preventScroll: true })}
+    />
+  );
   const radialMenuOverlay = (
     <CanvasRadialToolbar
       radialMenu={radialMenu}
@@ -4002,7 +4105,7 @@ function SpatialCanvasImpl(
           hasGroupedSelection={hasGroupedSelection}
           editableSelectedCount={editableSelectedIds.size}
           layersOpen={layersOpen}
-          onInsertBoard={insertBoard}
+          onInsertBoard={() => insertBoard()}
           onInsertTemplate={templates === undefined ? undefined : () => requestTemplateInsert()}
           onSaveSelectionAsTemplate={templates === undefined ? undefined : saveSelectionAsTemplate}
           onLayers={() => {
@@ -4139,6 +4242,7 @@ function SpatialCanvasImpl(
           }}
           onContextMenu={(event) => {
             event.preventDefault();
+            openContextMenu(event);
           }}
           onDragStart={(event) => {
             if (!isEditableTarget(event.target)) event.preventDefault();
@@ -4343,6 +4447,7 @@ function SpatialCanvasImpl(
             />
           )}
           {radialMenuOverlay}
+          {contextMenuOverlay}
           {undoRipples.map((ripple) => (
             <span
               key={ripple.id}

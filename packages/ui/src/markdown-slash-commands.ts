@@ -61,7 +61,7 @@ function callout(type: string, label: string, keywords: readonly string[]): Slas
 
 export const TABLE_MAX_COLUMNS = 20;
 export const TABLE_MAX_ROWS = 100;
-/** `table3x4`: three columns and four body rows. */
+/** `table4x3`: four body rows and three columns. */
 const TABLE_SIZE_QUERY = /^table(\d{1,3})x(\d{1,3})$/iu;
 /** A table query still being typed, such as `table3` or `table3x`. */
 const TABLE_PARTIAL_QUERY = /^table\d{0,3}x?$/iu;
@@ -87,21 +87,21 @@ function tableCommand(columns: number, rows: number, label: string, detail: stri
   };
 }
 
-/** The sized table a `/table3x4` query asks for, or undefined outside the table limits. */
+/** The sized table a `/table4x3` query asks for, or undefined outside the table limits. */
 export function tableSizeFromQuery(
   query: string,
 ): { readonly columns: number; readonly rows: number } | undefined {
   const match = TABLE_SIZE_QUERY.exec(query);
   if (match === null) return undefined;
-  const columns = Number(match[1]);
-  const rows = Number(match[2]);
+  const rows = Number(match[1]);
+  const columns = Number(match[2]);
   if (columns < 1 || rows < 1 || columns > TABLE_MAX_COLUMNS || rows > TABLE_MAX_ROWS) {
     return undefined;
   }
   return { columns, rows };
 }
 
-const DEFAULT_TABLE = tableCommand(2, 1, "Table", "/table3x4 sets the size");
+const DEFAULT_TABLE = tableCommand(2, 1, "Table", "/table4x3 sets rows × columns");
 
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { label: "Heading 1", detail: "#", keywords: ["h1", "title"], build: () => caretAfter("# ") },
@@ -305,7 +305,7 @@ export function applySlashTemplate(
   };
 }
 
-/** Built-in entries for a query: a `/table3x4` query offers only that sized table. */
+/** Built-in entries for a query: a `/table4x3` query offers only that sized table. */
 function builtinCommands(query: string): readonly SlashCommand[] {
   const size = tableSizeFromQuery(query);
   if (size !== undefined) {
@@ -313,9 +313,9 @@ function builtinCommands(query: string): readonly SlashCommand[] {
       tableCommand(
         size.columns,
         size.rows,
-        `Table ${size.columns}×${size.rows}`,
-        `${size.columns} ${size.columns === 1 ? "column" : "columns"}, ${size.rows} ${
-          size.rows === 1 ? "row" : "rows"
+        `Table ${size.rows}×${size.columns}`,
+        `${size.rows} ${size.rows === 1 ? "row" : "rows"}, ${size.columns} ${
+          size.columns === 1 ? "column" : "columns"
         }`,
       ),
     ];

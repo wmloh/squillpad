@@ -154,10 +154,11 @@ describe("slash command completion", () => {
     const labels = (doc: string) => complete(doc)?.options.map((option) => option.label);
     expect(labels("/table3")).toEqual(["Table"]);
     expect(labels("/table3x")).toEqual(["Table"]);
-    expect(labels("/Table3x2")).toEqual(["Table 3×2"]);
-    expect(labels("/table21x1")).toBeUndefined();
-    expect(labels("/table0x1")).toBeUndefined();
-    expect(choose("Intro\n/table3x2", (options) => options[0])).toBe(
+    expect(labels("/Table2x3")).toEqual(["Table 2×3"]);
+    expect(labels("/table1x21")).toBeUndefined();
+    expect(labels("/table101x1")).toBeUndefined();
+    expect(labels("/table1x0")).toBeUndefined();
+    expect(choose("Intro\n/table2x3", (options) => options[0])).toBe(
       "Intro\n\n| [Column 1] | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |",
     );
   });
@@ -168,7 +169,7 @@ describe("slash command completion", () => {
     );
     expect(labels).toEqual([
       ["Task list", "- [ ]"],
-      ["Table", "/table3x4 sets the size"],
+      ["Table", "/table4x3 sets rows × columns"],
       ["Table", "Template"],
     ]);
     expect(choose("Notes\n- /st|", (options) => options[0])).toBe(
