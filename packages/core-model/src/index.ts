@@ -22,6 +22,7 @@ export * from "./project-preferences.js";
 export * from "./project-settings.js";
 export * from "./value-normalization.js";
 export type * from "./repository-snapshots.js";
+export { groupPageLineChanges } from "./repository-snapshots.js";
 export * from "./notebook-health.js";
 
 /** A position in the shared page world coordinate system. */

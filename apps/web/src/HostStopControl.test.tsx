@@ -35,6 +35,6 @@ describe("HostStopControl", () => {
       "/api/repository-sync/comparison",
       expect.objectContaining({ method: "GET" }),
     );
-    expect(container.textContent).toContain("Publish local+8 insertions · −2 deletions");
+    expect(container.textContent).toContain("Send to GitHub+8−2");
   });
 });

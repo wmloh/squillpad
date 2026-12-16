@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { groupPageLineChanges } from "@squillpad/core-model";
 import type {
   HistoricalSnapshot,
   NotebookHierarchy,
@@ -555,6 +556,7 @@ export class RepositorySynchronizationService {
             compareTo === undefined
               ? await this.#git.workingTreeLineChanges(commit)
               : await this.#git.lineChanges(compareTo, commit),
+          pageChanges: await this.#pageChanges(commit, compareTo),
         };
       }
       await this.#assertPreviewReachable(commit);
@@ -566,8 +568,21 @@ export class RepositorySynchronizationService {
           compareTo === undefined
             ? await this.#git.workingTreeLineChanges(commit)
             : await this.#git.lineChanges(compareTo, commit),
+        pageChanges: await this.#pageChanges(commit, compareTo),
       };
     });
+  }
+
+  /** Per-page line changes from `compareTo` to `commit`, or from `commit` to the working tree. */
+  async #pageChanges(
+    commit: string,
+    compareTo: string | undefined,
+  ): Promise<Record<string, RepositoryLineChanges>> {
+    return groupPageLineChanges(
+      compareTo === undefined
+        ? await this.#git.lineChangesByPath(commit)
+        : await this.#git.lineChangesByPath(compareTo, commit),
+    );
   }
 
   historicalPage(commit: string, sectionId: string, pageId: string): Promise<StoredPage> {

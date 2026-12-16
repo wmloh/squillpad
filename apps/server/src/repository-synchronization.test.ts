@@ -454,6 +454,39 @@ describe("repository synchronization", () => {
     ).resolves.toMatchObject({ manifest: { id: page!.id } });
   });
 
+  it("reports snapshot notes and per-page line changes for history comparisons", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const notebook = await hierarchy.load();
+    const section = notebook.sections[0]!;
+    const page = section.pages[0]!;
+    await service.configure(fixture.remoteUrl);
+
+    const markdownId = "523e4567-e89b-42d3-a456-426614174005";
+    await hierarchy.savePageContent(
+      section.manifest.id,
+      page.id,
+      [markdownRecord({ id: markdownId })],
+      { [markdownId]: "first line\nsecond line" },
+    );
+    await expect(service.synchronize("  Add   meeting notes ")).resolves.toMatchObject({
+      outcome: "synced",
+    });
+
+    const [latest, first] = await service.history();
+    expect(latest?.note).toBe("Add meeting notes");
+    expect(first?.note).toBeUndefined();
+    const key = `${section.manifest.id}/${page.id}`;
+    const committed = await service.historicalSnapshot(latest!.commit, first!.commit);
+    expect(committed.pageChanges?.[key]?.insertions).toBeGreaterThan(0);
+    expect(Object.keys(committed.pageChanges ?? {})).toEqual([key]);
+
+    // Against the working tree, an unchanged project reports no page changes.
+    const live = await service.historicalSnapshot(latest!.commit);
+    expect(live.pageChanges).toEqual({});
+  });
+
   it("does not mark local-only changes as a newer GitHub update", async () => {
     const fixture = await createFixture();
     const service = fixture.service();

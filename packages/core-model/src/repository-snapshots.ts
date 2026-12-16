@@ -31,6 +31,8 @@ export interface RepositoryCommitSummary {
   readonly timestamp: string;
   readonly author: string;
   readonly message: string;
+  /** Optional note the host typed when recording the snapshot (the commit body). */
+  readonly note?: string;
   readonly changedPaths: readonly string[];
   readonly affectedPages: readonly RepositoryAffectedPage[];
 }
@@ -111,4 +113,24 @@ export interface HistoricalSnapshot {
   readonly commit: string;
   readonly hierarchy: NotebookHierarchy;
   readonly changes: RepositoryLineChanges;
+  /** Line changes per page, keyed by `sectionId/pageId`; pages without changes are omitted. */
+  readonly pageChanges?: Readonly<Record<string, RepositoryLineChanges>>;
+}
+
+/** Groups per-file line changes by the page folder each file belongs to. */
+export function groupPageLineChanges(
+  changes: ReadonlyMap<string, RepositoryLineChanges>,
+): Record<string, RepositoryLineChanges> {
+  const pages: Record<string, RepositoryLineChanges> = {};
+  for (const [path, change] of changes) {
+    const match = /^sections\/([^/]+)\/pages\/([^/]+)\//.exec(path);
+    if (match === null) continue;
+    const key = `${match[1]}/${match[2]}`;
+    const total = pages[key] ?? { insertions: 0, deletions: 0 };
+    pages[key] = {
+      insertions: total.insertions + change.insertions,
+      deletions: total.deletions + change.deletions,
+    };
+  }
+  return pages;
 }

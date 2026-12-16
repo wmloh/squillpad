@@ -25,6 +25,7 @@ export interface GitCommitMetadata {
   readonly timestamp: string;
   readonly author: string;
   readonly message: string;
+  readonly note?: string;
 }
 
 export interface GitRemoteHead {
@@ -184,14 +185,14 @@ export class GitRepository {
 
   async commitMetadata(commit: string): Promise<GitCommitMetadata> {
     const output = await this.required(
-      ["show", "--no-patch", "--format=%cI%x1f%an%x1f%s", commit],
+      ["show", "--no-patch", "--format=%cI%x1f%an%x1f%s%x1f%b", commit],
       "Git snapshot metadata is missing",
     );
-    const [timestamp, author, message] = output.split("\u001f");
+    const [timestamp, author, message, body] = output.split("\u001f");
     if (timestamp === undefined || author === undefined || message === undefined) {
       throw new Error("Git returned malformed snapshot metadata");
     }
-    return { timestamp, author, message };
+    return withNote({ timestamp, author, message }, body);
   }
 
   /** Returns commits reachable from HEAD in topological order with their metadata. */
@@ -200,7 +201,7 @@ export class GitRepository {
       "log",
       `--max-count=${limit}`,
       "--topo-order",
-      "--format=%H%x1f%cI%x1f%an%x1f%s%x1e",
+      "--format=%H%x1f%cI%x1f%an%x1f%s%x1f%b%x1e",
       "HEAD",
     ]);
     return output.stdout
@@ -208,7 +209,7 @@ export class GitRepository {
       .map((record) => record.trim())
       .filter((record) => record.length > 0)
       .map((record) => {
-        const [commit, timestamp, author, message] = record.split("\u001f");
+        const [commit, timestamp, author, message, body] = record.split("\u001f");
         if (
           commit === undefined ||
           timestamp === undefined ||
@@ -217,7 +218,7 @@ export class GitRepository {
         ) {
           throw new Error("Git returned malformed history metadata");
         }
-        return { commit, timestamp, author, message };
+        return withNote({ commit, timestamp, author, message }, body);
       });
   }
 
@@ -245,6 +246,43 @@ export class GitRepository {
 
   async lineChanges(from: string, to: string): Promise<RepositoryLineChanges> {
     return parseNumstat((await this.run(["diff", "--numstat", from, to, "--", "."])).stdout);
+  }
+
+  /**
+   * Counts line changes per file from a commit to another commit, or to the working tree
+   * (including untracked files) when `to` is omitted. Renames count as a delete plus an add.
+   */
+  async lineChangesByPath(
+    from: string,
+    to?: string,
+  ): Promise<ReadonlyMap<string, RepositoryLineChanges>> {
+    const range = to === undefined ? [from] : [from, to];
+    const result = await this.run(["diff", "--numstat", "--no-renames", "-z", ...range, "--", "."]);
+    const changes = new Map<string, RepositoryLineChanges>();
+    for (const record of splitNull(result.stdout)) {
+      const [insertions, deletions, path] = record.split("\t", 3);
+      if (insertions === undefined || deletions === undefined || path === undefined) continue;
+      changes.set(path, { insertions: safeCount(insertions), deletions: safeCount(deletions) });
+    }
+    if (to !== undefined) return changes;
+    const untracked = await this.run([
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      "-z",
+      "--",
+      ".",
+    ]);
+    await Promise.all(
+      splitNull(untracked.stdout).map(async (path) => {
+        const added = await this.run(
+          ["diff", "--no-index", "--numstat", "/dev/null", path],
+          [0, 1],
+        );
+        changes.set(path, { insertions: parseNumstat(added.stdout).insertions, deletions: 0 });
+      }),
+    );
+    return changes;
   }
 
   /** Counts line changes from a commit to the working tree, including untracked files. */
@@ -410,6 +448,11 @@ export function splitNull(value: string): readonly string[] {
   return value.split("\0").filter((entry) => entry.length > 0);
 }
 
+function safeCount(value: string): number {
+  const count = Number(value);
+  return Number.isSafeInteger(count) ? count : 0;
+}
+
 function parseNumstat(output: string): RepositoryLineChanges {
   return output.split("\n").reduce<RepositoryLineChanges>(
     (total, line) => {
@@ -517,4 +560,10 @@ function isFileSystemError(error: unknown, code: string): error is NodeJS.ErrnoE
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Attaches a trimmed commit body as the snapshot note, omitting empty bodies. */
+function withNote<T extends GitCommitMetadata>(metadata: T, body: string | undefined): T {
+  const note = body?.trim();
+  return note === undefined || note.length === 0 ? metadata : { ...metadata, note };
 }

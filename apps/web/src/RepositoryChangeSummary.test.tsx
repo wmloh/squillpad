@@ -25,8 +25,8 @@ describe("RepositoryChangeSummary", () => {
     const { container } = await mount(<RepositoryChangeSummary />);
     await settle();
 
-    expect(container.textContent).toContain("Publish local+3 insertions · −1 deletion");
-    expect(container.textContent).toContain("Apply remote+1 insertion · −3 deletions");
+    expect(container.textContent).toContain("Send to GitHub+3−1");
+    expect(container.textContent).toContain("Get from GitHub+1−3");
     expect(segmentWidths(container).slice(0, 2)).toEqual(["75%", "25%"]);
 
     await click(
@@ -41,7 +41,7 @@ describe("RepositoryChangeSummary", () => {
     const { container } = await mount(<RepositoryChangeSummary />);
     await settle();
 
-    expect(container.textContent).toContain("Up to date+0 insertions · −0 deletions");
+    expect(container.textContent).toContain("Up to date+0−0");
     expect(segmentWidths(container)).toEqual(["0%", "0%"]);
   });
 

@@ -9,7 +9,12 @@ import {
 import { SpatialCanvas, type Bounds, type Camera } from "@squillpad/ui";
 
 import { accessHeaders } from "./host-access";
-import { RepositoryChangeBar } from "./RepositoryChangeSummary";
+import { ConfirmationDialog } from "./ConfirmationDialog";
+import { Dropdown } from "./Dropdown";
+import { RepositoryChangeChips } from "./RepositoryChangeSummary";
+import { DimIcon, IconToggle, LinkIcon } from "./SnapshotHistory";
+import { formatShortDate, snapshotLabel } from "./snapshot-labels";
+import type { RepositoryLineChanges } from "@squillpad/core-model";
 import type {
   RepositoryCommitSummary,
   RepositoryMergeConflict,
@@ -31,6 +36,7 @@ interface SnapshotPair {
 
 interface ReviewPageProps {
   readonly label: string;
+  readonly commit: RepositoryCommitSummary;
   readonly page: RepositoryPreviewPage | undefined;
   readonly camera: Camera | undefined;
   readonly contentBounds: Bounds | undefined;
@@ -78,6 +84,7 @@ export function RepositorySnapshotReview({
   const [remoteCamera, setRemoteCamera] = useState<Camera>();
   const [linkedCamera, setLinkedCamera] = useState<Camera>();
   const [error, setError] = useState<string>();
+  const [pendingChoice, setPendingChoice] = useState<ReviewChoice>();
 
   useEffect(() => {
     let cancelled = false;
@@ -401,123 +408,108 @@ export function RepositorySnapshotReview({
   return (
     <section className="repository-sync-review" aria-label="Snapshot review">
       <header>
-        <h3>
-          {review.kind === "conflict" ? "Review conflicting snapshots" : "Review GitHub update"}
-        </h3>
-        <p>
-          {review.kind === "conflict"
-            ? "Both snapshots changed. Review them side by side, then combine or choose one complete snapshot."
-            : "Review the newer GitHub snapshot before applying it to this host."}
-        </p>
+        <h3>{review.kind === "conflict" ? "Both sides changed" : "GitHub has a newer version"}</h3>
         <p className="repository-sync-review-explanation">
-          The choices below settle this review. Running <strong>Sync with GitHub</strong> again
-          instead records any newer page changes first, which can turn this review into a conflict.
+          {review.kind === "conflict"
+            ? "Compare this host with GitHub, then combine them or keep one version."
+            : "Review GitHub's version before it replaces the project on this host."}
         </p>
       </header>
-      <div className="repository-sync-review-commits">
-        <ReviewCommit label="Local host" commit={review.local} />
-        <ReviewCommit label="GitHub" commit={review.remote} />
-      </div>
-      {review.publishLocal !== undefined && review.applyRemote !== undefined && (
-        <div className="repository-sync-review-diff" aria-label="Snapshot changes">
-          <RepositoryChangeBar label="Publish local" changes={review.publishLocal} />
-          <RepositoryChangeBar label="Apply remote" changes={review.applyRemote} />
-        </div>
-      )}
       {error !== undefined && (
         <p className="repository-sync-review-error" role="alert">
           {error}
         </p>
       )}
       {snapshotPair === undefined ? (
-        <p>Loading both project snapshots…</p>
+        <p>Loading both versions…</p>
       ) : (
         <>
           <div className="repository-sync-review-controls">
-            <select
-              aria-label="Review section"
-              value={selectedSectionId ?? ""}
+            <Dropdown
+              ariaLabel="Review section"
+              title="Section"
+              value={selectedSectionId}
               disabled={disabled}
-              onChange={(event) => {
+              options={sectionOptions.map((section) => ({
+                value: section.id,
+                label: section.title,
+              }))}
+              onChange={(id) => {
                 setSelectedLocalOnlyKey(undefined);
-                const section = sectionOptions.find(
-                  (candidate) => candidate.id === event.target.value,
-                );
+                const section = sectionOptions.find((candidate) => candidate.id === id);
                 setSelectedSectionId(section?.id);
                 setSelectedPageId(section?.pages[0]?.id);
               }}
-            >
-              {sectionOptions.map((section) => (
-                <option key={section.id} value={section.id}>
-                  {section.title}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Review page"
-              value={selectedPageId ?? ""}
+            />
+            <Dropdown
+              ariaLabel="Review page"
+              title="Page"
+              value={selectedPageId}
               disabled={disabled}
-              onChange={(event) => {
+              options={pageOptions.map((page) => ({ value: page.id, label: page.title }))}
+              onChange={(id) => {
                 setSelectedLocalOnlyKey(undefined);
-                setSelectedPageId(event.target.value);
+                setSelectedPageId(id);
               }}
-            >
-              {pageOptions.map((page) => (
-                <option key={page.id} value={page.id}>
-                  {page.title}
-                </option>
-              ))}
-            </select>
+            />
             {localOnlyPages.length > 0 && (
-              <label>
-                Local-only content
-                <select
-                  aria-label="Local-only page"
-                  value={selectedLocalOnlyKey ?? ""}
-                  disabled={disabled}
-                  onChange={(event) => {
-                    const selected = localOnlyPages.find((page) => page.key === event.target.value);
-                    setSelectedLocalOnlyKey(selected?.key);
-                    setSelectedSectionId(selected?.sectionId);
-                    setSelectedPageId(selected?.pageId);
-                  }}
-                >
-                  <option value="">GitHub pages</option>
-                  {localOnlyPages.map((page) => (
-                    <option key={page.key} value={page.key}>
-                      {page.sectionTitle} · {page.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-          <div
-            className="repository-sync-preview-toggles"
-            role="group"
-            aria-label="Snapshot review display"
-          >
-            <label className="repository-sync-toggle">
-              <input
-                type="checkbox"
-                checked={linkNavigation}
-                disabled={disabled || localPage === undefined || remotePage === undefined}
-                onChange={(event) => {
-                  setLinkNavigation(event.target.checked);
-                  if (event.target.checked) setLinkedCamera(localCamera ?? remoteCamera);
+              <Dropdown
+                ariaLabel="Local-only page"
+                title="Pages that exist only on this host"
+                value={selectedLocalOnlyKey ?? ""}
+                disabled={disabled}
+                options={[
+                  { value: "", label: "Pages on GitHub" },
+                  ...localOnlyPages.map((page) => ({
+                    value: page.key,
+                    label: `Only here: ${page.sectionTitle} · ${page.title}`,
+                  })),
+                ]}
+                onChange={(key) => {
+                  const selected = localOnlyPages.find((page) => page.key === key);
+                  setSelectedLocalOnlyKey(selected?.key);
+                  setSelectedSectionId(selected?.sectionId);
+                  setSelectedPageId(selected?.pageId);
                 }}
               />
-              Link pan and zoom
-            </label>
-            <label className="repository-sync-toggle">
-              <input
-                type="checkbox"
-                checked={dimCommonElements}
+            )}
+            {review.publishLocal !== undefined && review.applyRemote !== undefined && (
+              <span
+                className="repository-sync-review-diff"
+                role="group"
+                aria-label="Snapshot changes"
+              >
+                <span>Send</span>
+                <RepositoryChangeChips changes={review.publishLocal} context="to send to GitHub" />
+                <span>Get</span>
+                <RepositoryChangeChips changes={review.applyRemote} context="to get from GitHub" />
+              </span>
+            )}
+            <span
+              className="snapshot-compare__toggles"
+              role="group"
+              aria-label="Snapshot review display"
+            >
+              <IconToggle
+                pressed={linkNavigation}
                 disabled={disabled || localPage === undefined || remotePage === undefined}
-                onChange={(event) => setDimCommonElements(event.target.checked)}
-              />
-              Dim unchanged elements
-            </label>
+                label="Link pan and zoom"
+                onChange={(pressed) => {
+                  setLinkNavigation(pressed);
+                  if (pressed) setLinkedCamera(localCamera ?? remoteCamera);
+                }}
+              >
+                <LinkIcon />
+              </IconToggle>
+              <IconToggle
+                pressed={dimCommonElements}
+                disabled={disabled || localPage === undefined || remotePage === undefined}
+                label="Dim unchanged elements"
+                onChange={setDimCommonElements}
+              >
+                <DimIcon />
+              </IconToggle>
+            </span>
           </div>
           <div
             className="repository-sync-preview-canvases"
@@ -525,7 +517,8 @@ export function RepositorySnapshotReview({
             aria-label="Local and GitHub canvases"
           >
             <ReviewPage
-              label="Local host snapshot"
+              label="This host"
+              commit={review.local}
               page={localPage}
               camera={camerasLinked ? comparisonCamera : localCamera}
               contentBounds={contentBounds}
@@ -535,7 +528,8 @@ export function RepositorySnapshotReview({
               theme={theme}
             />
             <ReviewPage
-              label="GitHub snapshot"
+              label="GitHub"
+              commit={review.remote}
               page={remotePage}
               camera={camerasLinked ? comparisonCamera : remoteCamera}
               contentBounds={contentBounds}
@@ -549,74 +543,83 @@ export function RepositorySnapshotReview({
             {review.kind === "remote-update" ? (
               <button
                 type="button"
-                className="danger"
+                className="repository-sync-choice is-github"
                 disabled={disabled}
-                aria-describedby="repository-sync-destructive-choice-description"
-                onClick={() =>
-                  void request("/api/repository-sync/apply-remote", {
-                    localCommit: review.local.commit,
-                    remoteCommit: review.remote.commit,
-                  })
-                }
+                title={CHOICE_TOOLTIPS["apply-remote"]}
+                onClick={() => setPendingChoice("apply-remote")}
               >
-                {busy ? "Working…" : "Use GitHub snapshot for local contents"}
+                {busy ? "Working…" : "Apply GitHub version"}
               </button>
             ) : (
               <>
-                <button type="button" disabled={disabled} onClick={() => void startMerge()}>
-                  {busy ? "Working…" : "Combine both changes"}
+                <button
+                  type="button"
+                  className="repository-sync-choice is-combine"
+                  disabled={disabled}
+                  title={CHOICE_TOOLTIPS.combine}
+                  onClick={() => setPendingChoice("combine")}
+                >
+                  {busy ? "Working…" : "Combine both"}
                 </button>
                 <button
                   type="button"
-                  className="danger"
+                  className="repository-sync-choice is-github"
                   disabled={disabled}
-                  aria-describedby="repository-sync-destructive-choice-description"
-                  onClick={() =>
-                    void request("/api/repository-sync/resolve", {
-                      choice: "remote",
-                      localCommit: review.local.commit,
-                      remoteCommit: review.remote.commit,
-                    })
-                  }
+                  title={CHOICE_TOOLTIPS.remote}
+                  onClick={() => setPendingChoice("remote")}
                 >
-                  Use GitHub snapshot for local contents
+                  Keep GitHub version
                 </button>
                 <button
                   type="button"
-                  className="danger"
+                  className="repository-sync-choice is-local"
                   disabled={disabled}
-                  aria-describedby="repository-sync-destructive-choice-description"
-                  onClick={() =>
-                    void request("/api/repository-sync/resolve", {
-                      choice: "local",
-                      localCommit: review.local.commit,
-                      remoteCommit: review.remote.commit,
-                    })
-                  }
+                  title={CHOICE_TOOLTIPS.local}
+                  onClick={() => setPendingChoice("local")}
                 >
-                  Use local snapshot for GitHub contents
+                  Keep this host's version
                 </button>
               </>
             )}
           </div>
-          <p
-            id="repository-sync-destructive-choice-description"
-            className="repository-sync-review-warning"
-            role="note"
-          >
-            Whole-snapshot choices replace project contents. GitHub wins and combined results use a
-            resolution commit that preserves both input histories. A local win replaces the GitHub
-            branch only when its reviewed remote head is still current.
-          </p>
+          <ConfirmationDialog
+            open={pendingChoice !== undefined}
+            title={pendingChoice === undefined ? "" : CHOICE_TITLES[pendingChoice]}
+            description={
+              pendingChoice === undefined ? null : (
+                <ChoiceEffects choice={pendingChoice} review={review} />
+              )
+            }
+            confirmLabel={pendingChoice === undefined ? "Confirm" : CHOICE_CONFIRM[pendingChoice]}
+            busy={busy}
+            onCancel={() => setPendingChoice(undefined)}
+            onConfirm={() => {
+              const choice = pendingChoice;
+              setPendingChoice(undefined);
+              if (choice === "combine") void startMerge();
+              else if (choice === "apply-combined") void applyCandidate();
+              else if (choice === "apply-remote") {
+                void request("/api/repository-sync/apply-remote", {
+                  localCommit: review.local.commit,
+                  remoteCommit: review.remote.commit,
+                });
+              } else if (choice !== undefined) {
+                void request("/api/repository-sync/resolve", {
+                  choice,
+                  localCommit: review.local.commit,
+                  remoteCommit: review.remote.commit,
+                });
+              }
+            }}
+          />
           {mergePreview !== undefined && (
             <section
               className="repository-sync-merge-candidate"
               aria-label="Combined snapshot candidate"
             >
-              <h4>Combined snapshot candidate</h4>
-              <p>
-                This temporary candidate is editable. Changes remain local to this review until you
-                apply the combined snapshot.
+              <h4>Combined result</h4>
+              <p className="repository-sync-review-explanation">
+                You can edit this draft. Nothing is published until you apply it.
               </p>
               {mergePreview.conflicts.length > 0 && (
                 <MergeConflictList
@@ -634,17 +637,15 @@ export function RepositorySnapshotReview({
               )}
               {!mergePreview.mergeable ? (
                 <p className="repository-sync-review-error">
-                  Some conflicts are outside the visual editor. Choose the complete local or GitHub
-                  snapshot above.
+                  Some conflicts can't be resolved visually. Keep one complete version instead.
                 </p>
               ) : candidateHasPage && candidatePage === undefined ? (
-                <p>Loading the combined page candidate…</p>
+                <p>Loading the combined page…</p>
               ) : (
                 <>
                   {candidatePage === undefined ? (
                     <div className="repository-sync-missing-page">
-                      This page is not part of the combined snapshot candidate. Select another page
-                      to inspect the candidate.
+                      This page isn't in the combined result. Pick another page.
                     </div>
                   ) : (
                     <div className="repository-sync-canvas-preview repository-sync-candidate-canvas">
@@ -687,7 +688,8 @@ export function RepositorySnapshotReview({
                       type="button"
                       className="repository-sync-run-button"
                       disabled={disabled || unresolvedConflictCount > 0}
-                      onClick={() => void applyCandidate()}
+                      title={CHOICE_TOOLTIPS["apply-combined"]}
+                      onClick={() => setPendingChoice("apply-combined")}
                     >
                       {busy ? "Working…" : "Apply combined snapshot"}
                     </button>
@@ -701,7 +703,7 @@ export function RepositorySnapshotReview({
                         setResolvedConflictPaths(new Set());
                       }}
                     >
-                      Cancel combined candidate
+                      Discard draft
                     </button>
                   </div>
                 </>
@@ -714,8 +716,112 @@ export function RepositorySnapshotReview({
   );
 }
 
+type ReviewChoice = "combine" | "remote" | "local" | "apply-remote" | "apply-combined";
+
+const CHOICE_TOOLTIPS: Readonly<Record<ReviewChoice, string>> = {
+  combine: "Build an editable draft that merges both versions. Nothing changes until you apply it.",
+  remote: "Replace this host's project with GitHub's version. GitHub is unchanged.",
+  local: "Replace GitHub's branch with this host's version. This host is unchanged.",
+  "apply-remote": "Replace this host's project with GitHub's newer version.",
+  "apply-combined": "Publish the combined draft to this host and GitHub.",
+};
+
+const CHOICE_TITLES: Readonly<Record<ReviewChoice, string>> = {
+  combine: "Combine both versions?",
+  remote: "Keep the GitHub version?",
+  local: "Keep this host's version?",
+  "apply-remote": "Apply the GitHub version?",
+  "apply-combined": "Apply the combined result?",
+};
+
+const CHOICE_CONFIRM: Readonly<Record<ReviewChoice, string>> = {
+  combine: "Build draft",
+  remote: "Replace this host's copy",
+  local: "Replace GitHub's copy",
+  "apply-remote": "Replace this host's copy",
+  "apply-combined": "Apply to both copies",
+};
+
+/** Explains, per copy, what a review choice changes and by how many lines. */
+function ChoiceEffects({
+  choice,
+  review,
+}: {
+  readonly choice: ReviewChoice;
+  readonly review: RepositorySnapshotReviewProps["review"];
+}) {
+  const toGitHub = review.publishLocal;
+  const toHost = review.applyRemote;
+  const effects: { copy: string; effect: string; changes?: RepositoryLineChanges }[] = [];
+  let note: string;
+  switch (choice) {
+    case "combine":
+      effects.push(
+        { copy: "This host", effect: "Unchanged for now" },
+        { copy: "GitHub", effect: "Unchanged for now" },
+      );
+      note =
+        "SquillPad builds a combined draft you can check and edit here. Both copies change only when you apply the draft.";
+      break;
+    case "apply-combined":
+      effects.push(
+        { copy: "This host", effect: "Replaced with the combined result" },
+        { copy: "GitHub", effect: "Replaced with the combined result" },
+      );
+      note = "Both earlier versions stay in snapshot history.";
+      break;
+    case "remote":
+    case "apply-remote":
+      effects.push(
+        {
+          copy: "This host",
+          effect: "Replaced with GitHub's version",
+          ...(toHost === undefined ? {} : { changes: toHost }),
+        },
+        { copy: "GitHub", effect: "Unchanged" },
+      );
+      note = "This host's current version stays in snapshot history, so you can restore it later.";
+      break;
+    case "local":
+      effects.push(
+        { copy: "This host", effect: "Unchanged" },
+        {
+          copy: "GitHub",
+          effect: "Branch replaced with this host's version",
+          ...(toGitHub === undefined ? {} : { changes: toGitHub }),
+        },
+      );
+      note = `GitHub's latest snapshot (${snapshotLabel(review.remote).title}, by ${review.remote.author}) is removed from the branch. This only succeeds if nobody has pushed to GitHub since this review opened.`;
+      break;
+  }
+  return (
+    <>
+      <ul className="repository-sync-choice-effects">
+        {effects.map(({ copy, effect, changes }) => (
+          <li key={copy}>
+            <strong>{copy}</strong>
+            <span>{effect}</span>
+            {changes !== undefined && (
+              <span className="repository-change-counts">
+                <span className="repository-change-bar__insertions">
+                  +{changes.insertions} line{changes.insertions === 1 ? "" : "s"}
+                </span>
+                <span className="repository-change-bar__deletions">
+                  −{changes.deletions} line{changes.deletions === 1 ? "" : "s"}
+                </span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p>{note}</p>
+    </>
+  );
+}
+
 function ReviewPage({
   label,
+  commit,
   page,
   camera,
   contentBounds,
@@ -725,12 +831,25 @@ function ReviewPage({
   theme,
 }: ReviewPageProps) {
   return (
-    <div className="repository-sync-preview-canvas">
-      <h4>{label}</h4>
+    <div className="repository-sync-preview-canvas snapshot-pane">
+      <header
+        className="snapshot-pane__header"
+        title={`${commit.message}\n${commit.author} · ${commit.commit.slice(0, 7)}`}
+      >
+        <span className="snapshot-pane__role">{label}</span>
+        <span className="snapshot-pane__title">{snapshotLabel(commit).title}</span>
+        <span className="snapshot-pane__meta">
+          {[
+            snapshotLabel(commit).titleIsDate ? undefined : formatShortDate(commit.timestamp),
+            commit.author,
+            commit.commit.slice(0, 7),
+          ]
+            .filter((part) => part !== undefined)
+            .join(" · ")}
+        </span>
+      </header>
       {page === undefined ? (
-        <div className="repository-sync-missing-page">
-          This page is not present in this snapshot.
-        </div>
+        <div className="repository-sync-missing-page">This page doesn't exist in this version.</div>
       ) : (
         <div className="repository-sync-canvas-preview">
           <SpatialCanvas
@@ -752,29 +871,6 @@ function ReviewPage({
   );
 }
 
-function ReviewCommit({
-  label,
-  commit,
-}: {
-  readonly label: string;
-  readonly commit: RepositoryCommitSummary;
-}) {
-  return (
-    <article>
-      <h4>{label}</h4>
-      <strong>{commit.message}</strong>
-      <span>{formatTimestamp(commit.timestamp)}</span>
-      <span>{commit.author}</span>
-      <code>{commit.commit.slice(0, 7)}</code>
-      <p>
-        {commit.affectedPages.length === 0
-          ? `${commit.changedPaths.length} affected project file(s)`
-          : `Affected pages: ${commit.affectedPages.map((page) => page.title).join(", ")}`}
-      </p>
-    </article>
-  );
-}
-
 function MergeConflictList({
   conflicts,
   disabled,
@@ -793,7 +889,7 @@ function MergeConflictList({
 }) {
   return (
     <div className="repository-sync-merge-conflicts">
-      <strong>Conflicts requiring visual review</strong>
+      <strong>Conflicts to resolve</strong>
       <ul>
         {conflicts.map((conflict) => {
           const identity = conflictPageIdentity(conflict);
@@ -818,14 +914,14 @@ function MergeConflictList({
                     disabled={disabled}
                     onClick={() => onChoose(conflict, "local")}
                   >
-                    Use local
+                    Keep this host's
                   </button>
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => onChoose(conflict, "remote")}
                   >
-                    Use GitHub
+                    Keep GitHub's
                   </button>
                 </div>
               )}
@@ -1039,11 +1135,6 @@ async function postJson<T>(path: string, body: Readonly<Record<string, unknown>>
     );
   }
   return value;
-}
-
-function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
 function errorMessage(error: unknown): string {

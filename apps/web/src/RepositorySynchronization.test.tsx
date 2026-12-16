@@ -57,6 +57,8 @@ async function renderReview(review: Parameters<typeof RepositorySnapshotReview>[
   await settle(10);
 }
 
+const confirmButton = () =>
+  view.querySelector<HTMLButtonElement>(".confirmation-dialog .confirmation-dialog__confirm");
 const openDialog = () => click(view.querySelector<HTMLButtonElement>(".repository-sync-button"));
 const requestedPaths = (fetchMock: { mock: { calls: unknown[][] } }) =>
   fetchMock.mock.calls.map(([input]) => String(input));
@@ -101,7 +103,7 @@ describe("RepositorySynchronization", () => {
 
     const input = view.querySelector<HTMLInputElement>(".repository-sync-repository input");
     expect(input?.value).toBe("git@github.com:example/notebook.git");
-    const save = buttonWithText(view, "Save link and inspect");
+    const save = buttonWithText(view, "Save link");
     expect(save?.disabled).toBe(true);
 
     await typeInto(input, "git@github.com:other/notebook.git");
@@ -129,8 +131,8 @@ describe("RepositorySynchronization", () => {
     await openDialog();
 
     expect(view.querySelector('[aria-label="Migrate GitHub repository"]')).not.toBeNull();
-    expect(view.textContent).toContain("legacy or unsupported remote");
-    expect(view.textContent).toContain("Save SSH link and inspect");
+    expect(view.textContent).toContain("current link isn't supported");
+    expect(view.textContent).toContain("Save link");
     expect(view.querySelector(".repository-sync-actions")).toBeNull();
   });
 
@@ -235,7 +237,7 @@ describe("RepositorySynchronization", () => {
     expect(
       [
         ...view.querySelectorAll<HTMLElement>(
-          ".repository-sync-review-diff .repository-change-bar__segment",
+          ".repository-sync-review-diff .repository-change-chips__track > span",
         ),
       ].map((segment) => segment.style.width),
     ).toEqual(["75%", "25%", "25%", "75%"]);
@@ -246,11 +248,26 @@ describe("RepositorySynchronization", () => {
       [...view.querySelectorAll<HTMLButtonElement>(".repository-sync-review-actions button")].map(
         (button) => button.textContent?.trim(),
       ),
-    ).toEqual([
-      "Combine both changes",
-      "Use GitHub snapshot for local contents",
-      "Use local snapshot for GitHub contents",
-    ]);
+    ).toEqual(["Combine both", "Keep GitHub version", "Keep this host's version"]);
+
+    // Cancelling a choice's confirmation returns to the review, not the main page. The
+    // confirmation is nested in the sync dialog, so its native close event must not dismiss it.
+    await click(buttonWithText(view, "Keep this host's version"));
+    const confirmation = view.querySelector<HTMLDialogElement>(".confirmation-dialog");
+    expect(confirmation).not.toBeNull();
+    // Browsers fire these on the confirmation itself as it closes; jsdom does not.
+    await act(async () => {
+      confirmation?.dispatchEvent(new Event("cancel", { cancelable: true }));
+      confirmation?.dispatchEvent(new Event("close"));
+      await Promise.resolve();
+    });
+    expect(view.querySelector('[aria-label="Snapshot review"]')).not.toBeNull();
+    await click(buttonWithText(confirmation!, "Cancel"));
+    await settle(400);
+    expect(view.querySelector(".confirmation-dialog")).toBeNull();
+    expect(view.querySelector(".repository-sync-dialog")).not.toBeNull();
+    expect(view.querySelector('[aria-label="Snapshot review"]')).not.toBeNull();
+    expect(requestedPaths(fetchMock)).not.toContain("/api/repository-sync/resolve");
   });
 
   it("keeps the GitHub review pane on the fetched GitHub page when local IDs differ", async () => {
@@ -291,12 +308,12 @@ describe("RepositorySynchronization", () => {
     await renderReview({ kind: "conflict", local, remote });
 
     const panes = view.querySelectorAll<HTMLElement>(".repository-sync-preview-canvas");
-    expect(panes[0]?.textContent).toContain("This page is not present in this snapshot.");
+    expect(panes[0]?.textContent).toContain("This page doesn't exist in this version.");
     expect(panes[1]?.querySelector(".spatial-canvas")).not.toBeNull();
-    expect(view.querySelector<HTMLSelectElement>('[aria-label="Review section"]')?.value).toBe(
+    expect(view.querySelector('[aria-label="Review section"]')?.getAttribute("data-value")).toBe(
       "remote-section",
     );
-    expect(view.querySelector<HTMLSelectElement>('[aria-label="Review page"]')?.value).toBe(
+    expect(view.querySelector('[aria-label="Review page"]')?.getAttribute("data-value")).toBe(
       "remote-page",
     );
     expect(view.querySelector('[aria-label="Local-only page"]')).not.toBeNull();
@@ -334,7 +351,7 @@ describe("RepositorySynchronization", () => {
     await settle(10);
 
     expect(view.querySelector('[aria-label="Snapshot review"]')).not.toBeNull();
-    expect(view.textContent).toContain("Review the newer GitHub snapshot");
+    expect(view.textContent).toContain("Review GitHub's version");
     expect(view.querySelectorAll(".repository-sync-preview-canvases .spatial-canvas")).toHaveLength(
       2,
     );
@@ -342,16 +359,18 @@ describe("RepositorySynchronization", () => {
       [...view.querySelectorAll<HTMLButtonElement>(".repository-sync-review-actions button")].map(
         (button) => button.textContent?.trim(),
       ),
-    ).toEqual(["Use GitHub snapshot for local contents"]);
-    // Other synchronization actions wait until the review is finished or closed.
+    ).toEqual(["Apply GitHub version"]);
+    // Other synchronization actions are hidden until the review is finished or closed.
     for (const selector of [
-      ".repository-sync-actions .repository-sync-run-button",
-      ".repository-sync-actions button:not(.repository-sync-run-button)",
+      ".repository-sync-actions",
+      ".repository-sync-repository",
       '[aria-label="Refresh change comparison"]',
-      '[aria-label="GitHub snapshots"]',
     ]) {
-      expect(view.querySelector<HTMLButtonElement>(selector)?.disabled, selector).toBe(true);
+      expect(view.querySelector(selector), selector).toBeNull();
     }
+    expect(view.querySelector<HTMLButtonElement>('[aria-label="GitHub snapshots"]')?.disabled).toBe(
+      true,
+    );
 
     await click(view.querySelector<HTMLButtonElement>('[aria-label="Close GitHub snapshots"]'));
     const sync = view.querySelector<HTMLButtonElement>('[aria-label="GitHub snapshots"]');
@@ -400,24 +419,28 @@ describe("RepositorySynchronization", () => {
     await renderSynchronization();
     await settle(10);
 
-    const overwrite = buttonWithText(view, "Use GitHub snapshot for local contents");
+    const overwrite = buttonWithText(view, "Keep GitHub version");
     expect(overwrite?.disabled).toBe(false);
     await click(overwrite);
+    // Whole-version choices explain their effect on each copy before anything runs.
+    expect(resolveRequests()).toHaveLength(0);
+    const confirmation = view.querySelector(".confirmation-dialog");
+    expect(confirmation?.textContent).toContain("Keep the GitHub version?");
+    expect(confirmation?.textContent).toContain("This hostReplaced with GitHub's version");
+    expect(confirmation?.textContent).toContain("GitHubUnchanged");
+    await click(confirmButton());
 
-    for (const selector of [
-      ".repository-sync-actions .repository-sync-run-button",
-      ".repository-sync-actions button:not(.repository-sync-run-button)",
-      '[aria-label="Close GitHub snapshots"]',
-    ]) {
-      expect(view.querySelector<HTMLButtonElement>(selector)?.disabled, selector).toBe(true);
-    }
+    expect(view.querySelector(".repository-sync-actions")).toBeNull();
+    expect(
+      view.querySelector<HTMLButtonElement>('[aria-label="Close GitHub snapshots"]')?.disabled,
+    ).toBe(true);
     expect(
       [...view.querySelectorAll<HTMLButtonElement>(".repository-sync-review-actions button")].every(
         (button) => button.disabled,
       ),
     ).toBe(true);
     expect(resolveRequests()).toHaveLength(1);
-    buttonWithText(view, "Use local snapshot for GitHub contents")?.click();
+    buttonWithText(view, "Keep this host's version")?.click();
     expect(resolveRequests()).toHaveLength(1);
 
     resolveMutation?.(jsonResponse({ outcome: "synced", message: "Resolution committed." }));
@@ -458,7 +481,9 @@ describe("RepositorySynchronization", () => {
     });
     await settle(10);
     await act(async () => {
-      buttonWithText(view, "Use GitHub snapshot for local contents")?.click();
+      buttonWithText(view, "Apply GitHub version")?.click();
+      await Promise.resolve();
+      confirmButton()?.click();
       resolveMutation?.(
         jsonResponse({
           outcome: "synced",
@@ -513,7 +538,8 @@ describe("RepositorySynchronization", () => {
       .mockResolvedValueOnce(jsonResponse({ outcome: "synced", message: "Combined snapshots." }));
 
     await renderReview({ kind: "conflict", local, remote });
-    await click(buttonWithText(view, "Combine both changes"));
+    await click(buttonWithText(view, "Combine both"));
+    await click(confirmButton());
     await settle(10);
 
     const apply = buttonWithText(view, "Apply combined snapshot");
@@ -528,6 +554,10 @@ describe("RepositorySynchronization", () => {
     expect(apply?.disabled).toBe(false);
 
     await click(apply);
+    expect(view.querySelector(".confirmation-dialog")?.textContent).toContain(
+      "Replaced with the combined result",
+    );
+    await click(confirmButton());
     const requestBody = fetchMock.mock.calls.at(-1)?.[1]?.body;
     if (typeof requestBody !== "string") throw new Error("Expected a JSON request body");
     const request = JSON.parse(requestBody) as {
@@ -571,9 +601,7 @@ describe("RepositorySynchronization", () => {
     await renderSynchronization();
     await settle(10);
     await openDialog();
-    await click(
-      view.querySelector<HTMLButtonElement>(".repository-sync-actions button:last-child"),
-    );
+    await click(view.querySelector<HTMLButtonElement>(".repository-sync-history-button"));
     await settle();
     await settle();
 
@@ -582,14 +610,25 @@ describe("RepositorySynchronization", () => {
     expect(view.querySelectorAll("dialog")).toHaveLength(2);
     expect(view.querySelectorAll(".spatial-canvas.read-only")).toHaveLength(2);
     expect(view.querySelector(".repository-sync-preview-canvases")).not.toBeNull();
-    const changeBar = view.querySelector(".repository-sync-preview .repository-change-bar");
-    expect(changeBar?.textContent).toContain("+4 insertions");
-    expect(changeBar?.textContent).toContain("−2 deletions");
-
-    const toggles = view.querySelectorAll<HTMLInputElement>(
-      ".repository-sync-preview-toggles input[type='checkbox']",
+    const changeChips = view.querySelector(".snapshot-compare .repository-change-chips");
+    expect(changeChips?.textContent).toContain("+4");
+    expect(changeChips?.getAttribute("title")).toBe(
+      "4 lines added, 2 lines removed from Before to After",
     );
-    expect([...toggles].map((toggle) => toggle.checked)).toEqual([true, true, false]);
+
+    const viewModes = view.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="View"] [role="radio"]',
+    );
+    expect([...viewModes].map((mode) => mode.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+      "false",
+    ]);
+    const toggles = view.querySelectorAll<HTMLButtonElement>(".snapshot-compare__toggles button");
+    expect([...toggles].map((toggle) => toggle.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+    ]);
 
     await act(async () => {
       view.querySelectorAll<HTMLElement>(".spatial-canvas")[0]?.dispatchEvent(
@@ -609,7 +648,7 @@ describe("RepositorySynchronization", () => {
     expect(worldTransforms[0]).toBe(worldTransforms[1]);
 
     // Dimming unchanged elements leaves changed and one-sided elements fully visible.
-    await click(toggles[2]);
+    await click(toggles[1]);
     const opacities = (id: string) =>
       [...view.querySelectorAll<HTMLElement>(`[data-canvas-element-id="${id}"]`)].map(
         (element) => element.style.opacity,
@@ -619,8 +658,9 @@ describe("RepositorySynchronization", () => {
     expect(opacities("current-only")).toEqual([""]);
     expect(opacities("historical-only")).toEqual([""]);
 
-    await click(toggles[0]);
-    expect(view.querySelector(".repository-sync-preview-canvases")).toBeNull();
+    await click(viewModes[1]);
+    expect(view.querySelectorAll(".snapshot-pane")).toHaveLength(1);
+    expect(view.querySelector(".snapshot-pane__role")?.textContent).toBe("Before");
     expect(view.querySelectorAll(".spatial-canvas.read-only")).toHaveLength(1);
 
     await click(
@@ -639,7 +679,12 @@ describe("RepositorySynchronization", () => {
     );
     const hierarchy = snapshotHierarchy();
     const historySnapshot = (commit: string, insertions: number, deletions: number) =>
-      jsonResponse({ commit, changes: { insertions, deletions }, hierarchy });
+      jsonResponse({
+        commit,
+        changes: { insertions, deletions },
+        pageChanges: insertions === 0 ? {} : { "section/page": { insertions, deletions } },
+        hierarchy,
+      });
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse({ available: true, configured: true }))
@@ -658,37 +703,57 @@ describe("RepositorySynchronization", () => {
     await renderSynchronization();
     await settle(10);
     await openDialog();
-    await click(
-      view.querySelector<HTMLButtonElement>(".repository-sync-actions button:last-child"),
-    );
+    await click(view.querySelector<HTMLButtonElement>(".repository-sync-history-button"));
     await settle(10);
 
-    for (const label of ["Older snapshot", "Newer snapshot"]) {
-      expect(
-        [...view.querySelectorAll<HTMLOptionElement>(`[aria-label="${label}"] option`)].map(
-          (option) => option.value,
-        ),
-      ).toContain("current");
-    }
-
-    const olderEntry = [
-      ...view.querySelectorAll<HTMLElement>(".repository-sync-commit-entry"),
-    ].find((entry) => entry.textContent?.includes("Older snapshot"));
-    await click(olderEntry?.querySelectorAll<HTMLButtonElement>("button")[1]);
-    await settle(10);
-
-    expect(view.querySelector<HTMLSelectElement>('[aria-label="Older snapshot"]')?.value).toBe(
-      olderCommit.commit,
-    );
-    expect(view.querySelector<HTMLSelectElement>('[aria-label="Newer snapshot"]')?.value).toBe(
-      newerCommit.commit,
-    );
-    expect(view.textContent).toContain(
-      "Reordered the selections so the comparison runs older → newer.",
-    );
+    const entries = [...view.querySelectorAll<HTMLElement>(".snapshot-timeline__item")];
     expect(
-      view.querySelector(".repository-sync-preview .repository-change-bar")?.textContent,
-    ).toContain("+8 insertions");
+      entries.map((entry) => entry.querySelector(".snapshot-timeline__title")?.textContent),
+    ).toEqual(["Current version", "Newer snapshot", "Older snapshot"]);
+
+    // Shift+click sets After; picking an older snapshot than Before swaps the pair into order.
+    await act(async () => {
+      entries[2]
+        ?.querySelector<HTMLButtonElement>(".snapshot-timeline__entry")
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      await Promise.resolve();
+    });
+    await settle(10);
+
+    expect(view.querySelector(".snapshot-timeline__item.is-before")?.textContent).toContain(
+      "Older snapshot",
+    );
+    expect(view.querySelector(".snapshot-timeline__item.is-after")?.textContent).toContain(
+      "Newer snapshot",
+    );
+    expect(view.querySelector(".snapshot-compare .repository-change-chips")?.textContent).toContain(
+      "+8",
+    );
+
+    // The page picker is a themed dropdown that shows each page's line changes.
+    expect(view.querySelector(".snapshot-compare select")).toBeNull();
+    await click(view.querySelector<HTMLButtonElement>('[aria-label="Comparison page"]'));
+    expect(
+      view.querySelector('[role="listbox"][aria-label="Comparison page"] [role="option"]')
+        ?.textContent,
+    ).toBe("Page+8−3");
+
+    // Right-clicking an entry opens the same actions as its ⋮ button.
+    await act(async () => {
+      view.querySelectorAll<HTMLButtonElement>(".snapshot-timeline__entry")[1]?.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 40,
+          clientY: 20,
+        }),
+      );
+      await Promise.resolve();
+    });
+    const menu = view.querySelector<HTMLElement>('.snapshot-timeline__item [role="menu"]');
+    expect(
+      [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])].map((item) => item.textContent),
+    ).toEqual(["Set as Before", "Set as After", "Restore this version…"]);
     expect(
       fetchMock.mock.calls
         .filter(([input]) => requestUrl(input) === "/api/repository-sync/history/snapshot")
@@ -732,14 +797,17 @@ describe("RepositorySynchronization", () => {
     await act(async () => {
       view.querySelector<HTMLButtonElement>(".repository-sync-button")?.click();
       await Promise.resolve();
-      view.querySelector<HTMLButtonElement>(".repository-sync-actions button:last-child")?.click();
+      view.querySelector<HTMLButtonElement>(".repository-sync-history-button")?.click();
       await new Promise((resolve) => window.setTimeout(resolve, 0));
       await new Promise((resolve) => window.setTimeout(resolve, 0));
     });
 
-    const restore = view.querySelector<HTMLButtonElement>(
-      ".repository-sync-history-dialog button.danger",
+    await click(
+      view.querySelectorAll<HTMLButtonElement>(
+        ".snapshot-timeline__item .snapshot-menu__trigger",
+      )[1],
     );
+    const restore = view.querySelector<HTMLButtonElement>(".snapshot-menu__popover button.danger");
     expect(restore?.disabled).toBe(false);
     await click(restore);
     await settle();

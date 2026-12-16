@@ -1,14 +1,9 @@
-import { SpatialCanvas } from "@squillpad/ui";
 import { useCallback, useRef } from "react";
 
-import { RepositoryChangeBar, RepositoryChangeSummary } from "./RepositoryChangeSummary";
+import { RepositoryChangeSummary } from "./RepositoryChangeSummary";
 import { RepositorySnapshotReview } from "./RepositorySnapshotReview";
-import { ToggleSwitch } from "./ToggleSwitch";
-import {
-  formatTimestamp,
-  type LoadedSnapshot,
-  type RepositorySynchronizationState,
-} from "./useRepositorySynchronization";
+import { SnapshotHistoryView } from "./SnapshotHistory";
+import type { RepositorySynchronizationState } from "./useRepositorySynchronization";
 import { useModalDialog } from "./useModalDialog";
 
 interface RepositorySynchronizationDialogProps {
@@ -33,55 +28,18 @@ export function RepositorySynchronizationDialogs({
     confirmation,
     confirmationInput,
     history,
-    olderSnapshotId,
-    newerSnapshotId,
-    olderSnapshot,
-    newerSnapshot,
-    selectedSectionId,
-    selectedPageId,
-    olderPage,
-    newerPage,
-    previewMode,
-    compareSnapshots,
-    synchronizeNavigation,
-    dimCommonElements,
-    orderSwapFlash,
-    orderSwapNotice,
     reloadRequested,
-    snapshotOptions,
-    olderSelection,
-    newerSelection,
-    comparisonSections,
-    selectedSection,
-    comparisonChanges,
-    previewPage,
-    previewCamerasLinked,
-    comparisonContentBounds,
-    dimmedPreviewElementIds,
-    comparisonCamera,
     setHistoryOpen,
     setUrl,
     setNote,
     setConfirmationInput,
-    setSelectedSectionId,
-    setSelectedPageId,
-    setLinkedCamera,
-    setPreviewMode,
-    setCompareSnapshots,
-    setSynchronizeNavigation,
-    setDimCommonElements,
     beginOperation,
     run,
     openHistory,
-    selectSnapshot,
-    requestRestore,
     confirmPending,
     closeSynchronization,
     handleResult,
     handleComparisonReview,
-    handleOlderCameraChange,
-    handleNewerCameraChange,
-    snapshotOptionLabel,
   } = state;
 
   const blocked = busy || reloadRequested;
@@ -143,24 +101,22 @@ export function RepositorySynchronizationDialogs({
                     role="tooltip"
                   >
                     <ol>
-                      <li>Use an empty repository or a valid SquillPad project at its root.</li>
+                      <li>Use an empty repository or one that already holds this project.</li>
                       <li>
                         Use an SSH URL such as <code>git@github.com:owner/repository.git</code>;
                         HTTPS URLs are not supported.
                       </li>
-                      <li>Configure SSH keys or an SSH agent outside SquillPad.</li>
+                      <li>Set up SSH keys or an SSH agent on this computer first.</li>
                       <li>
-                        Sync with GitHub compares both histories before pushing and opens a review
-                        when both changed.
+                        Snapshots are separate from live page sync and disk saves, and only this
+                        host can create them.
                       </li>
                     </ol>
                   </div>
                 </span>
               </div>
-              <p>
-                Snapshots copy this project's files to a dedicated GitHub repository so another host
-                can continue from them. They are separate from live page sync and disk saves. Only
-                this host can use them, and Git must already have SSH access on this computer.
+              <p className="repository-sync-subtitle">
+                Save versions of this project to GitHub so another host can continue from them.
               </p>
             </div>
             <button
@@ -168,6 +124,7 @@ export function RepositorySynchronizationDialogs({
               type="button"
               className="repository-sync-close"
               aria-label="Close GitHub snapshots"
+              title="Close"
               disabled={busy || reloadRequested}
               onClick={closeSynchronization}
             >
@@ -177,12 +134,13 @@ export function RepositorySynchronizationDialogs({
 
           {!status.configured ? (
             <section
+              className="repository-sync-card"
               aria-label={
                 needsSshMigration ? "Migrate GitHub repository" : "Connect GitHub repository"
               }
             >
               <label>
-                GitHub SSH repository URL
+                Repository SSH URL
                 <input
                   type="text"
                   autoCapitalize="none"
@@ -193,41 +151,40 @@ export function RepositorySynchronizationDialogs({
                   disabled={repositoryLinkDisabled}
                   onChange={(event) => setUrl(event.target.value)}
                 />
+                <small className="repository-sync-hint">
+                  {needsSshMigration
+                    ? "This project's current link isn't supported. Replace it with an SSH URL."
+                    : "SquillPad checks the repository before using it."}
+                </small>
               </label>
-              <p className="repository-sync-action-explanation">
-                {needsSshMigration
-                  ? "This project has a legacy or unsupported remote. Replace it with the SSH URL above before synchronizing."
-                  : "Use the exact SSH format git@github.com:owner/repository.git. Configure the SSH key or agent on this host before connecting."}
-              </p>
               <label>
-                {needsSshMigration ? "Optional snapshot note" : "Optional first snapshot note"}
+                {needsSshMigration ? "Snapshot note" : "First snapshot note"}
                 <input
                   value={note}
                   maxLength={200}
+                  placeholder="Optional"
                   disabled={busy}
                   onChange={(event) => setNote(event.target.value)}
                 />
               </label>
-              <button
-                type="button"
-                disabled={repositoryLinkDisabled || url.trim().length === 0}
-                onClick={() => void run("/api/repository-sync/configure", { url, note })}
-              >
-                {busy
-                  ? needsSshMigration
-                    ? "Migrating…"
-                    : "Checking repository…"
-                  : needsSshMigration
-                    ? "Save SSH link and inspect"
-                    : "Connect and inspect"}
-              </button>
+              <div className="repository-sync-button-row">
+                <button
+                  type="button"
+                  className={`repository-sync-run-button repository-sync-run-button--${theme}`}
+                  disabled={repositoryLinkDisabled || url.trim().length === 0}
+                  onClick={() => void run("/api/repository-sync/configure", { url, note })}
+                >
+                  {busy ? "Checking…" : needsSshMigration ? "Save link" : "Connect"}
+                </button>
+              </div>
             </section>
-          ) : (
+          ) : review !== undefined ? null : (
             <>
               <section className="repository-sync-repository" aria-label="Edit GitHub repository">
-                <label>
-                  GitHub SSH repository URL
+                <label htmlFor="repository-sync-url">Repository</label>
+                <div className="repository-sync-repository__row">
                   <input
+                    id="repository-sync-url"
                     type="text"
                     autoCapitalize="none"
                     autoComplete="off"
@@ -237,67 +194,63 @@ export function RepositorySynchronizationDialogs({
                     disabled={repositoryLinkDisabled}
                     onChange={(event) => setUrl(event.target.value)}
                   />
-                </label>
-                <p className="repository-sync-action-explanation">
-                  Change the link here to switch this host to another dedicated repository. The
-                  local snapshot history is preserved, and the new repository is inspected before it
-                  is used.
-                </p>
-                <button
-                  type="button"
-                  disabled={
-                    repositoryLinkDisabled ||
-                    url.trim().length === 0 ||
-                    url.trim() === status.remoteUrl
-                  }
-                  onClick={() => void run("/api/repository-sync/configure", { url, note })}
-                >
-                  {busy ? "Checking repository…" : "Save link and inspect"}
-                </button>
+                  {status.branch !== undefined && (
+                    <span className="repository-sync-branch" title="Branch">
+                      {status.branch}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    title="Check the new repository, then switch to it. Snapshot history on this host is kept."
+                    disabled={
+                      repositoryLinkDisabled ||
+                      url.trim().length === 0 ||
+                      url.trim() === status.remoteUrl
+                    }
+                    onClick={() => void run("/api/repository-sync/configure", { url, note })}
+                  >
+                    {busy ? "Checking…" : "Save link"}
+                  </button>
+                </div>
               </section>
               <section className="repository-sync-actions" aria-label="Sync with GitHub">
-                <p>
-                  <strong>{status.remoteUrl}</strong>
-                  {status.branch === undefined ? "" : ` · ${status.branch}`}
-                </p>
+                <RepositoryChangeSummary
+                  disabled={busy || historyOpen || review !== undefined || reloadRequested}
+                  onReview={handleComparisonReview}
+                  refreshToken={state.comparisonRefreshToken}
+                />
                 <label>
-                  Optional snapshot note
+                  Snapshot note
                   <input
                     value={note}
                     maxLength={200}
+                    placeholder="Optional: describe what changed"
                     disabled={busy}
                     onChange={(event) => setNote(event.target.value)}
                   />
                 </label>
-                <p className="repository-sync-action-explanation">
-                  <strong>Refresh</strong> fetches the GitHub branch and updates this comparison
-                  without changing either side. <strong>Sync with GitHub</strong> saves pending page
-                  changes, records a snapshot if anything changed, then compares it with GitHub.
-                  When both sides changed, a review asks which to keep before anything is
-                  overwritten.
-                </p>
-                <div>
+                <div className="repository-sync-button-row">
                   <button
                     type="button"
                     className={`repository-sync-run-button repository-sync-run-button--${theme}`}
                     disabled={busy || review !== undefined || reloadRequested}
                     onClick={() => void run("/api/repository-sync/run", { note })}
                   >
-                    {busy ? "Checking…" : "Sync with GitHub"}
+                    {busy ? "Syncing…" : "Sync with GitHub"}
                   </button>
                   <button
                     type="button"
+                    className="repository-sync-history-button"
                     disabled={busy || review !== undefined || reloadRequested}
                     onClick={openHistory}
                   >
-                    Previous snapshots
+                    Snapshot history
                   </button>
                 </div>
-                <RepositoryChangeSummary
-                  disabled={busy || historyOpen || review !== undefined || reloadRequested}
-                  onReview={handleComparisonReview}
-                  refreshToken={state.comparisonRefreshToken}
-                />
+                <small className="repository-sync-hint">
+                  Syncing saves open pages, records a snapshot, and compares it with GitHub. If both
+                  sides changed, you review them before anything is overwritten.
+                </small>
               </section>
             </>
           )}
@@ -305,9 +258,9 @@ export function RepositorySynchronizationDialogs({
           {message !== undefined && <p className="repository-sync-message">{message}</p>}
           {error !== undefined && (
             <div className="repository-sync-error" role="alert">
-              <strong>Sync with GitHub stopped.</strong>
+              <strong>Sync stopped.</strong>
               <p>{error}</p>
-              <p>GitHub history was not overwritten. Fix the problem above, then try again.</p>
+              <p>Nothing on GitHub was overwritten. Fix the problem, then try again.</p>
             </div>
           )}
 
@@ -326,10 +279,10 @@ export function RepositorySynchronizationDialogs({
               className="repository-sync-confirmation"
               aria-label="Confirm destructive action"
             >
-              <h3>Final confirmation</h3>
+              <h3>Confirm this change</h3>
               {confirmation.deletedPaths.length > 0 ? (
                 <>
-                  <p>The chosen snapshot removes these current paths:</p>
+                  <p>This removes the following project files:</p>
                   <ul>
                     {confirmation.deletedPaths.map((path) => (
                       <li key={path}>{path}</li>
@@ -338,8 +291,7 @@ export function RepositorySynchronizationDialogs({
                 </>
               ) : (
                 <p>
-                  This replaces the project files on this host and the snapshot other hosts sync
-                  from.
+                  This replaces the project on this host and on GitHub, where other hosts sync from.
                 </p>
               )}
               <label>
@@ -355,7 +307,7 @@ export function RepositorySynchronizationDialogs({
                 disabled={busy || confirmationInput !== confirmation.phrase}
                 onClick={confirmPending}
               >
-                Confirm snapshot change
+                Replace project
               </button>
             </section>
           )}
@@ -373,14 +325,17 @@ export function RepositorySynchronizationDialogs({
         >
           <header>
             <div>
-              <h2 id="repository-sync-history-title">Compare snapshots</h2>
-              <p>Pick any two snapshots to inspect the project as it changed over time.</p>
+              <h2 id="repository-sync-history-title">Snapshot history</h2>
+              <p className="repository-sync-subtitle">
+                See how the project changed between any two snapshots.
+              </p>
             </div>
             <button
               ref={historyCloseRef}
               type="button"
               className="repository-sync-close"
-              aria-label="Close previous snapshots"
+              aria-label="Close snapshot history"
+              title="Close"
               disabled={busy || reloadRequested}
               onClick={() => {
                 if (!busy && !reloadRequested) setHistoryOpen(false);
@@ -392,384 +347,29 @@ export function RepositorySynchronizationDialogs({
 
           {history === undefined ? (
             error === undefined ? (
-              <p>Loading previous snapshots…</p>
+              <p className="snapshot-compare__status">Loading snapshot history…</p>
             ) : (
               <div className="repository-sync-error" role="alert">
-                <strong>History could not be loaded.</strong>
+                <strong>Snapshot history couldn't be loaded.</strong>
                 <p>{error}</p>
               </div>
             )
           ) : (
-            <>
+            <div className="snapshot-history-body">
               {error !== undefined && (
                 <div className="repository-sync-error" role="alert">
-                  <strong>History action stopped.</strong>
+                  <strong>That action didn't finish.</strong>
                   <p>{error}</p>
                 </div>
               )}
               {history.length === 0 ? (
-                <p>No previous snapshots are available.</p>
+                <p className="snapshot-compare__status">
+                  No snapshots yet. Sync with GitHub to record the first one.
+                </p>
               ) : (
-                <section className="repository-sync-history" aria-label="Snapshot comparison">
-                  <div className="repository-sync-history-layout">
-                    <aside
-                      className="repository-sync-history-sidebar"
-                      aria-label="Choose snapshots"
-                    >
-                      <div className="repository-sync-snapshot-pickers">
-                        <h3>Choose snapshots</h3>
-                        <p>
-                          The left side is always older. Pick either side; reverse selections are
-                          reordered automatically.
-                        </p>
-                        <label>
-                          Older snapshot
-                          <select
-                            aria-label="Older snapshot"
-                            value={olderSnapshotId ?? ""}
-                            disabled={busy || reloadRequested}
-                            onChange={(event) => selectSnapshot("older", event.target.value)}
-                          >
-                            {snapshotOptions.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {snapshotOptionLabel(option)}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          Newer snapshot
-                          <select
-                            aria-label="Newer snapshot"
-                            value={newerSnapshotId ?? ""}
-                            disabled={busy || reloadRequested}
-                            onChange={(event) => selectSnapshot("newer", event.target.value)}
-                          >
-                            {snapshotOptions.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {snapshotOptionLabel(option)}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        {orderSwapNotice !== undefined && (
-                          <p className="repository-sync-order-notice" role="status">
-                            {orderSwapNotice}
-                          </p>
-                        )}
-                      </div>
-                      <div className="repository-sync-history-list-heading">
-                        <h3>Saved snapshots</h3>
-                        <span>{history.length}</span>
-                      </div>
-                      <ol className="repository-sync-commit-list" aria-label="Saved snapshots">
-                        {history.map((commit) => (
-                          <li key={commit.commit}>
-                            <div className="repository-sync-commit-entry">
-                              <strong>{commit.message}</strong>
-                              <span>{formatTimestamp(commit.timestamp)}</span>
-                              <span>
-                                {commit.affectedPages.length === 0
-                                  ? `${commit.changedPaths.length} project file(s)`
-                                  : commit.affectedPages.map((page) => page.title).join(", ")}
-                              </span>
-                              <div className="repository-sync-commit-entry-actions">
-                                <button
-                                  type="button"
-                                  className={olderSnapshotId === commit.commit ? "is-active" : ""}
-                                  disabled={busy || reloadRequested}
-                                  aria-label={`Use ${commit.message} as older snapshot`}
-                                  onClick={() => selectSnapshot("older", commit.commit)}
-                                >
-                                  Older
-                                </button>
-                                <button
-                                  type="button"
-                                  className={newerSnapshotId === commit.commit ? "is-active" : ""}
-                                  disabled={busy || reloadRequested}
-                                  aria-label={`Use ${commit.message} as newer snapshot`}
-                                  onClick={() => selectSnapshot("newer", commit.commit)}
-                                >
-                                  Newer
-                                </button>
-                              </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    </aside>
-
-                    {olderSnapshot !== undefined && newerSnapshot !== undefined ? (
-                      <div className="repository-sync-preview">
-                        <div className="repository-sync-snapshot-meta-grid">
-                          <SnapshotMeta label="Older snapshot" snapshot={olderSnapshot} />
-                          <SnapshotMeta label="Newer snapshot" snapshot={newerSnapshot} />
-                        </div>
-                        {comparisonChanges !== undefined ? (
-                          <RepositoryChangeBar label="Older → newer" changes={comparisonChanges} />
-                        ) : (
-                          <p className="repository-sync-preview-direction">
-                            Choose two different snapshots to measure their changes.
-                          </p>
-                        )}
-                        <div className="repository-sync-preview-controls">
-                          <label>
-                            Section
-                            <select
-                              aria-label="Comparison section"
-                              value={selectedSectionId ?? ""}
-                              disabled={busy || reloadRequested}
-                              onChange={(event) => {
-                                const section = comparisonSections.find(
-                                  (candidate) => candidate.id === event.target.value,
-                                );
-                                setSelectedSectionId(section?.id);
-                                setSelectedPageId(section?.pages[0]?.id);
-                              }}
-                            >
-                              {comparisonSections.map((section) => (
-                                <option key={section.id} value={section.id}>
-                                  {section.title}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label>
-                            Page
-                            <select
-                              aria-label="Comparison page"
-                              value={selectedPageId ?? ""}
-                              disabled={busy || reloadRequested}
-                              onChange={(event) => setSelectedPageId(event.target.value)}
-                            >
-                              {selectedSection?.pages.map((page) => (
-                                <option key={page.id} value={page.id}>
-                                  {page.title}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          {!compareSnapshots && (
-                            <div role="group" aria-label="Preview snapshot">
-                              <button
-                                type="button"
-                                className={previewMode === "older" ? "is-active" : ""}
-                                disabled={busy || reloadRequested || olderPage === undefined}
-                                onClick={() => setPreviewMode("older")}
-                              >
-                                Older
-                              </button>
-                              <button
-                                type="button"
-                                className={previewMode === "newer" ? "is-active" : ""}
-                                disabled={busy || reloadRequested || newerPage === undefined}
-                                onClick={() => setPreviewMode("newer")}
-                              >
-                                Newer
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                        <div
-                          className="repository-sync-preview-toggles"
-                          role="group"
-                          aria-label="Snapshot comparison"
-                        >
-                          <ToggleSwitch
-                            className="repository-sync-toggle"
-                            checked={compareSnapshots}
-                            disabled={
-                              busy ||
-                              reloadRequested ||
-                              (olderPage === undefined && newerPage === undefined)
-                            }
-                            label="Compare snapshots"
-                            onChange={(checked) => {
-                              setCompareSnapshots(checked);
-                              if (checked && synchronizeNavigation) {
-                                setLinkedCamera(state.olderCamera ?? state.newerCamera);
-                              }
-                            }}
-                          />
-                          <ToggleSwitch
-                            className="repository-sync-toggle"
-                            checked={synchronizeNavigation}
-                            disabled={
-                              busy ||
-                              reloadRequested ||
-                              !compareSnapshots ||
-                              olderPage === undefined ||
-                              newerPage === undefined
-                            }
-                            label="Link pan and zoom"
-                            onChange={(checked) => {
-                              setSynchronizeNavigation(checked);
-                              if (checked && compareSnapshots) {
-                                setLinkedCamera(state.olderCamera ?? state.newerCamera);
-                              }
-                            }}
-                          />
-                          <ToggleSwitch
-                            className="repository-sync-toggle"
-                            checked={dimCommonElements}
-                            disabled={
-                              busy ||
-                              reloadRequested ||
-                              !compareSnapshots ||
-                              olderPage === undefined ||
-                              newerPage === undefined
-                            }
-                            label="Dim unchanged elements"
-                            title="Reduce unchanged elements to 25% opacity"
-                            onChange={(checked) => setDimCommonElements(checked)}
-                          />
-                        </div>
-                        {compareSnapshots && olderPage === undefined && newerPage === undefined ? (
-                          <p>Loading the selected page previews…</p>
-                        ) : compareSnapshots ? (
-                          <>
-                            <p className="visually-hidden">
-                              Side-by-side read-only comparison from the older snapshot to the newer
-                              snapshot.
-                            </p>
-                            <div
-                              className={`repository-sync-preview-canvases${orderSwapFlash ? " repository-sync-preview-canvases--swap" : ""}`}
-                              role="group"
-                              aria-label="Older and newer canvases"
-                            >
-                              <div className="repository-sync-preview-canvas">
-                                <h4>Older snapshot</h4>
-                                {olderPage === undefined ? (
-                                  <div className="repository-sync-missing-page">
-                                    <p>This page is not present in the older snapshot.</p>
-                                  </div>
-                                ) : (
-                                  <div className="repository-sync-canvas-preview">
-                                    <SpatialCanvas
-                                      key={`${olderSnapshot.option.id}:${selectedPageId}:older`}
-                                      {...(previewCamerasLinked && comparisonCamera !== undefined
-                                        ? { camera: comparisonCamera }
-                                        : {})}
-                                      {...(comparisonContentBounds === undefined
-                                        ? {}
-                                        : { contentBounds: comparisonContentBounds })}
-                                      {...(dimmedPreviewElementIds === undefined
-                                        ? {}
-                                        : { dimmedElementIds: dimmedPreviewElementIds })}
-                                      elements={olderPage.canvas}
-                                      layers={olderPage.layers}
-                                      markdownSources={olderPage.markdown}
-                                      onCameraChange={handleOlderCameraChange}
-                                      pageId={olderPage.manifest.id}
-                                      readOnly
-                                      theme={theme}
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                              <div className="repository-sync-preview-canvas">
-                                <h4>Newer snapshot</h4>
-                                {newerPage === undefined ? (
-                                  <div className="repository-sync-missing-page">
-                                    <p>This page is not present in the newer snapshot.</p>
-                                  </div>
-                                ) : (
-                                  <div className="repository-sync-canvas-preview">
-                                    <SpatialCanvas
-                                      key={`${newerSnapshot.option.id}:${selectedPageId}:newer`}
-                                      {...(previewCamerasLinked && comparisonCamera !== undefined
-                                        ? { camera: comparisonCamera }
-                                        : {})}
-                                      {...(comparisonContentBounds === undefined
-                                        ? {}
-                                        : { contentBounds: comparisonContentBounds })}
-                                      {...(dimmedPreviewElementIds === undefined
-                                        ? {}
-                                        : { dimmedElementIds: dimmedPreviewElementIds })}
-                                      elements={newerPage.canvas}
-                                      layers={newerPage.layers}
-                                      markdownSources={newerPage.markdown}
-                                      onCameraChange={handleNewerCameraChange}
-                                      pageId={newerPage.manifest.id}
-                                      readOnly
-                                      theme={theme}
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </>
-                        ) : previewPage === undefined ? (
-                          <p>Loading the selected page preview…</p>
-                        ) : (
-                          <>
-                            <p className="visually-hidden">
-                              Read-only {previewMode} snapshot preview containing{" "}
-                              {previewPage.canvas.length} canvas objects.
-                            </p>
-                            <div className="repository-sync-canvas-preview">
-                              <SpatialCanvas
-                                key={`${olderSnapshot.option.id}:${newerSnapshot.option.id}:${selectedPageId}:${previewMode}`}
-                                elements={previewPage.canvas}
-                                layers={previewPage.layers}
-                                markdownSources={previewPage.markdown}
-                                onCameraChange={
-                                  previewMode === "newer"
-                                    ? handleNewerCameraChange
-                                    : handleOlderCameraChange
-                                }
-                                pageId={previewPage.manifest.id}
-                                readOnly
-                                theme={theme}
-                              />
-                            </div>
-                          </>
-                        )}
-                        <details>
-                          <summary>Snapshot details</summary>
-                          <div className="repository-sync-snapshot-details">
-                            {([olderSelection, newerSelection] as const).map((option, index) =>
-                              option?.commit === undefined ? null : (
-                                <div key={option.id}>
-                                  <strong>{index === 0 ? "Older" : "Newer"}</strong>
-                                  <span>{option.commit.author}</span>
-                                  <code>{option.commit.commit.slice(0, 7)}</code>
-                                  <span>{option.commit.changedPaths.length} changed file(s)</span>
-                                </div>
-                              ),
-                            )}
-                          </div>
-                        </details>
-                        <div className="repository-sync-preview-actions">
-                          {olderSelection?.commit !== undefined && (
-                            <button
-                              type="button"
-                              className="danger"
-                              disabled={busy || reloadRequested}
-                              onClick={() => void requestRestore(olderSelection.commit!)}
-                            >
-                              Restore older snapshot…
-                            </button>
-                          )}
-                          {newerSelection?.commit !== undefined && (
-                            <button
-                              type="button"
-                              className="danger"
-                              disabled={busy || reloadRequested}
-                              onClick={() => void requestRestore(newerSelection.commit!)}
-                            >
-                              Restore newer snapshot…
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <p>Loading the selected snapshots…</p>
-                    )}
-                  </div>
-                </section>
+                <SnapshotHistoryView state={state} theme={theme} />
               )}
-            </>
+            </div>
           )}
         </dialog>
       )}
@@ -813,30 +413,5 @@ function RepositorySyncCloseIcon() {
         strokeWidth="1.8"
       />
     </svg>
-  );
-}
-
-function SnapshotMeta({
-  label,
-  snapshot,
-}: {
-  readonly label: string;
-  readonly snapshot: LoadedSnapshot;
-}) {
-  const commit = snapshot.option.commit;
-  return (
-    <div className="repository-sync-snapshot-meta">
-      <strong>{label}</strong>
-      <span>{commit?.message ?? "Live host contents"}</span>
-      {commit === undefined ? (
-        <span>Current snapshot</span>
-      ) : (
-        <>
-          <span>{formatTimestamp(commit.timestamp)}</span>
-          <span>{commit.author}</span>
-          <code>{commit.commit.slice(0, 7)}</code>
-        </>
-      )}
-    </div>
   );
 }

@@ -72,6 +72,7 @@ export function RepositoryChangeSummary({
           type="button"
           disabled={disabled || loading}
           aria-label="Refresh change comparison"
+          title="Fetch GitHub and recount. Nothing is changed."
           onClick={() => setManualRefresh((value) => value + 1)}
         >
           {loading ? "Checking…" : "Refresh"}
@@ -83,13 +84,13 @@ export function RepositoryChangeSummary({
         </p>
       ) : comparison?.configured === false ? (
         <p className="repository-change-summary__status">
-          Connect a repository to compare changes.
+          Connect a repository to see pending changes.
         </p>
       ) : comparison?.configured === true ? (
         comparison.outcome === "conflict" ? (
           <div className="repository-change-summary__conflict">
-            <RepositoryChangeBar label="Publish local" changes={comparison.publishLocal} />
-            <RepositoryChangeBar label="Apply remote" changes={comparison.applyRemote} />
+            <RepositoryChangeBar label="Send to GitHub" changes={comparison.publishLocal} />
+            <RepositoryChangeBar label="Get from GitHub" changes={comparison.applyRemote} />
           </div>
         ) : (
           <RepositoryChangeBar
@@ -102,11 +103,9 @@ export function RepositoryChangeSummary({
           />
         )
       ) : disabled && comparison === undefined ? (
-        <p className="repository-change-summary__status">
-          Comparison paused while a repository review or action is active.
-        </p>
+        <p className="repository-change-summary__status">Paused during a review.</p>
       ) : (
-        <p className="repository-change-summary__status">Measuring saved notebook changes…</p>
+        <p className="repository-change-summary__status">Measuring changes…</p>
       )}
     </section>
   );
@@ -122,22 +121,17 @@ export function RepositoryChangeBar({
   const total = changes.insertions + changes.deletions;
   const insertionWidth = total === 0 ? 0 : (changes.insertions / total) * 100;
   const deletionWidth = total === 0 ? 0 : 100 - insertionWidth;
-  const description = `${label}: ${formatCount(changes.insertions, "insertion")}, ${formatCount(changes.deletions, "deletion")}`;
   return (
     <div className="repository-change-bar">
       <div className="repository-change-bar__labels">
         <span>{label}</span>
-        <span>
-          <span className="repository-change-bar__insertions">
-            +{changes.insertions} {pluralize(changes.insertions, "insertion")}
-          </span>
-          <span aria-hidden="true"> · </span>
-          <span className="repository-change-bar__deletions">
-            −{changes.deletions} {pluralize(changes.deletions, "deletion")}
-          </span>
-        </span>
+        <ChangeCounts changes={changes} />
       </div>
-      <div className="repository-change-bar__track" role="img" aria-label={description}>
+      <div
+        className="repository-change-bar__track"
+        role="img"
+        aria-label={`${label}: ${describeChanges(changes)}`}
+      >
         <span
           className="repository-change-bar__segment repository-change-bar__segment--insertions"
           style={{ width: `${insertionWidth}%` }}
@@ -151,9 +145,50 @@ export function RepositoryChangeBar({
   );
 }
 
+/** Compact "+8 −3" counts with a short proportion bar, for toolbars. */
+export function RepositoryChangeChips({
+  changes,
+  context,
+}: {
+  readonly changes: RepositoryLineChanges;
+  readonly context: string;
+}) {
+  const total = changes.insertions + changes.deletions;
+  const insertionWidth = total === 0 ? 0 : (changes.insertions / total) * 100;
+  const description = `${describeChanges(changes)} ${context}`;
+  return (
+    <span className="repository-change-chips" title={description} aria-label={description}>
+      <ChangeCounts changes={changes} />
+      <span className="repository-change-chips__track" aria-hidden="true">
+        <span
+          className="repository-change-bar__segment--insertions"
+          style={{ width: `${insertionWidth}%` }}
+        />
+        <span
+          className="repository-change-bar__segment--deletions"
+          style={{ width: `${total === 0 ? 0 : 100 - insertionWidth}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+function ChangeCounts({ changes }: { readonly changes: RepositoryLineChanges }) {
+  return (
+    <span className="repository-change-counts" aria-hidden="true">
+      <span className="repository-change-bar__insertions">+{changes.insertions}</span>
+      <span className="repository-change-bar__deletions">−{changes.deletions}</span>
+    </span>
+  );
+}
+
+function describeChanges(changes: RepositoryLineChanges): string {
+  return `${formatCount(changes.insertions, "line")} added, ${formatCount(changes.deletions, "line")} removed`;
+}
+
 function comparisonLabel(outcome: Exclude<RepositoryComparison, { configured: false }>["outcome"]) {
-  if (outcome === "publish-local") return "Publish local";
-  if (outcome === "apply-remote") return "Apply remote";
+  if (outcome === "publish-local") return "Send to GitHub";
+  if (outcome === "apply-remote") return "Get from GitHub";
   return "Up to date";
 }
 

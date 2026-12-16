@@ -35,6 +35,7 @@ export interface HistoricalSnapshot {
   readonly commit: string;
   readonly hierarchy: NotebookHierarchy;
   readonly changes: RepositoryLineChanges;
+  readonly pageChanges?: Readonly<Record<string, RepositoryLineChanges>>;
 }
 
 export const CURRENT_SNAPSHOT_ID = "current";
@@ -48,6 +49,7 @@ export interface LoadedSnapshot {
   readonly option: SnapshotOption;
   readonly hierarchy: NotebookHierarchy;
   readonly changes?: RepositoryLineChanges;
+  readonly pageChanges?: Readonly<Record<string, RepositoryLineChanges>>;
 }
 
 export interface ComparisonSection {
@@ -97,7 +99,6 @@ export interface RepositorySynchronizationState {
   readonly newerCamera: Camera | undefined;
   readonly linkedCamera: Camera | undefined;
   readonly orderSwapFlash: boolean;
-  readonly orderSwapNotice: string | undefined;
   readonly reloadRequested: boolean;
   readonly comparisonRefreshToken: number;
   readonly snapshotOptions: readonly SnapshotOption[];
@@ -106,6 +107,7 @@ export interface RepositorySynchronizationState {
   readonly comparisonSections: readonly ComparisonSection[];
   readonly selectedSection: ComparisonSection | undefined;
   readonly comparisonChanges: RepositoryLineChanges | undefined;
+  readonly comparisonPageChanges: Readonly<Record<string, RepositoryLineChanges>> | undefined;
   readonly previewPage: PreviewPage | undefined;
   readonly previewCamerasLinked: boolean;
   readonly comparisonContentBounds: Bounds | undefined;
@@ -134,7 +136,6 @@ export interface RepositorySynchronizationState {
   readonly handleComparisonReview: (review: RepositorySnapshotReviewState) => void;
   readonly handleOlderCameraChange: (camera: Camera) => void;
   readonly handleNewerCameraChange: (camera: Camera) => void;
-  readonly snapshotOptionLabel: (option: SnapshotOption) => string;
   readonly syncNow: () => void;
 }
 
@@ -171,7 +172,6 @@ export function useRepositorySynchronization(
   const [newerCamera, setNewerCamera] = useState<Camera>();
   const [linkedCamera, setLinkedCamera] = useState<Camera>();
   const [orderSwapFlash, setOrderSwapFlash] = useState(false);
-  const [orderSwapNotice, setOrderSwapNotice] = useState<string>();
   const [comparisonRefreshToken, setComparisonRefreshToken] = useState(0);
   const [reloadRequested, setReloadRequested] = useState(false);
   const orderSwapTimer = useRef<number | undefined>(undefined);
@@ -240,15 +240,12 @@ export function useRepositorySynchronization(
       setOlderSnapshotId(normalized.olderId);
       setNewerSnapshotId(normalized.newerId);
       if (normalized.swapped) {
-        setOrderSwapNotice("Reordered the selections so the comparison runs older → newer.");
         setOrderSwapFlash(false);
         if (orderSwapTimer.current !== undefined) window.clearTimeout(orderSwapTimer.current);
         orderSwapTimer.current = window.setTimeout(() => {
           setOrderSwapFlash(true);
           orderSwapTimer.current = window.setTimeout(() => setOrderSwapFlash(false), 850);
         }, 0);
-      } else {
-        setOrderSwapNotice(undefined);
       }
     },
     [history, newerSnapshotId, olderSnapshotId],
@@ -300,9 +297,16 @@ export function useRepositorySynchronization(
     [newerSnapshot?.hierarchy, olderSnapshot?.hierarchy],
   );
   const selectedSection = comparisonSections.find((section) => section.id === selectedSectionId);
-  const comparisonChanges =
-    newerSnapshot?.changes ??
-    (newerSelection?.id === CURRENT_SNAPSHOT_ID ? olderSnapshot?.changes : undefined);
+  // The newer side carries changes measured against the older commit; when the newer side is the
+  // live project, the older commit carries changes measured against the working tree.
+  const comparisonSource =
+    newerSnapshot?.changes !== undefined
+      ? newerSnapshot
+      : newerSelection?.id === CURRENT_SNAPSHOT_ID
+        ? olderSnapshot
+        : undefined;
+  const comparisonChanges = comparisonSource?.changes;
+  const comparisonPageChanges = comparisonSource?.pageChanges;
   const previewPage = previewMode === "older" ? olderPage : newerPage;
   const previewCamerasLinked =
     compareSnapshots && synchronizeNavigation && olderPage !== undefined && newerPage !== undefined;
@@ -469,7 +473,6 @@ export function useRepositorySynchronization(
     setNewerCamera(undefined);
     setLinkedCamera(undefined);
     setOrderSwapFlash(false);
-    setOrderSwapNotice(undefined);
     try {
       const response = await fetchJson<{ readonly commits: readonly CommitSummary[] }>(
         "/api/repository-sync/history",
@@ -556,12 +559,6 @@ export function useRepositorySynchronization(
     if (status?.configured === true) void run("/api/repository-sync/run", { note });
   }, [busy, note, reloadRequested, review, run, status]);
 
-  const snapshotOptionLabel = useCallback((option: SnapshotOption): string => {
-    return option.commit === undefined
-      ? "Current snapshot (live)"
-      : `${option.commit.message} · ${formatTimestamp(option.commit.timestamp)}`;
-  }, []);
-
   return {
     status,
     open,
@@ -591,7 +588,6 @@ export function useRepositorySynchronization(
     newerCamera,
     linkedCamera,
     orderSwapFlash,
-    orderSwapNotice,
     reloadRequested,
     comparisonRefreshToken,
     snapshotOptions,
@@ -600,6 +596,7 @@ export function useRepositorySynchronization(
     comparisonSections,
     selectedSection,
     comparisonChanges,
+    comparisonPageChanges,
     previewPage,
     previewCamerasLinked,
     comparisonContentBounds,
@@ -628,7 +625,6 @@ export function useRepositorySynchronization(
     handleComparisonReview,
     handleOlderCameraChange,
     handleNewerCameraChange,
-    snapshotOptionLabel,
     syncNow,
   };
 }
@@ -647,7 +643,12 @@ async function loadSnapshot(option: SnapshotOption, compareTo?: string): Promise
       ...(compareTo === undefined ? {} : { compareTo }),
     }),
   });
-  return { option, hierarchy: snapshot.hierarchy, changes: snapshot.changes };
+  return {
+    option,
+    hierarchy: snapshot.hierarchy,
+    changes: snapshot.changes,
+    ...(snapshot.pageChanges === undefined ? {} : { pageChanges: snapshot.pageChanges }),
+  };
 }
 
 async function loadPreviewPage(

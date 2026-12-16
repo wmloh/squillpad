@@ -173,10 +173,14 @@ export function useModalDialog({
       requestDismiss();
     },
     onCancel: (event: SyntheticEvent<HTMLDialogElement>) => {
+      // React propagates a nested dialog's cancel to its ancestors; only handle our own.
+      if (event.target !== event.currentTarget) return;
       event.preventDefault();
       requestDismiss();
     },
-    onClose: () => {
+    onClose: (event: SyntheticEvent<HTMLDialogElement>) => {
+      // Closing a nested dialog, such as a confirmation, must not dismiss this one.
+      if (event.target !== event.currentTarget) return;
       const dialog = dialogRef.current;
       if (closingRef.current || dialog === null) return;
       // Browsers may force-close a dialog after repeated cancel requests; keep it modal while
