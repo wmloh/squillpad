@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { validateCanvasRecord, type ShapeCanvasRecord } from "./canonical-format.js";
 import { elementBounds, resizeElement } from "./canvas-elements.js";
 import {
+  arrowCurve,
+  arrowPoints,
+  moveShapeEditPoint,
   moveTriangleVertex,
+  quadraticCurvePoint,
   normalizeShapeRotation,
   resizeBoxShapeInFrame,
   resizeTableShape,
@@ -186,5 +190,67 @@ describe("table geometry", () => {
   it("stays page-aligned when asked to rotate", () => {
     const grid = table(0);
     expect(rotateShape(grid, 30)).toBe(grid);
+  });
+});
+
+describe("curved arrows", () => {
+  const curved: ShapeCanvasRecord = {
+    id: "323e4567-e89b-42d3-a456-426614174002",
+    kind: "shape",
+    position: [100, 100],
+    z: 0,
+    geometry: { kind: "arrow", start: [0, 100], end: [200, 100], via: [50, 0] },
+    style,
+  };
+
+  it("validates a via point on arrows only", () => {
+    expect(validateCanvasRecord(curved).success).toBe(true);
+    const line = { ...curved, geometry: { ...curved.geometry, kind: "line" } };
+    expect(validateCanvasRecord(line).success).toBe(false);
+  });
+
+  it("passes through all three points and bounds the whole curve", () => {
+    const curve = arrowCurve(curved as Parameters<typeof arrowCurve>[0]);
+    const via = { x: 150, y: 100 };
+    const closest = Math.min(
+      ...Array.from({ length: 1001 }, (_, index) => {
+        const point = quadraticCurvePoint(curve, index / 1000);
+        return Math.hypot(point.x - via.x, point.y - via.y);
+      }),
+    );
+    expect(closest).toBeLessThan(0.5);
+    expect(quadraticCurvePoint(curve, 0)).toEqual({ x: 100, y: 200 });
+    expect(quadraticCurvePoint(curve, 1)).toEqual({ x: 300, y: 200 });
+    // The curve bulges above the through point, and the bounds follow it.
+    const bounds = elementBounds(curved);
+    expect(bounds.y).toBeLessThan(100 - style.strokeWidth / 2);
+    const top = Math.min(
+      ...Array.from({ length: 1001 }, (_, index) => quadraticCurvePoint(curve, index / 1000).y),
+    );
+    expect(bounds.y).toBeCloseTo(top - style.strokeWidth / 2, 6);
+  });
+
+  it("keeps its bend through rotation, resizing and point edits", () => {
+    const turned = rotateShape(curved, 180);
+    expect(turned.geometry.kind === "arrow" && turned.geometry.via).toBeTruthy();
+    expect(rotateShape(turned, 180).geometry).toEqual(curved.geometry);
+
+    const bounds = elementBounds(curved);
+    const [resized] = resizeElement([curved], curved.id, {
+      ...bounds,
+      width: bounds.width * 2,
+    });
+    expect(resized?.kind === "shape" && resized.geometry.kind === "arrow").toBe(true);
+    if (resized?.kind === "shape" && resized.geometry.kind === "arrow") {
+      expect(resized.geometry.via).toBeDefined();
+    }
+
+    const moved = moveShapeEditPoint(curved, 1, { x: 200, y: 300 });
+    expect(arrowPoints(moved)).toEqual([
+      { x: 100, y: 200 },
+      { x: 200, y: 300 },
+      { x: 300, y: 200 },
+    ]);
+    expect(moveShapeEditPoint(curved, 3, { x: 0, y: 0 })).toBe(curved);
   });
 });

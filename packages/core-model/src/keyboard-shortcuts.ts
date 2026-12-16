@@ -39,6 +39,13 @@ export const SHORTCUT_COMMANDS = [
   },
   { id: "tool.eraser", label: "Eraser", group: "Tools", scope: "canvas", defaults: ["E"] },
   { id: "tool.laser", label: "Laser pointer", group: "Tools", scope: "canvas", defaults: ["L"] },
+  {
+    id: "tool.curvedArrow",
+    label: "Curved arrow",
+    group: "Tools",
+    scope: "canvas",
+    defaults: [],
+  },
   { id: "palette.1", label: "Palette color 1", group: "Colors", scope: "canvas", defaults: ["1"] },
   { id: "palette.2", label: "Palette color 2", group: "Colors", scope: "canvas", defaults: ["2"] },
   { id: "palette.3", label: "Palette color 3", group: "Colors", scope: "canvas", defaults: ["3"] },

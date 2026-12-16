@@ -1,4 +1,6 @@
 import {
+  arrowFromPoints,
+  arrowHeadAngle,
   canonicalCoordinate,
   elementBounds,
   isLockedElement,
@@ -77,6 +79,45 @@ export function createShapeRecord(
     geometry,
     style: { ...style, strokeWidth: clampShapeWidth(style.strokeWidth) },
   };
+}
+
+/**
+ * Creates an arrow from its placed points. Without a bend point it is straight; with one it
+ * curves through that point. Shift snaps the end to 45° steps, or a bend onto the perpendicular
+ * bisector of start and end so the curve is symmetric.
+ */
+export function createCurvedArrowRecord(
+  id: string,
+  z: number,
+  start: Point,
+  end: Point,
+  bend: Point | undefined,
+  style: ShapeStyle,
+  constrained = false,
+): ShapeCanvasRecord {
+  const via = bend === undefined ? undefined : constrained ? symmetricBend(start, end, bend) : bend;
+  const finish = bend === undefined && constrained ? constrainEnd("arrow", start, end) : end;
+  return {
+    id,
+    kind: "shape",
+    z,
+    ...arrowFromPoints("arrow", start, finish, via),
+    style: { ...style, fillColor: null, strokeWidth: clampShapeWidth(style.strokeWidth) },
+  };
+}
+
+/** Snaps the end of a curved arrow being placed to 45° steps from its start. */
+export function constrainCurvedArrowEnd(start: Point, end: Point): Point {
+  return constrainEnd("arrow", start, end);
+}
+
+function symmetricBend(start: Point, end: Point, bend: Point): Point {
+  const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  if (length === 0) return bend;
+  const normal = { x: -(end.y - start.y) / length, y: (end.x - start.x) / length };
+  const offset = (bend.x - middle.x) * normal.x + (bend.y - middle.y) * normal.y;
+  return { x: middle.x + normal.x * offset, y: middle.y + normal.y * offset };
 }
 
 /**
@@ -590,9 +631,8 @@ function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Poi
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const shaft = shapePath(element);
     if (geometry.kind === "line") return [shaft];
-    const start = shaft[0] as Point;
-    const end = shaft[1] as Point;
-    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const end = shaft[shaft.length - 1] as Point;
+    const angle = arrowHeadAngle(element);
     const head = [
       [-4, -2.5],
       [1, 0],

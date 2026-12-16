@@ -69,7 +69,7 @@ import {
 let nextPaletteInteractionId = 0;
 let nextMarkdownColorInteractionId = 0;
 
-type ShapeToolName = "line" | "arrow" | "rectangle" | "ellipse";
+type ShapeToolName = "line" | "arrow" | "curved-arrow" | "rectangle" | "ellipse";
 
 const ERASER_MODE_OPTIONS: readonly DropdownOption<DrawingPreferences["eraserMode"]>[] = [
   { value: "stroke", label: "Whole stroke" },
@@ -79,6 +79,7 @@ const ERASER_MODE_OPTIONS: readonly DropdownOption<DrawingPreferences["eraserMod
 const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
   line: "Line",
   arrow: "Arrow",
+  "curved-arrow": "Curved arrow",
   rectangle: "Rectangle",
   ellipse: "Ellipse",
 };
@@ -365,22 +366,33 @@ export function CanvasToolbar({
   const getToolAction = (candidate: CanvasTool) =>
     canvasToolAction(candidate, tool, readOnly, allowLaserPointer, onToolChange, shortcuts);
   const activeShapeTool = isShapeTool(tool) ? tool : undefined;
-  const shapeToolButtons = (["line", "arrow", "rectangle", "ellipse"] as const).map((shapeTool) => {
-    const action = getToolAction(shapeTool);
-    return (
-      <button
-        key={shapeTool}
-        disabled={action.disabled}
-        className={action.active ? "is-active" : ""}
-        aria-pressed={action.active}
-        title={`${SHAPE_TOOL_LABELS[shapeTool]} tool`}
-        onClick={action.select}
-      >
-        <ShapeToolIcon shapeTool={shapeTool} />
-        <span>{SHAPE_TOOL_LABELS[shapeTool]}</span>
-      </button>
-    );
-  });
+  const shapeToolButtons = (["line", "arrow", "curved-arrow", "rectangle", "ellipse"] as const).map(
+    (shapeTool) => {
+      const action = getToolAction(shapeTool);
+      const title =
+        shapeTool === "curved-arrow"
+          ? titleWithShortcut(
+              "Curved arrow tool: click start, end, then bend",
+              shortcuts,
+              "tool.curvedArrow",
+            )
+          : `${SHAPE_TOOL_LABELS[shapeTool]} tool`;
+      return (
+        <button
+          key={shapeTool}
+          disabled={action.disabled}
+          className={action.active ? "is-active" : ""}
+          aria-pressed={action.active}
+          aria-keyshortcuts={action.shortcut}
+          title={title}
+          onClick={action.select}
+        >
+          <ShapeToolIcon shapeTool={shapeTool} />
+          <span>{SHAPE_TOOL_LABELS[shapeTool]}</span>
+        </button>
+      );
+    },
+  );
   const moreTools = MORE_TOOLS.map((entry) => ({ ...entry, action: getToolAction(entry.tool) }));
   const activeMoreTool = moreTools.find((entry) => entry.action.active);
   const undo = {
@@ -1965,7 +1977,13 @@ function MarkdownColorStyleEditor({
 }
 
 function isShapeTool(value: DrawingTool | "picture-in-picture"): value is ShapeToolName {
-  return value === "line" || value === "arrow" || value === "rectangle" || value === "ellipse";
+  return (
+    value === "line" ||
+    value === "arrow" ||
+    value === "curved-arrow" ||
+    value === "rectangle" ||
+    value === "ellipse"
+  );
 }
 
 function ShapeToolIcon({ shapeTool }: { readonly shapeTool: ShapeToolName }) {
@@ -1974,6 +1992,8 @@ function ShapeToolIcon({ shapeTool }: { readonly shapeTool: ShapeToolName }) {
       return <LineToolIcon />;
     case "arrow":
       return <ArrowToolIcon />;
+    case "curved-arrow":
+      return <CurvedArrowToolIcon />;
     case "rectangle":
       return <RectangleToolIcon />;
     case "ellipse":
@@ -1993,6 +2013,14 @@ function ArrowToolIcon() {
   return (
     <ToolIcon>
       <path d="m5 19 14-14m-8.5 0H19v8.5" />
+    </ToolIcon>
+  );
+}
+
+function CurvedArrowToolIcon() {
+  return (
+    <ToolIcon>
+      <path d="M5 19c0-8 4-12 13-12m-4-4 4 4-4 4" />
     </ToolIcon>
   );
 }

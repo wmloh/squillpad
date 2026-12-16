@@ -16,6 +16,8 @@ import {
   DEFAULT_MARKDOWN_FONT_SIZE,
   wrapBoardCardTitle,
   elementBounds,
+  isCurvedArrow,
+  arrowCurve,
   shapeOutline,
   elementsByZ,
   textBoxGroupBounds,
@@ -419,6 +421,12 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
       geometry.kind === "arrow"
         ? `<defs><marker id="export-arrow-${element.id}" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto" markerUnits="strokeWidth"><path d="M 0 0 L 5 2.5 L 0 5 Z" fill="${xmlAttribute(style.strokeColor)}"/></marker></defs>`
         : "";
+    if (isCurvedArrow(element)) {
+      const { start, control, end } = arrowCurve(element);
+      const point = (value: { x: number; y: number }) =>
+        `${numberValue(value.x - bounds.x)} ${numberValue(value.y - bounds.y)}`;
+      return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<path d="M ${point(start)} Q ${point(control)} ${point(end)}" fill="none" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" stroke-linecap="round" opacity="${numberValue(style.opacity)}" marker-end="url(#export-arrow-${element.id})"/></g>`;
+    }
     return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
   }
   const fill = style.fillColor === null ? "none" : xmlAttribute(style.fillColor);

@@ -22,6 +22,7 @@ import type {
   ShapeCanvasRecord,
 } from "@squillpad/core-model";
 import {
+  arrowCurve,
   boundsContainPoint,
   boxShapeCenter,
   elementBounds,
@@ -30,7 +31,9 @@ import {
   shapeRotation,
   type BoxShapeRecord,
   expandGroupedSelection,
+  isCurvedArrow,
   isResizableElement,
+  shapeEditPoints,
   shapeOutline,
   textBoxGroupInsertionY,
   textBoxGroupMemberIds,
@@ -158,6 +161,8 @@ export interface CanvasElementLayerProps {
   readonly activeInkPreviewSvgRef: RefObject<SVGSVGElement | null>;
   readonly activeInkPreviewPathRef: RefObject<SVGPathElement | null>;
   readonly activeShape: ShapeCanvasRecord | undefined;
+  /** Points already placed for a point-by-point shape; shows its preview as a silhouette. */
+  readonly activeShapeGuide?: readonly Point[];
   readonly activePath:
     | { readonly kind: "eraser" | "lasso"; readonly points: readonly Point[] }
     | undefined;
@@ -212,6 +217,7 @@ function InsertSpacePreview({
   );
 }
 const TRIANGLE_FRAME_PADDING = 14;
+const CURVED_ARROW_POINT_NAMES = ["start", "bend", "end"] as const;
 
 export function CanvasElementLayer({
   pageId,
@@ -271,6 +277,7 @@ export function CanvasElementLayer({
   activeInkPreviewSvgRef,
   activeInkPreviewPathRef,
   activeShape,
+  activeShapeGuide,
   activePath,
   activeSpace,
   visibleWorldBounds,
@@ -355,7 +362,7 @@ export function CanvasElementLayer({
             key={element.id}
             data-canvas-element-id={element.id}
             data-locked={locked ? "true" : undefined}
-            className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && element.geometry.kind === "triangle" ? "is-triangle" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
+            className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && shapeEditPoints(element).length > 0 ? "has-edit-points" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
             style={{
               left: bounds.x,
               top: bounds.y,
@@ -506,6 +513,7 @@ export function CanvasElementLayer({
                 ));
                 if (element.kind !== "shape") return resizeHandles;
                 const geometry = element.geometry;
+                const editPoints = shapeEditPoints(element);
                 const frame = isBoxShape(element)
                   ? {
                       left: element.position[0] - bounds.x,
@@ -517,8 +525,8 @@ export function CanvasElementLayer({
                           ? undefined
                           : `rotate(${shapeRotation(geometry)}deg)`,
                     }
-                  : geometry.kind === "triangle"
-                    ? // Keep frame handles clear of the vertex handles at its edges.
+                  : editPoints.length > 0
+                    ? // Keep frame handles clear of the point handles at its edges.
                       {
                         left: -TRIANGLE_FRAME_PADDING,
                         top: -TRIANGLE_FRAME_PADDING,
@@ -557,15 +565,19 @@ export function CanvasElementLayer({
                         />
                       )}
                     </div>
-                    {geometry.kind === "triangle" &&
-                      shapeOutline(element).map((vertex, index) => (
+                    {editPoints.map((vertex, index) => {
+                      const label =
+                        geometry.kind === "triangle"
+                          ? `Move triangle corner ${index + 1}`
+                          : `Move arrow ${CURVED_ARROW_POINT_NAMES[index] ?? "point"}`;
+                      return (
                         <button
                           key={`vertex-${index}`}
                           type="button"
                           className="canvas-vertex-handle"
                           style={{ left: vertex.x - bounds.x, top: vertex.y - bounds.y }}
-                          aria-label={`Move triangle corner ${index + 1}`}
-                          title="Move corner"
+                          aria-label={label}
+                          title={geometry.kind === "triangle" ? "Move corner" : label}
                           onPointerDown={(event) => {
                             beginHandleDrag(event);
                             shapeEditDragRef.current = {
@@ -577,7 +589,8 @@ export function CanvasElementLayer({
                             };
                           }}
                         />
-                      ))}
+                      );
+                    })}
                   </>
                 );
               })()}
@@ -589,7 +602,7 @@ export function CanvasElementLayer({
         const rotation =
           element.kind === "shape" && isBoxShape(element) ? shapeRotation(element.geometry) : 0;
         const frame =
-          element.kind === "shape" && element.geometry.kind === "triangle"
+          element.kind === "shape" && shapeEditPoints(element).length > 0
             ? {
                 x: bounds.x - TRIANGLE_FRAME_PADDING,
                 y: bounds.y - TRIANGLE_FRAME_PADDING,
@@ -655,7 +668,35 @@ export function CanvasElementLayer({
         </svg>
       </div>
       {activeShape !== undefined && (
-        <CanvasElementPreview element={activeShape} className="canvas-shape-preview" />
+        <CanvasElementPreview
+          element={activeShape}
+          className={`canvas-shape-preview${activeShapeGuide === undefined ? "" : " is-silhouette"}`}
+        />
+      )}
+      {activeShapeGuide !== undefined && activeShapeGuide.length > 0 && (
+        <svg
+          className="canvas-path-preview kind-shape-guide"
+          aria-hidden="true"
+          style={{ zIndex: (activeShape?.z ?? 0) + 1 }}
+        >
+          {activeShapeGuide.length > 1 && (
+            <path
+              d={pointsToSvgPath(activeShapeGuide, false)}
+              fill="none"
+              strokeDasharray={`${6 / Math.max(0.1, cameraZoom)} ${4 / Math.max(0.1, cameraZoom)}`}
+              strokeWidth={1.5 / Math.max(0.1, cameraZoom)}
+            />
+          )}
+          {activeShapeGuide.map((point, index) => (
+            <circle
+              key={index}
+              cx={point.x}
+              cy={point.y}
+              r={4 / Math.max(0.1, cameraZoom)}
+              strokeWidth={2 / Math.max(0.1, cameraZoom)}
+            />
+          ))}
+        </svg>
       )}
       {activePath?.kind === "lasso" && (
         <svg className="canvas-path-preview kind-lasso" aria-hidden="true">
@@ -857,16 +898,28 @@ export function CanvasElementView({
             </marker>
           </defs>
         )}
-        <line
-          x1={element.position[0] + geometry.start[0] - bounds.x}
-          y1={element.position[1] + geometry.start[1] - bounds.y}
-          x2={element.position[0] + geometry.end[0] - bounds.x}
-          y2={element.position[1] + geometry.end[1] - bounds.y}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          opacity={style.opacity}
-          markerEnd={geometry.kind === "arrow" ? `url(#${markerId})` : undefined}
-        />
+        {isCurvedArrow(element) ? (
+          <path
+            d={curvedArrowSvgPath(element, bounds)}
+            fill="none"
+            stroke={style.strokeColor}
+            strokeWidth={style.strokeWidth}
+            strokeLinecap="round"
+            opacity={style.opacity}
+            markerEnd={`url(#${markerId})`}
+          />
+        ) : (
+          <line
+            x1={element.position[0] + geometry.start[0] - bounds.x}
+            y1={element.position[1] + geometry.start[1] - bounds.y}
+            x2={element.position[0] + geometry.end[0] - bounds.x}
+            y2={element.position[1] + geometry.end[1] - bounds.y}
+            stroke={style.strokeColor}
+            strokeWidth={style.strokeWidth}
+            opacity={style.opacity}
+            markerEnd={geometry.kind === "arrow" ? `url(#${markerId})` : undefined}
+          />
+        )}
       </svg>
     );
   }
@@ -989,6 +1042,16 @@ function LazyCanvasImage({
     };
   }, [asset]);
   return <img className="canvas-image" src={source} alt="" draggable={false} />;
+}
+
+/** An SVG path for a curved arrow's shaft, relative to `origin`. */
+export function curvedArrowSvgPath(
+  element: Parameters<typeof arrowCurve>[0],
+  origin: { readonly x: number; readonly y: number },
+): string {
+  const { start, control, end } = arrowCurve(element);
+  const point = (value: Point) => `${value.x - origin.x} ${value.y - origin.y}`;
+  return `M ${point(start)} Q ${point(control)} ${point(end)}`;
 }
 
 function CanvasElementPreview({

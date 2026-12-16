@@ -308,6 +308,7 @@ function isDrawingTool(value: unknown): value is DrawingTool {
     value === "eraser" ||
     value === "line" ||
     value === "arrow" ||
+    value === "curved-arrow" ||
     value === "rectangle" ||
     value === "ellipse" ||
     value === "table"

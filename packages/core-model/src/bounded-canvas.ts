@@ -5,6 +5,7 @@ import {
   type CanvasBounds,
   type CanvasElement,
 } from "./canvas-elements.js";
+import { arrowHeadAngle } from "./shape-geometry.js";
 
 // Paper dimensions are rounded to whole canvas units at 96 units per inch.
 export const CANVAS_PAGE_PRESETS = [
@@ -71,8 +72,8 @@ function placementBounds(element: CanvasElement): CanvasBounds {
     };
   }
   if (element.kind !== "shape" || element.geometry.kind !== "arrow") return bounds;
-  const { start, end } = element.geometry;
-  const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
+  const { end } = element.geometry;
+  const angle = arrowHeadAngle(element);
   const cos = Math.cos(angle) * element.style.strokeWidth;
   const sin = Math.sin(angle) * element.style.strokeWidth;
   const x = element.position[0] + end[0];

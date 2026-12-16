@@ -694,6 +694,21 @@
   height: 1px;
   overflow: visible;
 }
+/* A shape placed point by point previews as a silhouette until its last point lands. */
+.canvas-shape-preview.is-silhouette {
+  opacity: 0.55;
+}
+.canvas-path-preview.kind-shape-guide {
+  top: 0;
+  left: 0;
+}
+.canvas-path-preview.kind-shape-guide path {
+  stroke: color-mix(in srgb, var(--app-accent-strong) 70%, transparent);
+}
+.canvas-path-preview.kind-shape-guide circle {
+  fill: var(--app-surface);
+  stroke: var(--app-accent-strong);
+}
 .canvas-eraser-trace {
   top: 0;
   left: 0;
@@ -1618,7 +1633,7 @@
 /* Their selection overlay already outlines the rotated or padded shape frame. */
 .canvas-element.is-rotated.is-hovered,
 .canvas-element.is-rotated.is-selected,
-.canvas-element.is-triangle.is-selected {
+.canvas-element.has-edit-points.is-selected {
   outline: none;
 }
 .canvas-origin::before,

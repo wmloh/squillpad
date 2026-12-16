@@ -1,5 +1,6 @@
 import {
   canonicalCoordinate,
+  type ArrowGeometry,
   type CanonicalPoint,
   type ShapeCanvasRecord,
   type ShapeGeometry,
@@ -26,6 +27,18 @@ export type BoxShapeRecord = ShapeCanvasRecord & {
   readonly geometry: { readonly kind: "rectangle" | "ellipse" };
 };
 
+/** Arrow records that curve through a `via` point. */
+export type CurvedArrowRecord = ShapeCanvasRecord & {
+  readonly geometry: ArrowGeometry & { readonly via: CanonicalPoint };
+};
+
+/** A quadratic Bézier curve in absolute world coordinates. */
+export interface QuadraticCurve {
+  readonly start: ShapePoint;
+  readonly control: ShapePoint;
+  readonly end: ShapePoint;
+}
+
 /** Shape records whose geometry is a table grid. */
 export type TableShapeRecord = ShapeCanvasRecord & { readonly geometry: TableGeometry };
 
@@ -43,6 +56,9 @@ export interface TableLayout {
 
 const ELLIPSE_OUTLINE_SEGMENTS = 64;
 const TABLE_CORNER_SEGMENTS = 6;
+const CURVE_OUTLINE_SEGMENTS = 32;
+/** Keeps the through point away from the curve ends so the fitted control stays finite. */
+const CURVE_THROUGH_PARAMETER_LIMIT = 0.1;
 
 /** Returns canonical clockwise degrees in (-180, 180], or undefined for no rotation. */
 export function normalizeShapeRotation(degrees: number): number | undefined {
@@ -233,12 +249,105 @@ export function triangleVertices(
   return [a, b, c];
 }
 
+export function isCurvedArrow(element: ShapeCanvasRecord): element is CurvedArrowRecord {
+  return element.geometry.kind === "arrow" && element.geometry.via !== undefined;
+}
+
 /**
- * Returns a shape's absolute outline: two endpoints for lines and arrows, otherwise a polygon
- * without its closing point. `inset` shrinks box shapes toward their stroke centerline.
+ * Fits the control point of a quadratic Bézier that runs from `start` through `via` to `end`.
+ * The curve passes `via` at a parameter proportional to the chord lengths on either side, which
+ * keeps the bend where it was placed even when it sits near one end.
+ */
+export function curveControlThrough(
+  start: ShapePoint,
+  via: ShapePoint,
+  end: ShapePoint,
+): ShapePoint {
+  const before = Math.hypot(via.x - start.x, via.y - start.y);
+  const after = Math.hypot(end.x - via.x, end.y - via.y);
+  const t =
+    before + after > 0
+      ? Math.min(
+          1 - CURVE_THROUGH_PARAMETER_LIMIT,
+          Math.max(CURVE_THROUGH_PARAMETER_LIMIT, before / (before + after)),
+        )
+      : 0.5;
+  const startWeight = (1 - t) ** 2;
+  const endWeight = t ** 2;
+  const controlWeight = 2 * t * (1 - t);
+  return {
+    x: (via.x - startWeight * start.x - endWeight * end.x) / controlWeight,
+    y: (via.y - startWeight * start.y - endWeight * end.y) / controlWeight,
+  };
+}
+
+/** Returns the absolute start, through point and end of an arrow or line. */
+export function arrowPoints(element: ShapeCanvasRecord): readonly ShapePoint[] {
+  const { geometry, position } = element;
+  if (geometry.kind !== "line" && geometry.kind !== "arrow") return [];
+  const absolute = (point: CanonicalPoint) => ({
+    x: position[0] + point[0],
+    y: position[1] + point[1],
+  });
+  const via = geometry.kind === "arrow" ? geometry.via : undefined;
+  return via === undefined
+    ? [absolute(geometry.start), absolute(geometry.end)]
+    : [absolute(geometry.start), absolute(via), absolute(geometry.end)];
+}
+
+/** Returns a curved arrow's absolute quadratic curve. */
+export function arrowCurve(element: CurvedArrowRecord): QuadraticCurve {
+  const [start, via, end] = arrowPoints(element) as [ShapePoint, ShapePoint, ShapePoint];
+  return { start, control: curveControlThrough(start, via, end), end };
+}
+
+/** Evaluates a quadratic curve at parameter `t` in [0, 1]. */
+export function quadraticCurvePoint(curve: QuadraticCurve, t: number): ShapePoint {
+  const a = (1 - t) ** 2;
+  const b = 2 * t * (1 - t);
+  const c = t ** 2;
+  return {
+    x: a * curve.start.x + b * curve.control.x + c * curve.end.x,
+    y: a * curve.start.y + b * curve.control.y + c * curve.end.y,
+  };
+}
+
+/** Samples a quadratic curve, including its axis extremes so bounds stay exact. */
+function quadraticCurveSamples(curve: QuadraticCurve): readonly ShapePoint[] {
+  const parameters = Array.from(
+    { length: CURVE_OUTLINE_SEGMENTS + 1 },
+    (_, index) => index / CURVE_OUTLINE_SEGMENTS,
+  );
+  for (const axis of ["x", "y"] as const) {
+    const denominator = curve.start[axis] - 2 * curve.control[axis] + curve.end[axis];
+    if (denominator === 0) continue;
+    const t = (curve.start[axis] - curve.control[axis]) / denominator;
+    if (t > 0 && t < 1) parameters.push(t);
+  }
+  return parameters.sort((a, b) => a - b).map((t) => quadraticCurvePoint(curve, t));
+}
+
+/** The direction, in radians, an arrow points at its head. */
+export function arrowHeadAngle(element: ShapeCanvasRecord): number {
+  const points = arrowPoints(element);
+  const end = points[points.length - 1];
+  if (end === undefined) return 0;
+  let from = points[0] as ShapePoint;
+  if (isCurvedArrow(element)) {
+    const control = arrowCurve(element).control;
+    if (Math.hypot(end.x - control.x, end.y - control.y) > 1e-9) from = control;
+  }
+  return Math.atan2(end.y - from.y, end.x - from.x);
+}
+
+/**
+ * Returns a shape's absolute outline: two endpoints for lines and straight arrows, a sampled
+ * polyline for curved arrows, otherwise a polygon without its closing point. `inset` shrinks
+ * box shapes toward their stroke centerline.
  */
 export function shapeOutline(element: ShapeCanvasRecord, inset = 0): readonly ShapePoint[] {
   const { geometry, position } = element;
+  if (isCurvedArrow(element)) return quadraticCurveSamples(arrowCurve(element));
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     return [
       { x: position[0] + geometry.start[0], y: position[1] + geometry.start[1] },
@@ -337,6 +446,32 @@ export function triangleFromVertices(vertices: readonly ShapePoint[]): {
   return { position: [left, top], geometry: { kind: "triangle", vertices: relative } };
 }
 
+/**
+ * Builds canonical arrow or line position and geometry from absolute points, with the position
+ * at the points' top-left corner.
+ */
+export function arrowFromPoints(
+  kind: "line" | "arrow",
+  start: ShapePoint,
+  end: ShapePoint,
+  via?: ShapePoint,
+): { readonly position: CanonicalPoint; readonly geometry: ShapeGeometry } {
+  const points = via === undefined ? [start, end] : [start, via, end];
+  const left = canonicalCoordinate(Math.min(...points.map((point) => point.x)));
+  const top = canonicalCoordinate(Math.min(...points.map((point) => point.y)));
+  const relative = (point: ShapePoint): CanonicalPoint => [
+    canonicalCoordinate(point.x - left),
+    canonicalCoordinate(point.y - top),
+  ];
+  return {
+    position: [left, top],
+    geometry:
+      kind === "arrow" && via !== undefined
+        ? { kind, start: relative(start), end: relative(end), via: relative(via) }
+        : { kind, start: relative(start), end: relative(end) },
+  };
+}
+
 /** Builds a canonical box shape from its center, size and rotation. */
 export function boxShapeFromCenter(
   element: BoxShapeRecord,
@@ -382,22 +517,18 @@ export function rotateShape(element: ShapeCanvasRecord, degrees: number): ShapeC
   }
   const bounds = shapeBounds(element);
   const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-  const rotated = shapeOutline(element).map((point) => rotatePoint(point, center, degrees));
   const kind = element.geometry.kind;
-  if (kind === "triangle") return { ...element, ...triangleFromVertices(rotated) };
+  if (kind === "triangle") {
+    const rotated = shapeOutline(element).map((point) => rotatePoint(point, center, degrees));
+    return { ...element, ...triangleFromVertices(rotated) };
+  }
   if (kind !== "line" && kind !== "arrow") return element;
+  const rotated = arrowPoints(element).map((point) => rotatePoint(point, center, degrees));
   const start = rotated[0] as ShapePoint;
-  const end = rotated[1] as ShapePoint;
-  const left = canonicalCoordinate(Math.min(start.x, end.x));
-  const top = canonicalCoordinate(Math.min(start.y, end.y));
+  const end = rotated[rotated.length - 1] as ShapePoint;
   return {
     ...element,
-    position: [left, top],
-    geometry: {
-      kind,
-      start: [canonicalCoordinate(start.x - left), canonicalCoordinate(start.y - top)],
-      end: [canonicalCoordinate(end.x - left), canonicalCoordinate(end.y - top)],
-    },
+    ...arrowFromPoints(kind, start, end, rotated.length === 3 ? rotated[1] : undefined),
   };
 }
 
@@ -424,6 +555,31 @@ export function resizeBoxShapeInFrame(
     frame.height,
     rotation,
   );
+}
+
+/**
+ * Returns the absolute points a selected shape can be edited by: triangle corners, or a curved
+ * arrow's start, through point and end. Other shapes have none.
+ */
+export function shapeEditPoints(element: ShapeCanvasRecord): readonly ShapePoint[] {
+  const geometry = element.geometry;
+  if (geometry.kind === "triangle") return triangleVertices({ ...element, geometry });
+  return isCurvedArrow(element) ? arrowPoints(element) : [];
+}
+
+/** Moves one of a shape's edit points, as listed by shapeEditPoints, to an absolute world point. */
+export function moveShapeEditPoint(
+  element: ShapeCanvasRecord,
+  index: number,
+  point: ShapePoint,
+): ShapeCanvasRecord {
+  if (element.geometry.kind === "triangle") return moveTriangleVertex(element, index, point);
+  if (!isCurvedArrow(element) || index < 0 || index > 2) return element;
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return element;
+  const points = [...arrowPoints(element)];
+  points[index] = point;
+  const [start, via, end] = points as [ShapePoint, ShapePoint, ShapePoint];
+  return { ...element, ...arrowFromPoints("arrow", start, end, via) };
 }
 
 /** Moves one triangle vertex to an absolute world point. */

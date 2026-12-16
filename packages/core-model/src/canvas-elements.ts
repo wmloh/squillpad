@@ -419,6 +419,9 @@ export function resizeElement(
         ...element.geometry,
         start: resizePoint(geometry.start),
         end: resizePoint(geometry.end),
+        ...(geometry.kind === "arrow" && geometry.via !== undefined
+          ? { via: resizePoint(geometry.via) }
+          : {}),
       },
     };
   });

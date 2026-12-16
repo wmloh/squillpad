@@ -10,6 +10,7 @@ import {
 
 import {
   acceptsDrawingPointer,
+  createCurvedArrowRecord,
   createShapeRecord,
   createTableRecord,
   elementContainsSelectionPoint,
@@ -704,5 +705,47 @@ describe("table tool", () => {
     expect((flattened as typeof table).geometry.cornerRadius).toBeUndefined();
     expect(validateCanvasRecords([regridded]).success).toBe(true);
     expect(validateCanvasRecords([flattened]).success).toBe(true);
+  });
+});
+
+describe("curved arrow tool", () => {
+  it("creates a valid arrow that curves through its bend", () => {
+    const arrow = createCurvedArrowRecord(
+      ID,
+      0,
+      { x: 0, y: 100 },
+      { x: 200, y: 100 },
+      { x: 100, y: 0 },
+      { ...SHAPE_STYLE, fillColor: "#ffffff" },
+    );
+    expect(validateCanvasRecords([arrow]).success).toBe(true);
+    expect(arrow.style.fillColor).toBeNull();
+    // Hit-testing follows the curve rather than the straight chord.
+    expect(elementContainsSelectionPoint(arrow, { x: 100, y: 0 }, 4)).toBe(true);
+    expect(elementContainsSelectionPoint(arrow, { x: 100, y: 100 }, 4)).toBe(false);
+  });
+
+  it("previews straight until the bend and snaps with Shift", () => {
+    const straight = createCurvedArrowRecord(
+      ID,
+      0,
+      { x: 0, y: 0 },
+      { x: 100, y: 8 },
+      undefined,
+      SHAPE_STYLE,
+      true,
+    );
+    // Shift keeps the drag's length and snaps its direction to 45° steps.
+    expect(straight.geometry).toEqual({ kind: "arrow", start: [0, 0], end: [100.319, 0] });
+    const symmetric = createCurvedArrowRecord(
+      ID,
+      0,
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 20, y: 40 },
+      SHAPE_STYLE,
+      true,
+    );
+    expect(symmetric.geometry.kind === "arrow" && symmetric.geometry.via).toEqual([50, 40]);
   });
 });

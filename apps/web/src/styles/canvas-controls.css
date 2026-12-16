@@ -751,7 +751,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   display: inline-flex;
   min-height: var(--canvas-control-height);
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-6);
   white-space: nowrap;
 }
 .range-control input[type="range"] {
@@ -759,6 +759,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .tool-style {
   position: relative;
+  align-items: center;
 }
 /* Floating table settings: a compact glass panel over the canvas, movable from its background. */
 .table-settings-panel {
@@ -1495,6 +1496,9 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   color: var(--app-muted);
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+.canvas-toolbar .range-control output {
+  text-align: start;
 }
 .canvas-status {
   position: absolute;

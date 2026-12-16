@@ -115,6 +115,8 @@ export interface ArrowGeometry {
   readonly kind: "arrow";
   readonly start: CanonicalPoint;
   readonly end: CanonicalPoint;
+  /** A point the arrow curves through; omitted for a straight arrow. */
+  readonly via?: CanonicalPoint;
 }
 
 export interface RectangleGeometry {
@@ -694,9 +696,10 @@ function shapeGeometry(value: unknown, path: string, issues: ValidationIssue[]):
     return;
   }
   if (value.kind === "line" || value.kind === "arrow") {
-    exactKeys(value, ["end", "kind", "start"], path, issues);
+    exactKeys(value, ["end", "kind", "start"], path, issues, value.kind === "arrow" ? ["via"] : []);
     point(value.start, `${path}.start`, issues);
     point(value.end, `${path}.end`, issues);
+    if (value.via !== undefined) point(value.via, `${path}.via`, issues);
   } else if (value.kind === "rectangle" || value.kind === "ellipse") {
     exactKeys(value, ["height", "kind", "width"], path, issues, ["rotation"]);
     positiveCoordinate(value.width, `${path}.width`, issues);

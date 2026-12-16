@@ -56,7 +56,7 @@ packages/:
       kanban-board.ts: Kanban board layout, order keys, Done column and WIP limits, card details and chips, edits and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
-      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, spatial queries, and rotated, triangle or table shape geometry
+      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, spatial queries, and rotated, triangle, curved arrow or table shape geometry
       bounded-canvas.ts: Page-size presets and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files

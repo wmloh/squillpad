@@ -55,6 +55,7 @@ export type ProfileDrawingTool =
   | "eraser"
   | "line"
   | "arrow"
+  | "curved-arrow"
   | "rectangle"
   | "ellipse"
   | "table";
@@ -608,6 +609,7 @@ function isDrawingTool(value: unknown): value is ProfileDrawingTool {
     value === "eraser" ||
     value === "line" ||
     value === "arrow" ||
+    value === "curved-arrow" ||
     value === "rectangle" ||
     value === "ellipse" ||
     value === "table"

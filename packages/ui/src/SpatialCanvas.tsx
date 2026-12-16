@@ -54,14 +54,15 @@ import {
   insertElement,
   insertTextBoxGroupBlock,
   isLockedElement,
-  moveTriangleVertex,
+  moveShapeEditPoint,
+  arrowPoints,
   preserveLockedElements,
   resizeBoxShapeInFrame,
   resizeElement,
   rotatePoint,
   rotateShape,
   sendBackward,
-  shapeOutline,
+  shapeEditPoints,
   shapeRotation,
   sendToBack,
   setElementsLocked,
@@ -128,6 +129,8 @@ import {
 import { clampInkWidth, clampShapeWidth } from "./drawing-limits";
 import {
   acceptsDrawingPointer,
+  constrainCurvedArrowEnd,
+  createCurvedArrowRecord,
   createShapeRecord,
   createTableRecord,
   elementContainsSelectionPoint,
@@ -376,6 +379,20 @@ interface ActiveShape {
   readonly constrained: boolean;
 }
 
+/**
+ * A curved arrow placed point by point: a press sets the start, a drag or a later click sets the
+ * end, and a final click sets the bend. `cursor` is the point still being chosen.
+ */
+interface CurvedArrowDraft {
+  readonly id: string;
+  readonly start: Point;
+  readonly end?: Point;
+  readonly cursor: Point;
+  readonly constrained: boolean;
+  /** The pointer pressed for the current point, if any. */
+  readonly pointerId?: number;
+}
+
 interface ActivePictureInPicture {
   readonly pointerId: number;
   readonly start: Point;
@@ -392,6 +409,8 @@ const TABLE_PLACED_CELL_WIDTH = 96;
 const TABLE_PLACED_CELL_HEIGHT = 40;
 const MAX_LASER_TRACE_POINTS = 4096;
 const ELEMENT_DRAG_THRESHOLD_SCREEN_PX = 4;
+/** How far, in screen pixels, a curved arrow's end must be from its start to be placed. */
+const CURVED_ARROW_MIN_SCREEN_PX = 8;
 const ROTATION_SNAP_DEGREES = 15;
 
 /** World-space canvas with editing controls or a read-only pan and zoom surface. */
@@ -553,6 +572,7 @@ function SpatialCanvasImpl(
   const activeInkRef = useRef<ActiveInkStroke | undefined>(undefined);
   const activePathRef = useRef<ActivePath | undefined>(undefined);
   const activeShapeRef = useRef<ActiveShape | undefined>(undefined);
+  const curvedArrowDraftRef = useRef<CurvedArrowDraft | undefined>(undefined);
   const activePictureInPictureRef = useRef<ActivePictureInPicture | undefined>(undefined);
   const activeSpaceRef = useRef<ActiveSpace | undefined>(undefined);
   const [spaceRemove, setSpaceRemove] = useState(false);
@@ -704,6 +724,7 @@ function SpatialCanvasImpl(
   const [editingMarkdownId, setEditingMarkdownId] = useState<string>();
   const [activePath, setActivePath] = useState<ActivePath>();
   const [activeShape, setActiveShape] = useState<ShapeCanvasRecord>();
+  const [activeShapeGuide, setActiveShapeGuide] = useState<readonly Point[]>();
   const [activePictureInPicture, setActivePictureInPicture] = useState<ActivePictureInPicture>();
   const [activeSpace, setActiveSpace] = useState<ActiveSpace>();
   const [radialMenu, setRadialMenu] = useState<RadialMenuState>();
@@ -952,6 +973,18 @@ function SpatialCanvasImpl(
   ]);
   const cancelActiveShape = useCallback(
     (pointerId?: number) => {
+      const draft = curvedArrowDraftRef.current;
+      if (draft !== undefined && (pointerId === undefined || draft.pointerId === pointerId)) {
+        if (draft.pointerId !== undefined) {
+          clearRadialHold(draft.pointerId);
+          if (activePenPointerRef.current === draft.pointerId) {
+            activePenPointerRef.current = undefined;
+          }
+        }
+        curvedArrowDraftRef.current = undefined;
+        setActiveShapeGuide(undefined);
+        setActiveShape(undefined);
+      }
       const shape = activeShapeRef.current;
       if (shape === undefined || (pointerId !== undefined && shape.pointerId !== pointerId)) return;
       clearRadialHold(shape.pointerId);
@@ -1605,6 +1638,11 @@ function SpatialCanvasImpl(
         cancelActiveInk();
         return;
       }
+      if (event.key === "Escape" && curvedArrowDraftRef.current !== undefined) {
+        event.preventDefault();
+        cancelActiveShape();
+        return;
+      }
       if (event.key === "Escape" && fullscreen) {
         event.preventDefault();
         onFullscreenChange?.(false);
@@ -2227,6 +2265,41 @@ function SpatialCanvasImpl(
     [activeShapeStyle, activeTableSettings, pageSize],
   );
 
+  const curvedArrowDraftRecord = useCallback(
+    (draft: CurvedArrowDraft): ShapeCanvasRecord => {
+      // Leave room for the arrowhead, as straight arrows do.
+      const clamp = (point: Point) =>
+        pointOnPage(point, pageSize, activeShapeStyle.strokeWidth * 2.5);
+      const record = createCurvedArrowRecord(
+        draft.id,
+        elementsRef.current.length,
+        clamp(draft.start),
+        clamp(draft.end ?? draft.cursor),
+        draft.end === undefined ? undefined : clamp(draft.cursor),
+        activeShapeStyle,
+        draft.constrained,
+      );
+      if (pageSize === undefined) return record;
+      return fitElementsOnPage([record], pageSize)?.[0] ?? record;
+    },
+    [activeShapeStyle, pageSize],
+  );
+
+  const updateCurvedArrowDraft = useCallback(
+    (draft: CurvedArrowDraft) => {
+      curvedArrowDraftRef.current = draft;
+      const record = curvedArrowDraftRecord(draft);
+      const points = arrowPoints(record);
+      setActiveShape(record);
+      setActiveShapeGuide(
+        draft.end === undefined
+          ? points.slice(0, 1)
+          : [points[0] as Point, points[points.length - 1] as Point],
+      );
+    },
+    [curvedArrowDraftRecord],
+  );
+
   const updateActiveShape = useCallback(
     (shape: ActiveShape) => {
       activeShapeRef.current = shape;
@@ -2608,6 +2681,7 @@ function SpatialCanvasImpl(
       (tool === "pen" ||
         tool === "highlighter" ||
         isShapeTool(tool) ||
+        tool === "curved-arrow" ||
         tool === "table" ||
         tool === "text") &&
       !canInsert()
@@ -2668,6 +2742,27 @@ function SpatialCanvasImpl(
       activeLaserRef.current = pointer;
       activeLaserPointerIdRef.current = event.pointerId;
       publishLocalLaserPointers([...localLaserPointersRef.current, pointer]);
+      return;
+    }
+    if (tool === "curved-arrow" && drawingPointer) {
+      const draft = curvedArrowDraftRef.current;
+      event.preventDefault();
+      // One point at a time: ignore other pointers while one is pressed.
+      if (draft?.pointerId !== undefined) return;
+      beginCapturedPointer(event);
+      setSelectedIds(new Set());
+      if (event.pointerType === "pen") activePenPointerRef.current = event.pointerId;
+      updateCurvedArrowDraft(
+        draft === undefined
+          ? {
+              id: randomId(),
+              start: world,
+              cursor: world,
+              constrained: event.shiftKey,
+              pointerId: event.pointerId,
+            }
+          : { ...draft, cursor: world, constrained: event.shiftKey, pointerId: event.pointerId },
+      );
       return;
     }
     if ((isShapeTool(tool) || tool === "table") && drawingPointer) {
@@ -2780,6 +2875,19 @@ function SpatialCanvasImpl(
     if (tool === "select" && !readOnlyRef.current) {
       setHoveredId(selectionElementAt(world)?.id);
     }
+    const curvedArrow = curvedArrowDraftRef.current;
+    if (
+      curvedArrow !== undefined &&
+      (curvedArrow.pointerId === event.pointerId ||
+        (curvedArrow.pointerId === undefined && event.pointerType !== "touch"))
+    ) {
+      // Hovering mice and pens preview the next point too; pressed pointers own the gesture.
+      updateCurvedArrowDraft({ ...curvedArrow, cursor: world, constrained: event.shiftKey });
+      if (curvedArrow.pointerId === event.pointerId) {
+        event.preventDefault();
+        return;
+      }
+    }
     const space = activeSpaceRef.current;
     if (space?.pointerId === event.pointerId) {
       event.preventDefault();
@@ -2878,10 +2986,10 @@ function SpatialCanvasImpl(
     if (shapeEdit?.pointerId === event.pointerId) {
       event.preventDefault();
       if (shapeEdit.kind === "vertex") {
-        const start = shapeOutline(shapeEdit.element)[shapeEdit.index];
+        const start = shapeEditPoints(shapeEdit.element)[shapeEdit.index];
         if (start === undefined) return;
         updateShapePreview(
-          moveTriangleVertex(shapeEdit.element, shapeEdit.index, {
+          moveShapeEditPoint(shapeEdit.element, shapeEdit.index, {
             x: start.x + world.x - shapeEdit.point.x,
             y: start.y + world.y - shapeEdit.point.y,
           }),
@@ -3159,6 +3267,40 @@ function SpatialCanvasImpl(
         );
         endNavigationPointer(event);
       }
+      return;
+    }
+    const curvedArrow = curvedArrowDraftRef.current;
+    if (curvedArrow?.pointerId === event.pointerId) {
+      const point = viewportToWorld(localPoint(event.clientX, event.clientY), cameraRef.current);
+      if (activePenPointerRef.current === event.pointerId) activePenPointerRef.current = undefined;
+      const released: CurvedArrowDraft = {
+        id: curvedArrow.id,
+        start: curvedArrow.start,
+        cursor: point,
+        constrained: event.shiftKey,
+        ...(curvedArrow.end === undefined ? {} : { end: curvedArrow.end }),
+      };
+      if (curvedArrow.end !== undefined) {
+        const record = curvedArrowDraftRecord(released);
+        curvedArrowDraftRef.current = undefined;
+        setActiveShapeGuide(undefined);
+        setActiveShape(undefined);
+        onElementsChange?.(insertElement(elementsRef.current, record));
+        return;
+      }
+      // A drag from the start places the end at once; a click leaves it for the next click.
+      const distance =
+        Math.hypot(point.x - curvedArrow.start.x, point.y - curvedArrow.start.y) *
+        cameraRef.current.zoom;
+      updateCurvedArrowDraft(
+        distance < CURVED_ARROW_MIN_SCREEN_PX
+          ? released
+          : {
+              ...released,
+              end: event.shiftKey ? constrainCurvedArrowEnd(curvedArrow.start, point) : point,
+              constrained: false,
+            },
+      );
       return;
     }
     const shape = activeShapeRef.current;
@@ -3499,15 +3641,12 @@ function SpatialCanvasImpl(
   const shapeStyleForControls = selectedShapes[0]?.style ?? activeShapeStyle;
   // Ink and shapes selected together share the shape palette, which restyles both.
   const combinedStyleSelection =
-    selectedInk.length > 0 &&
-    selectedShapes.length > 0 &&
-    tool !== "pen" &&
-    tool !== "highlighter";
+    selectedInk.length > 0 && selectedShapes.length > 0 && tool !== "pen" && tool !== "highlighter";
   // The floating palette follows the toolbar's style groups: ink first, then shapes.
   const floatingPaletteKind: DrawingPaletteKind | undefined =
     tool === "pen" || tool === "highlighter" || (selectedInk.length > 0 && !combinedStyleSelection)
       ? inkPaletteKind
-      : isShapeTool(tool) || selectedShapes.length > 0
+      : isShapeTool(tool) || tool === "curved-arrow" || selectedShapes.length > 0
         ? "shape"
         : undefined;
   const shapeStrokeWidthForControls = clampShapeWidth(shapeStyleForControls.strokeWidth);
@@ -3859,7 +3998,7 @@ function SpatialCanvasImpl(
         ? "highlighter"
         : "pen";
     }
-    return isShapeTool(tool) || selectedShapes.length > 0
+    return isShapeTool(tool) || tool === "curved-arrow" || selectedShapes.length > 0
       ? "shape"
       : undefined;
   };
@@ -4695,6 +4834,7 @@ function SpatialCanvasImpl(
             activeInkPreviewSvgRef={activeInkPreviewSvgRef}
             activeInkPreviewPathRef={activeInkPreviewPathRef}
             activeShape={activeShape}
+            {...(activeShapeGuide === undefined ? {} : { activeShapeGuide })}
             activePath={activePath}
             activeSpace={activeSpace}
             visibleWorldBounds={visibleWorldBounds}

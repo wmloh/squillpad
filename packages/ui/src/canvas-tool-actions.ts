@@ -16,6 +16,7 @@ const TOOL_COMMANDS = {
   highlighter: "tool.highlighter",
   eraser: "tool.eraser",
   laser: "tool.laser",
+  "curved-arrow": "tool.curvedArrow",
 } as const satisfies Partial<Record<CanvasTool, ShortcutCommandId>>;
 
 /** The tool a shortcut command selects. */
