@@ -514,6 +514,7 @@ export class ProjectHierarchyService {
     title: string,
     targetIndex?: number,
     template?: { readonly templateId: string; readonly date: string },
+    canvasSize?: PageManifest["canvasSize"],
   ): Promise<CreatedHierarchy> {
     return this.#mutateCreating(async () => {
       await this.#assertSectionReferenced(sectionId);
@@ -533,6 +534,7 @@ export class ProjectHierarchyService {
         id: randomUUID(),
         title: normalizedTitle(title, source?.manifest.name ?? "Untitled Page"),
         metadata: {},
+        ...(canvasSize === undefined ? {} : { canvasSize }),
       };
       const page: StoredPage =
         source === undefined || template === undefined

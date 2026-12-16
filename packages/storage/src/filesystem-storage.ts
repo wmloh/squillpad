@@ -17,6 +17,7 @@ import {
   EMPTY_TRASH_MANIFEST,
   TEMPLATES_DIRECTORY,
   TRASH_MANIFEST_PATH,
+  elementFitsPage,
   parseTrashManifest,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
@@ -155,6 +156,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const manifest = await this.loadPageManifest(sectionId, pageId);
     const content = await this.#loadCanvasContent(sectionId, pageId);
     const { canvas } = content;
+    assertPageBounds(sectionId, pageId, canvas, manifest.canvasSize);
     const markdownEntries: readonly (readonly [string, string])[] = await Promise.all(
       markdownRecordIds(canvas).map(async (objectId) => {
         const source = await this.loadMarkdown(sectionId, pageId, objectId);
@@ -233,6 +235,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     assertStableId(sectionId, "section ID");
     const manifest = validated("page.json", validatePageManifest(page.manifest));
     const content = validatedPageContent(sectionId, manifest.id, page);
+    assertPageBounds(sectionId, manifest.id, content.canvas, manifest.canvasSize);
     await this.#savePageRevision(sectionId, manifest.id, manifest, content);
   }
 
@@ -242,12 +245,9 @@ export class FileSystemProjectStorage implements ProjectStorage {
     content: StoredPageContent,
   ): Promise<void> {
     validateHierarchyIds(sectionId, pageId);
-    await this.#savePageRevision(
-      sectionId,
-      pageId,
-      undefined,
-      validatedPageContent(sectionId, pageId, content),
-    );
+    const valid = validatedPageContent(sectionId, pageId, content);
+    assertPageBounds(sectionId, pageId, valid.canvas, await this.#loadPageSize(sectionId, pageId));
+    await this.#savePageRevision(sectionId, pageId, undefined, valid);
   }
 
   /**
@@ -420,10 +420,20 @@ export class FileSystemProjectStorage implements ProjectStorage {
     validateHierarchyIds(sectionId, pageId);
     const previous = await this.#loadOptionalCanvas(sectionId, pageId);
     const valid = validated("canvas.jsonl", validateCanvasContent(records, previous?.layers));
+    assertPageBounds(sectionId, pageId, valid.canvas, await this.#loadPageSize(sectionId, pageId));
     await this.#atomicWrite(
       canvasPath(sectionId, pageId),
       serializeCanvasJsonLines(valid.canvas, valid.layers),
     );
+  }
+
+  async #loadPageSize(sectionId: string, pageId: string): Promise<PageManifest["canvasSize"]> {
+    try {
+      return (await this.loadPageManifest(sectionId, pageId)).canvasSize;
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error;
+      return undefined;
+    }
   }
 
   async saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
@@ -886,4 +896,18 @@ function validatedPageContent(
     );
   }
   throw new CanonicalStorageError(result.message, pageManifestPath(sectionId, pageId));
+}
+
+function assertPageBounds(
+  sectionId: string,
+  pageId: string,
+  records: readonly CanvasRecord[],
+  size: PageManifest["canvasSize"],
+): void {
+  if (size !== undefined && records.some((element) => !elementFitsPage(element, size))) {
+    throw new CanonicalStorageError(
+      "Canvas objects must fit inside the page",
+      canvasPath(sectionId, pageId),
+    );
+  }
 }

@@ -249,6 +249,9 @@ export function PageWorkspace({
               fullscreen={canvasFullscreen}
               session={session}
               pageId={selectedPage.id}
+              {...(selectedPage.canvasSize === undefined
+                ? {}
+                : { pageSize: selectedPage.canvasSize })}
               pageBackground={pageBackground}
               theme={theme}
               toolbarHeight={canvasToolbarHeight}

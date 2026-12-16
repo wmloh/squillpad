@@ -118,7 +118,7 @@
   border-color: var(--app-control-border);
   background: var(--app-surface);
 }
-[data-theme="dark"] .spatial-canvas {
+[data-theme="dark"] .spatial-canvas:not(.has-page-boundary) {
   background-color: var(--canvas-background);
 }
 [data-theme="dark"] .markdown-block {

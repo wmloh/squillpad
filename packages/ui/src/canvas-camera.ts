@@ -83,6 +83,23 @@ export function panCamera(camera: Camera, delta: Point): Camera {
   return { ...camera, x: camera.x + delta.x, y: camera.y + delta.y };
 }
 
+/** Keeps the page reachable, with room to pan past its edges in viewport pixels. */
+export function constrainPageCamera(
+  camera: Camera,
+  page: Pick<Bounds, "width" | "height">,
+  viewport: Pick<Bounds, "width" | "height">,
+): Camera {
+  const margin = 48;
+  const limit = (offset: number, extent: number, available: number) => {
+    const center = (available - extent * camera.zoom) / 2;
+    const travel = Math.max(0, -center) + margin;
+    return Math.max(center - travel, Math.min(offset, center + travel));
+  };
+  const x = limit(camera.x, page.width, viewport.width);
+  const y = limit(camera.y, page.height, viewport.height);
+  return x === camera.x && y === camera.y ? camera : { ...camera, x, y };
+}
+
 export function fitCamera(
   bounds: Bounds | undefined,
   viewport: Readonly<{ width: number; height: number }>,

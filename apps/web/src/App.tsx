@@ -72,6 +72,7 @@ import type { NotebookDueCard, NotebookTask } from "./app-types";
 import { useProfilePreferences } from "./useProfilePreferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
+import { BoundedPageDialog } from "./BoundedPageDialog";
 import { useKanbanCardTemplates } from "./CardTemplates";
 import { MarkdownTemplatesDialog } from "./MarkdownTemplatesDialog";
 import type { HealthRevealTarget } from "./NotebookHealth";
@@ -312,6 +313,8 @@ export function App() {
     setOperationFailure(undefined);
   }, [selection.pageId]);
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
+  const [boundedPageSection, setBoundedPageSection] = useState<string>();
+  const openBoundedPageDialog = () => setBoundedPageSection(selectedSection?.manifest.id);
   const [keyboardShortcutsOpen, setKeyboardShortcutsOpen] = useState(false);
   /** The open page as template commands see it when they run. */
   const templateTargetRef = useRef<{ sectionId: string; pageId: string; title: string }>(undefined);
@@ -1418,6 +1421,7 @@ export function App() {
         }}
         onCreateSection={createSection}
         onCreatePage={createPage}
+        onCreateBoundedPage={openBoundedPageDialog}
         onCreatePageFromTemplate={chooseTemplateForNewPage}
         onRenameSection={(title) =>
           void command({
@@ -1473,6 +1477,7 @@ export function App() {
                   navigationDisabled={navigationDisabled}
                   clientReadOnly={clientReadOnly}
                   onCreatePage={() => createPage()}
+                  onCreateBoundedPage={openBoundedPageDialog}
                   onCreatePageFromTemplate={chooseTemplateForNewPage}
                   onCreateSection={() => createSection()}
                   onOpenPage={openDashboardPage}
@@ -1613,6 +1618,19 @@ export function App() {
           </KanbanBoardContext.Provider>
         </PageLinkContext.Provider>
       </AppNavigation>
+      <BoundedPageDialog
+        open={
+          boundedPageSection !== undefined && boundedPageSection === selectedSection?.manifest.id
+        }
+        disabled={mutationDisabled}
+        onCancel={() => setBoundedPageSection(undefined)}
+        onCreate={(preset) => {
+          setBoundedPageSection(undefined);
+          if (mutationDisabled || boundedPageSection !== selectedSection?.manifest.id) return;
+          if (navigationOverlay) closeNavigation({ restoreFocus: false });
+          createPage(undefined, preset);
+        }}
+      />
       <TemplateDialog
         request={templateRequest}
         theme={applicationPreferences.theme}

@@ -50,6 +50,35 @@ describe("geometry previews", () => {
     ).toEqual([locked]);
   });
 
+  it("keeps a moving selection together at a bounded page edge", () => {
+    const second = { ...markdown, id: "second", position: [400, 50] as const };
+    const moved = applyGeometryPreviews(
+      [markdown, second],
+      [{ kind: "move", elementIds: [MARKDOWN_ID, second.id], delta: { x: 240, y: -100 } }],
+      { width: 800, height: 600 },
+    );
+    expect(moved.map((element) => element.position)).toEqual([
+      [90, 0],
+      [480, 30],
+    ]);
+  });
+
+  it("keeps the opposite resize edge anchored when a resize hits the page edge", () => {
+    const [block] = applyGeometryPreviews(
+      [markdown],
+      [
+        {
+          kind: "resize",
+          elementId: MARKDOWN_ID,
+          bounds: { x: 10, y: 20, width: 1600, height: 160 },
+        },
+      ],
+      { width: 800, height: 600 },
+    );
+    expect(block?.position).toEqual(markdown.position);
+    expect(block?.kind === "markdown" && block.position[0] + block.width).toBeCloseTo(800, 1);
+  });
+
   it("rejects malformed awareness payloads", () => {
     expect(
       parseGeometryPreview({

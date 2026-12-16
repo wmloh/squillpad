@@ -63,6 +63,48 @@ afterEach(async () => {
 });
 
 describe("host synchronization", () => {
+  it("keeps concurrent moves and resizes on a bounded page after they merge", async () => {
+    const fixture = await startHost();
+    const size = { width: 794, height: 1123 };
+    const { createdId: pageId } = await fixture.hierarchy.createPage(
+      fixture.sectionId,
+      "Bounded",
+      undefined,
+      undefined,
+      size,
+    );
+    const initial = { ...markdownRecord(), position: [210, 0] as const, width: 240 };
+    const markdown = { [MARKDOWN_ID]: "Keep the source" };
+    await fixture.hierarchy.savePageContent(fixture.sectionId, pageId, [initial], markdown);
+    const sender = client(fixture.url, fixture.projectId, pageId);
+    const observer = client(fixture.url, fixture.projectId, pageId);
+    await Promise.all([synced(sender), synced(observer)]);
+
+    const fork = new Y.Doc();
+    onTestCleanup(() => fork.destroy());
+    Y.applyUpdate(fork, Y.encodeStateAsUpdate(sender.document));
+    const base = Y.encodeStateVector(fork);
+    replacePageContent(fork, { canvas: [{ ...initial, width: 540 }], markdown });
+    const move = { ...initial, position: [550, 0] as const };
+    replacePageContent(sender.document, { canvas: [move], markdown });
+    await eventually(
+      () => materializePageDocument(observer.document).canvas[0]?.position[0] === 550,
+    );
+    Y.applyUpdate(sender.document, Y.encodeStateAsUpdate(fork, base));
+
+    const fitted = { ...initial, position: [254, 0], width: 540 };
+    for (const value of [sender, observer]) {
+      await eventually(
+        () => materializePageDocument(value.document).canvas[0]?.position[0] === 254,
+      );
+      expect(materializePageDocument(value.document)).toEqual({ canvas: [fitted], markdown });
+    }
+    await eventually(async () => {
+      const saved = await fixture.hierarchy.loadPage(fixture.sectionId, pageId);
+      return saved.canvas[0]?.position[0] === 254;
+    });
+  });
+
   it("persists the canonical baseline before accepting incremental edits", async () => {
     const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
     await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {

@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  elementFitsPage,
   markdownSourceIds,
   serializeCanonicalJson,
   validateCanvasLines,
@@ -10,6 +11,7 @@ import {
   validateProfileSettingsRecord,
   validateSectionManifest,
   validateTemplateManifest,
+  type CanvasRecord,
   type NotebookHierarchy,
   type PageManifest,
   type ValidationResult,
@@ -88,6 +90,7 @@ export async function loadSnapshotHierarchy(
           if (pageIds.has(pageId)) throw new Error(`Page ${pageId} is referenced more than once`);
           pageIds.add(pageId);
           const page = await loadSnapshotPage(git, commit, sectionId, pageId);
+          assertSnapshotPageBounds(page.manifest, page.canvas);
           expected.add(`sections/${sectionId}/pages/${pageId}/page.json`);
           expected.add(`sections/${sectionId}/pages/${pageId}/canvas.jsonl`);
           for (const objectId of Object.keys(page.markdown)) {
@@ -190,6 +193,13 @@ export function readSnapshotPageManifest(
   return readValidated(git, commit, path, "page", validatePageManifest);
 }
 
+function assertSnapshotPageBounds(manifest: PageManifest, canvas: readonly CanvasRecord[]): void {
+  const size = manifest.canvasSize;
+  if (size !== undefined && canvas.some((element) => !elementFitsPage(element, size))) {
+    throw new Error(`Canvas objects on page “${manifest.title}” must fit inside the page`);
+  }
+}
+
 /** Reads every file of a snapshot, rejecting links and paths outside the project layout. */
 export async function readSnapshotFiles(
   git: GitRepository,
@@ -235,6 +245,7 @@ export function applyMergePageOverride(
     }
     throw new Error(`Combined page is invalid: ${content.message}`);
   }
+  assertSnapshotPageBounds(manifest, content.data.canvas);
 
   files.set(`${pagePrefix}/page.json`, Buffer.from(serializeCanonicalJson(manifest), "utf8"));
   for (const path of files.keys()) {

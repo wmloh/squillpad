@@ -26,6 +26,7 @@ import {
 
 import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
+import { BoundedPageGlyph } from "./BoundedPageDialog";
 import { RecycleBin, type RecycleBinProps } from "./RecycleBin";
 import type { Selection } from "./app-types";
 import {
@@ -182,6 +183,7 @@ export interface AppNavigationProps {
   readonly onOpenHome: () => void;
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
+  readonly onCreateBoundedPage: () => void;
   /** Opens the template picker to create a page in the selected section. */
   readonly onCreatePageFromTemplate: () => void;
   readonly onRenameSection: (title: string) => void;
@@ -238,6 +240,7 @@ export function AppNavigation({
   onCreateSection,
   onCreatePage,
   onCreatePageFromTemplate,
+  onCreateBoundedPage,
   homeActive,
   onOpenHome,
   onRenameSection,
@@ -1294,6 +1297,19 @@ export function AppNavigation({
                 >
                   <PlusIcon />
                   <span className="visually-hidden">New page</span>
+                </button>
+                <button
+                  className="new-navigation-button"
+                  type="button"
+                  title="New bounded page"
+                  aria-haspopup="dialog"
+                  disabled={
+                    creationDisabled || selectedSection === undefined || !selectedSectionListed
+                  }
+                  onClick={onCreateBoundedPage}
+                >
+                  <BoundedPageGlyph />
+                  <span className="visually-hidden">New bounded page</span>
                 </button>
                 <button
                   className="new-navigation-button"

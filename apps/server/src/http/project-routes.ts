@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
+  CANVAS_PAGE_PRESETS,
   createProjectSettingsExport,
   isAutosaveIntervalSeconds,
   isCardTemplate,
@@ -477,11 +478,17 @@ async function executeHierarchyCommand(
       );
     case "create-page": {
       const templateId = optionalString(body, "templateId");
+      const presetId = optionalString(body, "canvasPreset");
+      const preset = CANVAS_PAGE_PRESETS.find(({ id }) => id === presetId);
+      if (presetId !== undefined && (preset === undefined || templateId !== undefined)) {
+        throw new Error("Choose a valid size for a blank bounded page");
+      }
       return hierarchy.createPage(
         requiredString(body, "sectionId"),
         optionalString(body, "title") ?? (templateId === undefined ? "Untitled Page" : ""),
         optionalInteger(body, "targetIndex"),
         templateId === undefined ? undefined : { templateId, date: requiredDate(body) },
+        preset === undefined ? undefined : { width: preset.width, height: preset.height },
       );
     }
     case "rename-page":

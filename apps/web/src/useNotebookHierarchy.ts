@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { localDateString, type NotebookHierarchy } from "@squillpad/core-model";
+import {
+  localDateString,
+  type CanvasPagePreset,
+  type NotebookHierarchy,
+} from "@squillpad/core-model";
 import type { HierarchyCommand, HierarchyCommandResult, Selection } from "./app-types";
 import {
   containsRoute,
@@ -236,13 +240,14 @@ export function useNotebookHierarchy({
     );
   };
 
-  const createPage = (targetIndex?: number) => {
+  const createPage = (targetIndex?: number, canvasPreset?: CanvasPagePreset) => {
     if (selectedSection === undefined || navigationBlocked()) return;
     flushSync(() => setBusy(true));
     void command(
       {
         action: "create-page",
         sectionId: selectedSection.manifest.id,
+        ...(canvasPreset === undefined ? {} : { canvasPreset }),
         ...(targetIndex === undefined ? {} : { targetIndex }),
       },
       (next) => selectCreatedItem(next, "page"),

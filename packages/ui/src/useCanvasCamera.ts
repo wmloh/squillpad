@@ -12,6 +12,7 @@ export function useCanvasCamera(
   keyboardPanSpeedMultiplier: number,
   performance: CanvasPerformanceInstrumentation,
   reportPerformance: () => void,
+  constrain?: (camera: Camera) => Camera,
 ) {
   const cameraRef = useRef<Camera>(DEFAULT_CAMERA);
   const keyboardPanKeysRef = useRef(new Set<string>());
@@ -26,7 +27,8 @@ export function useCanvasCamera(
   const cameraFrameRef = useRef<number | undefined>(undefined);
   const cameraFrameStartedAtRef = useRef<number | undefined>(undefined);
   const [localCamera, setCameraState] = useState<Camera>(DEFAULT_CAMERA);
-  const camera = controlledCamera ?? localCamera;
+  const requestedCamera = controlledCamera ?? localCamera;
+  const camera = constrain?.(requestedCamera) ?? requestedCamera;
   cameraRef.current = camera;
   useEffect(() => {
     if (controlledCamera === undefined) return;
@@ -34,7 +36,8 @@ export function useCanvasCamera(
   }, [controlledCamera]);
   const setCamera = useCallback(
     (next: Camera | ((camera: Camera) => Camera)) => {
-      const value = typeof next === "function" ? next(cameraRef.current) : next;
+      const requested = typeof next === "function" ? next(cameraRef.current) : next;
+      const value = constrain?.(requested) ?? requested;
       cameraRef.current = value;
       setCameraState(value);
       onCameraChange?.(value);
@@ -49,7 +52,7 @@ export function useCanvasCamera(
         reportPerformance();
       });
     },
-    [onCameraChange, performance, reportPerformance],
+    [constrain, onCameraChange, performance, reportPerformance],
   );
   const animateKeyboardPan = useCallback(
     (timestamp: number) => {

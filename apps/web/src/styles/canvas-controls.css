@@ -1619,10 +1619,27 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .spatial-canvas.is-palm-rejection {
   touch-action: none;
 }
-.spatial-canvas.page-background-blank {
+.spatial-canvas.page-background-blank,
+.spatial-canvas.has-page-boundary {
   background-image: none;
 }
-.spatial-canvas.page-background-ruled {
+.spatial-canvas.has-page-boundary {
+  background-color: color-mix(in srgb, var(--canvas-background) 80%, var(--app-text));
+}
+.canvas-page-boundary {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  background-color: var(--canvas-background);
+  outline: 1px solid var(--app-control-border);
+  box-shadow: var(--app-shadow-floating);
+}
+.canvas-page-boundary.page-background-grid {
+  background-image: radial-gradient(var(--canvas-grid) 0.8px, transparent 0.8px);
+}
+.spatial-canvas.page-background-ruled,
+.canvas-page-boundary.page-background-ruled {
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0,

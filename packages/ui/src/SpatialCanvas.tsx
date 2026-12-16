@@ -46,8 +46,10 @@ import {
   deleteElements,
   detachTextBoxGroupBlock,
   elementBounds,
+  elementFitsPage,
   elementsByZ,
   expandGroupedSelection,
+  fitElementsOnPage,
   groupElements,
   insertElement,
   insertTextBoxGroupBlock,
@@ -71,6 +73,7 @@ import {
   type BoxShapeRecord,
   type CanvasBounds,
   type CanvasElement,
+  type CanvasPageSize,
   type InkCanvasRecord,
   type InkPoint,
   type InkStyle,
@@ -86,6 +89,7 @@ import {
 } from "@squillpad/core-model";
 
 import {
+  constrainPageCamera,
   fitCamera,
   panCamera,
   viewportToWorld,
@@ -222,6 +226,7 @@ export interface SpatialCanvasProps {
   readonly camera?: Camera;
   readonly layers?: readonly CanvasLayer[] | undefined;
   readonly contentBounds?: Bounds;
+  readonly pageSize?: CanvasPageSize;
   /** Element IDs to render at reduced opacity for visual comparison views. */
   readonly dimmedElementIds?: ReadonlySet<string>;
   readonly elements?: readonly CanvasElement[];
@@ -400,6 +405,7 @@ function SpatialCanvasImpl(
     children,
     camera: controlledCamera,
     contentBounds,
+    pageSize,
     dimmedElementIds,
     elements: allElements = [],
     layers = DEFAULT_LAYERS,
@@ -645,6 +651,17 @@ function SpatialCanvasImpl(
   const reportPerformance = useCallback(() => {
     onPerformanceMetrics?.(performanceRef.current!.snapshot());
   }, [onPerformanceMetrics]);
+  const constrainCamera = useCallback(
+    (next: Camera) => {
+      const surface = surfaceRef.current;
+      if (pageSize === undefined || surface === null) return next;
+      return constrainPageCamera(next, pageSize, {
+        width: surface.clientWidth,
+        height: surface.clientHeight,
+      });
+    },
+    [pageSize],
+  );
   const { camera, cameraRef, setCamera, startKeyboardPan, stopKeyboardPan, releaseKeyboardPanKey } =
     useCanvasCamera(
       controlledCamera,
@@ -652,6 +669,7 @@ function SpatialCanvasImpl(
       keyboardPanSpeedMultiplier,
       performanceRef.current,
       reportPerformance,
+      pageSize === undefined ? undefined : constrainCamera,
     );
   const [tool, setToolState] = useState<Tool>(() => preferences.lastTool);
   const previousDrawingToolRef = useRef<DrawingTool>(preferences.lastTool);
@@ -973,6 +991,28 @@ function SpatialCanvasImpl(
     if (controlledMarkdownColorStyles === undefined) setLocalMarkdownColorStyles(next);
     onMarkdownColorStylesChange?.(next);
   };
+  const acceptsPageGeometry = (records: readonly CanvasElement[]) => {
+    if (pageSize === undefined || records.every((record) => elementFitsPage(record, pageSize)))
+      return true;
+    setNotice("This change would extend beyond the page edge.");
+    return false;
+  };
+  const fitAdditions = (
+    before: readonly CanvasElement[],
+    requested: readonly CanvasElement[],
+  ): readonly CanvasElement[] | undefined => {
+    if (pageSize === undefined) return requested;
+    const existingIds = new Set(before.map((record) => record.id));
+    const additions = requested.filter((record) => !existingIds.has(record.id));
+    const fitted = fitElementsOnPage(additions, pageSize);
+    if (fitted === undefined) {
+      setNotice("The new objects are too large for this page.");
+      return undefined;
+    }
+    if (fitted === additions) return requested;
+    const byId = new Map(fitted.map((record) => [record.id, record]));
+    return requested.map((record) => byId.get(record.id) ?? record);
+  };
   const commitCanvasChange = (
     before: CanvasHistorySnapshot,
     next: {
@@ -982,7 +1022,9 @@ function SpatialCanvasImpl(
     },
     group?: string,
   ) => {
-    if (next.elements !== undefined) setElementRefs(next.elements);
+    const records =
+      next.elements !== undefined && acceptsPageGeometry(next.elements) ? next.elements : undefined;
+    if (records !== undefined) setElementRefs(records);
     if (next.markdownColorStyles !== undefined) {
       setMarkdownColorStylesValue(next.markdownColorStyles);
     }
@@ -990,14 +1032,16 @@ function SpatialCanvasImpl(
       updateProfileDrawingPalettes(next.profileDrawingPalettes);
     }
     canvasHistory.record(pageId, before, snapshot(), group, group === undefined ? Date.now() : 0);
-    if (next.elements !== undefined) emitElements?.(next.elements);
+    if (records !== undefined) emitElements?.(records);
   };
-  const onElementsChange = (requested: readonly CanvasElement[]) => {
-    if (readOnlyRef.current) return;
+  const onElementsChange = (requested: readonly CanvasElement[], fitNew = true) => {
+    if (readOnlyRef.current) return false;
     const before = snapshot();
-    if (requested.some((element) => !view.originals.has(element.id)) && !canInsert()) return;
+    if (requested.some((element) => !view.originals.has(element.id)) && !canInsert()) return false;
     // Edits never change locked objects; only the lock commands bypass this.
-    const next = preserveLockedElements(elementsRef.current, requested);
+    const preserved = preserveLockedElements(elementsRef.current, requested);
+    const next = fitNew ? fitAdditions(elementsRef.current, preserved) : preserved;
+    if (next === undefined || !acceptsPageGeometry(next)) return false;
     setElementRefs(next);
     canvasHistory.record(
       pageId,
@@ -1007,6 +1051,7 @@ function SpatialCanvasImpl(
       gestureHistoryRef.current ? 0 : Date.now(),
     );
     emitElements?.(next);
+    return true;
   };
   useEffect(() => {
     if (readOnly || controlledMarkdownColorStyles === undefined) return;
@@ -1075,7 +1120,7 @@ function SpatialCanvasImpl(
   const commitGeometryPreview = () => {
     const preview = localGeometryPreviewRef.current;
     if (preview === undefined) return;
-    onElementsChange(applyGeometryPreviews(elementsRef.current, [preview]));
+    onElementsChange(applyGeometryPreviews(elementsRef.current, [preview], pageSize));
     updateGeometryPreview(undefined);
   };
   const updateMarkdownColorStyles = (next: MarkdownColorStyleLibrary, group?: string) => {
@@ -1139,13 +1184,18 @@ function SpatialCanvasImpl(
       position,
       effectiveMarkdownColorStyles.defaultStyleId,
     );
-    const next = insertElement(elementsRef.current, element);
+    const next = fitAdditions(elementsRef.current, insertElement(elementsRef.current, element));
+    if (next === undefined) return;
     elementsRef.current = next;
     sourcesRef.current = { ...sourcesRef.current, [id]: source };
     canvasHistory.record(pageId, before, snapshot());
     emitElements?.(next);
     emitSource?.(id, source);
-    if (fullscreen) centerCanvasElement(element, false);
+    if (fullscreen)
+      centerCanvasElement(
+        next.find((record) => record.id === id),
+        false,
+      );
     setSelectedIds(new Set([id]));
     setEditingMarkdownId(id);
     setTool("select");
@@ -1167,9 +1217,9 @@ function SpatialCanvasImpl(
     finishGesture();
     const before = snapshot();
     const known = imageAssetsOf(before.elements);
-    const returning = [
-      ...imageAssetsOf(canvasHistory.preview(pageId, before, redo).elements),
-    ].filter((asset) => !known.has(asset));
+    const preview = canvasHistory.preview(pageId, before, redo);
+    if (!acceptsPageGeometry(preview.elements)) return;
+    const returning = [...imageAssetsOf(preview.elements)].filter((asset) => !known.has(asset));
     if (returning.length === 0 || restoreImageAssets === undefined) {
       applyHistoryStep(redo);
       return;
@@ -1214,6 +1264,11 @@ function SpatialCanvasImpl(
   /** Applies one history step to the latest canvas state. */
   const applyHistoryStep = (redo: boolean) => {
     const before = snapshot();
+    if (
+      pageSize !== undefined &&
+      !acceptsPageGeometry(canvasHistory.preview(pageId, before, redo).elements)
+    )
+      return;
     const next = redo ? canvasHistory.redo(pageId, before) : canvasHistory.undo(pageId, before);
     const stylesChanged =
       JSON.stringify(before.markdownColorStyles) !== JSON.stringify(next.markdownColorStyles);
@@ -1246,8 +1301,11 @@ function SpatialCanvasImpl(
   };
 
   const derivedContentBounds = useMemo(
-    () => contentBounds ?? combinedBounds(elements),
-    [contentBounds, elements],
+    () =>
+      pageSize === undefined
+        ? (contentBounds ?? combinedBounds(elements))
+        : { x: 0, y: 0, ...pageSize },
+    [contentBounds, elements, pageSize],
   );
 
   const centerCanvasElement = useCallback(
@@ -1495,6 +1553,12 @@ function SpatialCanvasImpl(
     return () => observer.disconnect();
   }, []);
 
+  useLayoutEffect(() => {
+    if (pageSize !== undefined && viewportSize.width > 0 && viewportSize.height > 0) {
+      setCamera((current) => current);
+    }
+  }, [pageSize, setCamera, viewportSize]);
+
   useEffect(() => {
     if (controlledDrawingPreferences !== undefined) return;
     saveDrawingPreferences(
@@ -1709,8 +1773,12 @@ function SpatialCanvasImpl(
       position,
       effectiveMarkdownColorStyles.defaultStyleId,
     );
-    onElementsChange?.(insertElement(elementsRef.current, element));
-    if (fullscreen) centerCanvasElement(element, false);
+    if (!onElementsChange(insertElement(elementsRef.current, element))) return;
+    if (fullscreen)
+      centerCanvasElement(
+        elementsRef.current.find((record) => record.id === id),
+        false,
+      );
     setSelectedIds(new Set([id]));
     setEditingMarkdownId(id);
     setTool("select");
@@ -1761,7 +1829,7 @@ function SpatialCanvasImpl(
     }
     const board = createBoardRecord(id, position, randomId);
     gestureHistoryRef.current = undefined;
-    onElementsChange(insertElement(elementsRef.current, board));
+    if (!onElementsChange(insertElement(elementsRef.current, board))) return;
     setSelectedIds(new Set([id]));
     setTool("select");
   };
@@ -1782,7 +1850,7 @@ function SpatialCanvasImpl(
       activeTableSettings,
     );
     gestureHistoryRef.current = undefined;
-    onElementsChange(insertElement(elementsRef.current, table));
+    if (!onElementsChange(insertElement(elementsRef.current, table))) return;
     setSelectedIds(new Set([table.id]));
     setTool("select");
   };
@@ -1793,6 +1861,10 @@ function SpatialCanvasImpl(
    */
   const insertTemplate = async (template: CanvasTemplateInsertion, anchor: TemplateAnchor) => {
     if (!isCurrentCommandPage()) return;
+    if (pageSize !== undefined && fitElementsOnPage(template.elements, pageSize) === undefined) {
+      setNotice("The template is too large for this page.");
+      return;
+    }
     let batch;
     try {
       batch = await prepareTemplateBatch(template, anchor, {
@@ -1827,9 +1899,15 @@ function SpatialCanvasImpl(
       return;
     }
     const before = snapshot();
+    const fitted =
+      pageSize === undefined ? batch.elements : fitElementsOnPage(batch.elements, pageSize);
+    if (fitted === undefined) {
+      setNotice("The template is too large for this page.");
+      return;
+    }
     let canonical = before.elements;
     const copies: CanvasElement[] = [];
-    for (const copy of batch.elements) {
+    for (const copy of fitted) {
       const placed = onLayer(copy, match.layerIds.get(layerIdOf(copy)) ?? activeLayer.id);
       canonical = insertElement(canonical, placed);
       copies.push(canonical.find((element) => element.id === placed.id)!);
@@ -1936,6 +2014,7 @@ function SpatialCanvasImpl(
       element.id === boardId ? nextBoard : element,
     );
     const next = removeId === undefined ? replaced : deleteElements(replaced, new Set([removeId]));
+    if (!acceptsPageGeometry(next)) return false;
     setElementRefs(next);
     const notes = entries.filter(
       ([id, draft]) => draft.notes !== undefined && nextBoard.cards[id] !== undefined,
@@ -1996,12 +2075,14 @@ function SpatialCanvasImpl(
       { x: world.x - grab.x, y: world.y - grab.y },
       effectiveMarkdownColorStyles.defaultStyleId,
     );
-    const next = insertElement(
+    const requested = insertElement(
       elementsRef.current.map((element) =>
         element.id === boardId ? deleteBoardCard(board, cardId) : element,
       ),
       note,
     );
+    const next = fitAdditions(elementsRef.current, requested);
+    if (next === undefined || !acceptsPageGeometry(next)) return;
     setElementRefs(next);
     sourcesRef.current = { ...sourcesRef.current, [id]: source };
     gestureHistoryRef.current = undefined;
@@ -2056,7 +2137,7 @@ function SpatialCanvasImpl(
     const next = insertTextBoxGroupBlock(elementsRef.current, afterId, block);
     const inserted = next.find((element) => element.id === id);
     if (inserted === undefined) return;
-    onElementsChange(next);
+    if (!onElementsChange(next, false)) return;
     if (fullscreen) centerCanvasElement(inserted, false);
     emitSource?.(id, "");
     setSelectedTextGroupId(undefined);
@@ -2073,7 +2154,7 @@ function SpatialCanvasImpl(
   };
 
   const eventInkSamples = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>): readonly InkPoint[] => {
+    (event: React.PointerEvent<HTMLDivElement>, width: number): readonly InkPoint[] => {
       const native = event.nativeEvent;
       const coalesced = native.getCoalescedEvents?.() ?? [];
       const events = coalesced.length > 0 ? coalesced : [native];
@@ -2081,11 +2162,13 @@ function SpatialCanvasImpl(
       const rect = surface?.getBoundingClientRect();
       const viewportOrigin = { x: rect?.left ?? 0, y: rect?.top ?? 0 };
       const scale = surfacePointScale(surface, rect);
-      return events.map((sample) =>
-        pointerSampleToWorld(sample, viewportOrigin, cameraRef.current, scale),
-      );
+      return events.map((sample) => {
+        const [x, y] = pointerSampleToWorld(sample, viewportOrigin, cameraRef.current, scale);
+        const point = pointOnPage({ x, y }, pageSize, width / 2);
+        return [canonicalCoordinate(point.x), canonicalCoordinate(point.y)];
+      });
     },
-    [cameraRef],
+    [cameraRef, pageSize],
   );
 
   const inkShapeScreenScale = () => {
@@ -2110,26 +2193,38 @@ function SpatialCanvasImpl(
   }, []);
 
   const draftShapeRecord = useCallback(
-    (shape: ActiveShape, end: Point, constrained: boolean): ShapeCanvasRecord =>
-      shape.kind === "table"
-        ? createTableRecord(
-            shape.id,
-            elementsRef.current.length,
-            shape.start,
-            end,
-            activeTableSettings,
-            constrained,
-          )
-        : createShapeRecord(
-            shape.id,
-            elementsRef.current.length,
-            shape.kind,
-            shape.start,
-            end,
-            activeShapeStyle,
-            constrained,
-          ),
-    [activeShapeStyle, activeTableSettings],
+    (shape: ActiveShape, end: Point, constrained: boolean): ShapeCanvasRecord => {
+      const padding =
+        shape.kind === "arrow"
+          ? activeShapeStyle.strokeWidth * 2.5
+          : shape.kind === "line"
+            ? activeShapeStyle.strokeWidth / 2
+            : 0;
+      const start = pointOnPage(shape.start, pageSize, padding);
+      const finish = pointOnPage(end, pageSize, padding);
+      const record =
+        shape.kind === "table"
+          ? createTableRecord(
+              shape.id,
+              elementsRef.current.length,
+              start,
+              finish,
+              activeTableSettings,
+              constrained,
+            )
+          : createShapeRecord(
+              shape.id,
+              elementsRef.current.length,
+              shape.kind,
+              start,
+              finish,
+              activeShapeStyle,
+              constrained,
+            );
+      if (pageSize === undefined) return record;
+      return fitElementsOnPage([record], pageSize)?.[0] ?? record;
+    },
+    [activeShapeStyle, activeTableSettings, pageSize],
   );
 
   const updateActiveShape = useCallback(
@@ -2527,7 +2622,7 @@ function SpatialCanvasImpl(
       const stroke = {
         id: randomId(),
         pointerId: event.pointerId,
-        samples: eventInkSamples(event),
+        samples: eventInkSamples(event, activeInkStyle.width),
         style: activeInkStyle,
       };
       updateActiveInk(stroke);
@@ -2535,7 +2630,7 @@ function SpatialCanvasImpl(
         inkShapeGesture.begin(
           stroke,
           { x: event.clientX, y: event.clientY },
-          world,
+          pointOnPage(world, pageSize, activeInkStyle.width / 2),
           inkShapeScreenScale(),
         );
       }
@@ -2662,13 +2757,20 @@ function SpatialCanvasImpl(
         ...activeStroke,
         samples: inkShapeGesture.recognized
           ? activeStroke.samples
-          : appendDistinctSamples(activeStroke.samples, eventInkSamples(event)),
+          : appendDistinctSamples(
+              activeStroke.samples,
+              eventInkSamples(event, activeStroke.style.width),
+            ),
       };
       if (!inkShapeGesture.recognized) updateActiveInk(stroke);
       inkShapeGesture.move(
         stroke,
         { x: event.clientX, y: event.clientY },
-        viewportToWorld(point, cameraRef.current),
+        pointOnPage(
+          viewportToWorld(point, cameraRef.current),
+          pageSize,
+          activeStroke.style.width / 2,
+        ),
         inkShapeScreenScale(),
       );
       return;
@@ -2975,7 +3077,7 @@ function SpatialCanvasImpl(
         const previewed =
           preview === undefined
             ? elementsRef.current
-            : applyGeometryPreviews(elementsRef.current, [preview]);
+            : applyGeometryPreviews(elementsRef.current, [preview], pageSize);
         const attached = attachTextBoxGroupBlock(
           previewed,
           attachableMarkdownId,
@@ -3007,14 +3109,21 @@ function SpatialCanvasImpl(
       const point = localPoint(event.clientX, event.clientY);
       const shape = inkShapeGesture.finish(
         event.pointerId,
-        viewportToWorld(point, cameraRef.current),
+        pointOnPage(
+          viewportToWorld(point, cameraRef.current),
+          pageSize,
+          activeStroke.style.width / 2,
+        ),
       );
       const record =
         shape === undefined
           ? createInkRecord(
               activeStroke.id,
               elementsRef.current.length,
-              appendMovedSamples(activeStroke.samples, eventInkSamples(event)),
+              appendMovedSamples(
+                activeStroke.samples,
+                eventInkSamples(event, activeStroke.style.width),
+              ),
               activeStroke.style,
             )
           : inkShapeRecord(shape, elementsRef.current.length);
@@ -3266,12 +3375,16 @@ function SpatialCanvasImpl(
   const displayElements = useMemo(
     () =>
       view.display(
-        applyGeometryPreviews(elements, [
-          ...remoteGeometryPreviews,
-          ...(localGeometryPreview === undefined ? [] : [localGeometryPreview]),
-        ]),
+        applyGeometryPreviews(
+          elements,
+          [
+            ...remoteGeometryPreviews,
+            ...(localGeometryPreview === undefined ? [] : [localGeometryPreview]),
+          ],
+          pageSize,
+        ),
       ),
-    [view, elements, localGeometryPreview, remoteGeometryPreviews],
+    [view, elements, localGeometryPreview, remoteGeometryPreviews, pageSize],
   );
   const textBoxGroups = useMemo(() => {
     const ids = new Set(
@@ -3839,13 +3952,15 @@ function SpatialCanvasImpl(
     selectedIds,
     effectiveSelectedIds,
     position: cursorWorld,
+    pageSize,
+    onOutsidePage: () => setNotice("The new objects are too large for this page."),
     loadImage: loadImageForCanvas,
     saveImage: saveImageAsset,
     reportFailure: reportOperationFailure,
     onCopy: () => setClipboardRevision((current) => current + 1),
     insertImage: (element) => {
       if (!canInsert()) return;
-      onElementsChange(insertElement(elementsRef.current, element));
+      if (!onElementsChange(insertElement(elementsRef.current, element))) return;
       setSelectedIds(new Set([element.id]));
       setTool("select");
     },
@@ -3856,11 +3971,13 @@ function SpatialCanvasImpl(
         { elements: elementsRef.current, sources: sourcesRef.current },
         batch,
       );
+      const placed = fitAdditions(elementsRef.current, next.elements);
+      if (placed === undefined || !acceptsPageGeometry(placed)) return;
       sourcesRef.current = next.sources;
       for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
-      elementsRef.current = next.elements;
+      elementsRef.current = placed;
       canvasSession.history.record(pageId, before, snapshot());
-      emitElements?.(next.elements);
+      emitElements?.(placed);
       setSelectedIds(new Set(batch.elements.map((element) => element.id)));
     },
     deleteSelection: (ids) => {
@@ -3882,6 +3999,7 @@ function SpatialCanvasImpl(
   ) => {
     if (readOnlyRef.current) return;
     const before = snapshot();
+    if (!acceptsPageGeometry(nextElements)) return;
     if (newSources !== undefined) {
       sourcesRef.current = { ...sourcesRef.current, ...newSources };
       for (const [id, source] of Object.entries(newSources)) emitSource?.(id, source);
@@ -4158,12 +4276,19 @@ function SpatialCanvasImpl(
     ) {
       return;
     }
-    emitElements?.(
-      resizeElement(elementsRef.current, element.id, {
-        ...bounds,
-        height,
-      }),
+    const current = elementsRef.current;
+    if (pageSize === undefined) {
+      emitElements?.(resizeElement(current, element.id, { ...bounds, height }));
+      return;
+    }
+    const resized = applyGeometryPreviews(
+      current,
+      [{ kind: "resize", elementId: element.id, bounds: { ...bounds, height } }],
+      pageSize,
     );
+    const resizedBlock = resized.find((record) => record.id === element.id);
+    if (resizedBlock?.kind === "markdown" && resizedBlock.height > element.height + 0.001)
+      emitElements?.(resized);
   };
   const openContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     if (readOnlyRef.current || presentationOnly || isEditableTarget(event.target)) return;
@@ -4353,7 +4478,7 @@ function SpatialCanvasImpl(
       <div className="canvas-viewport">
         <div
           ref={surfaceRef}
-          className={`spatial-canvas page-background-${pageBackground} ${fullscreen ? "is-fullscreen" : ""} ${isPanning ? "is-panning" : ""} ${radialMenu !== undefined ? "is-radial-menu-open" : ""} ${palmRejectionActive ? "is-palm-rejection" : ""} ${palmRejectionActive && touchOverrideHeld ? "is-touch-unlocked" : ""} ${readOnly ? `read-only ${tool === "laser" ? "tool-laser" : "tool-pan"}` : `tool-${tool}`}`}
+          className={`spatial-canvas ${pageSize === undefined ? `page-background-${pageBackground}` : "has-page-boundary"} ${fullscreen ? "is-fullscreen" : ""} ${isPanning ? "is-panning" : ""} ${radialMenu !== undefined ? "is-radial-menu-open" : ""} ${palmRejectionActive ? "is-palm-rejection" : ""} ${palmRejectionActive && touchOverrideHeld ? "is-touch-unlocked" : ""} ${readOnly ? `read-only ${tool === "laser" ? "tool-laser" : "tool-pan"}` : `tool-${tool}`}`}
           style={{
             backgroundPosition:
               pageBackground === "ruled" ? `0 ${camera.y}px` : `${camera.x}px ${camera.y}px`,
@@ -4364,8 +4489,12 @@ function SpatialCanvasImpl(
             presentationOnly
               ? "Picture-in-picture canvas view"
               : readOnly
-                ? "Read-only page canvas"
-                : "Infinite page canvas"
+                ? pageSize === undefined
+                  ? "Read-only page canvas"
+                  : "Read-only bounded page canvas"
+                : pageSize === undefined
+                  ? "Infinite page canvas"
+                  : "Bounded page canvas"
           }
           onKeyDown={(event) => {
             if (readOnlyRef.current || isEditableTarget(event.target)) return;
@@ -4482,7 +4611,20 @@ function SpatialCanvasImpl(
           }}
         >
           <div className="canvas-interaction-plane" aria-hidden="true" />
-          <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
+          {pageSize === undefined ? (
+            <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
+          ) : (
+            <div
+              className={`canvas-page-boundary page-background-${pageBackground}`}
+              style={{
+                transform: `translate(${camera.x}px, ${camera.y}px)`,
+                width: pageSize.width * camera.zoom,
+                height: pageSize.height * camera.zoom,
+                backgroundSize,
+              }}
+              aria-hidden="true"
+            />
+          )}
           {activePictureInPicture !== undefined && (
             <svg
               className="canvas-picture-in-picture-preview"
@@ -4766,6 +4908,16 @@ function normalizedBounds(start: Point, end: Point): Bounds {
     y: Math.min(start.y, end.y),
     width: Math.abs(end.x - start.x),
     height: Math.abs(end.y - start.y),
+  };
+}
+
+function pointOnPage(point: Point, size: CanvasPageSize | undefined, inset: number): Point {
+  if (size === undefined) return point;
+  const x = Math.min(inset, size.width / 2);
+  const y = Math.min(inset, size.height / 2);
+  return {
+    x: Math.max(x, Math.min(point.x, size.width - x)),
+    y: Math.max(y, Math.min(point.y, size.height - y)),
   };
 }
 

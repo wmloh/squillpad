@@ -294,6 +294,14 @@
 .confirmation-dialog__body {
   min-width: 0;
 }
+.bounded-page-dialog {
+  width: min(24rem, calc(100vw - 2rem));
+  grid-template-columns: minmax(0, 1fr);
+}
+.bounded-page-dialog .confirmation-dialog__body {
+  display: grid;
+  gap: var(--ui-space-5);
+}
 .confirmation-dialog__eyebrow {
   margin: 0 0 0.2rem;
   color: var(--app-muted);

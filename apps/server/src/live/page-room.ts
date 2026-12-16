@@ -1,3 +1,9 @@
+import {
+  elementFitsPage,
+  fitElementsOnPage,
+  markdownSourceIds,
+  type CanvasPageSize,
+} from "@squillpad/core-model";
 import type {
   PagePersistenceSnapshot,
   PageRoomIdentity,
@@ -20,6 +26,7 @@ export interface HostPageRoom extends RuntimeFiles {
   readonly localClients: Set<WebSocket>;
   readonly controlledAwarenessIds: Map<WebSocket, Set<number>>;
   readonly identity: PageRoomIdentity;
+  canvasSize?: CanvasPageSize | undefined;
   sectionId: string;
   materializationTimer: ReturnType<typeof setTimeout> | undefined;
   runtimeFlushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -71,6 +78,27 @@ export function samePageContent(
     JSON.stringify(left.canvas) === JSON.stringify(right.canvas) &&
     JSON.stringify(left.markdown) === JSON.stringify(right.markdown)
   );
+}
+
+/** Concurrent moves and resizes can combine into geometry that no client submitted alone. */
+export function reconcileBoundedPage(
+  before: SynchronizedPageContent,
+  merged: SynchronizedPageContent,
+  size: CanvasPageSize,
+): SynchronizedPageContent {
+  if (merged.canvas.every((element) => elementFitsPage(element, size))) return merged;
+  const previous = new Map(before.canvas.map((element) => [element.id, element]));
+  const canvas = merged.canvas.flatMap((element) => {
+    if (elementFitsPage(element, size)) return [element];
+    const fitted = fitElementsOnPage([element], size);
+    if (fitted !== undefined) return fitted;
+    const original = previous.get(element.id);
+    return original !== undefined && elementFitsPage(original, size) ? [original] : [];
+  });
+  const markdown = Object.fromEntries(
+    markdownSourceIds(canvas).map((id) => [id, merged.markdown[id] ?? before.markdown[id] ?? ""]),
+  );
+  return { ...merged, canvas, markdown };
 }
 
 export function clearIdleTimer(room: HostPageRoom): void {

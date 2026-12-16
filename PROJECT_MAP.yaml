@@ -20,6 +20,7 @@ apps/:
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
       PageWorkspace.tsx: Selected page and shared canvas integration
+      BoundedPageDialog.tsx: Page size picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Confirmations, shared native modal dialog lifecycle, and reversible popover motion phases
@@ -56,6 +57,7 @@ packages/:
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, spatial queries, and rotated, triangle or table shape geometry
+      bounded-canvas.ts: Page-size presets and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks

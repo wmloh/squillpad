@@ -65,6 +65,7 @@ import {
   clearIdleTimer,
   disposeRoom,
   pagePersistenceSnapshot,
+  reconcileBoundedPage,
   roomIsDirty,
   samePageContent,
   type HostPageRoom,
@@ -928,6 +929,7 @@ export class HostSynchronizationService {
       localClients: new Set(),
       controlledAwarenessIds: new Map(),
       identity,
+      canvasSize: canonical.manifest.canvasSize,
       sectionId: section.manifest.id,
       pendingWrites: Promise.resolve(),
       materializationTimer: undefined,
@@ -1000,7 +1002,18 @@ export class HostSynchronizationService {
       if (messageType === MESSAGE_SYNC) {
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_SYNC);
+        const size = room.canvasSize;
+        const before =
+          size !== undefined && decoding.peekVarUint(decoder) !== syncProtocol.messageYjsSyncStep1
+            ? materializePageDocument(room.document)
+            : undefined;
         syncProtocol.readSyncMessage(decoder, encoder, room.document, client);
+        if (before !== undefined && size !== undefined) {
+          const merged = materializePageDocument(room.document);
+          const fitted = reconcileBoundedPage(before, merged, size);
+          if (merged !== fitted)
+            reconcilePageContentById(room.document, merged, fitted, "page-boundary");
+        }
         if (encoding.length(encoder) > 1) send(client, encoding.toUint8Array(encoder));
       } else if (messageType === MESSAGE_AWARENESS) {
         const update = decoding.readVarUint8Array(decoder);
@@ -1260,6 +1273,7 @@ export class HostSynchronizationService {
           reconcilePageContentById(room.document, previous, next, EXTERNAL_CANONICAL_ORIGIN);
         }
         room.sectionId = section.manifest.id;
+        room.canvasSize = canonical.manifest.canvasSize;
         room.materializedContent = next;
         room.canonicalBlocked = false;
         room.materializationError = undefined;

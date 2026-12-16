@@ -52,6 +52,13 @@ export interface PageManifest {
   readonly id: string;
   readonly title: string;
   readonly metadata: CanonicalMetadata;
+  /** When present, the canvas is bounded by this rectangle starting at the origin. */
+  readonly canvasSize?: CanvasPageSize;
+}
+
+export interface CanvasPageSize {
+  readonly width: number;
+  readonly height: number;
 }
 
 export type CanonicalPoint = readonly [x: number, y: number];
@@ -373,11 +380,20 @@ export function validatePageManifest(value: unknown): ValidationResult<PageManif
     return invalidRoot("page manifest must be an object");
   }
 
-  exactKeys(value, ["id", "metadata", "schemaVersion", "title"], "$", issues);
+  exactKeys(value, ["id", "metadata", "schemaVersion", "title"], "$", issues, ["canvasSize"]);
   schemaVersion(value.schemaVersion, "$.schemaVersion", issues);
   stableId(value.id, "$.id", issues);
   stringValue(value.title, "$.title", issues);
   metadata(value.metadata, "$.metadata", issues);
+  if ("canvasSize" in value) {
+    if (isRecord(value.canvasSize)) {
+      exactKeys(value.canvasSize, ["width", "height"], "$.canvasSize", issues);
+      positiveCoordinate(value.canvasSize.width, "$.canvasSize.width", issues);
+      positiveCoordinate(value.canvasSize.height, "$.canvasSize.height", issues);
+    } else {
+      issues.push({ path: "$.canvasSize", message: "must be an object" });
+    }
+  }
   return result<PageManifest>(value, issues);
 }
 

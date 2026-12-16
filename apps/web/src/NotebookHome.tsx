@@ -9,6 +9,7 @@ import {
 } from "@squillpad/core-model";
 
 import type { NotebookDueCard, NotebookTask, PageActivityEntry } from "./app-types";
+import { BoundedPageGlyph } from "./BoundedPageDialog";
 import { isPageHidden } from "./hierarchy-visibility";
 import { NotebookIconGlyph } from "./notebook-icons";
 import type { PageShortcut } from "./page-shortcuts";
@@ -28,6 +29,7 @@ export interface NotebookHomeProps {
   readonly navigationDisabled: boolean;
   readonly clientReadOnly: boolean;
   readonly onCreatePage: () => void;
+  readonly onCreateBoundedPage: () => void;
   /** Opens the template picker to create a page in the selected section. */
   readonly onCreatePageFromTemplate: () => void;
   readonly onCreateSection: () => void;
@@ -48,6 +50,7 @@ export function NotebookHome({
   navigationDisabled,
   clientReadOnly,
   onCreatePage,
+  onCreateBoundedPage,
   onCreatePageFromTemplate,
   onCreateSection,
   onOpenPage,
@@ -92,6 +95,16 @@ export function NotebookHome({
                 in {selectedSection.manifest.title}
               </span>
             )}
+          </button>
+          <button
+            className="notebook-home__action"
+            type="button"
+            aria-haspopup="dialog"
+            disabled={creationDisabled || selectedSection === undefined}
+            onClick={onCreateBoundedPage}
+          >
+            <BoundedPageGlyph />
+            New bounded page
           </button>
           <button
             className="notebook-home__action"
