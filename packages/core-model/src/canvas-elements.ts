@@ -1,3 +1,4 @@
+import { countCanvasWork } from "./canvas-measurement.js";
 import {
   canonicalCoordinate,
   type CanvasRecord,
@@ -152,6 +153,18 @@ export function elementBounds(element: CanvasElement): CanvasBounds {
   const bounds = calculateElementBounds(element);
   elementBoundsCache.set(element, bounds);
   return bounds;
+}
+
+export function measuredIndexBounds(
+  element: CanvasElement,
+  work: Record<string, number>,
+): CanvasBounds {
+  if (!elementBoundsCache.has(element)) {
+    countCanvasWork(work, "indexing.boundsCacheMisses", 1);
+    if (element.kind === "ink")
+      countCanvasWork(work, "indexing.pointsScanned", element.points.length);
+  }
+  return elementBounds(element);
 }
 
 function calculateElementBounds(element: CanvasElement): CanvasBounds {

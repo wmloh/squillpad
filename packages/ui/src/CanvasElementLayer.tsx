@@ -23,6 +23,7 @@ import type {
 } from "@squillpad/core-model";
 import {
   arrowCurve,
+  countCanvasWork,
   boundsContainPoint,
   boxShapeCenter,
   elementBounds,
@@ -288,6 +289,8 @@ export function CanvasElementLayer({
   laserPointerDecaySeconds,
   laserZIndex,
 }: CanvasElementLayerProps) {
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  if (work !== undefined) countCanvasWork(work, "rendering.recordsVisited", visibleElements.length);
   return (
     <div className="canvas-world" style={{ transform }}>
       {visibleTextBoxGroups.map((group) => (

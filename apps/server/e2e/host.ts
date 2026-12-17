@@ -19,6 +19,7 @@ import { createHostServer } from "../src/app.js";
 import { projectMaintenanceOptions } from "../src/notebook-health.js";
 import { AuthenticationService } from "../src/authentication.js";
 import { HostSynchronizationService } from "../src/host-synchronization.js";
+import { canvasBaselineStorage, seedCanvasBaseline } from "./canvas-baseline.js";
 
 const directory = resolve("../../.squillpad-runtime/e2e");
 await mkdir(directory, { recursive: true });
@@ -29,6 +30,9 @@ let sharingEnabled = true;
 let saveGate:
   | { reached: boolean; release: () => void; fail: () => void; wait: Promise<void> }
   | undefined;
+let baselineSeed: Awaited<ReturnType<typeof seedCanvasBaseline>> | undefined;
+const baselineKnownIds = new Set<string>();
+const baselineWrites: Record<string, number> = {};
 let host = await createE2eHost();
 const server = createServer((request, response) => {
   if (request.url === "/e2e/reset" && request.method === "POST") {
@@ -36,6 +40,9 @@ const server = createServer((request, response) => {
     void (async () => {
       saveGate?.release();
       saveGate = undefined;
+      baselineSeed = undefined;
+      baselineKnownIds.clear();
+      for (const id of Object.keys(baselineWrites)) delete baselineWrites[id];
       await synchronization.close();
       await session.close();
       await secured.close();
@@ -45,6 +52,28 @@ const server = createServer((request, response) => {
       host = await createE2eHost();
       secured = await createSecuredHost();
       response.end("Reset notebook");
+    })().catch((error: unknown) => {
+      response.statusCode = 500;
+      response.end(String(error));
+    });
+    return;
+  }
+  if (request.url === "/e2e/canvas-baseline" && process.env.SQUILLPAD_CANVAS_BASELINE === "1") {
+    void (async () => {
+      if (request.method === "POST") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk as Buffer);
+        baselineSeed = await seedCanvasBaseline(
+          session,
+          JSON.parse(Buffer.concat(chunks).toString()),
+        );
+        const seeded = await session.loadPage(baselineSeed.sectionId, baselineSeed.pageIds[0]!);
+        for (const { id } of seeded.canvas) baselineKnownIds.add(id);
+      }
+      if (baselineSeed === undefined) throw new Error("Seed the fixture before measuring");
+      const storage = await canvasBaselineStorage(session, baselineSeed);
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ ...storage, canonicalWrites: baselineWrites }));
     })().catch((error: unknown) => {
       response.statusCode = 500;
       response.end(String(error));
@@ -191,6 +220,7 @@ async function createE2eHost() {
         gate.reached = true;
         await gate.wait;
       }
+      const writeStarted = performance.now();
       await hierarchy.savePageContent(
         sectionId,
         pageId,
@@ -198,6 +228,13 @@ async function createE2eHost() {
         content.markdown,
         content.layers,
       );
+      if (baselineSeed?.pageIds[0] === pageId) {
+        const writeMs = performance.now() - writeStarted;
+        for (const { id } of content.canvas) {
+          if (!baselineKnownIds.has(id)) baselineWrites[id] = writeMs;
+          baselineKnownIds.add(id);
+        }
+      }
     },
   });
   return createHostServer({

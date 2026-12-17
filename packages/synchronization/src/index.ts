@@ -1,5 +1,6 @@
 import {
   boardNoteIds,
+  countCanvasWork,
   elementsByZ,
   markdownSourceIds,
   validateCanvasRecords,
@@ -85,10 +86,15 @@ export function replacePageContent(
     throw new Error("Markdown sources must exactly match synchronized Markdown objects");
   }
 
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
   document.transact(() => {
     const objectMap = objects(document);
     reconcileLayers(document, content.layers);
     const nextIds = new Set(valid.data.canvas.map((record) => record.id));
+    if (work !== undefined) {
+      countCanvasWork(work, "synchronization.membershipChecks", objectMap.size);
+      countCanvasWork(work, "synchronization.recordsReconciled", valid.data.canvas.length);
+    }
     for (const id of objectMap.keys()) if (!nextIds.has(id)) objectMap.delete(id);
     for (const record of valid.data.canvas) {
       let shared = objectMap.get(record.id);
@@ -96,7 +102,7 @@ export function replacePageContent(
         shared = new Y.Map<unknown>();
         objectMap.set(record.id, shared);
       }
-      reconcileMap(shared, record as unknown as Record<string, unknown>);
+      reconcileMap(shared, record as unknown as Record<string, unknown>, work);
     }
 
     const textMap = markdown(document);
@@ -173,7 +179,19 @@ export function updateMarkdownSource(
 
 /** Projects shared state into the validated canonical page representation. */
 export function materializePageDocument(document: Y.Doc): SynchronizedPageContent {
-  const records = [...objects(document).values()].map((value) => fromShared(value));
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  const records = [...objects(document).values()].map((value) => {
+    if (work !== undefined) {
+      const points = value.get("points");
+      if (points instanceof Y.Array)
+        countCanvasWork(work, "projection.pointsDecoded", points.length);
+    }
+    return fromShared(value);
+  });
+  if (work !== undefined) {
+    countCanvasWork(work, "projection.materializations", 1);
+    countCanvasWork(work, "projection.recordsDecoded", records.length);
+  }
   const valid = validateCanvasRecords(records);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   const sources: Record<string, string> = {};
@@ -290,7 +308,11 @@ function reconcileLayers(
     }
   }
 }
-function reconcileMap(target: Y.Map<unknown>, source: Record<string, unknown>): void {
+function reconcileMap(
+  target: Y.Map<unknown>,
+  source: Record<string, unknown>,
+  work?: Record<string, number>,
+): void {
   for (const key of target.keys()) if (!(key in source)) target.delete(key);
   for (const [key, value] of Object.entries(source)) {
     const current = target.get(key);
@@ -302,7 +324,20 @@ function reconcileMap(target: Y.Map<unknown>, source: Record<string, unknown>): 
       }
       reconcileMap(child, value);
     } else if (Array.isArray(value)) {
-      if (current instanceof Y.Array && equalJson(current.toJSON(), value)) continue;
+      if (current instanceof Y.Array) {
+        if (work !== undefined && key === "points") {
+          countCanvasWork(work, "synchronization.pointsDecodedForComparison", current.length);
+          countCanvasWork(
+            work,
+            "synchronization.pointsSerializedForComparison",
+            current.length + value.length,
+          );
+        }
+        if (equalJson(current.toJSON(), value)) continue;
+      }
+      if (work !== undefined && key === "points") {
+        countCanvasWork(work, "synchronization.pointsEncoded", value.length);
+      }
       const child = new Y.Array<unknown>();
       child.push(value.map((item) => toShared(item)));
       target.set(key, child);

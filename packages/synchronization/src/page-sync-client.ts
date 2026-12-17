@@ -309,6 +309,15 @@ export class PageSyncClient {
 
   #updateSaveProgress(progress: PageSaveProgress): void {
     if (progress === this.#saveProgress) return;
+    const onStage = globalThis.__squillpadCanvasMeasurement?.saveStage;
+    if (onStage !== undefined) {
+      for (const stage of ["browser", "host", "disk"] as const) {
+        const mark = progress[stage];
+        if (mark !== undefined && mark.version > (this.#saveProgress[stage]?.version ?? 0)) {
+          onStage(stage, mark.version);
+        }
+      }
+    }
     this.#saveProgress = progress;
     for (const listener of this.#saveProgressListeners) listener(progress);
   }

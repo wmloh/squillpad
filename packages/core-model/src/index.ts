@@ -40,3 +40,4 @@ export interface CanvasObjectIdentity {
 }
 
 export const CORE_MODEL_VERSION = 2;
+export * from "./canvas-measurement.js";

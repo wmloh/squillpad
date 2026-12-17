@@ -1,5 +1,6 @@
 import {
   canonicalCoordinate,
+  countCanvasWork,
   type CanvasBounds,
   type InkCanvasRecord,
   type InkPoint,
@@ -139,7 +140,13 @@ export function renderInkPath(
 ): string {
   const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${decimationTolerance}`;
   const cached = renderedInkPathCache.get(element);
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  if (work !== undefined) countCanvasWork(work, "rendering.inkPathRequests", 1);
   if (cached?.key === key) return cached.path;
+  if (work !== undefined) {
+    countCanvasWork(work, "rendering.inkPathCacheMisses", 1);
+    countCanvasWork(work, "rendering.pointsMappedToPaths", element.points.length);
+  }
 
   const localPoints = element.points.map(
     (point) =>

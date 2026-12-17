@@ -1,6 +1,8 @@
+import { countCanvasWork } from "./canvas-measurement.js";
 import {
   boundsOverlap,
   elementBounds,
+  measuredIndexBounds,
   type CanvasBounds,
   type CanvasElement,
   type CanvasDelta,
@@ -35,9 +37,14 @@ export class CanvasSpatialIndex {
 
   constructor(elements: readonly CanvasElement[], options: CanvasSpatialIndexOptions = {}) {
     this.#cellSize = validCellSize(options.cellSize ?? DEFAULT_CELL_SIZE);
+    const work = globalThis.__squillpadCanvasMeasurement?.work;
+    if (work !== undefined) {
+      countCanvasWork(work, "indexing.rebuilds", 1);
+      countCanvasWork(work, "indexing.recordsIndexed", elements.length);
+    }
     this.#entries = elements.map((element, order) => ({
       element,
-      bounds: elementBounds(element),
+      bounds: work === undefined ? elementBounds(element) : measuredIndexBounds(element, work),
       order,
     }));
     for (const entry of this.#entries) this.#index(entry);
@@ -46,6 +53,10 @@ export class CanvasSpatialIndex {
   /** Returns all objects whose cached bounds overlap the query rectangle. */
   query(bounds: CanvasBounds): readonly CanvasElement[] {
     const candidates = this.#candidateSet(bounds);
+    const work = globalThis.__squillpadCanvasMeasurement?.work;
+    if (work !== undefined) {
+      countCanvasWork(work, "indexing.recordsQueried", candidates?.size ?? this.#entries.length);
+    }
     const matches: IndexedElement[] = [];
     for (const entry of candidates ?? this.#entries) {
       if (boundsOverlap(entry.bounds, bounds)) matches.push(entry);

@@ -1,4 +1,10 @@
-import { layerIdOf, DEFAULT_LAYERS, orderedLayers, type CanvasLayer } from "@squillpad/core-model";
+import {
+  countCanvasWork,
+  layerIdOf,
+  DEFAULT_LAYERS,
+  orderedLayers,
+  type CanvasLayer,
+} from "@squillpad/core-model";
 import type {
   CanvasElement,
   MarkdownColorStyleLibrary,
@@ -25,11 +31,25 @@ interface CanvasEntry {
   group?: string | undefined;
   time: number;
 }
-const serialize = (value: unknown) =>
-  JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
-    // Markdown height is derived from rendered content, not an editable field.
-    return key === "height" && this.kind === "markdown" ? undefined : item;
+function omitDerivedHeight(this: Record<string, unknown>, key: string, item: unknown): unknown {
+  // Markdown height is derived from rendered content.
+  return key === "height" && this.kind === "markdown" ? undefined : item;
+}
+
+const serialize = (value: unknown) => {
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  if (work === undefined) return JSON.stringify(value, omitDerivedHeight);
+  let records = 0;
+  let points = 0;
+  const json = JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
+    if (item && typeof item === "object" && "kind" in item && "id" in item) records += 1;
+    if (key === "points" && this.kind === "ink" && Array.isArray(item)) points += item.length;
+    return omitDerivedHeight.call(this, key, item);
   });
+  countCanvasWork(work, "history.recordsSerialized", records);
+  countCanvasWork(work, "history.pointsSerialized", points);
+  return json;
+};
 const equal = (a: unknown, b: unknown) => a === b || serialize(a) === serialize(b);
 type MutableContainer = Record<string, unknown> | unknown[];
 const container = (value: unknown): value is MutableContainer =>

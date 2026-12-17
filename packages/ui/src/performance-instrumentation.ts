@@ -152,3 +152,19 @@ function readBrowserMemoryBytes(): number | undefined {
     ? usedJSHeapSize
     : undefined;
 }
+
+/** Summarizes a complete sample using nearest-rank percentiles. */
+export function summarizePerformanceSamples(samples: readonly number[]) {
+  if (samples.length === 0 || samples.some((sample) => !Number.isFinite(sample))) {
+    throw new Error("Performance samples must contain finite values");
+  }
+  const sorted = [...samples].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return {
+    sampleCount: sorted.length,
+    min: sorted[0]!,
+    median: sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!,
+    p95: sorted[Math.ceil(sorted.length * 0.95) - 1]!,
+    max: sorted.at(-1)!,
+  };
+}
