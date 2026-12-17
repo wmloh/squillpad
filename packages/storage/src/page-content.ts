@@ -11,6 +11,29 @@ import {
 } from "@squillpad/core-model";
 
 import { canvasPath, markdownPath } from "./canonical-paths.js";
+import type { CanonicalFileObservation } from "./canonical-file-observation.js";
+
+/** Exact bytes and source IDs from the last successfully saved canvas. */
+export interface SavedCanvasRevision {
+  readonly encoding: CanvasRecordEncoding;
+  readonly contents: string;
+  readonly sourceIds: readonly string[];
+  readonly canvas: StoredPageContent["canvas"];
+  readonly layers: StoredPageContent["layers"];
+}
+
+/** Optional revision-scoped inputs for saves from an open live room. */
+export interface CanonicalPageSaveOptions {
+  readonly previousCanvas?: SavedCanvasRevision | undefined;
+  readonly serializeRecord?: Parameters<typeof serializeCanvasJsonLines>[3];
+  readonly observedFile: (path: string) => CanonicalFileObservation | undefined;
+  readonly onPlan: (
+    changes: readonly {
+      readonly path: string;
+      readonly after: string | undefined;
+    }[],
+  ) => void;
+}
 
 /** Fully loaded page data, with Markdown source keyed by permanent object ID. */
 export interface StoredPage {

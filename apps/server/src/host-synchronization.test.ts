@@ -737,6 +737,66 @@ describe("host synchronization", () => {
     await expect(missing.save()).rejects.toThrow("The page is unavailable");
   });
 
+  it("acknowledges only the submitted revision when a later edit retires a card note", async () => {
+    const fixture = await startHost(undefined, {
+      sharingEnabled: false,
+      autosaveIntervalSeconds: 0,
+    });
+    const sender = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(sender);
+    let id = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(++id).toString().padStart(12, "0")}`;
+    const initialBoard = createBoardRecord(nextId(), { x: 0, y: 0 }, nextId);
+    const columnId = orderedBoardColumns(initialBoard)[0]![0];
+    const cardId = nextId();
+    const withNotes = setBoardCardDetail(
+      addBoardCard(initialBoard, columnId, cardId, "Card"),
+      cardId,
+      "notes",
+      true,
+    );
+    const withoutNotes = setBoardCardDetail(withNotes, cardId, "notes", undefined);
+    const markdown = { [MARKDOWN_ID]: "unchanged", [cardId]: "card note" };
+    replacePageContent(sender.document, {
+      canvas: [withNotes, markdownRecord(), inkRecord()],
+      markdown,
+    });
+    await sender.save();
+
+    let enter!: () => void;
+    const entered = new Promise<void>((resolve) => (enter = resolve));
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => (resume = resolve));
+    const originalSave = fixture.hierarchy.saveLivePageContent.bind(fixture.hierarchy);
+    vi.spyOn(fixture.hierarchy, "saveLivePageContent").mockImplementationOnce(async (...args) => {
+      enter();
+      await paused;
+      return originalSave(...args);
+    });
+    const moved = inkRecord({ position: [60, 70] });
+    replacePageContent(sender.document, { canvas: [withNotes, markdownRecord(), moved], markdown });
+    const firstSave = sender.save();
+    let laterRevision: number;
+    try {
+      await entered;
+      replacePageContent(sender.document, {
+        canvas: [withoutNotes, markdownRecord(), moved],
+        markdown: { [MARKDOWN_ID]: "unchanged" },
+      });
+      laterRevision = (await sender.readPersistence()).revision;
+    } finally {
+      resume();
+    }
+
+    const first = await firstSave;
+    expect(first.persistedRevision).toBeLessThan(laterRevision);
+    expect(first.dirty).toBe(true);
+    expect(await readFile(markdownPath(fixture, cardId), "utf8")).toBe("card note");
+    expect(await sender.save()).toMatchObject({ dirty: false, persistedRevision: laterRevision });
+    await expect(access(markdownPath(fixture, cardId))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(markdownPath(fixture, MARKDOWN_ID), "utf8")).toBe("unchanged");
+  });
+
   it("autosaves within the selected interval during continuous editing", async () => {
     let saves = 0;
     let resolveSave: (() => void) | undefined;
@@ -1189,6 +1249,29 @@ describe("host synchronization", () => {
 
     await writeFile(canvasPath(fixture), serializeCanvasJsonLines([markdownRecord()]), "utf8");
     await eventually(() => materializePageDocument(clientValue.document).canvas.length === 1);
+  });
+
+  it("saves a warm live room at the new path after its page moves", async () => {
+    const fixture = await startHost(undefined, {
+      sharingEnabled: false,
+      autosaveIntervalSeconds: 0,
+    });
+    const { createdId: targetSection } = await fixture.hierarchy.createSection("Target");
+    const sender = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(sender);
+    replacePageContent(sender.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "before the move" },
+    });
+    await sender.save();
+    await fixture.synchronization.runHierarchyMutation(() =>
+      fixture.hierarchy.movePage(fixture.sectionId, targetSection, fixture.pageId),
+    );
+    updateMarkdownSource(sender.document, MARKDOWN_ID, "saved after the move");
+    await expect(sender.save()).resolves.toMatchObject({ dirty: false });
+    const moved = await fixture.hierarchy.loadPage(targetSection, fixture.pageId);
+    expect(moved.markdown[MARKDOWN_ID]).toBe("saved after the move");
+    await expect(access(canvasPath(fixture))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("coalesces a multi-file external rescan and keeps malformed files untouched", async () => {

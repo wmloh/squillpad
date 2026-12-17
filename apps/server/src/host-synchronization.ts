@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Server, IncomingMessage } from "node:http";
 
 import {
+  createCanvasRecordSerializer,
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   isAutosaveIntervalSeconds,
   type AutosaveIntervalSeconds,
@@ -14,6 +15,7 @@ import {
   decodePagePersistencePayload,
   encodePagePersistenceMessage,
   materializePageDocument,
+  observePageProjection,
   parsePageRoomId,
   reconcilePageContentById,
   HOST_STOPPED_CLOSE_CODE,
@@ -56,6 +58,7 @@ import {
   isManifestPath,
   isWithin,
   pageIdentityFromCanonicalPath,
+  type CanonicalFileMap,
 } from "./live/canonical-file-watcher.js";
 import { EXTERNAL_CANONICAL_ORIGIN, PagePersistenceScheduler } from "./live/page-persistence.js";
 
@@ -64,6 +67,7 @@ const PAGE_LINK_REWRITE_ORIGIN = "page-link-rewrite";
 /** Origin of host edits made for a client outside the page, such as ticking a dashboard task. */
 const HOST_MARKDOWN_EDIT_ORIGIN = "host-markdown-edit";
 import {
+  capturePageRevision,
   clearIdleTimer,
   disposeRoom,
   pagePersistenceSnapshot,
@@ -418,7 +422,22 @@ export class HostSynchronizationService {
       if (this.#closed || this.#repositoryOperationActive) {
         throw new Error("The host is stopping or busy with a repository snapshot");
       }
-      if (deletion === undefined) return mutate();
+      if (deletion === undefined) {
+        const next = await mutate();
+        const sectionsByPage = new Map(
+          next.sections.flatMap(({ manifest }) =>
+            manifest.pageIds.map((pageId) => [pageId, manifest.id] as const),
+          ),
+        );
+        for (const room of await this.#loadedRooms()) {
+          const sectionId = sectionsByPage.get(room.identity.pageId);
+          if (sectionId !== undefined && room.sectionId !== sectionId) {
+            room.sectionId = sectionId;
+            invalidateCanonicalSave(room);
+          }
+        }
+        return next;
+      }
       await this.#watchReady;
       this.#hierarchyDeletion = operation.then(
         () => undefined,
@@ -939,6 +958,8 @@ export class HostSynchronizationService {
         reconciled = true;
       }
     }
+    const projection = observePageProjection(document, () => undefined);
+    projection.refresh();
     const room: HostPageRoom = {
       ...runtimeFiles,
       roomId,
@@ -959,6 +980,8 @@ export class HostSynchronizationService {
       dirtyRevision: 0,
       materializedRevision: 0,
       materializedContent: content,
+      projection,
+      serializeRecord: createCanvasRecordSerializer(),
       materializationStatus: "saved",
       materializationError: undefined,
       canonicalBlocked: false,
@@ -989,10 +1012,12 @@ export class HostSynchronizationService {
       },
     );
 
-    const runtimeContent = materializePageDocument(document);
+    const runtimeContent = capturePageRevision(room).content;
     if (!samePageContent(runtimeContent, content)) {
       room.dirtyRevision = 1;
       this.#persistence.scheduleFollowUp(room);
+    } else {
+      room.materializedContent = runtimeContent;
     }
     this.#scheduleIdleRelease(room);
     return room;
@@ -1088,8 +1113,7 @@ export class HostSynchronizationService {
     }
     // The socket is ordered. Capture the revision now, before queued writes or later edits run.
     const submitted = {
-      revision: room.dirtyRevision,
-      content: materializePageDocument(room.document),
+      ...capturePageRevision(room),
       runtime: this.#sharingEnabled ? undefined : Y.encodeStateAsUpdate(room.document),
     };
     this.#manualSaves.add(client);
@@ -1112,29 +1136,37 @@ export class HostSynchronizationService {
 
   /** Writes page content through storage while the watcher treats the files as expected. */
   async #writeCanonical(room: HostPageRoom, content: SynchronizedPageContent): Promise<void> {
-    const expected = this.#watcher.expectPageWrite(
-      room.sectionId,
-      room.identity.pageId,
-      content,
-      room.materializedContent,
-    );
+    let expected: CanonicalFileMap | undefined;
     try {
       if (this.#options.materializePage !== undefined) {
-        await this.#options.materializePage(room.sectionId, room.identity.pageId, content);
-      } else {
-        await this.#options.hierarchy.savePageContent(
+        expected = this.#watcher.expectPageWrite(
           room.sectionId,
           room.identity.pageId,
-          content.canvas,
-          content.markdown,
-          content.layers,
+          content,
+          room.materializedContent,
+        );
+        await this.#options.materializePage(room.sectionId, room.identity.pageId, content);
+      } else {
+        room.savedCanvas = await this.#options.hierarchy.saveLivePageContent(
+          room.sectionId,
+          room.identity.pageId,
+          content,
+          {
+            previousCanvas: room.savedCanvas,
+            serializeRecord: room.serializeRecord,
+            observedFile: (path) => this.#watcher.observedFile(path),
+            onPlan: (changes) => {
+              expected = this.#watcher.expectWrites(changes);
+            },
+          },
         );
       }
     } catch (error) {
-      this.#watcher.completeWrites(expected, false);
+      invalidateCanonicalSave(room);
+      if (expected !== undefined) this.#watcher.completeWrites(expected, false);
       throw error;
     }
-    this.#watcher.completeWrites(expected, true);
+    if (expected !== undefined) this.#watcher.completeWrites(expected, true);
     this.pageActivity.record(room.identity.pageId, room.lastEditor);
   }
 
@@ -1274,6 +1306,7 @@ export class HostSynchronizationService {
     for (const pageId of affectedPages) {
       const room = await this.#roomForPage(pageId);
       if (room === undefined) continue;
+      invalidateCanonicalSave(room);
       try {
         hierarchy ??= await this.#options.hierarchy.load();
         const section = hierarchy.sections.find((candidate) =>
@@ -1296,8 +1329,9 @@ export class HostSynchronizationService {
         room.materializedContent = next;
         room.canonicalBlocked = false;
         room.materializationError = undefined;
-        const projected = materializePageDocument(room.document);
+        const projected = capturePageRevision(room).content;
         if (samePageContent(projected, next)) {
+          room.materializedContent = projected;
           room.materializedRevision = room.dirtyRevision;
           room.materializationStatus = "saved";
         } else {
@@ -1356,6 +1390,11 @@ export class HostSynchronizationService {
       pagePersistenceSnapshot(room),
     );
   }
+}
+
+function invalidateCanonicalSave(room: HostPageRoom): void {
+  room.savedCanvas = undefined;
+  room.serializeRecord = createCanvasRecordSerializer();
 }
 
 function closeSharingClient(client: WebSocket): void {

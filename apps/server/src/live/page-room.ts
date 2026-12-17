@@ -3,12 +3,16 @@ import {
   fitElementsOnPage,
   markdownSourceIds,
   type CanvasPageSize,
+  type createCanvasRecordSerializer,
 } from "@squillpad/core-model";
-import type {
-  PagePersistenceSnapshot,
-  PageRoomIdentity,
-  SynchronizedPageContent,
+import {
+  materializePageDocument,
+  type observePageProjection,
+  type PagePersistenceSnapshot,
+  type PageRoomIdentity,
+  type SynchronizedPageContent,
 } from "@squillpad/synchronization";
+import type { SavedCanvasRevision } from "@squillpad/storage";
 import type { Awareness } from "y-protocols/awareness";
 import type { WebSocket } from "ws";
 import type * as Y from "yjs";
@@ -38,6 +42,9 @@ export interface HostPageRoom extends RuntimeFiles {
   dirtyRevision: number;
   materializedRevision: number;
   materializedContent: SynchronizedPageContent;
+  readonly projection: ReturnType<typeof observePageProjection>;
+  serializeRecord: ReturnType<typeof createCanvasRecordSerializer>;
+  savedCanvas?: SavedCanvasRevision | undefined;
   materializationStatus: CanonicalMaterializationStatus;
   materializationError: string | undefined;
   canonicalBlocked: boolean;
@@ -53,6 +60,14 @@ export interface HostPageRoom extends RuntimeFiles {
 export interface PageRevision {
   readonly revision: number;
   readonly content: SynchronizedPageContent;
+}
+
+/** Captures the current revision with identities for unchanged records and Markdown sources. */
+export function capturePageRevision(room: HostPageRoom): PageRevision {
+  return {
+    revision: room.dirtyRevision,
+    content: room.projection.read() ?? materializePageDocument(room.document),
+  };
 }
 
 export function roomIsDirty(room: HostPageRoom): boolean {
@@ -74,9 +89,17 @@ export function samePageContent(
   right: SynchronizedPageContent,
 ): boolean {
   return (
-    JSON.stringify(left.layers) === JSON.stringify(right.layers) &&
-    JSON.stringify(left.canvas) === JSON.stringify(right.canvas) &&
-    JSON.stringify(left.markdown) === JSON.stringify(right.markdown)
+    (left.layers === right.layers ||
+      JSON.stringify(left.layers) === JSON.stringify(right.layers)) &&
+    (left.canvas === right.canvas ||
+      (left.canvas.length === right.canvas.length &&
+        left.canvas.every((record, index) => {
+          const prior = right.canvas[index];
+          return record === prior || JSON.stringify(record) === JSON.stringify(prior);
+        }))) &&
+    (left.markdown === right.markdown ||
+      (Object.keys(left.markdown).length === Object.keys(right.markdown).length &&
+        Object.entries(left.markdown).every(([id, source]) => right.markdown[id] === source)))
   );
 }
 
@@ -110,6 +133,7 @@ export function clearIdleTimer(room: HostPageRoom): void {
 /** Releases the room's in-memory document and awareness; the room must not be used afterward. */
 export function disposeRoom(room: HostPageRoom): void {
   clearIdleTimer(room);
+  room.projection.dispose();
   room.awareness.destroy();
   room.document.destroy();
 }

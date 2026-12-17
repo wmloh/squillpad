@@ -183,12 +183,12 @@ export async function completeOperation(
     readonly mode: "live" | "recovery";
     readonly beforeStep?: OperationStepHook | undefined;
   },
-): Promise<void> {
+): Promise<boolean> {
   const { directory, journal } = prepared;
   const pending = await pendingEntries(root, prepared, options.mode);
   if (pending === undefined) {
     await rm(directory, { recursive: true, force: true });
-    return;
+    return false;
   }
   const touched = new Set<string>();
   for (const entry of pending) {
@@ -217,6 +217,7 @@ export async function completeOperation(
   await unlink(join(directory, JOURNAL_FILENAME));
   await syncDirectory(directory);
   await rm(directory, { recursive: true, force: true });
+  return true;
 }
 
 /** Reports whether a prepared operation still has a committed journal awaiting completion. */

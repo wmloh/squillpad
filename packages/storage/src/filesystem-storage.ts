@@ -54,6 +54,7 @@ import {
   readUtf8,
   validated,
 } from "./canonical-documents.js";
+import { canonicalObservationMatches } from "./canonical-file-observation.js";
 import {
   UUID_PATTERN,
   canvasPath,
@@ -81,12 +82,13 @@ import {
 import {
   canonicalMarkdown,
   markdownRecordIds,
-  serializePageContentFiles,
   serializeStoredContentFiles,
   validatePageContent,
   type StoredPage,
   type StoredPageContent,
   type StoredTemplate,
+  type CanonicalPageSaveOptions,
+  type SavedCanvasRevision,
 } from "./page-content.js";
 
 const MAX_IMAGE_ASSET_BYTES = 25 * 1024 * 1024;
@@ -346,6 +348,19 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const valid = validatedPageContent(sectionId, pageId, content);
     assertPageBounds(sectionId, pageId, valid.canvas, await this.#loadPageSize(sectionId, pageId));
     await this.#savePageRevision(sectionId, pageId, undefined, valid);
+  }
+
+  /** Saves an immutable live revision using the manifest already read by the hierarchy. */
+  async saveLivePageContent(
+    sectionId: string,
+    page: PageManifest,
+    content: StoredPageContent,
+    options: CanonicalPageSaveOptions,
+  ): Promise<SavedCanvasRevision> {
+    validateHierarchyIds(sectionId, page.id);
+    const valid = validatedPageContent(sectionId, page.id, content);
+    assertPageBounds(sectionId, page.id, valid.canvas, page.canvasSize);
+    return this.#savePageRevision(sectionId, page.id, undefined, content, options);
   }
 
   /**
@@ -674,10 +689,38 @@ export class FileSystemProjectStorage implements ProjectStorage {
     pageId: string,
     manifest: PageManifest | undefined,
     content: StoredPageContent,
-  ): Promise<void> {
-    await this.#journaled(async () => {
-      const previousCanvas = await this.#loadOptionalCanvas(sectionId, pageId);
-      const markdownIds = markdownRecordIds(content.canvas);
+    options?: CanonicalPageSaveOptions,
+  ): Promise<SavedCanvasRevision> {
+    return this.#journaled(async () => {
+      const path = canvasPath(sectionId, pageId);
+      const canvasFile = await this.#safeWritePath(path);
+      await this.#assertNoSymlinks(canvasFile);
+      const before = await this.#readOptionalFile(canvasFile, path, options);
+      const source = Buffer.isBuffer(before) ? decodeUtf8(before) : before;
+      const previousIds =
+        source === undefined
+          ? []
+          : source === options?.previousCanvas?.contents
+            ? options.previousCanvas.sourceIds
+            : markdownRecordIds(
+                validated(canvasFile, validateCanvasLines(parseJsonLines(source, canvasFile)))
+                  .canvas,
+              );
+      const sourceIds = Object.keys(content.markdown).sort();
+      const retained = new Set(sourceIds);
+      const previous = options?.previousCanvas;
+      const encoding = this.#options.canvasRecordEncoding ?? "legacy";
+      const contents =
+        previous?.encoding === encoding &&
+        previous.canvas === content.canvas &&
+        previous.layers === content.layers
+          ? previous.contents
+          : serializeCanvasJsonLines(
+              content.canvas,
+              content.layers,
+              encoding,
+              options?.serializeRecord,
+            );
       const changes: { readonly path: string; readonly contents: string | undefined }[] = [];
       if (manifest !== undefined) {
         changes.push({
@@ -685,22 +728,46 @@ export class FileSystemProjectStorage implements ProjectStorage {
           contents: serializeCanonicalJson(manifest),
         });
       }
-      for (const [path, contents] of serializePageContentFiles(
-        sectionId,
-        pageId,
-        content,
-        this.#options.canvasRecordEncoding,
-      )) {
-        changes.push({ path, contents });
+      for (const id of sourceIds) {
+        changes.push({
+          path: markdownPath(sectionId, pageId, id),
+          contents: canonicalMarkdown(content.markdown[id]!),
+        });
       }
+      changes.push({ path, contents });
       // Retires the files of removed Markdown blocks and of removed cards or card notes.
-      for (const objectId of markdownRecordIds(previousCanvas?.canvas ?? [])) {
-        if (!markdownIds.includes(objectId)) {
+      for (const objectId of previousIds) {
+        if (!retained.has(objectId)) {
           changes.push({ path: markdownPath(sectionId, pageId, objectId), contents: undefined });
         }
       }
-      await this.#replaceFiles("page-save", changes);
+      await this.#replaceFiles("page-save", changes, undefined, {
+        canvas: { path, before },
+        options,
+      });
+      return { encoding, contents, sourceIds, canvas: content.canvas, layers: content.layers };
     });
+  }
+
+  async #readOptionalFile(filePath: string, path: string, options?: CanonicalPageSaveOptions) {
+    const observed = options?.observedFile(path);
+    if (observed === undefined) return this.#readOptionalBytes(filePath);
+    try {
+      if (await canonicalObservationMatches(filePath, observed)) return observed.contents;
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error;
+      return undefined;
+    }
+    return this.#readOptionalBytes(filePath);
+  }
+
+  async #readOptionalBytes(filePath: string) {
+    try {
+      return await readFile(filePath);
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error;
+      return undefined;
+    }
   }
 
   /**
@@ -711,28 +778,50 @@ export class FileSystemProjectStorage implements ProjectStorage {
     operation: JournaledOperationKind,
     changes: readonly { readonly path: string; readonly contents: string | undefined }[],
     move?: PlannedDirectoryMove,
+    page?: {
+      readonly canvas: { readonly path: string; readonly before: Buffer | string | undefined };
+      readonly options: CanonicalPageSaveOptions | undefined;
+    },
   ): Promise<void> {
     const planned: PlannedFileChange[] = [];
     for (const change of changes) {
-      const filePath = await this.#safeWritePath(change.path);
-      await this.#assertNoSymlinks(filePath);
-      let before: Uint8Array | undefined;
-      try {
-        before = await readFile(filePath);
-      } catch (error) {
-        if (!isMissingFileError(error)) throw error;
+      let before = page?.canvas.before;
+      if (change.path !== page?.canvas.path) {
+        const filePath = await this.#safeWritePath(change.path);
+        await this.#assertNoSymlinks(filePath);
+        before = await this.#readOptionalFile(filePath, change.path, page?.options);
       }
-      const unchanged =
-        change.contents === undefined
-          ? before === undefined
-          : before !== undefined &&
-            Buffer.compare(before, Buffer.from(change.contents, "utf8")) === 0;
-      if (!unchanged) planned.push({ path: change.path, before, after: change.contents });
+      const unchanged = Buffer.isBuffer(before)
+        ? change.contents !== undefined && before.equals(Buffer.from(change.contents, "utf8"))
+        : before === change.contents;
+      if (!unchanged) {
+        planned.push({
+          path: change.path,
+          before: typeof before === "string" ? Buffer.from(before, "utf8") : before,
+          after: change.contents,
+        });
+      }
     }
+    page?.options?.onPlan(planned);
     if (move === undefined && planned.length === 0) return;
     const only = planned[0];
     if (move === undefined && planned.length === 1 && only?.after !== undefined) {
-      await this.#atomicWrite(only.path, only.after);
+      const { after } = only;
+      await this.#writeFileAtomically(
+        only.path,
+        Buffer.from(after, "utf8"),
+        () => this.#options.beforeAtomicWrite?.(only.path, after),
+        async (filePath) => {
+          const current = await this.#readOptionalBytes(filePath);
+          if (
+            current === undefined
+              ? only.before !== undefined
+              : only.before === undefined || !current.equals(only.before)
+          ) {
+            throw new CanonicalStorageError("Canonical file changed during save", filePath);
+          }
+        },
+      );
       return;
     }
 
@@ -747,7 +836,9 @@ export class FileSystemProjectStorage implements ProjectStorage {
       beforeStep,
     });
     try {
-      await completeOperation(root, prepared, { mode: "live", beforeStep });
+      if (!(await completeOperation(root, prepared, { mode: "live", beforeStep }))) {
+        throw new CanonicalStorageError("Canonical files changed during save", root);
+      }
     } catch (error) {
       if (await isOperationCommitted(prepared).catch(() => true)) {
         this.#unresolvedOperations.push(prepared);
@@ -816,14 +907,13 @@ export class FileSystemProjectStorage implements ProjectStorage {
     relativePath: string,
     contents: Uint8Array,
     beforeWrite?: () => void | Promise<void>,
+    beforeReplace?: (filePath: string) => Promise<void>,
   ): Promise<void> {
     const filePath = await this.#safeWritePath(relativePath);
     await this.#assertNoSymlinks(filePath);
-    try {
-      const existing = await readFile(filePath);
-      if (Buffer.compare(existing, contents) === 0) return;
-    } catch (error) {
-      if (!isMissingFileError(error)) throw error;
+    if (beforeReplace === undefined) {
+      const existing = await this.#readOptionalBytes(filePath);
+      if (existing?.equals(contents)) return;
     }
     await beforeWrite?.();
     await mkdir(dirname(filePath), { recursive: true });
@@ -845,6 +935,10 @@ export class FileSystemProjectStorage implements ProjectStorage {
       await handle.sync();
       await handle.close();
       handle = undefined;
+      if (beforeReplace !== undefined) {
+        await this.#assertNoSymlinks(filePath);
+        await beforeReplace(filePath);
+      }
       await rename(temporaryPath, filePath);
     } catch (error) {
       await handle?.close().catch(() => undefined);

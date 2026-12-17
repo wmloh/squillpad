@@ -1,12 +1,16 @@
 import { watch, type FSWatcher } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { CanvasRecordEncoding } from "@squillpad/core-model";
-import { serializePageContentFiles, validatePageContent } from "@squillpad/storage";
+import {
+  readCanonicalFile,
+  serializePageContentFiles,
+  validatePageContent,
+  type CanonicalFileObservation,
+} from "@squillpad/storage";
 import type { SynchronizedPageContent } from "@squillpad/synchronization";
 
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const CANONICAL_PATH = new RegExp(
   `^(?:notebook\\.json|sections/${UUID}/section\\.json|sections/${UUID}/pages/${UUID}/(?:page\\.json|canvas\\.jsonl)|sections/${UUID}/pages/${UUID}/markdown/${UUID}\\.md)$`,
@@ -19,6 +23,7 @@ export interface CanonicalFileState {
   readonly exists: boolean;
   readonly contents?: string;
   readonly readError?: string;
+  readonly observation?: CanonicalFileObservation;
 }
 
 /** Canonical file states keyed by project-relative path. */
@@ -59,6 +64,7 @@ export class CanonicalFileWatcher {
     string,
     { readonly expected: CanonicalFileState; readonly previous: CanonicalFileState }
   >();
+  readonly #invalidated = new Set<string>();
   #pendingEvents = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   #rescanPending = false;
@@ -93,7 +99,10 @@ export class CanonicalFileWatcher {
   /** Scans the project, refreshes directory watches and filters out the host's own writes. */
   async scan(eventPaths: readonly string[]): Promise<CanonicalRescan> {
     const root = this.#options.projectRoot;
-    const current = await scanCanonicalFiles(root);
+    const invalidated = new Set(this.#invalidated);
+    for (const path of eventPaths) invalidated.add(canonicalRelativePath(path, root));
+    this.#invalidated.clear();
+    const current = await scanCanonicalFiles(root, this.#files, invalidated);
     await this.#refreshWatchers();
     const changed = changedCanonicalPaths(this.#files, current).filter((path) => {
       const expected = this.#expectedWrites.get(path);
@@ -131,13 +140,25 @@ export class CanonicalFileWatcher {
     content: SynchronizedPageContent,
     previous: SynchronizedPageContent,
   ): CanonicalFileMap {
-    const expected = expectedPageFiles(
-      sectionId,
-      pageId,
-      content,
-      previous,
-      this.#options.canvasRecordEncoding,
+    return this.#expectFiles(
+      expectedPageFiles(sectionId, pageId, content, previous, this.#options.canvasRecordEncoding),
     );
+  }
+
+  observedFile(path: string): CanonicalFileObservation | undefined {
+    if (this.#rescanRunning || pathWasInvalidated(path, this.#invalidated)) return undefined;
+    return this.#files.get(path)?.observation;
+  }
+
+  expectWrites(changes: readonly { readonly path: string; readonly after: string | undefined }[]) {
+    const files: CanonicalFileMap = new Map();
+    for (const { path, after } of changes) {
+      files.set(path, after === undefined ? missingFileState() : presentFileState(after));
+    }
+    return this.#expectFiles(files);
+  }
+
+  #expectFiles(expected: CanonicalFileMap): CanonicalFileMap {
     for (const [path, state] of expected) {
       this.#expectedWrites.set(path, {
         expected: state,
@@ -154,7 +175,10 @@ export class CanonicalFileWatcher {
       if (expectedWrite !== undefined && sameFileState(expectedWrite.expected, value)) {
         this.#expectedWrites.delete(path);
       }
-      if (!success) continue;
+      if (!success) {
+        this.#invalidated.add(path);
+        continue;
+      }
       if (value.exists) this.#files.set(path, value);
       else this.#files.delete(path);
     }
@@ -169,6 +193,7 @@ export class CanonicalFileWatcher {
     this.#closeWatchers();
     this.#files.clear();
     this.#expectedWrites.clear();
+    this.#invalidated.clear();
   }
 
   /** Stops watching permanently. */
@@ -206,6 +231,7 @@ export class CanonicalFileWatcher {
     const root = this.#options.projectRoot;
     const candidate = filename === null ? directory : resolve(directory, filename.toString());
     if (!isWithin(root, candidate) || isIgnoredPath(candidate, root)) return;
+    this.#invalidated.add(canonicalRelativePath(candidate, root));
     this.#pendingEvents.add(candidate);
     this.#rescanPending = true;
     this.#options.onEvent();
@@ -294,7 +320,11 @@ function expectedPageFiles(
   return files;
 }
 
-async function scanCanonicalFiles(projectRoot: string): Promise<CanonicalFileMap> {
+async function scanCanonicalFiles(
+  projectRoot: string,
+  previous?: CanonicalFileMap,
+  invalidated = new Set<string>(),
+): Promise<CanonicalFileMap> {
   const files: CanonicalFileMap = new Map();
   await visit(projectRoot, "");
   return files;
@@ -309,16 +339,33 @@ async function scanCanonicalFiles(projectRoot: string): Promise<CanonicalFileMap
         await visit(absolutePath, relativePath);
       } else if (entry.isFile() && CANONICAL_PATH.test(relativePath)) {
         try {
-          files.set(
-            relativePath,
-            presentFileState(UTF8_DECODER.decode(await readFile(absolutePath))),
+          const known = pathWasInvalidated(relativePath, invalidated)
+            ? undefined
+            : previous?.get(relativePath);
+          const { contents, observation } = await readCanonicalFile(
+            absolutePath,
+            known?.observation,
           );
+          const state =
+            observation !== undefined && observation === known?.observation
+              ? known
+              : presentFileState(contents, observation);
+          files.set(relativePath, state);
         } catch (error) {
           files.set(relativePath, { exists: true, readError: errorMessage(error) });
         }
       }
     }
   }
+}
+
+function pathWasInvalidated(path: string, invalidated: ReadonlySet<string>): boolean {
+  while (path !== "") {
+    if (invalidated.has(path)) return true;
+    const parent = path.lastIndexOf("/");
+    path = parent === -1 ? "" : path.slice(0, parent);
+  }
+  return invalidated.has("");
 }
 
 async function collectWatchDirectories(
@@ -360,8 +407,11 @@ function changedCanonicalPaths(
   );
 }
 
-function presentFileState(contents: string): CanonicalFileState {
-  return { exists: true, contents };
+function presentFileState(
+  contents: string,
+  observation?: CanonicalFileObservation,
+): CanonicalFileState {
+  return { exists: true, contents, ...(observation === undefined ? {} : { observation }) };
 }
 
 function missingFileState(): CanonicalFileState {

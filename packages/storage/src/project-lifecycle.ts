@@ -227,6 +227,10 @@ export class ProjectSession implements ProjectStorage {
     return this.#trackWrite(() => this.#storage.savePageContent(sectionId, pageId, content));
   }
 
+  saveLivePageContent(...args: Parameters<FileSystemProjectStorage["saveLivePageContent"]>) {
+    return this.#trackWrite(() => this.#storage.saveLivePageContent(...args));
+  }
+
   saveMarkdown(
     sectionId: string,
     pageId: string,

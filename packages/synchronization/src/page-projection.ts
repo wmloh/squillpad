@@ -91,7 +91,7 @@ interface PageProjection {
 export function observePageProjection(
   document: Y.Doc,
   publish: (content: SynchronizedPageContent) => void,
-): { refresh: () => void; dispose: () => void } {
+): { read: () => SynchronizedPageContent | undefined; refresh: () => void; dispose: () => void } {
   let state: PageProjection | undefined;
   let incomplete: PendingChanges | undefined;
   let disposed = false;
@@ -125,6 +125,7 @@ export function observePageProjection(
   };
   const disposeObserver = observePageChanges(document, project);
   return {
+    read: () => (incomplete === undefined ? state?.content : undefined),
     refresh: () => {
       // A healthy projection already includes every observed reconnect update.
       if (state === undefined || incomplete !== undefined) project();

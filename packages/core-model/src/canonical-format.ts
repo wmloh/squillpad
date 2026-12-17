@@ -547,16 +547,34 @@ export function serializeCanvasJsonLines(
   records: readonly CanvasRecord[],
   layers?: readonly CanvasLayer[],
   encoding: CanvasRecordEncoding = "legacy",
+  serializeRecord = serializeCanvasRecord,
 ): string {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
   );
-  const lines = ordered.map((record) => serializeCanvasRecord(record, encoding)).join("\n");
+  const lines = ordered.map((record) => serializeRecord(record, encoding)).join("\n");
   const header =
     layers === undefined
       ? ""
       : JSON.stringify(sortJsonValue({ layers: orderedLayers(layers) })) + "\n";
   return header + (lines.length > 0 ? `${lines}\n` : "");
+}
+
+/** Reuses record lines across immutable snapshots, with an independent cache per writer format. */
+export function createCanvasRecordSerializer(): typeof serializeCanvasRecord {
+  const cache = {
+    legacy: new WeakMap<CanvasRecord, string>(),
+    compact: new WeakMap<CanvasRecord, string>(),
+  };
+  return (record, encoding) => {
+    const lines = cache[encoding];
+    let line = lines.get(record);
+    if (line === undefined) {
+      line = serializeCanvasRecord(record, encoding);
+      lines.set(record, line);
+    }
+    return line;
+  };
 }
 
 /** Measures the UTF-8 bytes occupied by the canonical canvas JSONL representation. */

@@ -1,9 +1,15 @@
 import type { AutosaveIntervalSeconds } from "@squillpad/core-model";
-import { materializePageDocument, type SynchronizedPageContent } from "@squillpad/synchronization";
+import type { SynchronizedPageContent } from "@squillpad/synchronization";
 import * as Y from "yjs";
 
 import type { StructuredLogger } from "../logging.js";
-import { roomIsDirty, samePageContent, type HostPageRoom, type PageRevision } from "./page-room.js";
+import {
+  capturePageRevision,
+  roomIsDirty,
+  samePageContent,
+  type HostPageRoom,
+  type PageRevision,
+} from "./page-room.js";
 import { appendRuntimeUpdate, compactRuntimeFiles } from "./runtime-page-store.js";
 
 const COMPACT_AFTER_UPDATES = 100;
@@ -102,7 +108,11 @@ export class PagePersistenceScheduler {
     room.materializationTimer = setTimeout(() => {
       room.materializationTimer = undefined;
       room.pendingWrites = room.pendingWrites
-        .then(() => this.#materialize(room, !this.#host.sharingEnabled()))
+        .then(async () => {
+          if (!this.#host.externalChangesPending()) {
+            await this.#materialize(room, !this.#host.sharingEnabled());
+          }
+        })
         .catch((error: unknown) => {
           room.materializationStatus = "error";
           room.materializationError = errorMessage(error);
@@ -191,6 +201,14 @@ export class PagePersistenceScheduler {
     });
     room.pendingWrites = flush.catch(() => undefined);
     await flush;
+    if (
+      submitted !== undefined &&
+      room.dirtyRevision > room.materializedRevision &&
+      room.materializationTimer === undefined &&
+      !this.#host.externalChangesPending()
+    ) {
+      this.schedule(room);
+    }
   }
 
   /** Stores the full document state (or a submitted state) as the room's runtime snapshot. */
@@ -224,9 +242,8 @@ export class PagePersistenceScheduler {
       this.#host.canonicalBlocker() !== undefined
     )
       return;
-    const revision = submitted?.revision ?? room.dirtyRevision;
+    const { revision, content } = submitted ?? capturePageRevision(room);
     if (revision < room.materializedRevision) return;
-    const content = submitted?.content ?? materializePageDocument(room.document);
     const runtimeUpdate = takeBufferedRuntimeUpdate(room);
     if (runtimeUpdate !== undefined) await this.#persistRuntimeUpdate(room, runtimeUpdate);
     if (

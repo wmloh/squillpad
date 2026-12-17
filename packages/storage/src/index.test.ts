@@ -8,6 +8,7 @@ import {
   readdir,
   rename,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { execFile as execFileCallback } from "node:child_process";
@@ -56,6 +57,7 @@ import {
   createProject,
   openProject,
   inspectProjectStorage,
+  readCanonicalFile,
   type OperationStep,
   type StoredPage,
 } from "./index.js";
@@ -343,6 +345,42 @@ describe("filesystem canonical persistence", () => {
       markdown: { [MARKDOWN_ID]: "# Heading\n\nChanged\n" },
     });
     expect(writes).toEqual([`sections/${SECTION_ID}/pages/${PAGE_ID}/markdown/${MARKDOWN_ID}.md`]);
+  });
+
+  it("preserves a file edited externally after an atomic save planned its replacement", async () => {
+    await storage.savePage(SECTION_ID, page);
+    const path = `sections/${SECTION_ID}/pages/${PAGE_ID}/markdown/${MARKDOWN_ID}.md`;
+    const racingStorage = new FileSystemProjectStorage(projectRoot, [], {
+      beforeAtomicWrite: async (relativePath) => {
+        if (relativePath === path) await writeFile(join(projectRoot, path), "external");
+      },
+    });
+    const save = racingStorage.savePageContent(SECTION_ID, PAGE_ID, {
+      canvas: page.canvas,
+      markdown: { [MARKDOWN_ID]: "local" },
+    });
+    await expect(save).rejects.toThrow("Canonical file changed during save");
+    expect(await readFile(join(projectRoot, path), "utf8")).toBe("external");
+  });
+
+  it("refreshes a Markdown observation after a same-size rewrite with its original mtime", async () => {
+    await storage.savePage(SECTION_ID, page);
+    const path = join(
+      projectRoot,
+      "sections",
+      SECTION_ID,
+      "pages",
+      PAGE_ID,
+      "markdown",
+      `${MARKDOWN_ID}.md`,
+    );
+    const fixedTime = 1_700_000_000;
+    await writeFile(path, "before");
+    await utimes(path, fixedTime, fixedTime);
+    const before = await readCanonicalFile(path);
+    await writeFile(path, "edited");
+    await utimes(path, fixedTime, fixedTime);
+    expect((await readCanonicalFile(path, before.observation)).contents).toBe("edited");
   });
 
   it("rejects an older manifest without rewriting its source file", async () => {
@@ -1535,6 +1573,22 @@ describe("interrupted operation recovery", () => {
       const committed = step.phase === "apply" || step.phase === "complete";
       await expectCompleteRevision(root, sectionId, pageId, committed ? "new" : "old");
     }
+  });
+
+  it("fails a live journaled save when an external edit wins before commit", async () => {
+    const { root, sectionId, pageId } = await savedPageProject();
+    const canvasFile = join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl");
+    const external = serializeCanvasJsonLines([shapeRecord]);
+    const storage = new FileSystemProjectStorage(root, [], {
+      beforeOperationStep: async ({ phase }) => {
+        if (phase === "commit") await writeFile(canvasFile, external);
+      },
+    });
+    await expect(storage.savePage(sectionId, pageRevision(pageId, "new"))).rejects.toThrow(
+      "Canonical files changed during save",
+    );
+    expect(await readFile(canvasFile, "utf8")).toBe(external);
+    expect(await readdir(join(root, RECOVERY_DIRECTORY))).toEqual([]);
   });
 
   it("recovers a mixed canvas upgrade atomically with its Markdown sources", async () => {

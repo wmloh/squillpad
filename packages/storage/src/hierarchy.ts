@@ -54,7 +54,7 @@ import {
 } from "@squillpad/core-model";
 
 import { HierarchyError } from "./hierarchy-error.js";
-import type { StoredPage, StoredPageContent } from "./page-content.js";
+import type { CanonicalPageSaveOptions, StoredPage, StoredPageContent } from "./page-content.js";
 import type { ProjectSession } from "./project-lifecycle.js";
 import { ProjectTemplateService } from "./templates.js";
 
@@ -338,6 +338,19 @@ export class ProjectHierarchyService {
         ...(layers === undefined ? {} : { layers }),
       });
       return this.#session.loadPage(sectionId, pageId);
+    });
+  }
+
+  /** Persists live content for a room that already has the submitted snapshot. */
+  saveLivePageContent(
+    sectionId: string,
+    pageId: string,
+    content: StoredPageContent,
+    options: CanonicalPageSaveOptions,
+  ) {
+    return this.#mutateContent(async () => {
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      return this.#session.saveLivePageContent(sectionId, page, content, options);
     });
   }
 
