@@ -31,6 +31,8 @@ import {
   boardCardFromMarkdown,
   boardCardsFromText,
   boardLayout,
+  BOARD_SCALE_MAX,
+  BOARD_SCALE_MIN,
   createBoardRecord,
   deleteBoardCard,
   insertBoardCardDrafts,
@@ -2035,7 +2037,7 @@ function SpatialCanvasImpl(
 
   /** An unlocked board under a world point that can take dropped content, topmost first. */
   const boardAtPoint = (point: Point, excludeId?: string) => {
-    if (readOnlyRef.current || cameraRef.current.zoom < BOARD_LOW_DETAIL_ZOOM) return undefined;
+    if (readOnlyRef.current) return undefined;
     return [...elementsByZ(elementsRef.current)]
       .reverse()
       .find(
@@ -2043,6 +2045,7 @@ function SpatialCanvasImpl(
           element.kind === "board" &&
           element.id !== excludeId &&
           !isLockedElement(element) &&
+          cameraRef.current.zoom * (element.scale ?? 1) >= BOARD_LOW_DETAIL_ZOOM &&
           boundsContainPoint(elementBounds(element), point),
       );
   };
@@ -2051,7 +2054,11 @@ function SpatialCanvasImpl(
     const board = markdownId === undefined || skip ? undefined : boardAtPoint(point, markdownId);
     setBoardBlockDrop((current) => {
       if (board === undefined) return undefined;
-      const local = { x: point.x - board.position[0], y: point.y - board.position[1] };
+      const scale = board.scale ?? 1;
+      const local = {
+        x: (point.x - board.position[0]) / scale,
+        y: (point.y - board.position[1]) / scale,
+      };
       return current !== undefined &&
         current.boardId === board.id &&
         current.point.x === local.x &&
@@ -2114,9 +2121,10 @@ function SpatialCanvasImpl(
     const block = elementsRef.current.find((element) => element.id === markdownId);
     const board = boardAtPoint(point, markdownId);
     if (block === undefined || isLockedElement(block) || board === undefined) return false;
+    const scale = board.scale ?? 1;
     const target = boardDropTarget(
       boardLayout(board),
-      { x: point.x - board.position[0], y: point.y - board.position[1] },
+      { x: (point.x - board.position[0]) / scale, y: (point.y - board.position[1]) / scale },
       "",
     );
     if (target === undefined) return false;
@@ -2986,13 +2994,18 @@ function SpatialCanvasImpl(
         updateShapePreview(resizeBoxShapeInFrame(rotated, frame));
         return;
       }
-      const resizedBounds = resizeBoundsForHandle(
-        resizeDrag.bounds,
-        resizeDrag.handle,
-        delta,
-        resizedElement?.kind === "markdown" ? 72 : 24,
-        keepAspect,
-      );
+      const resizedBounds =
+        resizedElement?.kind === "board"
+          ? proportionalBoundsForHandle(resizeDrag.bounds, resizeDrag.handle, delta, {
+              boardScale: resizedElement.scale ?? 1,
+            })
+          : resizeBoundsForHandle(
+              resizeDrag.bounds,
+              resizeDrag.handle,
+              delta,
+              resizedElement?.kind === "markdown" ? 72 : 24,
+              keepAspect,
+            );
       updateGeometryPreview({
         kind: "resize",
         elementId: resizeDrag.elementId,
@@ -4313,9 +4326,10 @@ function SpatialCanvasImpl(
               centerCanvasElement(element);
               return;
             }
+            const scale = element.scale ?? 1;
             centerCameraOn({
-              x: element.position[0] + card.x + card.width / 2,
-              y: element.position[1] + card.y + card.height / 2,
+              x: element.position[0] + (card.x + card.width / 2) * scale,
+              y: element.position[1] + (card.y + card.height / 2) * scale,
             });
             setRevealedCard({ boardId: elementId, cardId });
           }),
@@ -5251,17 +5265,28 @@ function proportionalBoundsForHandle(
   bounds: CanvasBounds,
   handle: ResizeHandle,
   delta: Point,
-  minimumSize: number,
+  limits: number | { readonly boardScale: number },
 ): CanvasBounds {
   const horizontal = handle.includes("e") ? 1 : handle.includes("w") ? -1 : 0;
   const vertical = handle.includes("s") ? 1 : handle.includes("n") ? -1 : 0;
-  const scaleX = horizontal === 0 ? 0 : (bounds.width + horizontal * delta.x) / bounds.width;
-  const scaleY = vertical === 0 ? 0 : (bounds.height + vertical * delta.y) / bounds.height;
-  const minimumScale = minimumSize / Math.min(bounds.width, bounds.height);
-  const scale = Math.max(
-    minimumScale,
-    horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY,
-  );
+  let scale: number;
+  if (typeof limits !== "number") {
+    // Project the pointer movement onto the handle's axis or corner diagonal.
+    const x = horizontal * bounds.width;
+    const y = vertical * bounds.height;
+    const projected = 1 + (delta.x * x + delta.y * y) / (x * x + y * y);
+    scale = Math.min(
+      BOARD_SCALE_MAX / limits.boardScale,
+      Math.max(BOARD_SCALE_MIN / limits.boardScale, projected),
+    );
+  } else {
+    const scaleX = horizontal === 0 ? 0 : (bounds.width + horizontal * delta.x) / bounds.width;
+    const scaleY = vertical === 0 ? 0 : (bounds.height + vertical * delta.y) / bounds.height;
+    scale = Math.max(
+      limits / Math.min(bounds.width, bounds.height),
+      horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY,
+    );
+  }
   const width = bounds.width * scale;
   const height = bounds.height * scale;
   const x =

@@ -35,13 +35,13 @@ export function updateAnimatedMenuOrigin(parts: AnimatedMenuParts): void {
   menu.style.transform = previousTransform;
 
   if (menuRect.width > 0 && menuRect.height > 0) {
-    menu.style.setProperty(
-      "--menu-origin-x",
-      `${summaryRect.left + summaryRect.width / 2 - (menuRect.left + menuRect.width / 2)}px`,
-    );
+    const deltaX = summaryRect.left + summaryRect.width / 2 - (menuRect.left + menuRect.width / 2);
+    const deltaY = summaryRect.top + summaryRect.height / 2 - (menuRect.top + menuRect.height / 2);
+    // Viewport offsets include ancestor scaling, while CSS translations use local pixels.
+    menu.style.setProperty("--menu-origin-x", `${(deltaX * menu.offsetWidth) / menuRect.width}px`);
     menu.style.setProperty(
       "--menu-origin-y",
-      `${summaryRect.top + summaryRect.height / 2 - (menuRect.top + menuRect.height / 2)}px`,
+      `${(deltaY * menu.offsetHeight) / menuRect.height}px`,
     );
     menu.style.setProperty("--menu-origin-scale-x", String(summaryRect.width / menuRect.width));
     menu.style.setProperty("--menu-origin-scale-y", String(summaryRect.height / menuRect.height));

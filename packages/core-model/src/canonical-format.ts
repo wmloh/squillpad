@@ -245,7 +245,7 @@ export type BoardDensity = "compact" | "detailed";
 
 /**
  * A Kanban board. Columns and cards are keyed by stable ID so concurrent edits merge per card.
- * Its size is derived from its content by `boardLayout` and is not stored.
+ * Its size is derived from its content by `boardLayout` and multiplied by its scale.
  */
 export interface BoardCanvasRecord extends CanvasRecordBase {
   readonly kind: "board";
@@ -253,6 +253,8 @@ export interface BoardCanvasRecord extends CanvasRecordBase {
   readonly columns: Readonly<Record<string, BoardColumn>>;
   readonly cards: Readonly<Record<string, BoardCard>>;
   readonly labels?: Readonly<Record<string, BoardLabel>>;
+  /** World units per board layout unit. Older boards default to 1. */
+  readonly scale?: number;
   /** Card faces are compact unless the board stores `detailed`. */
   readonly density?: "detailed";
   /**
@@ -265,6 +267,8 @@ export interface BoardCanvasRecord extends CanvasRecordBase {
 /** Limits that keep a board legible and its record small. */
 export const BOARD_COLUMN_MAX = 20;
 export const BOARD_CARD_MAX = 1000;
+export const BOARD_SCALE_MIN = 0.25;
+export const BOARD_SCALE_MAX = 4;
 export const BOARD_TEXT_MAX = 1000;
 export const BOARD_ORDER_KEY_MAX = 128;
 export const BOARD_LABEL_MAX = 30;
@@ -465,6 +469,7 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "groupId",
       "locked",
       "labels",
+      "scale",
       "density",
       "cardTemplates",
     ]);
@@ -472,6 +477,18 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     boardColumns(value.columns, "$.columns", issues);
     boardCards(value.cards, "$.cards", issues);
     if (value.labels !== undefined) boardLabels(value.labels, "$.labels", issues);
+    if (
+      value.scale !== undefined &&
+      (typeof value.scale !== "number" ||
+        !Number.isFinite(value.scale) ||
+        value.scale < BOARD_SCALE_MIN ||
+        value.scale > BOARD_SCALE_MAX)
+    ) {
+      issues.push({
+        path: "$.scale",
+        message: `must be between ${BOARD_SCALE_MIN} and ${BOARD_SCALE_MAX}`,
+      });
+    }
     if (value.cardTemplates !== undefined) {
       boardCardTemplates(value.cardTemplates, "$.cardTemplates", issues);
     }

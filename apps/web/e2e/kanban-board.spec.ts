@@ -123,6 +123,92 @@ test("creates a board, edits and drags cards, undoes a move and promotes a card"
   expect(errors).toEqual([]);
 });
 
+test("rescales the whole board with canvas handles and keeps card interactions working", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+  await chooseMoreTool(page, "Board");
+  const board = page.locator(".canvas-element.kind-board");
+  await board.getByRole("button", { name: "Add card" }).first().click();
+  const entry = board.getByRole("textbox", { name: "New card in To do" });
+  await entry.fill("Scale me");
+  await entry.press("Enter");
+  await entry.press("Escape");
+  const card = board.getByRole("article", { name: "Card Scale me" });
+  await expectSaved(page, (canonical) => cardColumn(canonical, "Scale me") === "To do");
+  const original = savedBoard(await canonicalPage(page))!;
+
+  await board.click({ position: { x: 5, y: 5 } });
+  const handle = board.getByRole("button", { name: "Resize board element", exact: true });
+  await expect(handle).toBeVisible();
+  const bounds = (await board.boundingBox())!;
+  const cardBounds = (await card.boundingBox())!;
+  const corner = center((await handle.boundingBox())!);
+  await dragTo(page, corner, {
+    x: corner.x - bounds.width / 4,
+    y: corner.y - bounds.height / 4,
+  });
+  await expectSaved(page, (canonical) => (savedBoard(canonical)?.scale ?? 1) < 1);
+  const resized = savedBoard(await canonicalPage(page))!;
+  const scale = resized.scale!;
+  expect(scale).toBeCloseTo(0.75, 2);
+  expect(resized.position).toEqual(original.position);
+  expect((await board.boundingBox())!.height / bounds.height).toBeCloseTo(scale, 2);
+  expect((await card.boundingBox())!.width / cardBounds.width).toBeCloseTo(scale, 2);
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expectSaved(page, (canonical) => (savedBoard(canonical)?.scale ?? 1) === 1);
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expectSaved(page, (canonical) => savedBoard(canonical)?.scale === scale);
+
+  await reopenHost(page.request);
+  await page.reload();
+  const content = board.locator(".kanban-board");
+  await expect(content).toBeVisible();
+  expect(
+    await content.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).a),
+  ).toBeCloseTo(scale, 5);
+  const doing = (await board.getByRole("region", { name: "Column Doing" }).boundingBox())!;
+  await dragTo(page, center((await card.boundingBox())!), {
+    x: doing.x + doing.width / 2,
+    y: doing.y + 60,
+  });
+  await expectSaved(page, (canonical) => cardColumn(canonical, "Scale me") === "Doing");
+
+  const scaledBounds = (await board.boundingBox())!;
+  await dragTo(page, center((await card.boundingBox())!), {
+    x: scaledBounds.x + scaledBounds.width + 120,
+    y: scaledBounds.y + 60,
+  });
+  const note = page.locator(".canvas-element.kind-markdown");
+  await expect(note).toContainText("Scale me");
+  const noteBounds = (await note.boundingBox())!;
+  const done = board.getByRole("region", { name: "Column Done" });
+  const doneBounds = (await done.boundingBox())!;
+  await dragTo(
+    page,
+    { x: noteBounds.x + 30, y: noteBounds.y + 12 },
+    { x: doneBounds.x + doneBounds.width / 2, y: doneBounds.y + 60 },
+  );
+  await expect(note).toHaveCount(0);
+  await expectSaved(page, (canonical) => cardColumn(canonical, "Scale me") === "Done");
+
+  await page.locator(".theme-toggle").click();
+  await board.click({ position: { x: 5, y: 5 } });
+  await expect(handle).toBeVisible();
+  await handle.focus();
+  await expect(handle).toBeFocused();
+  const darkBounds = (await board.boundingBox())!;
+  const darkCorner = center((await handle.boundingBox())!);
+  await dragTo(page, darkCorner, {
+    x: darkCorner.x + darkBounds.width / 3,
+    y: darkCorner.y + darkBounds.height / 3,
+  });
+  await expectSaved(page, (canonical) => (savedBoard(canonical)?.scale ?? 0) > scale);
+});
+
 test("adds opt-in card details, shows them as chips and keeps notes with the card", async ({
   page,
 }) => {

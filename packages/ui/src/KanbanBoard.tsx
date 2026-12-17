@@ -226,6 +226,7 @@ const KanbanBoardView = memo(function KanbanBoardView({
   const today = localIsoDate();
   const detailed = boardDensity(board) === "detailed";
   const layout = boardLayout(board);
+  const scale = board.scale ?? 1;
   const doneColumnId = boardDoneColumnId(board);
   const rootRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<Editing>();
@@ -356,7 +357,7 @@ const KanbanBoardView = memo(function KanbanBoardView({
         current.cardId,
         source,
         { x: event.clientX, y: event.clientY },
-        current.grab,
+        { x: current.grab.x * scale, y: current.grab.y * scale },
       );
       return;
     }
@@ -454,7 +455,12 @@ const KanbanBoardView = memo(function KanbanBoardView({
     <div
       ref={rootRef}
       className={`kanban-board${lowDetail ? " is-low-detail" : ""}${drag?.active === true ? " is-dragging" : ""}${filtering ? " is-filtered" : ""}`}
-      style={{ width: layout.width, height: layout.height }}
+      style={{
+        width: layout.width,
+        height: layout.height,
+        transform: scale === 1 ? undefined : `scale(${scale})`,
+        transformOrigin: "top left",
+      }}
       aria-label={`Kanban board ${board.title}`}
       onDragOver={textDragOver}
       onDragLeave={textDragLeave}

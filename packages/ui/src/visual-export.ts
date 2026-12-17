@@ -378,7 +378,9 @@ function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): strin
       }
     }
   }
-  return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${parts.join("")}</g>`;
+  const scale =
+    element.scale === undefined || element.scale === 1 ? "" : ` scale(${element.scale})`;
+  return `<g transform="translate(${numberValue(x)} ${numberValue(y)})${scale}">${parts.join("")}</g>`;
 }
 
 function serializeMarkdown(

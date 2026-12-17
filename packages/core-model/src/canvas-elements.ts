@@ -1,6 +1,9 @@
 import { countCanvasWork } from "./canvas-measurement.js";
 import {
+  BOARD_SCALE_MAX,
+  BOARD_SCALE_MIN,
   canonicalCoordinate,
+  type BoardCanvasRecord,
   type CanvasRecord,
   type ImageCanvasRecord,
   type MarkdownCanvasRecord,
@@ -198,7 +201,13 @@ function calculateElementBounds(element: CanvasElement): CanvasBounds {
   }
   if (element.kind === "board") {
     const { width, height } = boardLayout(element);
-    return { x: element.position[0], y: element.position[1], width, height };
+    const scale = element.scale ?? 1;
+    return {
+      x: element.position[0],
+      y: element.position[1],
+      width: width * scale,
+      height: height * scale,
+    };
   }
   return shapeBounds(element);
 }
@@ -421,8 +430,13 @@ export function preserveLockedElements(
 /** Reports whether an element supports rectangular resize handles. */
 export function isResizableElement(
   element: CanvasElement,
-): element is ImageCanvasRecord | MarkdownCanvasRecord | ShapeCanvasRecord {
-  return element.kind === "image" || element.kind === "markdown" || element.kind === "shape";
+): element is BoardCanvasRecord | ImageCanvasRecord | MarkdownCanvasRecord | ShapeCanvasRecord {
+  return (
+    element.kind === "board" ||
+    element.kind === "image" ||
+    element.kind === "markdown" ||
+    element.kind === "shape"
+  );
 }
 
 /** Resizes one supported element to an absolute world-space rectangle. */
@@ -439,6 +453,19 @@ export function resizeElement(
   return elements.map((element) => {
     if (element.id !== id || !isResizableElement(element)) return element;
     const position = [canonicalCoordinate(bounds.x), canonicalCoordinate(bounds.y)] as const;
+    if (element.kind === "board") {
+      const scale = Math.min(
+        BOARD_SCALE_MAX,
+        Math.max(BOARD_SCALE_MIN, bounds.width / boardLayout(element).width),
+      );
+      if (
+        Math.abs(scale - (element.scale ?? 1)) < 1e-9 &&
+        position[0] === element.position[0] &&
+        position[1] === element.position[1]
+      )
+        return element;
+      return { ...element, position, scale };
+    }
     const minimumHeight = element.kind === "markdown" ? Math.max(72, minimumSize) : minimumSize;
     const width = canonicalCoordinate(Math.max(minimumSize, bounds.width));
     const height = canonicalCoordinate(Math.max(minimumHeight, bounds.height));

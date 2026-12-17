@@ -456,7 +456,7 @@ function truncate(text: string, length: number): string {
 
 const layoutCache = new WeakMap<BoardCanvasRecord, BoardLayout>();
 
-/** Lays out columns side by side at a fixed width; the board grows to its tallest column. */
+/** Lays out columns at a fixed width in unscaled board units, growing to the tallest column. */
 export function boardLayout(board: BoardCanvasRecord): BoardLayout {
   const cached = layoutCache.get(board);
   if (cached !== undefined) return cached;
