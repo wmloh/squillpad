@@ -950,6 +950,10 @@ function duplicateWithId(
   if (element.kind === "board") {
     return { ...remapBoardIds(element, createId, cardIds), ...group, id, position };
   }
+  if (element.kind === "ink" && element.inkReplaySourceId !== undefined) {
+    const { inkReplaySourceId: _recordedStroke, ...copy } = element;
+    return { ...copy, ...group, id, position };
+  }
   return { ...element, ...group, id, position };
 }
 

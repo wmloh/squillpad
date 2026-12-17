@@ -5,6 +5,7 @@ import {
   type CanvasPagePreset,
   type NotebookHierarchy,
 } from "@squillpad/core-model";
+import type { SpatialCanvasHandle } from "@squillpad/ui";
 import type { HierarchyCommand, HierarchyCommandResult, Selection } from "./app-types";
 import {
   containsRoute,
@@ -27,12 +28,14 @@ const API_PATH = "/api/hierarchy";
 type ReceiveLiveEdits = (pageIds: readonly string[]) => Promise<Record<string, number>>;
 
 export function useNotebookHierarchy({
+  canvasRef,
   markdownEditingRef,
   clientReadOnlyRef,
   busy,
   setError,
   setBusy,
 }: {
+  readonly canvasRef: RefObject<SpatialCanvasHandle | null>;
   readonly markdownEditingRef: RefObject<boolean>;
   readonly clientReadOnlyRef: RefObject<boolean>;
   readonly setError: (error: string | undefined) => void;
@@ -40,7 +43,7 @@ export function useNotebookHierarchy({
   readonly setBusy: (busy: boolean) => void;
 }) {
   const [hierarchy, setHierarchy] = useState<NotebookHierarchy>();
-  const [selection, setSelection] = useState<Selection>({});
+  const [selection, setSelectionState] = useState<Selection>({});
   const hierarchyRef = useRef<NotebookHierarchy | undefined>(undefined);
   const hierarchyRequestOrderRef = useRef(new HierarchyRequestOrder());
   /** Title to focus once the item a hierarchy command created is selected and rendered. */
@@ -50,13 +53,25 @@ export function useNotebookHierarchy({
   const selectionRef = useRef(selection);
 
   selectionRef.current = selection;
+  const setSelection = useCallback(
+    (next: Selection) => {
+      if (
+        selectionRef.current.pageId !== next.pageId &&
+        canvasRef.current?.confirmLeaveInkRecording() === false
+      )
+        return false;
+      setSelectionState(next);
+      return true;
+    },
+    [canvasRef],
+  );
   const hasHierarchy = hierarchy !== undefined;
   const applyHierarchy = useCallback(
     (result: NotebookHierarchy) => {
       const next = { notebook: result.notebook, sections: result.sections };
       hierarchyRef.current = next;
       setHierarchy(next);
-      setSelection((current) => resolveSelection(next, current));
+      setSelectionState((current) => resolveSelection(next, current));
       setError(undefined);
     },
     [setError],
@@ -125,11 +140,13 @@ export function useNotebookHierarchy({
       ) {
         return;
       }
-      setSelection(resolveSelection(current, route));
+      if (!setSelection(resolveSelection(current, route))) {
+        history.replaceState(null, "", pageRoute(current.notebook.projectId, selectionRef.current));
+      }
     };
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
-  }, [markdownEditingRef]);
+  }, [markdownEditingRef, setSelection]);
 
   useEffect(() => {
     if (hierarchy === undefined) return;
@@ -194,8 +211,9 @@ export function useNotebookHierarchy({
   );
 
   const selectRoute = (projectId: string, next: Selection) => {
-    setSelection(next);
+    if (!setSelection(next)) return false;
     history.replaceState(null, "", pageRoute(projectId, next));
+    return true;
   };
 
   /** Selects the section or page a hierarchy command created and focuses its title. */
@@ -218,7 +236,9 @@ export function useNotebookHierarchy({
         : kind === "page"
           ? { kind: "page", id: pageId }
           : undefined;
-    selectRoute(next.notebook.projectId, nextSelection);
+    if (!selectRoute(next.notebook.projectId, nextSelection)) {
+      pendingTitleFocusRef.current = undefined;
+    }
   };
 
   const selectedSection = hierarchy?.sections.find(

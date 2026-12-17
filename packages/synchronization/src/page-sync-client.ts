@@ -5,6 +5,7 @@ import type * as Y from "yjs";
 import {
   CLIENT_LIMIT_CLOSE_CODE,
   LEGACY_PAGE_SYNC_SUBPROTOCOL,
+  PACKED_INK_PAGE_SYNC_SUBPROTOCOL,
   PAGE_SYNC_SUBPROTOCOL,
   pageRoomId,
 } from "./index.js";
@@ -100,9 +101,13 @@ export class PageSyncClient {
       ? undefined
       : new IndexeddbPersistence(browserReplicaName(roomId), options.document);
     this.#saveProgress = initialSaveProgress(this.persistence !== undefined);
-    // The legacy subprotocol is offered only so an older host completes the handshake and
+    // Older subprotocols are offered only so an older host completes the handshake and
     // this client can stop before any document state is exchanged.
-    const protocols = [PAGE_SYNC_SUBPROTOCOL, LEGACY_PAGE_SYNC_SUBPROTOCOL];
+    const protocols = [
+      PAGE_SYNC_SUBPROTOCOL,
+      PACKED_INK_PAGE_SYNC_SUBPROTOCOL,
+      LEGACY_PAGE_SYNC_SUBPROTOCOL,
+    ];
     if (options.accessToken !== undefined) protocols.push(`squillpad-token.${options.accessToken}`);
     this.provider = new WebsocketProvider(options.serverUrl, roomId, options.document, {
       connect: false,

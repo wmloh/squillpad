@@ -154,6 +154,7 @@ export interface CanvasToolbarProps {
   /** Selected objects that are not locked, which edit commands change. */
   readonly editableSelectedCount: number;
   readonly layersOpen: boolean;
+  readonly layersToggleDisabled?: boolean;
   readonly onLayers: () => void;
   /** Places a new Kanban board at the center of the view. */
   readonly onInsertBoard: () => void;
@@ -260,6 +261,7 @@ export function CanvasToolbar({
   hasGroupedSelection,
   editableSelectedCount,
   layersOpen,
+  layersToggleDisabled,
   onLayers,
   onInsertBoard,
   onInsertTemplate,
@@ -430,6 +432,7 @@ export function CanvasToolbar({
           className={layersOpen ? "canvas-toolbar-button is-active" : "canvas-toolbar-button"}
           aria-label="Layers"
           aria-pressed={layersOpen}
+          disabled={layersToggleDisabled}
           onClick={onLayers}
         >
           <ToolIcon>

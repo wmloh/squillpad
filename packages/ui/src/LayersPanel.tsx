@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import {
 } from "@squillpad/core-model";
 import { updateAnimatedMenuOrigin } from "./animated-menu";
 import { deleteLayer, mergeLayerDown, moveLayer, withLayerOpacity } from "./canvas-layers";
+import { Dropdown } from "./Dropdown";
 import {
   dropLayersPanel,
   readLayersPanelLayout,
@@ -36,6 +38,7 @@ interface Props {
   /** The layer an object drag on the canvas would move its objects to on release. */
   dropTarget?: string | undefined;
   onActivate: (id: string) => void;
+  onSelect: (id: string) => void;
   onChange: (
     layers: readonly CanvasLayer[],
     elements: readonly CanvasElement[],
@@ -44,6 +47,16 @@ interface Props {
   onDuplicate: (id: string) => void;
   onMove: (id: string) => void;
   onClose: () => void;
+  replay: {
+    readonly ready: boolean;
+    readonly recording: boolean;
+    readonly playing: boolean;
+    readonly canPlay: (takeId: string) => boolean;
+    readonly start: () => void;
+    readonly stop: () => void;
+    readonly play: (takeId: string) => void;
+    readonly stopPlayback: () => void;
+  };
 }
 
 interface Reorder {
@@ -86,6 +99,11 @@ const GRIP = (
     <circle cx="15" cy="18" r="1.2" />
   </ToolIcon>
 );
+const LAYER_TABS = [
+  ["layers", "Layers"],
+  ["replay", "Ink replay"],
+] as const;
+type LayerTab = (typeof LAYER_TABS)[number][0];
 
 /**
  * The page's layers in a panel that stays open while drawing with any tool. Rows are compact:
@@ -102,18 +120,23 @@ export function LayersPanel({
   editableIds,
   dropTarget,
   onActivate,
+  onSelect,
   onChange,
   onDuplicate,
   onMove,
   onClose,
+  replay,
 }: Props) {
   const panel = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const tabsId = useId();
+  const [tab, setTab] = useState<LayerTab>("layers");
   const [phase, setPhase] = useState<"closed" | "opening" | "open" | "closing">("closed");
   const [rename, setRename] = useState<string>();
   const [remove, setRemove] = useState<string>();
   const [menu, setMenu] = useState<string>();
   const [reorder, setReorder] = useState<Reorder>();
+  const [chosenTake, setChosenTake] = useState<{ layerId: string; id: string }>();
   const [layout, setLayout] = useState<LayersPanelLayout>(() =>
     readLayersPanelLayout(browserStorage()),
   );
@@ -121,6 +144,15 @@ export function LayersPanel({
   const panelDrag = useRef<PanelDrag>(undefined);
   const ordered = orderedLayers(layers);
   const shown = [...ordered].reverse();
+  const activeLayer = layers.find((layer) => layer.id === active);
+  const takes = Object.entries(activeLayer?.inkReplayTakes ?? {}).sort(
+    ([leftId, left], [rightId, right]) =>
+      right.createdAt - left.createdAt || leftId.localeCompare(rightId),
+  );
+  const takeId =
+    chosenTake?.layerId === active && activeLayer?.inkReplayTakes?.[chosenTake.id]
+      ? chosenTake.id
+      : takes[0]?.[0];
   useLayoutEffect(() => {
     if (!layers.some((layer) => layer.id === remove)) setRemove(undefined);
     if (!layers.some((layer) => layer.id === menu)) setMenu(undefined);
@@ -381,8 +413,19 @@ export function LayersPanel({
         ?.focus();
       return;
     }
-    onClose();
-    trigger()?.focus();
+    if (!replay.recording) {
+      onClose();
+      trigger()?.focus();
+    }
+  };
+
+  const selectTab = (next: LayerTab) => {
+    if (next === tab || replay.recording) return;
+    if (next === "layers" && replay.playing) replay.stopPlayback();
+    setMenu(undefined);
+    setRemove(undefined);
+    setRename(undefined);
+    setTab(next);
   };
 
   const position = dragPosition ?? floating;
@@ -422,10 +465,10 @@ export function LayersPanel({
       >
         {grip}
         {!layout.collapsed && <strong>Layers</strong>}
-        {!layout.collapsed && (
+        {!layout.collapsed && tab === "layers" && (
           <button
             type="button"
-            disabled={readOnly}
+            disabled={readOnly || replay.recording}
             aria-label="New layer"
             title="New layer"
             onClick={create}
@@ -440,6 +483,7 @@ export function LayersPanel({
           aria-label={layout.collapsed ? "Expand layers panel" : "Collapse layers panel"}
           title={layout.collapsed ? "Expand layers panel" : "Collapse layers panel"}
           aria-expanded={!layout.collapsed}
+          disabled={replay.recording}
           onClick={() => updateLayout({ ...layout, collapsed: !layout.collapsed })}
         >
           <ToolIcon>
@@ -455,6 +499,7 @@ export function LayersPanel({
             type="button"
             title="Close layers"
             aria-label="Close layers"
+            disabled={replay.recording}
             onClick={() => {
               trigger()?.focus();
               onClose();
@@ -464,9 +509,52 @@ export function LayersPanel({
           </button>
         )}
       </header>
-      <div ref={list} className="layers-list">
+      {!layout.collapsed && (
+        <div className="layers-tabs" role="tablist" aria-label="Layer views">
+          {LAYER_TABS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${id}`}
+              aria-controls={`${tabsId}-${id}-panel`}
+              aria-selected={tab === id}
+              tabIndex={tab === id ? 0 : -1}
+              disabled={replay.recording && tab !== id}
+              onClick={() => selectTab(id)}
+              onKeyDown={(event) => {
+                const { key } = event;
+                if (replay.recording || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(key))
+                  return;
+                event.preventDefault();
+                const next =
+                  key === "Home"
+                    ? "layers"
+                    : key === "End"
+                      ? "replay"
+                      : id === "layers"
+                        ? "replay"
+                        : "layers";
+                selectTab(next);
+                event.currentTarget.ownerDocument.getElementById(`${tabsId}-${next}`)?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div
+        ref={list}
+        className="layers-list"
+        id={`${tabsId}-layers-panel`}
+        role={layout.collapsed ? undefined : "tabpanel"}
+        aria-labelledby={layout.collapsed ? undefined : `${tabsId}-layers`}
+        hidden={!layout.collapsed && tab !== "layers"}
+      >
         {shown.map((layer, i) => {
           const { id, name, visible, locked } = layer;
+          const recordingHere = replay.recording && id === active;
           const index = ordered.length - 1 - i;
           const below = ordered[index - 1];
           const opacity = Math.round((layer.opacity ?? 1) * 100);
@@ -495,7 +583,7 @@ export function LayersPanel({
                 aria-pressed={id === active}
                 aria-label={`${name}${visible ? "" : ", hidden"}${locked ? ", locked" : ""}`}
                 title={name}
-                onClick={() => onActivate(id)}
+                onClick={() => onSelect(id)}
               >
                 {initials(name)}
               </button>
@@ -516,7 +604,7 @@ export function LayersPanel({
               data-drop-target={dropTarget === id || undefined}
               onContextMenu={(event) => {
                 event.preventDefault();
-                if (!readOnly) setMenu(id);
+                if (!readOnly && !replay.recording) setMenu(id);
               }}
             >
               <div className="layer-line">
@@ -540,7 +628,7 @@ export function LayersPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={readOnly}
+                  disabled={readOnly || recordingHere}
                   title={visible ? "Hide layer" : "Show layer"}
                   aria-label={visible ? "Hide layer" : "Show layer"}
                   onClick={() => update(id, { visible: !visible })}
@@ -553,7 +641,7 @@ export function LayersPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={readOnly}
+                  disabled={readOnly || recordingHere}
                   title={locked ? "Unlock layer" : "Lock layer"}
                   aria-label={locked ? "Unlock layer" : "Lock layer"}
                   onClick={() => update(id, { locked: !locked })}
@@ -585,8 +673,9 @@ export function LayersPanel({
                     type="button"
                     className="layer-name"
                     aria-pressed={id === active}
+                    disabled={replay.recording && !recordingHere}
                     title={`${name} — double-click to rename`}
-                    onClick={() => onActivate(id)}
+                    onClick={() => onSelect(id)}
                     onDoubleClick={() => {
                       if (!readOnly) setRename(id);
                     }}
@@ -624,7 +713,7 @@ export function LayersPanel({
                 <button
                   type="button"
                   data-layer-menu-trigger={id}
-                  disabled={readOnly}
+                  disabled={readOnly || replay.recording}
                   title="Layer options"
                   aria-label={`${name} options`}
                   aria-expanded={menu === id}
@@ -637,7 +726,7 @@ export function LayersPanel({
                   </ToolIcon>
                 </button>
               </div>
-              {menu === id && !readOnly && (
+              {menu === id && !readOnly && !replay.recording && (
                 <div className="layer-menu" role="group" aria-label={`${name} options`}>
                   <label className="layer-opacity">
                     <span>Opacity</span>
@@ -698,7 +787,7 @@ export function LayersPanel({
                   </div>
                 </div>
               )}
-              {remove === id && below && !readOnly && (
+              {remove === id && below && !readOnly && !replay.recording && (
                 <div className="layer-confirm" role="group" aria-label="Confirm layer deletion">
                   <strong>Delete “{name}”?</strong>
                   <button type="button" onClick={() => confirm(id, true)}>
@@ -716,6 +805,70 @@ export function LayersPanel({
           );
         })}
       </div>
+      {!layout.collapsed && (
+        <div
+          className="layer-replay"
+          id={`${tabsId}-replay-panel`}
+          role="tabpanel"
+          aria-labelledby={`${tabsId}-replay`}
+          hidden={tab !== "replay"}
+        >
+          <div className="layer-replay-line">
+            <strong title={activeLayer?.name}>{activeLayer?.name}</strong>
+            {(!readOnly || replay.recording) && (
+              <button
+                type="button"
+                className={replay.recording ? "is-recording" : undefined}
+                aria-label={replay.recording ? "Stop recording" : "Start recording"}
+                disabled={readOnly || (!replay.recording && !replay.ready)}
+                onClick={replay.recording ? replay.stop : replay.start}
+              >
+                {replay.recording ? "Stop" : "Start"}
+              </button>
+            )}
+          </div>
+          {!readOnly && !replay.recording && !replay.playing && !replay.ready && (
+            <span>Select a visible, unlocked layer in the Layers tab.</span>
+          )}
+          {replay.recording && (
+            <span role="status">
+              {readOnly ? "Recording paused" : `Recording ${activeLayer?.name}`}
+            </span>
+          )}
+          {!replay.recording && takes.length > 0 && (
+            <div className="layer-replay-line">
+              <Dropdown
+                ariaLabel="Ink replay take"
+                value={takeId}
+                disabled={replay.playing}
+                onChange={(id) => setChosenTake({ layerId: active, id })}
+                options={takes.map(([id, take], index) => ({
+                  value: id,
+                  label: `Take ${takes.length - index} · ${new Date(take.createdAt).toLocaleString(
+                    [],
+                    {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    },
+                  )}`,
+                }))}
+              />
+              <button
+                type="button"
+                disabled={!replay.playing && (takeId === undefined || !replay.canPlay(takeId))}
+                onClick={replay.playing ? replay.stopPlayback : () => takeId && replay.play(takeId)}
+              >
+                {replay.playing ? "End replay" : "Replay"}
+              </button>
+            </div>
+          )}
+          {readOnly && !replay.recording && takes.length === 0 && (
+            <span>No saved takes for this layer.</span>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

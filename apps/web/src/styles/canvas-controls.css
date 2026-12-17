@@ -1894,6 +1894,49 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
 }
+.layers-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.2rem 0.15rem 0.3rem;
+  border-bottom: 1px solid var(--app-border);
+}
+.layers-panel .layers-tabs button {
+  flex: 1;
+}
+.layers-panel .layers-tabs [aria-selected="true"] {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
+.layers-list[hidden],
+.layer-replay[hidden] {
+  display: none;
+}
+.layer-replay {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.3rem 0.15rem 0.15rem;
+  font-size: 0.8rem;
+}
+.layer-replay-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+}
+.layer-replay-line strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layer-replay-line .dropdown {
+  flex: 1;
+  min-width: 0;
+  --dropdown-height: 1.75rem;
+}
+.layer-replay-line button.is-recording {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
 .layer-badge {
   flex: none;
   padding: 0.05rem 0.35rem;

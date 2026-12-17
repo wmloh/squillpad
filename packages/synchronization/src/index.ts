@@ -14,9 +14,11 @@ import * as Y from "yjs";
 import { observePageChanges } from "./page-projection.js";
 import {
   equalJson,
+  assembleLayers,
   formatValidationIssues,
   fromShared,
   layerMap,
+  layerTakeKey,
   markdown,
   objects,
   reconcileMap,
@@ -39,13 +41,9 @@ export const DEFAULT_CLIENT_LIMIT = 5;
 export const MIN_CLIENT_LIMIT = 1;
 /** The largest client limit a host can configure. */
 export const MAX_CLIENT_LIMIT = 20;
-/**
- * Page synchronization WebSocket subprotocol. Version 2 peers store ink points as packed binary
- * values that version 1 code cannot read. Hosts close version 1 clients as if the project had
- * been reloaded, which makes them reload into the current client, and version 2 clients stop
- * syncing with a host that only speaks version 1.
- */
-export const PAGE_SYNC_SUBPROTOCOL = "squillpad.2";
+/** Version 3 adds ink replay takes and fragment ancestry. */
+export const PAGE_SYNC_SUBPROTOCOL = "squillpad.3";
+export const PACKED_INK_PAGE_SYNC_SUBPROTOCOL = "squillpad.2";
 /** The subprotocol of clients and hosts that store ink points only as nested arrays. */
 export const LEGACY_PAGE_SYNC_SUBPROTOCOL = "squillpad";
 /** Close code used when no client slot is available. */
@@ -244,7 +242,9 @@ export function materializePageDocument(document: Y.Doc): SynchronizedPageConten
       }
     }
   }
-  const layers = [...layerMap(document).values()].map(fromShared);
+  const layers = assembleLayers(
+    new Map([...layerMap(document)].map(([key, value]) => [key, fromShared(value)])),
+  );
   const checked = validateCanvasContent([], layers.length ? layers : undefined);
   if (!checked.success) throw new Error(formatValidationIssues(checked.issues));
   // An insertion concurrent with layer deletion survives on the default layer.
@@ -305,23 +305,43 @@ function reconcileLayers(
   const target = layerMap(document);
   const next = new Map(layers?.map((layer) => [layer.id, layer]));
   const before = new Map(previous?.layers?.map((layer) => [layer.id, layer]));
-  for (const id of previous ? before.keys() : target.keys()) if (!next.has(id)) target.delete(id);
-  for (const [id, layer] of next) {
-    const old = before.get(id);
-    if (old && equalJson(old, layer)) continue;
+  const flattenTakes = (layerList: ReadonlyMap<string, CanvasLayer>) =>
+    new Map(
+      [...layerList.values()].flatMap((layer) =>
+        Object.entries(layer.inkReplayTakes ?? {}).map(
+          ([id, take]) => [layerTakeKey(layer.id, id), take] as const,
+        ),
+      ),
+    );
+  const nextTakes = flattenTakes(next);
+  const beforeTakes = previous ? flattenTakes(before) : undefined;
+  for (const id of previous ? [...before.keys(), ...beforeTakes!.keys()] : target.keys()) {
+    if (!next.has(id) && !nextTakes.has(id)) target.delete(id);
+  }
+  for (const [key, take] of nextTakes) {
+    const shared = target.get(key);
+    if (shared !== undefined && equalJson(fromShared(shared), { take })) continue;
+    const entry = new Y.Map<unknown>();
+    reconcileMap(entry, { take });
+    target.set(key, entry);
+  }
+  for (const [id, { inkReplayTakes: _takes, ...layer }] of next) {
+    const previousLayer = before.get(id);
+    const { inkReplayTakes: _oldTakes, ...old } = previousLayer ?? {};
+    if (previousLayer && equalJson(old, layer)) continue;
     let shared = target.get(id);
     if (!shared) {
       shared = new Y.Map();
       target.set(id, shared);
       reconcileMap(shared, { ...layer });
     } else {
-      for (const key of Object.keys(layer) as (keyof CanvasLayer)[]) {
-        if (old?.[key] !== layer[key] && shared.get(key) !== layer[key])
+      for (const key of Object.keys(layer) as (keyof typeof layer)[]) {
+        if (previousLayer?.[key] !== layer[key] && shared.get(key) !== layer[key])
           shared.set(key, layer[key]);
       }
       // Optional fields such as opacity are removed rather than stored with a default value.
       // Without a previous state this is a replacement, so every field the layer lacks goes.
-      for (const key of old ? Object.keys(old) : [...shared.keys()])
+      for (const key of previousLayer ? Object.keys(old) : [...shared.keys()])
         if (!(key in layer) && shared.has(key)) shared.delete(key);
     }
   }

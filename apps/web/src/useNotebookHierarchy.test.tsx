@@ -21,6 +21,7 @@ it("sends icon and archive commands, and none while the client is read-only", as
   let hierarchy!: ReturnType<typeof useNotebookHierarchy>;
   function Harness() {
     hierarchy = useNotebookHierarchy({
+      canvasRef: { current: null },
       markdownEditingRef: { current: false },
       clientReadOnlyRef: readOnly,
       busy: false,

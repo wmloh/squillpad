@@ -300,6 +300,7 @@ export function eraseElements(
   path: readonly Point[],
   radius: number,
   mode: EraserMode,
+  recordedStrokeIds?: ReadonlySet<string>,
 ): readonly CanvasElement[] {
   if (path.length === 0) return elements;
   const pathBounds = paddedPointBounds(path, radius);
@@ -334,15 +335,19 @@ export function eraseElements(
     }
     if (mode === "stroke") continue;
     const fragments = survivingFragments(absolute, path, radius + element.style.width / 2);
+    const recordedId =
+      element.inkReplaySourceId ?? (recordedStrokeIds?.has(element.id) ? element.id : undefined);
     fragments.forEach((points, index) => {
-      result.push(
-        createInkRecord(
+      result.push({
+        ...element,
+        ...createInkRecord(
           index === 0 ? element.id : deterministicFragmentId(element.id, points),
           result.length,
           points,
           element.style,
         ),
-      );
+        ...(index !== 0 && recordedId !== undefined ? { inkReplaySourceId: recordedId } : {}),
+      });
     });
   }
   return result.map((element, z) => (element.z === z ? element : { ...element, z }));

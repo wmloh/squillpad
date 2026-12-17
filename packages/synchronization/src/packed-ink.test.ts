@@ -1,4 +1,11 @@
-import { packInkPoints, type InkCanvasRecord, type InkPoint } from "@squillpad/core-model";
+import {
+  DEFAULT_LAYER,
+  packInkPoints,
+  serializeCanvasJsonLines,
+  validateCanvasLines,
+  type InkCanvasRecord,
+  type InkPoint,
+} from "@squillpad/core-model";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 
@@ -68,6 +75,43 @@ function updatesOf(document: Y.Doc, edit: () => void): Uint8Array[] {
 }
 
 describe("packed live ink", () => {
+  it("keeps concurrent takes on a previously implicit Default layer", () => {
+    const base = page(ink(INK_ID, stroke(10)));
+    const host = createPageDocument(base);
+    const left = new Y.Doc();
+    const right = new Y.Doc();
+    sync(host, left, right);
+    const leftId = "123e4567-e89b-42d3-a456-426614174001";
+    const rightId = "223e4567-e89b-42d3-a456-426614174002";
+    const take = { createdAt: 1, steps: [{ elementId: INK_ID, durationMs: 200 }] };
+    const observed = observePageProjection(host, () => {});
+
+    replacePageContent(left, {
+      ...base,
+      layers: [{ ...DEFAULT_LAYER, inkReplayTakes: { [leftId]: take } }],
+    });
+    replacePageContent(right, {
+      ...base,
+      layers: [{ ...DEFAULT_LAYER, inkReplayTakes: { [rightId]: take } }],
+    });
+    sync(host, left, right);
+
+    const content = materializePageDocument(host);
+    expect(content.layers?.[0]?.inkReplayTakes).toEqual({ [leftId]: take, [rightId]: take });
+    expect(observed.read()).toEqual(content);
+    expect(materializePageDocument(left)).toEqual(content);
+    expect(materializePageDocument(right)).toEqual(content);
+    const lines = serializeCanvasJsonLines(content.canvas, content.layers, "compact")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(validateCanvasLines(lines)).toEqual({
+      success: true,
+      data: { canvas: content.canvas, layers: content.layers },
+    });
+    observed.dispose();
+  });
+
   it("stores eligible points as one immutable value and keeps exact fallbacks", () => {
     const points = stroke(200);
     const document = createPageDocument(page(ink(INK_ID, points)));
@@ -205,13 +249,19 @@ describe("packed live ink", () => {
 });
 
 describe("legacy browser replica import", () => {
-  it("applies version 1 updates once, leaves the replica alone and ignores missing ones", async () => {
+  it("imports both older replica versions once without modifying them", async () => {
     const roomId = "a";
     const legacy = new Y.Doc();
     const stored: Uint8Array[] = [];
     legacy.on("update", (update: Uint8Array) => stored.push(update));
     writeLegacyRecord(legacy, ink(INK_ID, stroke(20)));
-    const factory = fakeIndexedDb({ [legacyBrowserReplicaName(roomId)]: stored });
+    const newerId = "123e4567-e89b-42d3-a456-426614174001";
+    const packed = createPageDocument(page(ink(newerId, stroke(25), 2)));
+    const storedPacked = [Y.encodeStateAsUpdate(packed)];
+    const factory = fakeIndexedDb({
+      [legacyBrowserReplicaName(roomId)]: stored,
+      [`squillpad.2:${roomId}`]: storedPacked,
+    });
     const markers = new Map<string, unknown>();
     const store = {
       get: async (key: string) => markers.get(key),
@@ -219,14 +269,18 @@ describe("legacy browser replica import", () => {
     };
 
     const document = createPageDocument();
-    expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(1);
-    expect(materializePageDocument(document).canvas).toEqual([ink(INK_ID, stroke(20))]);
+    expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(2);
+    expect(materializePageDocument(document).canvas).toEqual([
+      ink(INK_ID, stroke(20)),
+      ink(newerId, stroke(25), 2),
+    ]);
     expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(0);
 
     writeLegacyRecord(legacy, ink(OTHER_ID, stroke(3), 1));
     expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(1);
-    expect(materializePageDocument(document).canvas).toHaveLength(2);
+    expect(materializePageDocument(document).canvas).toHaveLength(3);
     expect(stored).toHaveLength(2);
+    expect(storedPacked).toHaveLength(1);
 
     expect(await importLegacyBrowserReplica("missing", document, store, factory)).toBe(0);
     expect(factory.created).toEqual([]);

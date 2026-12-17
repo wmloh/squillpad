@@ -108,6 +108,8 @@ export interface InkCanvasRecord extends CanvasRecordBase {
   readonly kind: "ink";
   readonly points: readonly InkPoint[];
   readonly style: InkStyle;
+  /** ID of the recorded stroke this eraser fragment came from. */
+  readonly inkReplaySourceId?: string;
 }
 
 export interface LineGeometry {
@@ -443,7 +445,10 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "layerId",
       "groupId",
       "locked",
+      "inkReplaySourceId",
     ]);
+    if (value.inkReplaySourceId !== undefined)
+      stableId(value.inkReplaySourceId, "$.inkReplaySourceId", issues);
     inkPoints(value.points, "$.points", issues);
     inkStyle(value.style, "$.style", issues);
   } else if (value.kind === "shape") {
@@ -1166,6 +1171,16 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+export interface InkReplayStep {
+  readonly elementId: string;
+  readonly durationMs: number;
+}
+
+export interface InkReplayTake {
+  readonly createdAt: number;
+  readonly steps: readonly InkReplayStep[];
+}
+
 export interface CanvasLayer {
   readonly id: string;
   readonly name: string;
@@ -1174,6 +1189,7 @@ export interface CanvasLayer {
   readonly order: number;
   /** Display opacity from just above 0 to below 1; omitted when the layer is fully opaque. */
   readonly opacity?: number;
+  readonly inkReplayTakes?: Readonly<Record<string, InkReplayTake>>;
 }
 /** Lowest opacity a layer can be given, so a layer never disappears without being hidden. */
 export const LAYER_OPACITY_MIN = 0.05;
@@ -1213,7 +1229,12 @@ export function validateCanvasContent(
         issues.push({ path, message: "expected a layer" });
         return;
       }
-      exactKeys(item, ["id", "name", "order", "visible", "locked"], path, issues, ["opacity"]);
+      exactKeys(item, ["id", "name", "order", "visible", "locked"], path, issues, [
+        "opacity",
+        "inkReplayTakes",
+      ]);
+      if (item.inkReplayTakes !== undefined)
+        validateInkReplayTakes(item.inkReplayTakes, path + ".inkReplayTakes", issues);
       if (
         item.opacity !== undefined &&
         (typeof item.opacity !== "number" ||
@@ -1253,6 +1274,56 @@ export function validateCanvasContent(
       ...(layers === undefined ? {} : { layers: orderedLayers(layers as CanvasLayer[]) }),
     },
   };
+}
+
+function validateInkReplayTakes(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isRecord(value)) {
+    issues.push({ path, message: "expected ink replay takes keyed by ID" });
+    return;
+  }
+  for (const [id, take] of Object.entries(value)) {
+    const takePath = path + "." + id;
+    stableId(id, takePath, issues);
+    if (!isRecord(take)) {
+      issues.push({ path: takePath, message: "expected an ink replay take" });
+      continue;
+    }
+    exactKeys(take, ["createdAt", "steps"], takePath, issues);
+    if (
+      typeof take.createdAt !== "number" ||
+      !Number.isSafeInteger(take.createdAt) ||
+      take.createdAt < 0 ||
+      take.createdAt > 8_640_000_000_000_000
+    ) {
+      issues.push({ path: takePath + ".createdAt", message: "invalid recording time" });
+    }
+    if (!Array.isArray(take.steps) || take.steps.length === 0) {
+      issues.push({ path: takePath + ".steps", message: "expected at least one replay step" });
+      continue;
+    }
+    const ids = new Set<string>();
+    take.steps.forEach((step, index) => {
+      const stepPath = takePath + ".steps[" + index + "]";
+      if (!isRecord(step)) {
+        issues.push({ path: stepPath, message: "expected a replay step" });
+        return;
+      }
+      exactKeys(step, ["elementId", "durationMs"], stepPath, issues);
+      stableId(step.elementId, stepPath + ".elementId", issues);
+      if (typeof step.elementId === "string") {
+        if (ids.has(step.elementId))
+          issues.push({ path: stepPath, message: "duplicate replay element" });
+        ids.add(step.elementId);
+      }
+      if (
+        typeof step.durationMs !== "number" ||
+        !Number.isSafeInteger(step.durationMs) ||
+        step.durationMs < 0
+      ) {
+        issues.push({ path: stepPath + ".durationMs", message: "invalid replay duration" });
+      }
+    });
+  }
 }
 
 /** Decodes versioned records before validating the canonical records and optional layer header. */

@@ -14,6 +14,7 @@ import {
 import * as Y from "yjs";
 import type { SynchronizedPageContent } from "./index.js";
 import {
+  assembleLayers,
   formatValidationIssues,
   fromShared,
   layerMap,
@@ -230,7 +231,8 @@ function projectEntries<Value>(
 function validateLayers(
   layers: ReadonlyMap<string, JsonValue>,
 ): readonly CanvasLayer[] | undefined {
-  const valid = validateCanvasContent([], layers.size === 0 ? undefined : [...layers.values()]);
+  const assembled = assembleLayers(layers);
+  const valid = validateCanvasContent([], assembled.length === 0 ? undefined : assembled);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   return valid.data.layers;
 }

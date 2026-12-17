@@ -307,7 +307,14 @@ export function App() {
     navigateToSelectedSectionPage,
     reorderPage,
     movePage,
-  } = useNotebookHierarchy({ clientReadOnlyRef, markdownEditingRef, busy, setBusy, setError });
+  } = useNotebookHierarchy({
+    canvasRef,
+    clientReadOnlyRef,
+    markdownEditingRef,
+    busy,
+    setBusy,
+    setError,
+  });
 
   useEffect(() => {
     // A canvas failure and its retry belong to the page where it happened.
@@ -1021,6 +1028,11 @@ export function App() {
   const confirmPendingDeletion = () => {
     const pending = pendingDeletion;
     if (pending === undefined || clientReadOnlyRef.current || busy) return;
+    const removesCurrentPage =
+      pending.kind === "page"
+        ? pending.pageId === selectedPage?.id
+        : pending.sectionId === selectedSection?.manifest.id;
+    if (removesCurrentPage && canvasRef.current?.confirmLeaveInkRecording() === false) return;
     const value: HierarchyCommand =
       pending.kind === "section"
         ? { action: "delete-section", sectionId: pending.sectionId, confirmed: true }

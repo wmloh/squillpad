@@ -60,7 +60,11 @@ export function deleteLayer(
   if (index <= 0) return { layers, elements };
   const below = ordered[index - 1]!;
   return {
-    layers: ordered.filter((layer) => layer.id !== id),
+    layers: ordered
+      .filter((layer) => layer.id !== id)
+      .map((layer) =>
+        move && layer.id === below.id ? mergeInkTakes(layer, ordered[index]!) : layer,
+      ),
     elements: elements.flatMap((element) =>
       layerIdOf(element) !== id ? [element] : move ? [onLayer(element, below.id)] : [],
     ),
@@ -107,7 +111,10 @@ export function layerView(
       if (records === elements) return all;
       const next = records.map((element) => {
         const original = originals.get(element.id);
-        if (!original) return onLayer(element, activeId);
+        if (!original) {
+          if (element.kind === "ink" && element.inkReplaySourceId !== undefined) return element;
+          return onLayer(element, activeId);
+        }
         return layerOf(original).locked ? original : element;
       });
       return hidden.length ? [...next, ...hidden] : next;
@@ -181,9 +188,20 @@ export function mergeLayerDown(
     ]),
   );
   return {
-    layers: ordered.filter((layer) => layer.id !== id).map((layer, order) => ({ ...layer, order })),
+    layers: ordered
+      .filter((layer) => layer.id !== id)
+      .map((layer, order) => ({
+        ...(layer.id === below.id ? mergeInkTakes(layer, ordered[index]!) : layer),
+        order,
+      })),
     elements: elements.map((element) => moved.get(element.id) ?? element),
   };
+}
+
+function mergeInkTakes(target: CanvasLayer, source: CanvasLayer): CanvasLayer {
+  return source.inkReplayTakes === undefined
+    ? target
+    : { ...target, inkReplayTakes: { ...target.inkReplayTakes, ...source.inkReplayTakes } };
 }
 
 /** A copy's name: "Sketch" becomes "Sketch copy", then "Sketch copy 2" and so on. */

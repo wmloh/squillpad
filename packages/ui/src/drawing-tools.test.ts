@@ -25,6 +25,7 @@ import {
   updateSelectedTableStyle,
 } from "./drawing-tools";
 import { selectCanvasLasso } from "./canvas-selection-gesture";
+import { buildInkPlayback } from "./ink-replay";
 
 const ID = "423e4567-e89b-42d3-a456-426614174003";
 const SHAPE_STYLE: ShapeStyle = {
@@ -159,6 +160,38 @@ describe("drawing tools", () => {
     expect(first).toHaveLength(2);
     expect(first.every((element) => element.kind === "ink")).toBe(true);
     expect(validateCanvasRecords(first).success).toBe(true);
+  });
+
+  it("replays every surviving piece of a recorded stroke using its current style and layer", () => {
+    const layerId = "123e4567-e89b-42d3-a456-426614174001";
+    const pieces = eraseElements(
+      [{ ...ink, layerId, style: { ...ink.style, color: "#7d1166" } }],
+      [
+        { x: 50, y: -5 },
+        { x: 50, y: 5 },
+      ],
+      5,
+      "segment",
+      new Set([ink.id]),
+    );
+    expect(pieces).toHaveLength(2);
+    expect(pieces[1]).toMatchObject({
+      inkReplaySourceId: ink.id,
+      layerId,
+      style: { color: "#7d1166" },
+    });
+    const take = {
+      createdAt: 0,
+      steps: [
+        { elementId: "223e4567-e89b-42d3-a456-426614174002", durationMs: 500 },
+        { elementId: ink.id, durationMs: 300 },
+      ],
+    };
+    const playback = buildInkPlayback(take, pieces);
+    expect([...playback!.strokes.keys()]).toEqual(pieces.map(({ id }) => id));
+    expect(playback!.duration).toBe(300);
+    expect(buildInkPlayback(take, [pieces[1]!])?.strokes.has(pieces[1]!.id)).toBe(true);
+    expect(buildInkPlayback(take, [])).toBeUndefined();
   });
 
   it("lassos by detailed stroke geometry after bounds prefiltering", () => {

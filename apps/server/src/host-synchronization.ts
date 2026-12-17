@@ -29,6 +29,7 @@ import {
   PAGE_UNAVAILABLE_CLOSE_CODE,
   PAGE_PERSISTENCE_MESSAGE,
   LEGACY_PAGE_SYNC_SUBPROTOCOL,
+  PACKED_INK_PAGE_SYNC_SUBPROTOCOL,
   PAGE_SYNC_SUBPROTOCOL,
   CLIENT_LIMIT_CLOSE_CODE,
   CLIENT_LIMIT_CLOSE_REASON,
@@ -171,11 +172,9 @@ export class HostSynchronizationService {
     perMessageDeflate: false,
     // Legacy clients complete the handshake only to be closed and reload.
     handleProtocols: (protocols) =>
-      protocols.has(PAGE_SYNC_SUBPROTOCOL)
-        ? PAGE_SYNC_SUBPROTOCOL
-        : protocols.has(LEGACY_PAGE_SYNC_SUBPROTOCOL)
-          ? LEGACY_PAGE_SYNC_SUBPROTOCOL
-          : false,
+      [PAGE_SYNC_SUBPROTOCOL, PACKED_INK_PAGE_SYNC_SUBPROTOCOL, LEGACY_PAGE_SYNC_SUBPROTOCOL].find(
+        (protocol) => protocols.has(protocol),
+      ) ?? false,
   });
   readonly #watcher: CanonicalFileWatcher;
   readonly #persistence: PagePersistenceScheduler;
@@ -281,10 +280,10 @@ export class HostSynchronizationService {
       const offered = request.headers["sec-websocket-protocol"]?.split(/\s*,\s*/) ?? [];
       if (
         !offered.includes(PAGE_SYNC_SUBPROTOCOL) &&
-        offered.includes(LEGACY_PAGE_SYNC_SUBPROTOCOL)
+        (offered.includes(PACKED_INK_PAGE_SYNC_SUBPROTOCOL) ||
+          offered.includes(LEGACY_PAGE_SYNC_SUBPROTOCOL))
       ) {
-        // Version 1 clients cannot read packed ink points, so they never join a room. They
-        // reload on this code and import their offline replica in the current client.
+        // Reload older clients before they join the room so they can read the current records.
         closeAfterUpgrade(PROJECT_RELOADED_CLOSE_CODE, "Synchronization version changed");
         return;
       }

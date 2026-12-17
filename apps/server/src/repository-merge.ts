@@ -394,7 +394,9 @@ function mergeLayers(
     return Buffer.from(serializeCanvasJsonLines(records, undefined, encoding));
   }
   const index = (layers: readonly CanvasLayer[] = DEFAULT_LAYERS) =>
-    Object.fromEntries(layers.map((layer) => [layer.id, layer]));
+    Object.fromEntries(
+      layers.map((layer) => [layer.id, { ...layer, inkReplayTakes: layer.inkReplayTakes ?? {} }]),
+    );
   const left = index(local),
     right = index(remote);
   const merged = mergeJsonValue(index(base), left, right, path + ".layers", conflicts) as Record<
@@ -413,7 +415,12 @@ function mergeLayers(
       merged[id] = (left[id] ?? right[id])!;
     }
   }
-  return Buffer.from(serializeCanvasJsonLines(records, Object.values(merged), encoding));
+  const layers = Object.values(merged).map(({ inkReplayTakes, ...layer }) =>
+    inkReplayTakes !== undefined && Object.keys(inkReplayTakes).length > 0
+      ? { ...layer, inkReplayTakes }
+      : layer,
+  );
+  return Buffer.from(serializeCanvasJsonLines(records, layers, encoding));
 }
 function canvasRecords(source: Buffer, path: string) {
   const text = source.toString("utf8");

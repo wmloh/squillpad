@@ -29,6 +29,33 @@ export function layerMap(document: Y.Doc) {
   return document.getMap<Y.Map<unknown>>("layers");
 }
 
+const TAKE_KEY_SEPARATOR = ":";
+
+export function layerTakeKey(layerId: string, takeId: string): string {
+  return layerId + TAKE_KEY_SEPARATOR + takeId;
+}
+
+/** Takes have separate shared keys, so concurrent Stop actions do not replace each other. */
+export function assembleLayers(entries: ReadonlyMap<string, JsonValue>): JsonValue[] {
+  const layers = new Map<string, Record<string, JsonValue>>();
+  for (const [key, value] of entries) {
+    if (key.includes(TAKE_KEY_SEPARATOR)) continue;
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      return [...entries.values()];
+    layers.set(key, { ...(value as Record<string, JsonValue>) });
+  }
+  for (const [key, take] of entries) {
+    const split = key.indexOf(TAKE_KEY_SEPARATOR);
+    if (split < 0) continue;
+    const layer = layers.get(key.slice(0, split));
+    if (layer === undefined) continue;
+    const takeId = key.slice(split + 1);
+    const takes = (layer.inkReplayTakes ??= Object.create(null)) as Record<string, JsonValue>;
+    takes[takeId] = (take as Record<string, JsonValue>).take ?? null;
+  }
+  return [...layers.values()];
+}
+
 const POINTS_KEY = "points";
 
 // Packed bytes by the point array they were written from or decoded into, so an unchanged

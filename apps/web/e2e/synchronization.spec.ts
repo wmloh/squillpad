@@ -99,10 +99,10 @@ test("syncs offline ink a version 1 client left in this browser", async ({ page 
     async ({ pageId, update }) => {
       const names = (await indexedDB.databases()).map(({ name }) => name ?? "");
       const current = names.find(
-        (name) => name.startsWith("squillpad.2:") && name.endsWith(pageId),
+        (name) => name.startsWith("squillpad.3:") && name.endsWith(pageId),
       );
-      if (current === undefined) throw new Error("Missing version 2 page replica");
-      const opened = indexedDB.open(`squillpad:${current.slice("squillpad.2:".length)}`);
+      if (current === undefined) throw new Error("Missing current page replica");
+      const opened = indexedDB.open(`squillpad:${current.slice("squillpad.3:".length)}`);
       opened.onupgradeneeded = () => {
         opened.result.createObjectStore("updates", { autoIncrement: true });
         opened.result.createObjectStore("custom");

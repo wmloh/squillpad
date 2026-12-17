@@ -7,7 +7,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import type { CanvasRecord } from "@squillpad/core-model";
+import type { CanvasLayer, CanvasRecord } from "@squillpad/core-model";
 
 export { expect };
 export type { Locator, Page };
@@ -16,6 +16,7 @@ export const HOST = "http://127.0.0.1:4273";
 
 export interface CanonicalPage {
   readonly canvas: readonly CanvasRecord[];
+  readonly layers?: readonly CanvasLayer[];
   readonly markdown: Readonly<Record<string, string>>;
 }
 

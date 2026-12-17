@@ -221,7 +221,7 @@ export function applyRecordOperations(
   }
 
   // Cross-record invariants, checked on the affected records against the staged page.
-  const layerIds = layerMap(document).size ? new Set(layerMap(document).keys()) : undefined;
+  const layers = layerMap(document);
   const addedSources = new Set<string>();
   const retiredSources = new Set<string>();
   for (const [id, record] of staged) {
@@ -232,7 +232,7 @@ export function applyRecordOperations(
     for (const source of previous) if (!next.has(source)) retiredSources.add(source);
     if (record === null || (!inserted.has(id) && !patches.get(id)?.has("layerId"))) continue;
     const layerId = layerIdOf(record);
-    if (layerIds === undefined ? layerId !== DEFAULT_LAYER.id : !layerIds.has(layerId))
+    if (layerId !== DEFAULT_LAYER.id && !layers.has(layerId))
       throw new PageMutationError("unknown-layer", `Object ${id} names an unknown layer`);
   }
   for (const id of supplied.keys()) {

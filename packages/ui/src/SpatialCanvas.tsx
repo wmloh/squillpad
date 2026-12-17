@@ -173,6 +173,7 @@ import {
 import { searchMarkdown, type MarkdownSearchResult } from "./markdown-search";
 import { applyGeometryPreviews, type GeometryPreview } from "./geometry-preview";
 import { ActiveInkStroke, createInkRecord, pointerSampleToWorld } from "./ink-engine";
+import { buildInkPlayback, useInkRecording, type InkPlayback } from "./ink-replay";
 import { InkShapeGesture, inkShapeRecord } from "./ink-shape-gesture";
 import {
   CanvasPerformanceInstrumentation,
@@ -323,6 +324,7 @@ export const CANVAS_TOOLBAR_HEIGHT_MIN = 24;
 export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
 export interface SpatialCanvasHandle {
+  readonly confirmLeaveInkRecording: () => boolean;
   /** Centers an element after the page's opening fit, for example a block opened from a list. */
   /** Centers an element; for a board, `cardId` centers and briefly highlights one card. */
   readonly centerElement: (elementId: string, cardId?: string) => void;
@@ -535,7 +537,25 @@ function SpatialCanvasImpl(
   }, [storageKey]);
   const activeId = active?.key === storageKey ? active.id : savedLayer;
   const activeLayer = layers.find((layer) => layer.id === activeId) ?? layers[0]!;
+  const recording = useInkRecording(pageId);
+  const { layerId: recordingLayerId, discard: discardRecording, confirmLeave } = recording;
+  const [replayTarget, setReplayTarget] = useState<{ pageId: string; id: string }>();
+  const [replay, setReplay] = useState<{
+    pageId: string;
+    layerId: string;
+    playback: InkPlayback;
+  }>();
+  const inkPlayback =
+    replay?.pageId === pageId && replay.layerId === activeLayer.id ? replay.playback : undefined;
+  const stopInkPlayback = useCallback(() => setReplay(undefined), []);
+  useEffect(() => {
+    if (inkPlayback === undefined) return;
+    const timer = window.setTimeout(stopInkPlayback, inkPlayback.duration);
+    return () => window.clearTimeout(timer);
+  }, [inkPlayback, stopInkPlayback]);
   const activate = (id: string) => {
+    if (recording.layerId !== undefined && recording.layerId !== id) return;
+    if (activeLayer.id !== id) stopInkPlayback();
     setActive({ key: storageKey, id });
     try {
       window.localStorage.setItem(storageKey, id);
@@ -543,7 +563,21 @@ function SpatialCanvasImpl(
       /* Keep the current choice in memory when storage is unavailable. */
     }
   };
+  const selectReplayLayer = (id: string) => {
+    activate(id);
+    setReplayTarget({ pageId, id });
+  };
   const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    setReplayTarget(undefined);
+    stopInkPlayback();
+  }, [pageId, stopInkPlayback]);
+  useEffect(() => {
+    if (recordingLayerId !== undefined && !layers.some((layer) => layer.id === recordingLayerId)) {
+      discardRecording();
+      setNotice("The recording layer was deleted. The unfinished take was discarded.");
+    }
+  }, [discardRecording, layers, recordingLayerId]);
   /** The layer row an object drag is over, where releasing moves the objects to that layer. */
   const [layerDropTarget, setLayerDropTarget] = useState<string>();
   const layerDropTargetRef = useRef<string>(undefined);
@@ -2543,6 +2577,8 @@ function SpatialCanvasImpl(
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (inkPlayback !== undefined && event.button === 0 && tool !== "pan" && !spaceHeldRef.current)
+      stopInkPlayback();
     if (radialMenuRef.current !== undefined) {
       event.preventDefault();
       closeRadialMenu();
@@ -2727,6 +2763,7 @@ function SpatialCanvasImpl(
       setSelectedIds(new Set());
       if (event.pointerType === "pen") activePenPointerRef.current = event.pointerId;
       const stroke = new ActiveInkStroke(randomId(), event.pointerId, activeInkStyle);
+      recording.startStroke(stroke.id);
       stroke.append(eventInkSamples(event, stroke.style.width));
       activeInkRef.current = stroke;
       scheduleInkPreview(stroke);
@@ -3270,7 +3307,9 @@ function SpatialCanvasImpl(
       activePenPointerRef.current = undefined;
       clearInkPreview();
       updateCursor(point, event.pointerType);
-      insertCanvasElement(record);
+      const inserted = insertCanvasElement(record);
+      if (inserted !== undefined)
+        recording.commitStroke(activeStroke.id, inserted.id, layerIdOf(inserted));
       reportPerformance();
       return;
     }
@@ -3288,6 +3327,7 @@ function SpatialCanvasImpl(
             points,
             effectiveEraserWidth / 2,
             preferences.eraserMode,
+            recordedStrokeIds(),
           ),
         );
         setSelectedIds(new Set());
@@ -4210,6 +4250,64 @@ function SpatialCanvasImpl(
   layersRef.current = layers;
   const canonicalNowRef = useRef(() => view.canonical(elementsRef.current, activeLayer.id));
   canonicalNowRef.current = () => view.canonical(elementsRef.current, activeLayer.id);
+  const recordedStrokeIds = () =>
+    new Set([
+      ...recording.steps().map(({ elementId }) => elementId),
+      ...layers.flatMap((layer) =>
+        Object.values(layer.inkReplayTakes ?? {}).flatMap((take) =>
+          take.steps.map(({ elementId }) => elementId),
+        ),
+      ),
+    ]);
+  const canStartInkRecording =
+    !readOnly &&
+    inkPlayback === undefined &&
+    replayTarget?.pageId === pageId &&
+    replayTarget.id === activeLayer.id &&
+    activeLayer.visible &&
+    !activeLayer.locked;
+  const startInkRecording = () => {
+    if (!canStartInkRecording) return;
+    recording.start(activeLayer.id);
+    if (tool !== "pen" && tool !== "highlighter") setTool("pen");
+  };
+  const stopInkRecording = () => {
+    if (readOnlyRef.current || recording.layerId !== activeLayer.id) return;
+    const steps = recording.steps();
+    if (steps.length > 0) {
+      const id = randomId();
+      const next = layers.map((layer) =>
+        layer.id === recording.layerId
+          ? {
+              ...layer,
+              inkReplayTakes: { ...layer.inkReplayTakes, [id]: { createdAt: Date.now(), steps } },
+            }
+          : layer,
+      );
+      publish(publishedElementsRef.current, next);
+    } else {
+      setNotice("No strokes were recorded.");
+    }
+    recording.discard();
+  };
+  const replayableIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!layersOpen || activeLayer.inkReplayTakes === undefined) return ids;
+    for (const element of elements) {
+      if (element.kind === "ink") ids.add(element.inkReplaySourceId ?? element.id);
+      if (element.kind === "shape") ids.add(element.id);
+    }
+    return ids;
+  }, [activeLayer.inkReplayTakes, elements, layersOpen]);
+  const playInkTake = (id: string) => {
+    const take = activeLayer.inkReplayTakes?.[id];
+    if (take === undefined || recording.layerId !== undefined) return;
+    const playback = buildInkPlayback(take, view.display(elements));
+    if (playback === undefined) return;
+    setSelectedIds(new Set());
+    setSelectedTextGroupId(undefined);
+    setReplay({ pageId, layerId: activeLayer.id, playback });
+  };
   /** Moves the given unlocked objects to a layer without changing where they sit on the page. */
   const moveToLayer = (ids: ReadonlySet<string>, id: string) => {
     if (readOnlyRef.current) return;
@@ -4241,7 +4339,7 @@ function SpatialCanvasImpl(
     const current = view.canonical(elementsRef.current, activeLayer.id);
     const onSource = current.filter((element) => layerIdOf(element) === id);
     const copyId = randomId();
-    const { order: _order, ...rest } = source;
+    const { order: _order, inkReplayTakes: _takes, ...rest } = source;
     const copy = { ...rest, id: copyId, name: copyLayerName(layers, source.name), locked: false };
     const finish = (elements: readonly CanvasElement[], sources?: Record<string, string>) => {
       commitLayersRef.current(
@@ -4311,6 +4409,7 @@ function SpatialCanvasImpl(
   useImperativeHandle(
     ref,
     () => ({
+      confirmLeaveInkRecording: confirmLeave,
       centerElement: (elementId: string, cardId?: string) => {
         // The opening fit runs on the next frame; center after it.
         requestAnimationFrame(() =>
@@ -4342,7 +4441,7 @@ function SpatialCanvasImpl(
         if (!readOnlyRef.current) markdownImportRef.current?.click();
       },
     }),
-    [centerCameraOn, centerCanvasElement, fileCommands],
+    [centerCameraOn, centerCanvasElement, confirmLeave, fileCommands],
   );
   useEffect(() => {
     if (revealedCard === undefined) return;
@@ -4588,10 +4687,14 @@ function SpatialCanvasImpl(
           hasGroupedSelection={hasGroupedSelection}
           editableSelectedCount={editableSelectedIds.size}
           layersOpen={layersOpen}
+          layersToggleDisabled={recording.layerId !== undefined}
           onInsertBoard={() => insertBoard()}
           onInsertTemplate={templates === undefined ? undefined : () => requestTemplateInsert()}
           onSaveSelectionAsTemplate={templates === undefined ? undefined : saveSelectionAsTemplate}
-          onLayers={() => setLayersPinned(!layersOpen)}
+          onLayers={() => {
+            if (layersOpen) stopInkPlayback();
+            setLayersPinned(!layersOpen);
+          }}
           canUnlock={selectedElements.some(
             (element) => !view.layerOf(element).locked && isLockedElement(element),
           )}
@@ -4819,6 +4922,7 @@ function SpatialCanvasImpl(
           <CanvasElementLayer
             pageId={pageId}
             transform={transform}
+            inkPlayback={inkPlayback}
             visibleTextBoxGroups={visibleTextBoxGroups}
             visibleElements={visibleElements}
             visibleSelectedElements={visibleSelectedElements}
@@ -4974,17 +5078,34 @@ function SpatialCanvasImpl(
               editableIds={editableSelectedIds}
               dropTarget={layerDropTarget}
               onActivate={activate}
-              onClose={() => setLayersPinned(false)}
+              onSelect={selectReplayLayer}
+              onClose={() => {
+                stopInkPlayback();
+                setLayersPinned(false);
+              }}
               onChange={commitLayers}
               onDuplicate={(id) => void duplicateLayer(id)}
               onMove={(id) => moveToLayer(editableSelectedIds, id)}
+              replay={{
+                ready: canStartInkRecording,
+                recording: recording.layerId !== undefined,
+                playing: inkPlayback !== undefined,
+                canPlay: (id) =>
+                  (activeLayer.inkReplayTakes?.[id]?.steps ?? []).some(({ elementId }) =>
+                    replayableIds.has(elementId),
+                  ),
+                start: startInkRecording,
+                stop: stopInkRecording,
+                play: playInkTake,
+                stopPlayback: stopInkPlayback,
+              }}
             />
           )}
           {!presentationOnly && !layersOpen && layers.length > 1 && (
             <ActiveLayerPicker
               layers={layers}
               active={activeLayer}
-              onActivate={activate}
+              onActivate={selectReplayLayer}
               onShowPanel={() => setLayersPinned(true)}
             />
           )}

@@ -21,6 +21,7 @@ import type {
   MarkdownColorStyleLibrary,
   ShapeCanvasRecord,
 } from "@squillpad/core-model";
+import { useReplayStrokeProgress, type InkPlayback } from "./ink-replay";
 import {
   arrowCurve,
   countCanvasWork,
@@ -93,6 +94,7 @@ export interface CanvasElementLayerProps {
   readonly transform: string;
   readonly visibleTextBoxGroups: readonly { readonly id: string; readonly bounds: CanvasBounds }[];
   readonly visibleElements: readonly CanvasElement[];
+  readonly inkPlayback?: InkPlayback | undefined;
   readonly visibleSelectedElements: readonly CanvasElement[];
   readonly selectedElements: readonly CanvasElement[];
   readonly displayElements: readonly CanvasElement[];
@@ -225,6 +227,7 @@ export function CanvasElementLayer({
   transform,
   visibleTextBoxGroups,
   visibleElements,
+  inkPlayback,
   visibleSelectedElements,
   selectedElements,
   displayElements,
@@ -468,6 +471,7 @@ export function CanvasElementLayer({
               <CanvasElementView
                 element={element}
                 bounds={bounds}
+                inkPlayback={inkPlayback}
                 {...(loadImageForCanvas === undefined
                   ? {}
                   : { loadImageAsset: loadImageForCanvas })}
@@ -858,12 +862,16 @@ export function CanvasElementView({
   bounds,
   loadImageAsset,
   renderTolerance = 0,
+  inkPlayback,
 }: {
   readonly element: CanvasElement;
   readonly bounds: CanvasBounds;
   readonly loadImageAsset?: (asset: string) => Promise<Blob>;
   readonly renderTolerance?: number;
+  readonly inkPlayback?: InkPlayback | undefined;
 }) {
+  const replayProgress = useReplayStrokeProgress(inkPlayback, element.id, element.kind !== "ink");
+  if (replayProgress === 0) return null;
   if (element.kind === "markdown" || element.kind === "board") return null;
   if (element.kind === "image") {
     return (
@@ -874,7 +882,17 @@ export function CanvasElementView({
     );
   }
   if (element.kind === "ink") {
-    return <InkStrokeVector element={element} bounds={bounds} renderTolerance={renderTolerance} />;
+    const stroke =
+      replayProgress === 1
+        ? element
+        : {
+            ...element,
+            points: element.points.slice(
+              0,
+              1 + Math.floor((element.points.length - 1) * replayProgress),
+            ),
+          };
+    return <InkStrokeVector element={stroke} bounds={bounds} renderTolerance={renderTolerance} />;
   }
 
   const { geometry, style } = element;

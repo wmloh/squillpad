@@ -1,13 +1,8 @@
 import * as Y from "yjs";
 
-// Version 1 clients kept page replicas in `squillpad:<room>` IndexedDB databases. Version 2
-// replicas hold packed ink points those clients cannot read, so they use their own databases
-// and only read the legacy ones: an open version 1 tab never receives packed data, and edits it
-// made offline still reach the host through the next version 2 client that opens the page.
-
-/** IndexedDB database name of a version 2 browser page replica. */
+/** IndexedDB database name of a browser replica with ink replay support. */
 export function browserReplicaName(roomId: string): string {
-  return `squillpad.2:${roomId}`;
+  return `squillpad.3:${roomId}`;
 }
 
 /** IndexedDB database name of a version 1 browser page replica. */
@@ -15,12 +10,12 @@ export function legacyBrowserReplicaName(roomId: string): string {
   return `squillpad:${roomId}`;
 }
 
-/** Origin of updates imported from a version 1 replica. */
+/** Origin of updates imported from an older replica. */
 export const LEGACY_REPLICA_ORIGIN = Symbol("legacy-browser-replica");
 
 const UPDATES_STORE = "updates";
 
-/** Key/value access to the version 2 replica, where the last imported update key is kept. */
+/** Key/value access to the current replica, where the last imported update key is kept. */
 export interface ReplicaMarkerStore {
   get(key: string): Promise<unknown>;
   set(key: string, value: number): Promise<unknown>;
@@ -29,9 +24,8 @@ export interface ReplicaMarkerStore {
 const IMPORTED_KEY_MARKER = "legacyReplicaImportedKey";
 
 /**
- * Applies updates a version 1 replica stored after the last import. The legacy database is
- * never created, written or deleted here, so a version 1 tab that still has it open keeps
- * working and anything it adds later is imported next time.
+ * Imports updates added to either older replica since the last import. The older databases
+ * stay read-only so an older tab can keep writing offline edits until it reloads.
  */
 export async function importLegacyBrowserReplica(
   roomId: string,
@@ -40,11 +34,35 @@ export async function importLegacyBrowserReplica(
   factory: IDBFactory | undefined = globalThis.indexedDB,
 ): Promise<number> {
   if (factory === undefined) return 0;
-  const database = await openExisting(factory, legacyBrowserReplicaName(roomId));
+  const legacy = await importReplica(
+    factory,
+    legacyBrowserReplicaName(roomId),
+    IMPORTED_KEY_MARKER,
+    document,
+    markers,
+  );
+  const packedInk = await importReplica(
+    factory,
+    `squillpad.2:${roomId}`,
+    "packedInkReplicaImportedKey",
+    document,
+    markers,
+  );
+  return legacy + packedInk;
+}
+
+async function importReplica(
+  factory: IDBFactory,
+  name: string,
+  marker: string,
+  document: Y.Doc,
+  markers: ReplicaMarkerStore,
+): Promise<number> {
+  const database = await openExisting(factory, name);
   if (database === undefined) return 0;
   try {
     if (!database.objectStoreNames.contains(UPDATES_STORE)) return 0;
-    const stored = await markers.get(IMPORTED_KEY_MARKER);
+    const stored = await markers.get(marker);
     const after = typeof stored === "number" ? stored : undefined;
     const { keys, updates } = await readUpdates(database, after);
     if (updates.length === 0) return 0;
@@ -52,7 +70,7 @@ export async function importLegacyBrowserReplica(
       for (const update of updates) Y.applyUpdate(document, update, LEGACY_REPLICA_ORIGIN);
     }, LEGACY_REPLICA_ORIGIN);
     const last = keys.at(-1);
-    if (typeof last === "number") await markers.set(IMPORTED_KEY_MARKER, last);
+    if (typeof last === "number") await markers.set(marker, last);
     return updates.length;
   } finally {
     database.close();
