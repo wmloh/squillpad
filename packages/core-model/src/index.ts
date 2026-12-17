@@ -1,4 +1,5 @@
 export * from "./canonical-format.js";
+export * from "./ink-point-codec.js";
 export * from "./card-template-format.js";
 export * from "./card-templates.js";
 export * from "./canvas-elements.js";
