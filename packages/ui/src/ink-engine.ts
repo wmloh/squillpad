@@ -1,4 +1,5 @@
 import {
+  canvasGeometrySource,
   canonicalCoordinate,
   countCanvasWork,
   type CanvasBounds,
@@ -130,7 +131,7 @@ export function strokeOutline(
   return roundCappedOutline(smoothed, left, right, width / 2);
 }
 
-const renderedInkPathCache = new WeakMap<InkCanvasRecord, { key: string; path: string }>();
+const renderedInkPathCache = new WeakMap<object, { key: string; path: string }>();
 
 /** Builds and caches a render-only SVG path without changing canonical samples. */
 export function renderInkPath(
@@ -139,7 +140,8 @@ export function renderInkPath(
   decimationTolerance = 0,
 ): string {
   const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${decimationTolerance}`;
-  const cached = renderedInkPathCache.get(element);
+  const source = canvasGeometrySource(element);
+  const cached = renderedInkPathCache.get(source);
   const work = globalThis.__squillpadCanvasMeasurement?.work;
   if (work !== undefined) countCanvasWork(work, "rendering.inkPathRequests", 1);
   if (cached?.key === key) return cached.path;
@@ -164,7 +166,7 @@ export function renderInkPath(
       element.style.highlighter,
     ),
   );
-  renderedInkPathCache.set(element, { key, path });
+  renderedInkPathCache.set(source, { key, path });
   return path;
 }
 

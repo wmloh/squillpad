@@ -41,6 +41,22 @@ export interface CanvasHitTestPolicy {
 }
 
 const elementBoundsCache = new WeakMap<object, CanvasBounds>();
+const geometrySources = new WeakMap<CanvasElement, CanvasElement>();
+
+/** Returns the original geometry record behind a display-only projection. */
+export function canvasGeometrySource(element: CanvasElement): CanvasElement {
+  return geometrySources.get(element) ?? element;
+}
+
+/** Projects display metadata while retaining the bounds and ink path cache key. */
+export function projectCanvasElement(
+  element: CanvasElement,
+  metadata: { readonly z: number } | { readonly locked: true },
+): CanvasElement {
+  const projected = { ...element, ...metadata };
+  geometrySources.set(projected, canvasGeometrySource(element));
+  return projected;
+}
 
 /** Result of duplication, including the new transient selection. */
 export interface DuplicateElementsResult {
@@ -147,6 +163,7 @@ export function setMarkdownColorStyle(
 
 /** Returns deterministic world-space bounds for every canonical element kind. */
 export function elementBounds(element: CanvasElement): CanvasBounds {
+  element = canvasGeometrySource(element);
   const cached = elementBoundsCache.get(element);
   if (cached !== undefined) return cached;
 
@@ -159,7 +176,7 @@ export function measuredIndexBounds(
   element: CanvasElement,
   work: Record<string, number>,
 ): CanvasBounds {
-  if (!elementBoundsCache.has(element)) {
+  if (!elementBoundsCache.has(canvasGeometrySource(element))) {
     countCanvasWork(work, "indexing.boundsCacheMisses", 1);
     if (element.kind === "ink")
       countCanvasWork(work, "indexing.pointsScanned", element.points.length);
@@ -206,7 +223,43 @@ function pointBounds(
 
 /** Returns elements in deterministic back-to-front stacking order. */
 export function elementsByZ(elements: readonly CanvasElement[]): readonly CanvasElement[] {
-  return [...elements].sort((left, right) => left.z - right.z || compareIds(left.id, right.id));
+  if (insertionMembership.has(elements) || elementIndexes.get(elements)?.ordered) return elements;
+  for (let index = 1; index < elements.length; index += 1) {
+    if (compareElementStacking(elements[index - 1]!, elements[index]!) > 0) {
+      return [...elements].sort(compareElementStacking);
+    }
+  }
+  return elements;
+}
+
+export function compareElementStacking(left: CanvasElement, right: CanvasElement): number {
+  return left.z - right.z || compareIds(left.id, right.id);
+}
+
+const insertionMembership = new WeakMap<readonly CanvasElement[], Set<string>>();
+const elementIndexes = new WeakMap<
+  readonly CanvasElement[],
+  { readonly byId: ReadonlyMap<string, CanvasElement>; readonly ordered: boolean }
+>();
+
+/** Indexes an immutable collection by ID for editing and membership checks. */
+export function canvasElementsById(
+  elements: readonly CanvasElement[],
+): ReadonlyMap<string, CanvasElement> {
+  const indexed = elementIndexes.get(elements);
+  if (indexed !== undefined) return indexed.byId;
+  const byId = new Map<string, CanvasElement>();
+  let ordered = true;
+  let previous: CanvasElement | undefined;
+  for (const element of elements) {
+    byId.set(element.id, element);
+    if (ordered && previous !== undefined && compareElementStacking(previous, element) > 0) {
+      ordered = false;
+    }
+    previous = element;
+  }
+  elementIndexes.set(elements, { byId, ordered });
+  return byId;
 }
 
 /** Inserts an element at the front through the common immutable model API. */
@@ -214,11 +267,23 @@ export function insertElement(
   elements: readonly CanvasElement[],
   element: CanvasElement,
 ): readonly CanvasElement[] {
-  if (elements.some((candidate) => candidate.id === element.id)) {
+  const cached = insertionMembership.get(elements);
+  const ids = cached ?? elementIndexes.get(elements)?.byId ?? new Set(elements.map(({ id }) => id));
+  if (ids.has(element.id)) {
     throw new Error(`Canvas element ID already exists: ${element.id}`);
   }
-  const z = elements.reduce((maximum, candidate) => Math.max(maximum, candidate.z), -1) + 1;
-  return normalizeZ([...elementsByZ(elements), { ...element, z }]);
+  const ordered = cached === undefined ? elementsByZ(elements) : elements;
+  const z = Math.max(ordered.at(-1)?.z ?? -1, -1) + 1;
+  const next = Number.isSafeInteger(z)
+    ? [...ordered, { ...element, z }]
+    : [...normalizeZ(ordered), { ...element, z: ordered.length }];
+  // Transfer the index to the new immutable version. Older arrays can rebuild on demand.
+  insertionMembership.delete(elements);
+  if (ids instanceof Set) {
+    ids.add(element.id);
+    insertionMembership.set(next, ids);
+  }
+  return next;
 }
 
 /** Deletes elements by stable ID through the common immutable model API. */

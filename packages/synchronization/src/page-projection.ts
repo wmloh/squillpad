@@ -1,5 +1,6 @@
 import {
   boardNoteIds,
+  compareElementStacking,
   countCanvasWork,
   DEFAULT_LAYER,
   elementsByZ,
@@ -173,10 +174,16 @@ function projectPage(
     }
   }
   const sources = projectSources(document, previous, sourceKinds, affectedSources, changes);
+  const stableLayers =
+    previous !== undefined && sameLayerIds(previous.content.layers, canvasLayers);
+  const appendedId =
+    changes?.recordIds.size === 1 ? changes.recordIds.values().next().value : undefined;
   const canvas =
-    records === previous?.records && sameLayerIds(previous.content.layers, canvasLayers)
+    records === previous?.records && stableLayers
       ? previous.content.canvas
-      : projectCanvas(records, canvasLayers, previous?.content.canvas);
+      : ((stableLayers && appendedId !== undefined
+          ? appendProjectedRecord(previous, records, canvasLayers, appendedId)
+          : undefined) ?? projectCanvas(records, canvasLayers, previous?.content.canvas));
 
   if (
     canvas === previous?.content.canvas &&
@@ -295,19 +302,42 @@ function projectCanvas(
   const work = globalThis.__squillpadCanvasMeasurement?.work;
   if (work !== undefined) countCanvasWork(work, "projection.recordsOrdered", records.size);
   const canvas = elementsByZ(
-    [...records.values()].map((entry) => {
-      if (ids.has(layerIdOf(entry.record))) return entry.record;
-      // Concurrent insertion into a deleted layer survives on the default layer.
-      if (entry.fallback === undefined) {
-        const { layerId: _removed, ...rest } = entry.record;
-        entry.fallback = rest;
-      }
-      return entry.fallback;
-    }),
+    [...records.values()].map((entry) => recordInExistingLayer(entry, ids)),
   );
   return previous !== undefined &&
     canvas.length === previous.length &&
     canvas.every((record, index) => record === previous[index])
     ? previous
     : canvas;
+}
+
+function appendProjectedRecord(
+  previous: PageProjection,
+  records: ReadonlyMap<string, ProjectedRecord>,
+  layers: readonly CanvasLayer[] | undefined,
+  id: string,
+): readonly CanvasRecord[] | undefined {
+  if (records.size !== previous.records.size + 1) return undefined;
+  const entry = records.get(id);
+  if (entry === undefined) return undefined;
+  const canvas = previous.content.canvas;
+  const record = recordInExistingLayer(
+    entry,
+    new Set(layers?.map(({ id }) => id) ?? [DEFAULT_LAYER.id]),
+  );
+  const last = canvas.at(-1);
+  if (last !== undefined && compareElementStacking(last, record) > 0) return undefined;
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  if (work !== undefined) countCanvasWork(work, "projection.recordsOrdered", 1);
+  return [...canvas, record];
+}
+
+function recordInExistingLayer(entry: ProjectedRecord, ids: ReadonlySet<string>): CanvasRecord {
+  if (ids.has(layerIdOf(entry.record))) return entry.record;
+  // Concurrent insertion into a deleted layer survives on the default layer.
+  if (entry.fallback === undefined) {
+    const { layerId: _removed, ...rest } = entry.record;
+    entry.fallback = rest;
+  }
+  return entry.fallback;
 }

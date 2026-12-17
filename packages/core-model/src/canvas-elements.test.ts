@@ -494,4 +494,42 @@ describe("canvas element model", () => {
     }
     expect(index.hitCandidates({ x: 40, y: 40 })).toEqual([large, front, back, back]);
   });
+
+  it("removes stale grid and large-object entries and rebuilds bulk replacements", () => {
+    const stationary = Array.from({ length: 80 }, (_, index) => ({
+      ...ink,
+      id: `stationary-${index}`,
+      position: [14_000 + index * 50, 1000] as const,
+    }));
+    const large = { ...image, width: 18_000 };
+    const index = new CanvasSpatialIndex([markdown, large, ...stationary], { cellSize: 32 });
+    const moved = { ...markdown, position: [900, 900] as const };
+    const shrunk = { ...large, width: 10 };
+    const options = { cellSize: 32 };
+    const work: Record<string, number> = {};
+    const measurement = globalThis.__squillpadCanvasMeasurement;
+    globalThis.__squillpadCanvasMeasurement = { work };
+    try {
+      const appended = { ...shape, position: [800, 800] as const };
+      index.update([markdown, large, ...stationary, appended]);
+      expect(work["indexing.recordsIndexed"]).toBe(1);
+      index.update([...stationary, moved, shrunk, appended]);
+      expect(work["indexing.recordsIndexed"]).toBe(3);
+      expect(work["indexing.rebuilds"] ?? 0).toBe(0);
+      expect(index.queryPoint({ x: -10, y: 20 })).toEqual([]);
+      expect(index.queryPoint({ x: 910, y: 910 })).toEqual([moved]);
+      expect(index.queryPoint({ x: 1000, y: large.position[1] + 1 })).toEqual([]);
+      index.update([shrunk, ...stationary]);
+      expect(index.queryPoint({ x: 910, y: 910 })).toEqual([]);
+      expect(work["indexing.rebuilds"] ?? 0).toBe(0);
+      index.update([shape, large]);
+      expect(work["indexing.rebuilds"]).toBe(1);
+      const viewport = { x: -20_000, y: -20_000, width: 50_000, height: 50_000 };
+      expect(index.query(viewport)).toEqual(
+        new CanvasSpatialIndex([shape, large], options).query(viewport),
+      );
+    } finally {
+      globalThis.__squillpadCanvasMeasurement = measurement;
+    }
+  });
 });

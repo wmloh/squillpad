@@ -1126,6 +1126,19 @@ function SpatialCanvasImpl(
     recordAndEmit(before, next, gestureHistoryRef.current);
     return true;
   };
+  const insertCanvasElement = (element: CanvasElement, source?: string) => {
+    if (readOnlyRef.current || !canInsert()) return undefined;
+    const fitted = fitAdditions([], [element])?.[0];
+    if (fitted === undefined) return undefined;
+    const before = historyValues();
+    const current = publishedElementsRef.current;
+    const next = insertElement(current, onLayer(fitted, activeLayer.id));
+    const inserted = next.at(-1)!;
+    elementsRef.current = view.editable(next);
+    if (source !== undefined) sourcesRef.current = { ...sourcesRef.current, [inserted.id]: source };
+    publish(next, undefined, recordMutation(before, gestureHistoryRef.current));
+    return inserted;
+  };
   useEffect(() => {
     if (readOnly || controlledMarkdownColorStyles === undefined) return;
     const validStyleIds = new Set(effectiveMarkdownColorStyles.styles.map((style) => style.id));
@@ -1247,26 +1260,17 @@ function SpatialCanvasImpl(
     emitMarkdownCommit?.(id, source);
   };
   const addMarkdownSource = (source: string, position: Point) => {
-    if (readOnlyRef.current || !canInsert()) return;
     const id = randomId();
-    const before = historyValues();
     const element = createElement(
       "markdown",
       id,
       position,
       effectiveMarkdownColorStyles.defaultStyleId,
     );
-    const next = fitAdditions(elementsRef.current, insertElement(elementsRef.current, element));
-    if (next === undefined) return;
-    elementsRef.current = next;
-    sourcesRef.current = { ...sourcesRef.current, [id]: source };
-    recordAndEmit(before, next);
+    const inserted = insertCanvasElement(element, source);
+    if (inserted === undefined) return;
     emitSource?.(id, source);
-    if (fullscreen)
-      centerCanvasElement(
-        next.find((record) => record.id === id),
-        false,
-      );
+    if (fullscreen) centerCanvasElement(inserted, false);
     setSelectedIds(new Set([id]));
     setEditingMarkdownId(id);
     setTool("select");
@@ -1853,12 +1857,9 @@ function SpatialCanvasImpl(
       position,
       effectiveMarkdownColorStyles.defaultStyleId,
     );
-    if (!onElementsChange(insertElement(elementsRef.current, element))) return;
-    if (fullscreen)
-      centerCanvasElement(
-        elementsRef.current.find((record) => record.id === id),
-        false,
-      );
+    const inserted = insertCanvasElement(element);
+    if (inserted === undefined) return;
+    if (fullscreen) centerCanvasElement(inserted, false);
     setSelectedIds(new Set([id]));
     setEditingMarkdownId(id);
     setTool("select");
@@ -1909,7 +1910,7 @@ function SpatialCanvasImpl(
     }
     const board = createBoardRecord(id, position, randomId);
     gestureHistoryRef.current = undefined;
-    if (!onElementsChange(insertElement(elementsRef.current, board))) return;
+    if (insertCanvasElement(board) === undefined) return;
     setSelectedIds(new Set([id]));
     setTool("select");
   };
@@ -1930,7 +1931,7 @@ function SpatialCanvasImpl(
       activeTableSettings,
     );
     gestureHistoryRef.current = undefined;
-    if (!onElementsChange(insertElement(elementsRef.current, table))) return;
+    if (insertCanvasElement(table) === undefined) return;
     setSelectedIds(new Set([table.id]));
     setTool("select");
   };
@@ -3280,7 +3281,7 @@ function SpatialCanvasImpl(
       activePenPointerRef.current = undefined;
       renderActiveInkPreview(undefined);
       updateCursor(point, event.pointerType);
-      onElementsChange?.(insertElement(elementsRef.current, record));
+      insertCanvasElement(record);
       reportPerformance();
       return;
     }
@@ -3326,7 +3327,7 @@ function SpatialCanvasImpl(
         curvedArrowDraftRef.current = undefined;
         setActiveShapeGuide(undefined);
         setActiveShape(undefined);
-        onElementsChange?.(insertElement(elementsRef.current, record));
+        insertCanvasElement(record);
         return;
       }
       // A drag from the start places the end at once; a click leaves it for the next click.
@@ -3355,7 +3356,7 @@ function SpatialCanvasImpl(
       const dragDistance =
         Math.hypot(point.x - shape.start.x, point.y - shape.start.y) * cameraRef.current.zoom;
       if (shape.kind === "table" && dragDistance < TABLE_MINIMUM_DRAG_SCREEN_PX) return;
-      onElementsChange?.(insertElement(elementsRef.current, record));
+      insertCanvasElement(record);
       return;
     }
     endNavigationPointer(event);
@@ -3592,11 +3593,22 @@ function SpatialCanvasImpl(
       setSelectedTextGroupId(undefined);
     }
   }, [elements, selectedTextGroupId]);
-  const spatialIndex = useMemo(() => new CanvasSpatialIndex(displayElements), [displayElements]);
+  const spatialIndexRef = useRef<{ pageId: string; index: CanvasSpatialIndex }>(undefined);
+  const spatialIndex = useCallback(() => {
+    // Reconcile before every query so a committed handler can still use its own display snapshot.
+    const previous = spatialIndexRef.current;
+    if (previous?.pageId === pageId) {
+      previous.index.update(displayElements);
+      return previous.index;
+    }
+    const index = new CanvasSpatialIndex(displayElements);
+    spatialIndexRef.current = { pageId, index };
+    return index;
+  }, [displayElements, pageId]);
   const selectionElementAt = (point: Point): CanvasElement | undefined => {
     const tolerance = 4 / cameraRef.current.zoom;
     // Arrow markers extend beyond the shaft bounds held by the broad-phase index.
-    return spatialIndex
+    return spatialIndex()
       .hitCandidates(point, tolerance + 5 * SHAPE_WIDTH_MAX)
       .find((element) => elementContainsSelectionPoint(element, point, tolerance));
   };
@@ -3628,7 +3640,9 @@ function SpatialCanvasImpl(
       return elementsByZ(displayElements);
     }
     const byId = new Map(
-      spatialIndex.query(visibleWorldBounds).map((element) => [element.id, element]),
+      spatialIndex()
+        .query(visibleWorldBounds)
+        .map((element) => [element.id, element]),
     );
     for (const element of displayElements) {
       if (
@@ -4134,8 +4148,7 @@ function SpatialCanvasImpl(
     reportFailure: reportOperationFailure,
     onCopy: () => setClipboardRevision((current) => current + 1),
     insertImage: (element) => {
-      if (!canInsert()) return;
-      if (!onElementsChange(insertElement(elementsRef.current, element))) return;
+      if (insertCanvasElement(element) === undefined) return;
       setSelectedIds(new Set([element.id]));
       setTool("select");
     },

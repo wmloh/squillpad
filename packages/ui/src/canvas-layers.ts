@@ -2,12 +2,36 @@ import {
   DEFAULT_LAYER,
   LAYER_OPACITY_MIN,
   DEFAULT_LAYERS,
+  canvasElementsById,
   elementsByZ,
   layerIdOf,
   orderedLayers,
+  projectCanvasElement,
   type CanvasElement,
   type CanvasLayer,
 } from "@squillpad/core-model";
+
+const lockedViews = new WeakMap<CanvasElement, CanvasElement>();
+const stackedViews = new WeakMap<CanvasElement, CanvasElement>();
+
+function lockedView(element: CanvasElement): CanvasElement {
+  let projected = lockedViews.get(element);
+  if (projected === undefined) {
+    projected = projectCanvasElement(element, { locked: true });
+    lockedViews.set(element, projected);
+  }
+  return projected;
+}
+
+function stackedView(element: CanvasElement, z: number): CanvasElement {
+  if (element.z === z) return element;
+  let projected = stackedViews.get(element);
+  if (projected?.z !== z) {
+    projected = projectCanvasElement(element, { z });
+    stackedViews.set(element, projected);
+  }
+  return projected;
+}
 
 function grouped(elements: readonly CanvasElement[]) {
   const groups = new Map<string, CanvasElement[]>();
@@ -50,30 +74,34 @@ export function layerView(
 ) {
   const byId = new Map(layers.map((layer) => [layer.id, layer]));
   const layerOf = (element: CanvasElement) => byId.get(layerIdOf(element)) ?? DEFAULT_LAYER;
-  const originals = new Map(all.map((element) => [element.id, element]));
+  const originals = canvasElementsById(all);
   const hidden: CanvasElement[] = [];
-  const elements =
+  const editable = (records: readonly CanvasElement[], collectHidden?: CanvasElement[]) =>
     layers === DEFAULT_LAYERS
-      ? all
-      : all.flatMap((element) => {
+      ? records
+      : records.flatMap((element) => {
           const layer = layerOf(element);
           if (!layer.visible) {
-            hidden.push(element);
+            collectHidden?.push(element);
             return [];
           }
-          return [layer.locked && !element.locked ? { ...element, locked: true } : element];
+          return [layer.locked && !element.locked ? lockedView(element) : element];
         });
+  const elements = editable(all, hidden);
   return {
     elements,
     layerOf,
     originals,
+    editable(records: readonly CanvasElement[]) {
+      return editable(records);
+    },
     // Dense display indices keep CSS, hit tests and visual export in the same order.
     display(records: readonly CanvasElement[]) {
       if (layers.length === 1) return records;
       const groups = grouped(elementsByZ(records));
       return orderedLayers(layers)
         .flatMap((layer) => groups.get(layer.id) ?? [])
-        .map((element, z) => ({ ...element, z }));
+        .map(stackedView);
     },
     canonical(records: readonly CanvasElement[], activeId: string) {
       if (records === elements) return all;

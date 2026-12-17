@@ -76,6 +76,39 @@ function transfer(source: Y.Doc, target: Y.Doc) {
   Y.applyUpdate(target, Y.encodeStateAsUpdate(source, Y.encodeStateVector(target)));
 }
 
+it("orders only the appended record and falls back for inserts below the current front", () => {
+  const document = createPageDocument(initial);
+  const view = track(document);
+  const previous = view.read()!.canvas;
+  const work: Record<string, number> = {};
+  const measurement = globalThis.__squillpadCanvasMeasurement;
+  globalThis.__squillpadCanvasMeasurement = { work };
+  try {
+    const append = (record: InkCanvasRecord) =>
+      applyPageMutation(document, {
+        kind: "batch",
+        operations: [{ type: "insert", record }],
+      });
+    append({ ...ink, id: id(31), z: 20 });
+    expect(work["projection.recordsOrdered"]).toBe(1);
+    expect(view.read()).toEqual(materializePageDocument(document));
+    previous.forEach((record, index) => expect(view.read()!.canvas[index]).toBe(record));
+
+    append({ ...ink, id: id(30), z: 20 });
+    expect(
+      view
+        .read()!
+        .canvas.slice(-2)
+        .map(({ id }) => id),
+    ).toEqual([id(30), id(31)]);
+    expect(view.read()).toEqual(materializePageDocument(document));
+  } finally {
+    globalThis.__squillpadCanvasMeasurement = measurement;
+    view.dispose();
+    document.destroy();
+  }
+});
+
 it("coalesces root and nested changes locally and remotely and skips unrelated records and text", () => {
   const local = createPageDocument(initial);
   const remote = createPageDocument();
