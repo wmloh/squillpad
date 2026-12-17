@@ -217,6 +217,7 @@ import {
   type KanbanCanvasServices,
 } from "./KanbanBoard";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+import { describeElementChanges, type CanvasElementsChange } from "./canvas-element-changes";
 import {
   describeCanvasOperationFailure,
   type CanvasOperation,
@@ -259,9 +260,14 @@ export interface SpatialCanvasProps {
   readonly remoteGeometryPreviews?: readonly GeometryPreview[];
   readonly remoteLaserPointers?: readonly LaserPointer[];
   readonly theme?: "light" | "dark";
+  /**
+   * Publishes the canonical elements after an edit. Without a layer change, `change` names the
+   * records inserted, updated and removed relative to the `elements` prop.
+   */
   readonly onElementsChange?: (
     elements: readonly CanvasElement[],
     layers?: readonly CanvasLayer[],
+    change?: CanvasElementsChange,
   ) => void;
   readonly onCameraChange?: (camera: Camera) => void;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
@@ -476,6 +482,20 @@ function SpatialCanvasImpl(
   ref: ForwardedRef<SpatialCanvasHandle>,
 ) {
   const view = useMemo(() => layerView(allElements, layers), [allElements, layers]);
+  // Edits are described against the received elements, so an edit made before an earlier one
+  // returns as props repeats it rather than removing it.
+  const receivedElementsRef = useRef(allElements);
+  receivedElementsRef.current = allElements;
+  const publish = useCallback(
+    (records: readonly CanvasElement[], nextLayers?: readonly CanvasLayer[]) => {
+      const change =
+        nextLayers === undefined
+          ? describeElementChanges(receivedElementsRef.current, records)
+          : undefined;
+      publishElements?.(records, nextLayers, change);
+    },
+    [publishElements],
+  );
   const elements = view.elements;
   const [layersPinned, setLayersPinnedState] = useState(() => {
     try {
@@ -540,9 +560,8 @@ function SpatialCanvasImpl(
     return false;
   };
   const emitElements = useCallback(
-    (records: readonly CanvasElement[]) =>
-      publishElements?.(view.canonical(records, activeLayer.id)),
-    [publishElements, view, activeLayer.id],
+    (records: readonly CanvasElement[]) => publish(view.canonical(records, activeLayer.id)),
+    [publish, view, activeLayer.id],
   );
   const surfaceRef = useRef<HTMLDivElement>(null);
   const editorOverlayRef = useRef<HTMLDivElement>(null);
@@ -1320,7 +1339,7 @@ function SpatialCanvasImpl(
     }
     if (palettesChanged) setLocalProfileDrawingPalettes(next.profileDrawingPalettes);
     for (const [id, source] of Object.entries(next.sources)) emitSource?.(id, source);
-    publishElements?.(
+    publish(
       next.elements,
       JSON.stringify(next.layers ?? DEFAULT_LAYERS) === JSON.stringify(layers)
         ? undefined
@@ -1961,7 +1980,7 @@ function SpatialCanvasImpl(
       elements: canonical,
       sources,
     });
-    publishElements?.(canonical, match.changed ? match.layers : undefined);
+    publish(canonical, match.changed ? match.layers : undefined);
     setSelectedIds(new Set(copies.map((element) => element.id)));
     setTool("select");
   };
@@ -4154,7 +4173,7 @@ function SpatialCanvasImpl(
       { ...before, layers: nextLayers, elements: nextElements, sources },
       group,
     );
-    publishElements?.(nextElements, nextLayers);
+    publish(nextElements, nextLayers);
     if (!nextLayers.some((layer) => layer.id === activeLayer.id)) activate(DEFAULT_LAYER.id);
     setSelectedIds(
       new Set(

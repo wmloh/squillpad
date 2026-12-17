@@ -5,13 +5,20 @@ import {
   createPageDocument,
   isPageDocumentEmpty,
   materializePageDocument,
+  PageMutationError,
+  applyPageMutation,
   observePageDocument,
-  replacePageContent,
+  recordOperations,
   updateMarkdownSource,
   type PageSaveProgress,
   type SynchronizationStatus,
 } from "@squillpad/synchronization";
-import { parseGeometryPreview, type GeometryPreview, type LaserPointer } from "@squillpad/ui";
+import {
+  parseGeometryPreview,
+  type CanvasElementsChange,
+  type GeometryPreview,
+  type LaserPointer,
+} from "@squillpad/ui";
 import type { LivePage, PageData, SaveSnapshot, Selection } from "./app-types";
 import type { PictureInPictureView } from "./PictureInPictureOverlay";
 import { accessToken } from "./host-access";
@@ -552,28 +559,51 @@ export function useLivePages({
     [],
   );
 
+  /**
+   * Applies a page edit. On a live page a described canvas change is written by record ID; the
+   * complete page from `update` replaces the shared page when there is no description or the
+   * document rejects it, for example after a collaborator removed an edited record.
+   */
   const updatePage = useCallback(
-    (pageId: string, update: (page: PageData) => PageData) => {
+    (pageId: string, update: (page: PageData) => PageData, change?: CanvasElementsChange) => {
       if (clientReadOnlyRef.current) return;
       const current = pagesRef.current[pageId];
       if (current === undefined) return;
-      const next = update(current);
       const livePage = livePagesRef.current.get(pageId);
       if (livePage === undefined) {
-        pagesRef.current = { ...pagesRef.current, [pageId]: next };
+        pagesRef.current = { ...pagesRef.current, [pageId]: update(current) };
         setPages(pagesRef.current);
-      } else {
-        const markdownIds = new Set(markdownSourceIds(next.canvas));
-        const pending = pendingMarkdownRef.current.get(pageId);
-        if (pending !== undefined) {
-          const remaining = Object.fromEntries(
-            Object.entries(pending).filter(([id]) => !markdownIds.has(id)),
-          );
-          if (Object.keys(remaining).length === 0) pendingMarkdownRef.current.delete(pageId);
-          else pendingMarkdownRef.current.set(pageId, remaining);
-        }
-        replacePageContent(livePage.document, next);
+        return;
       }
+      const settlePending = (synchronized: (id: string) => boolean) => {
+        const pending = pendingMarkdownRef.current.get(pageId);
+        if (pending === undefined) return;
+        const remaining = Object.fromEntries(
+          Object.entries(pending).filter(([id]) => !synchronized(id)),
+        );
+        if (Object.keys(remaining).length === 0) pendingMarkdownRef.current.delete(pageId);
+        else pendingMarkdownRef.current.set(pageId, remaining);
+      };
+      if (change !== undefined) {
+        const operations = recordOperations(change, (id) => current.markdown[id] ?? "");
+        try {
+          if (operations.length > 0)
+            applyPageMutation(livePage.document, { kind: "batch", operations });
+          const written = new Set(
+            operations.flatMap((operation) =>
+              operation.type === "remove" ? [] : Object.keys(operation.sources ?? {}),
+            ),
+          );
+          settlePending((id) => written.has(id));
+          return;
+        } catch (reason) {
+          if (!(reason instanceof PageMutationError)) throw reason;
+        }
+      }
+      const next = update(current);
+      const markdownIds = new Set(markdownSourceIds(next.canvas));
+      settlePending((id) => markdownIds.has(id));
+      applyPageMutation(livePage.document, { kind: "replace", content: next });
     },
     [clientReadOnlyRef],
   );

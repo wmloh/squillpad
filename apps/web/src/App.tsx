@@ -1558,14 +1558,23 @@ export function App() {
                   onLaserPointerChange={(pointers) => {
                     if (selectedPage !== undefined) updateLaserPointers(selectedPage.id, pointers);
                   }}
-                  onElementsChange={(elements, layers) => {
+                  onElementsChange={(elements, layers, change) => {
                     if (selectedPage === undefined) return;
-                    updatePage(selectedPage.id, (page) => {
-                      const markdown = Object.fromEntries(
-                        markdownSourceIds(elements).map((id) => [id, page.markdown[id] ?? ""]),
-                      );
-                      return { ...page, ...(layers ? { layers } : {}), canvas: elements, markdown };
-                    });
+                    updatePage(
+                      selectedPage.id,
+                      (page) => {
+                        const markdown = Object.fromEntries(
+                          markdownSourceIds(elements).map((id) => [id, page.markdown[id] ?? ""]),
+                        );
+                        return {
+                          ...page,
+                          ...(layers ? { layers } : {}),
+                          canvas: elements,
+                          markdown,
+                        };
+                      },
+                      change,
+                    );
                   }}
                   onMarkdownSourceChange={(elementId, source) => {
                     if (selectedPage !== undefined)

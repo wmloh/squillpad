@@ -16,6 +16,7 @@ import {
   type CanvasTemplateServices,
   MarkdownSearchControl,
   SpatialCanvas,
+  type CanvasElementsChange,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
   type DrawingPreferences,
@@ -89,6 +90,7 @@ export interface PageWorkspaceProps {
   readonly onElementsChange: (
     elements: readonly CanvasElement[],
     layers?: readonly CanvasLayer[],
+    change?: CanvasElementsChange,
   ) => void;
   readonly onMarkdownSourceChange: (elementId: string, source: string) => void;
   readonly onMarkdownCommit: (elementId: string, source: string) => void;

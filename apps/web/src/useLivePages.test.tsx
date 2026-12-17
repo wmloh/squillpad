@@ -218,3 +218,70 @@ it("keeps the selected page subscription unique and a newer edit dirty across de
     expect(client?.presence.size).toBe(0);
   }
 });
+
+it("writes described canvas changes by ID and replaces the page when the document rejects them", async () => {
+  clients.clear();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const manifest = manifests.find(({ id }) => typeof input === "string" && input.endsWith(id))!;
+    return Response.json({ manifest, canvas: [], markdown: {} } satisfies PageData);
+  });
+  let live!: ReturnType<typeof useLivePages>;
+  function Harness() {
+    live = useLivePages({
+      hierarchy,
+      selection: { sectionId, pageId: firstId },
+      synchronizationGeneration: "fixture",
+      pictureInPictures: [],
+      clientReadOnly: false,
+      clientReadOnlyRef: useRef(false),
+      clientHostingStoppedRef: useRef(false),
+      hostSessionRef: useRef(true),
+      handleRemoteHostStopped: noop,
+      handleRemoteHostDisconnected: noop,
+      handleRemoteHostReconnected: noop,
+      setError: noop,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await update(() => root.render(<Harness />));
+    const client = clients.get(firstId)![0]!;
+    const shared = client.options.document;
+    const replace = vi.fn((page: PageData) => page);
+    await update(() => {
+      client.transition("synchronized");
+      // Text typed into a new block before the block itself reaches the shared page.
+      live.updateMarkdown(firstId, objectId, "typed first");
+      live.updatePage(firstId, replace, { inserted: [block], updated: [], removed: [] });
+    });
+    expect(replace).not.toHaveBeenCalled();
+    expect(materializePageDocument(shared)).toEqual({
+      canvas: [block],
+      markdown: { [objectId]: "typed first" },
+    });
+
+    // A collaborator removed the block, so a patch to it falls back to the complete local page.
+    shared.getMap("objects").delete(objectId);
+    const moved = { ...block, position: [5, 5] } as CanvasElement;
+    const fallback = vi.fn((page: PageData) => ({
+      ...page,
+      canvas: [moved],
+      markdown: { [objectId]: "typed first" },
+    }));
+    await update(() => {
+      live.updatePage(firstId, fallback, {
+        inserted: [],
+        updated: [{ before: block, after: moved }],
+        removed: [],
+      });
+    });
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(materializePageDocument(shared).canvas).toEqual([moved]);
+  } finally {
+    await update(() => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

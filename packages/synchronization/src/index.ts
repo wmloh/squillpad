@@ -9,12 +9,24 @@ import {
   DEFAULT_LAYER,
   layerIdOf,
   type CanvasRecord,
-  type JsonValue,
 } from "@squillpad/core-model";
 import * as Y from "yjs";
+import {
+  equalJson,
+  formatValidationIssues,
+  fromShared,
+  layerMap,
+  markdown,
+  objects,
+  reconcileMap,
+  setMarkdownText,
+} from "./shared-page.js";
+import {
+  applyRecordOperations,
+  type PageMutation,
+  type PageMutationResult,
+} from "./page-mutation.js";
 
-const OBJECTS_KEY = "objects";
-const MARKDOWN_KEY = "markdown";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** The default maximum number of simultaneous host synchronization clients. */
@@ -109,6 +121,22 @@ export function replacePageContent(
     for (const id of textMap.keys()) if (!markdownIds.has(id)) textMap.delete(id);
     for (const id of markdownIds) setMarkdownText(textMap, id, content.markdown[id] as string);
   }, origin);
+}
+
+/**
+ * Applies a local page edit. A batch is validated against the current document and written by
+ * record ID in one transaction; a replacement reconciles the complete page.
+ */
+export function applyPageMutation(
+  document: Y.Doc,
+  mutation: PageMutation,
+  origin: unknown = "local-page-update",
+): PageMutationResult {
+  if (mutation.kind === "replace") {
+    replacePageContent(document, mutation.content, origin);
+    return { kind: "replace" };
+  }
+  return applyRecordOperations(document, mutation.operations, origin);
 }
 
 /** Applies externally edited canonical content by stable ID while preserving unrelated Yjs data. */
@@ -268,17 +296,6 @@ export function parsePageRoomId(
   return { generation, projectId, pageId };
 }
 
-function objects(document: Y.Doc): Y.Map<Y.Map<unknown>> {
-  return document.getMap<Y.Map<unknown>>(OBJECTS_KEY);
-}
-
-function markdown(document: Y.Doc): Y.Map<Y.Text> {
-  return document.getMap<Y.Text>(MARKDOWN_KEY);
-}
-
-function layerMap(document: Y.Doc) {
-  return document.getMap<Y.Map<unknown>>("layers");
-}
 function reconcileLayers(
   document: Y.Doc,
   layers: readonly CanvasLayer[] | undefined,
@@ -308,115 +325,7 @@ function reconcileLayers(
     }
   }
 }
-function reconcileMap(
-  target: Y.Map<unknown>,
-  source: Record<string, unknown>,
-  work?: Record<string, number>,
-): void {
-  for (const key of target.keys()) if (!(key in source)) target.delete(key);
-  for (const [key, value] of Object.entries(source)) {
-    const current = target.get(key);
-    if (isPlainObject(value)) {
-      let child = current instanceof Y.Map ? current : undefined;
-      if (child === undefined) {
-        child = new Y.Map<unknown>();
-        target.set(key, child);
-      }
-      reconcileMap(child, value);
-    } else if (Array.isArray(value)) {
-      if (current instanceof Y.Array) {
-        if (work !== undefined && key === "points") {
-          countCanvasWork(work, "synchronization.pointsDecodedForComparison", current.length);
-          countCanvasWork(
-            work,
-            "synchronization.pointsSerializedForComparison",
-            current.length + value.length,
-          );
-        }
-        if (equalJson(current.toJSON(), value)) continue;
-      }
-      if (work !== undefined && key === "points") {
-        countCanvasWork(work, "synchronization.pointsEncoded", value.length);
-      }
-      const child = new Y.Array<unknown>();
-      child.push(value.map((item) => toShared(item)));
-      target.set(key, child);
-    } else if (current !== value) {
-      target.set(key, value);
-    }
-  }
-}
-
-function toShared(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    const result = new Y.Array<unknown>();
-    result.push(value.map((item) => toShared(item)));
-    return result;
-  }
-  if (isPlainObject(value)) {
-    const result = new Y.Map<unknown>();
-    for (const [key, item] of Object.entries(value)) result.set(key, toShared(item));
-    return result;
-  }
-  return value;
-}
-
-function fromShared(value: unknown): JsonValue {
-  if (value instanceof Y.Map) {
-    return Object.fromEntries([...value.entries()].map(([key, item]) => [key, fromShared(item)]));
-  }
-  if (value instanceof Y.Array) return value.toArray().map((item) => fromShared(item));
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  throw new Error("Synchronized canvas data contains an unsupported value");
-}
-
-function setMarkdownText(textMap: Y.Map<Y.Text>, id: string, source: string): void {
-  let text = textMap.get(id);
-  if (text === undefined) {
-    text = new Y.Text();
-    textMap.set(id, text);
-  }
-  const current = text.toJSON();
-  if (current === source) return;
-  let prefix = 0;
-  while (prefix < current.length && prefix < source.length && current[prefix] === source[prefix]) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < current.length - prefix &&
-    suffix < source.length - prefix &&
-    current[current.length - suffix - 1] === source[source.length - suffix - 1]
-  ) {
-    suffix += 1;
-  }
-  const deleteLength = current.length - prefix - suffix;
-  if (deleteLength > 0) text.delete(prefix, deleteLength);
-  const insertion = source.slice(prefix, source.length - suffix);
-  if (insertion.length > 0) text.insert(prefix, insertion);
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function equalJson(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function formatValidationIssues(
-  issues: readonly { readonly path: string; readonly message: string }[],
-): string {
-  return issues.map((issue) => `${issue.path} ${issue.message}`).join("; ");
-}
-
+export * from "./page-mutation.js";
 export * from "./page-sync-client.js";
 export * from "./page-persistence.js";
 export * from "./save-stages.js";

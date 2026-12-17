@@ -146,6 +146,11 @@ export {
   type PerformanceMetricSummary,
 } from "./performance-instrumentation";
 
+export {
+  describeElementChanges,
+  type CanvasElementUpdate,
+  type CanvasElementsChange,
+} from "./canvas-element-changes";
 export { CanvasHistory, CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
 export {
   applyGeometryPreviews,
