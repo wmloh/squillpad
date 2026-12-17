@@ -10,6 +10,7 @@ import { DEFAULT_DRAWING_PREFERENCES, SpatialCanvas, type SpatialCanvasProps } f
 let root: Root;
 let container: HTMLDivElement;
 let canvas: HTMLDivElement;
+let frames: Map<number, FrameRequestCallback>;
 const penPreferences = {
   ...DEFAULT_DRAWING_PREFERENCES,
   lastTool: "pen" as const,
@@ -18,8 +19,13 @@ const camera = { x: 0, y: 0, zoom: 1 };
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.stubGlobal("requestAnimationFrame", () => 1);
-  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  frames = new Map();
+  let nextFrame = 0;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -67,7 +73,7 @@ function render(props: Partial<SpatialCanvasProps> = {}) {
   });
 }
 
-function pointer(type: string, x: number, y: number) {
+function pointer(type: string, x: number, y: number, coalesced: readonly number[] = []) {
   const event = new MouseEvent(type, {
     bubbles: true,
     clientX: x,
@@ -79,10 +85,23 @@ function pointer(type: string, x: number, y: number) {
     pointerId: { value: 1 },
     pointerType: { value: "pen" },
     isPrimary: { value: true },
+    getCoalescedEvents: {
+      value: () => coalesced.map((clientX) => ({ clientX, clientY: y, pointerType: "pen" })),
+    },
   });
   act(() => {
     canvas.dispatchEvent(event);
   });
+}
+
+function takeFrames() {
+  const callbacks = [...frames.values()];
+  frames.clear();
+  return callbacks;
+}
+
+function paint(callbacks = takeFrames()) {
+  act(() => callbacks.forEach((callback) => callback(0)));
 }
 
 function drawRectangle() {
@@ -97,6 +116,51 @@ function drawRectangle() {
 }
 
 describe("canvas ink-to-shape boundaries", () => {
+  it("batches preview frames and commits all distinct samples before the last frame runs", () => {
+    const changes = vi.fn();
+    render({ camera: { ...camera, zoom: 2 }, onElementsChange: changes });
+    takeFrames();
+    const preview = container.querySelector<HTMLDivElement>(".canvas-ink-preview")!;
+    pointer("pointerdown", 100, 100);
+    pointer("pointermove", 120, 100, [100, 110, 120]);
+    pointer("pointermove", 140, 100, [130, 130]);
+    expect(frames.size).toBe(1);
+    expect(preview.hidden).toBe(true);
+    paint();
+    expect(preview.hidden).toBe(false);
+    expect(preview.querySelector("path")?.getAttribute("d")).toMatch(/^M .+ Z$/);
+
+    pointer("pointermove", 160, 100, [150, 160]);
+    const queued = takeFrames();
+    pointer("pointerup", 190, 100, [170, 180]);
+    paint(queued);
+    expect(preview.hidden).toBe(true);
+    expect(changes.mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({
+        kind: "ink",
+        position: [50, 50],
+        points: Array.from({ length: 10 }, (_, index) => [index * 5, 0]),
+      }),
+    ]);
+  });
+
+  it.each(["cancel", "page", "shape"])("discards a queued preview on %s", (transition) => {
+    render();
+    takeFrames();
+    drawRectangle();
+    const queued = takeFrames();
+    expect(queued).toHaveLength(1);
+    if (transition === "cancel") pointer("pointercancel", 100, 100);
+    if (transition === "page") render({ pageId: "page-b" });
+    if (transition === "shape") {
+      act(() => {
+        vi.advanceTimersByTime(650);
+      });
+    }
+    paint(queued);
+    expect(container.querySelector<HTMLDivElement>(".canvas-ink-preview")?.hidden).toBe(true);
+  });
+
   it("does not start drawing or recognition in a read-only canvas", () => {
     const changes = vi.fn();
     render({ readOnly: true, onElementsChange: changes });

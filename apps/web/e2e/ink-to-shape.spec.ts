@@ -636,6 +636,71 @@ for (const scenario of ["release early", "arrow", "highlighter"] as const) {
   });
 }
 
+test("matches committed ink for a tap and a long zoomed highlighter stroke", async ({ page }) => {
+  const canvas = await freshPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  const x = Math.round(bounds.x + 180);
+  const y = Math.round(bounds.y + 160);
+  const preview = page.locator(".canvas-ink-preview");
+  const previewPath = preview.locator("path");
+  const ink = page.locator("[data-canvas-element-id].kind-ink");
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(preview).toBeVisible();
+  const dot = (await previewPath.getAttribute("d"))!;
+  await page.mouse.up();
+  await expect(preview).toBeHidden();
+  await expect(ink.locator("path")).toHaveAttribute("d", dot);
+
+  await page.getByRole("button", { name: "Highlighter", exact: true }).click();
+  await canvas.dispatchEvent("wheel", { clientX: x, clientY: y, deltaY: -300, ctrlKey: true });
+  await expect(page.getByLabel("Zoom level")).not.toHaveText("100%");
+  await canvas.evaluate((element) => {
+    element.addEventListener(
+      "pointerdown",
+      (event) => (element.dataset.testPointerId = String(event.pointerId)),
+      { once: true },
+    );
+  });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(preview).toBeHidden();
+
+  await canvas.evaluate(
+    async (element, { x, y }) => {
+      const pointerId = Number(element.dataset.testPointerId);
+      for (let batch = 0; batch < 8; batch += 1) {
+        const samples = Array.from({ length: 125 }, (_, offset) => {
+          const i = batch * 125 + offset + 1;
+          return {
+            pointerId,
+            pointerType: "mouse",
+            isPrimary: true,
+            buttons: 1,
+            clientX: x + 0.5 * i,
+            clientY: y + (i === 1000 ? 0 : 8 * Math.sin(i / 15)),
+          };
+        });
+        const move = new PointerEvent("pointermove", { ...samples.at(-1)!, bubbles: true });
+        Object.defineProperty(move, "getCoalescedEvents", { value: () => samples });
+        element.dispatchEvent(move);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+    },
+    { x, y },
+  );
+  await expect(preview).toBeVisible();
+  const highlight = (await previewPath.getAttribute("d"))!;
+  await page.mouse.move(x + 500, y);
+  await page.mouse.up();
+  await expect(preview).toBeHidden();
+  await expect(ink.last().locator("path")).toHaveAttribute("d", highlight);
+  await expectSaved(page);
+  const strokes = (await records(page)).filter((record: { kind: string }) => record.kind === "ink");
+  expect(strokes.map((record: { points: unknown[] }) => record.points.length)).toEqual([1, 1001]);
+});
+
 for (const phase of ["pending", "recognized"] as const) {
   test(`Escape cancels a ${phase} stroke without creating an object`, async ({ page }) => {
     await freshPage(page);

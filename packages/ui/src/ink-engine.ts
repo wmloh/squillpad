@@ -108,6 +108,22 @@ export function strokeOutline(
   highlighter = false,
 ): readonly Point[] {
   const renderPoints = decimateInkPoints(points, decimationTolerance);
+  return outlineFromRenderPoints(renderPoints, width, smoothing, highlighter);
+}
+
+interface OutlineCache {
+  centerline: readonly InkPoint[];
+  left: Point[];
+  right: Point[];
+}
+
+function outlineFromRenderPoints(
+  renderPoints: readonly InkPoint[],
+  width: number,
+  smoothing: number,
+  highlighter: boolean,
+  cache?: OutlineCache,
+): readonly Point[] {
   if (renderPoints.length === 0) return [];
   if (renderPoints.length === 1) {
     const point = renderPoints[0] as InkPoint;
@@ -117,18 +133,111 @@ export function strokeOutline(
   const smoothed = highlighter
     ? smoothHighlighterPoints(renderPoints, smoothing)
     : smoothPoints(renderPoints, smoothing);
-  const left: Point[] = [];
-  const right: Point[] = [];
-  smoothed.forEach((point, index) => {
+  const left = cache?.left ?? [];
+  const right = cache?.right ?? [];
+  let start = 0;
+  if (cache !== undefined) {
+    while (
+      start < cache.centerline.length &&
+      start < smoothed.length &&
+      sameInkPoint(cache.centerline[start]!, smoothed[start]!)
+    )
+      start += 1;
+    if (start !== cache.centerline.length || start !== smoothed.length) {
+      // The last shared point and any preceding duplicates may see a new forward tangent.
+      start = Math.max(0, start - 1);
+      while (start > 0 && sameInkPoint(smoothed[start]!, smoothed[start - 1]!)) start -= 1;
+    }
+    cache.centerline = smoothed;
+    left.length = start;
+    right.length = start;
+  }
+  for (let index = start; index < smoothed.length; index += 1) {
+    const point = smoothed[index]!;
     const tangent = pointTangent(smoothed, index);
     const length = Math.hypot(tangent.x, tangent.y) || 1;
     const normal = { x: -tangent.y / length, y: tangent.x / length };
     const radius = width / 2;
     left.push({ x: point[0] + normal.x * radius, y: point[1] + normal.y * radius });
     right.push({ x: point[0] - normal.x * radius, y: point[1] - normal.y * radius });
-  });
-  if (highlighter) return [...left, ...right.reverse()];
+  }
+  if (highlighter) return [...left, ...[...right].reverse()];
   return roundCappedOutline(smoothed, left, right, width / 2);
+}
+
+function sameInkPoint(a: InkPoint, b: InkPoint): boolean {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+/** Buffers one gesture and reuses outline vertices whose smoothed tangents are stable. */
+export class ActiveInkStroke {
+  private readonly bufferedSamples: InkPoint[] = [];
+  private readonly worldPoints: InkPoint[] = [];
+  private readonly localPoints: InkPoint[] = [];
+  private readonly outline: OutlineCache = { centerline: [], left: [], right: [] };
+  private minX = Infinity;
+  private minY = Infinity;
+  private maxX = -Infinity;
+  private maxY = -Infinity;
+  private localX = Infinity;
+  private localY = Infinity;
+  readonly style: InkStyle;
+
+  constructor(
+    readonly id: string,
+    readonly pointerId: number,
+    style: InkStyle,
+  ) {
+    this.style = { ...style, width: clampInkWidth(style.width, style.highlighter) };
+  }
+
+  get samples(): readonly InkPoint[] {
+    return this.bufferedSamples;
+  }
+
+  append(additions: readonly InkPoint[]): boolean {
+    const previousLength = this.samples.length;
+    const padding = this.style.width / 2;
+    for (const sample of additions) {
+      const previous = this.samples.at(-1);
+      if (previous !== undefined && sameInkPoint(previous, sample)) continue;
+      const origin = this.samples[0] ?? sample;
+      // Match the world coordinates reconstructed from the committed canonical record.
+      const x = canonicalCoordinate(sample[0] - origin[0]) + canonicalCoordinate(origin[0]);
+      const y = canonicalCoordinate(sample[1] - origin[1]) + canonicalCoordinate(origin[1]);
+      this.bufferedSamples.push(sample);
+      this.worldPoints.push([x, y]);
+      this.minX = Math.min(this.minX, x - padding);
+      this.minY = Math.min(this.minY, y - padding);
+      this.maxX = Math.max(this.maxX, x + padding);
+      this.maxY = Math.max(this.maxY, y + padding);
+    }
+    return this.samples.length !== previousLength;
+  }
+
+  preview(tolerance: number): { bounds: CanvasBounds; path: string } {
+    const { minX, minY, maxX, maxY, style } = this;
+    if (this.localX !== minX || this.localY !== minY) {
+      this.localPoints.length = 0;
+      this.localX = minX;
+      this.localY = minY;
+    }
+    for (let index = this.localPoints.length; index < this.worldPoints.length; index += 1) {
+      const point = this.worldPoints[index]!;
+      this.localPoints.push([point[0] - minX, point[1] - minY]);
+    }
+    const outline = outlineFromRenderPoints(
+      decimateInkPoints(this.localPoints, tolerance),
+      style.width,
+      style.smoothing ?? 0.65,
+      style.highlighter,
+      this.outline,
+    );
+    return {
+      bounds: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+      path: outlineToSvgPath(outline),
+    };
+  }
 }
 
 const renderedInkPathCache = new WeakMap<object, { key: string; path: string }>();

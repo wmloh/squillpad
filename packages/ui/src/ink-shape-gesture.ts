@@ -58,6 +58,7 @@ interface PendingStroke {
   stroke: InkShapeStroke;
   screenAnchor: Point;
   anchorSampleCount: number;
+  sampleCount: number;
   world: Point;
   screenScale: number;
 }
@@ -85,6 +86,7 @@ export class InkShapeGesture {
       stroke,
       screenAnchor: screen,
       anchorSampleCount: stroke.samples.length,
+      sampleCount: stroke.samples.length,
       world,
       screenScale,
     };
@@ -98,8 +100,9 @@ export class InkShapeGesture {
       this.onPreview(this.adjustedShape(world));
       return;
     }
-    const hasNewSamples = stroke.samples.length > pending.stroke.samples.length;
+    const hasNewSamples = stroke.samples.length > pending.sampleCount;
     pending.stroke = stroke;
+    pending.sampleCount = stroke.samples.length;
     pending.world = world;
     pending.screenScale = screenScale;
     if (

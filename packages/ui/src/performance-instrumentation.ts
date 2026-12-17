@@ -69,7 +69,7 @@ export class CanvasPerformanceInstrumentation {
     this.#panZoomFrame.add(Math.max(0, this.#clock() - startedAt));
   }
 
-  /** Records the time between receiving and imperatively painting an ink sample. */
+  /** Records synchronous rendering time for one active ink preview frame. */
   recordActiveInkLatency(startedAt: number): void {
     this.#activeInkLatency.add(Math.max(0, this.#clock() - startedAt));
   }

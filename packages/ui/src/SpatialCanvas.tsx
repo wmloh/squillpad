@@ -78,7 +78,6 @@ import {
   type CanvasPageSize,
   type InkCanvasRecord,
   type InkPoint,
-  type InkStyle,
   type DrawingPalettePreferences,
   type DrawingPaletteSlot,
   type MarkdownBoxAppearance,
@@ -171,7 +170,7 @@ import {
 } from "./floating-palette-layout";
 import { searchMarkdown, type MarkdownSearchResult } from "./markdown-search";
 import { applyGeometryPreviews, type GeometryPreview } from "./geometry-preview";
-import { createInkRecord, pointerSampleToWorld, renderInkPath } from "./ink-engine";
+import { ActiveInkStroke, createInkRecord, pointerSampleToWorld } from "./ink-engine";
 import { InkShapeGesture, inkShapeRecord } from "./ink-shape-gesture";
 import {
   CanvasPerformanceInstrumentation,
@@ -358,13 +357,6 @@ interface ResizeDrag {
   readonly pointerId: number;
   readonly point: Point;
   readonly rotatedShape?: BoxShapeRecord;
-}
-
-interface ActiveInkStroke {
-  readonly id: string;
-  readonly pointerId: number;
-  readonly samples: readonly InkPoint[];
-  readonly style: InkStyle;
 }
 
 interface ActivePath {
@@ -605,6 +597,7 @@ function SpatialCanvasImpl(
   const shapeEditDragRef = useRef<ShapeEditDrag | undefined>(undefined);
   const manualMarkdownHeightRef = useRef(new Set<string>());
   const activeInkRef = useRef<ActiveInkStroke | undefined>(undefined);
+  const inkPreviewFrameRef = useRef<number | undefined>(undefined);
   const activePathRef = useRef<ActivePath | undefined>(undefined);
   const activeShapeRef = useRef<ActiveShape | undefined>(undefined);
   const curvedArrowDraftRef = useRef<CurvedArrowDraft | undefined>(undefined);
@@ -930,43 +923,51 @@ function SpatialCanvasImpl(
     };
   }, []);
   const renderActiveInkPreview = useCallback(
-    (stroke: ActiveInkStroke | undefined) => {
+    (stroke: ActiveInkStroke) => {
       const container = activeInkPreviewRef.current;
       const svg = activeInkPreviewSvgRef.current;
       const path = activeInkPreviewPathRef.current;
       if (container === null || svg === null || path === null) return;
-      if (stroke === undefined) {
-        container.hidden = true;
-        return;
-      }
       if (stroke.style.highlighter && stroke.samples.length < 2) {
         container.hidden = true;
         return;
       }
 
-      const record = createInkRecord(
-        stroke.id,
-        elementsRef.current.length,
-        stroke.samples,
-        stroke.style,
+      const { bounds, path: svgPath } = stroke.preview(
+        0.15 / Math.max(0.1, cameraRef.current.zoom),
       );
-      const bounds = elementBounds(record);
       container.hidden = false;
       container.style.left = `${bounds.x}px`;
       container.style.top = `${bounds.y}px`;
       container.style.width = `${Math.max(1, bounds.width)}px`;
       container.style.height = `${Math.max(1, bounds.height)}px`;
-      container.style.zIndex = String(record.z);
+      container.style.zIndex = String(elementsRef.current.length);
       svg.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
-      path.setAttribute(
-        "d",
-        renderInkPath(record, bounds, 0.15 / Math.max(0.1, cameraRef.current.zoom)),
-      );
-      path.setAttribute("fill", record.style.color);
-      path.setAttribute("opacity", String(record.style.opacity));
+      path.setAttribute("d", svgPath);
+      path.setAttribute("fill", stroke.style.color);
+      path.setAttribute("opacity", String(stroke.style.opacity));
     },
     [cameraRef],
   );
+  const clearInkPreview = useCallback(() => {
+    const frame = inkPreviewFrameRef.current;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    inkPreviewFrameRef.current = undefined;
+    if (activeInkPreviewRef.current !== null) activeInkPreviewRef.current.hidden = true;
+  }, []);
+  const scheduleInkPreview = (stroke: ActiveInkStroke) => {
+    if (inkPreviewFrameRef.current !== undefined) return;
+    const frame = requestAnimationFrame(() => {
+      if (inkPreviewFrameRef.current !== frame) return;
+      inkPreviewFrameRef.current = undefined;
+      if (activeInkRef.current !== stroke) return;
+      const performance = performanceRef.current!;
+      const startedAt = performance.now();
+      renderActiveInkPreview(stroke);
+      performance.recordActiveInkLatency(startedAt);
+    });
+    inkPreviewFrameRef.current = frame;
+  };
   const clearRadialHold = useCallback(
     (pointerId?: number) => radialHold.cancel(pointerId),
     [radialHold],
@@ -974,12 +975,12 @@ function SpatialCanvasImpl(
   const inkShapeGesture = useMemo(
     () =>
       new InkShapeGesture((shape) => {
-        if (shape !== undefined) renderActiveInkPreview(undefined);
+        if (shape !== undefined) clearInkPreview();
         setActiveShape(
           shape === undefined ? undefined : inkShapeRecord(shape, elementsRef.current.length),
         );
       }),
-    [renderActiveInkPreview],
+    [clearInkPreview],
   );
   const cancelActiveInk = useCallback(() => {
     const pointerId = activeInkRef.current?.pointerId;
@@ -990,13 +991,17 @@ function SpatialCanvasImpl(
       activePenPointerRef.current = undefined;
     }
     inkShapeGesture.cancel();
-    renderActiveInkPreview(undefined);
-  }, [clearRadialHold, inkShapeGesture, renderActiveInkPreview]);
+    clearInkPreview();
+  }, [clearInkPreview, clearRadialHold, inkShapeGesture]);
   useLayoutEffect(() => {
     cancelActiveInk();
-    return () => inkShapeGesture.dispose();
+    return () => {
+      clearInkPreview();
+      inkShapeGesture.dispose();
+    };
   }, [
     cancelActiveInk,
+    clearInkPreview,
     inkShapeGesture,
     pageId,
     tool,
@@ -1496,7 +1501,6 @@ function SpatialCanvasImpl(
     resizeDragRef.current = undefined;
     shapeEditDragRef.current = undefined;
     manualMarkdownHeightRef.current.clear();
-    activeInkRef.current = undefined;
     activePathRef.current = undefined;
     activeShapeRef.current = undefined;
     activeSpaceRef.current = undefined;
@@ -1513,7 +1517,6 @@ function SpatialCanvasImpl(
     setEditingMarkdownId(undefined);
     setMarkdownSearchQueryRef.current("");
     setActiveMarkdownSearchIndexRef.current(0);
-    renderActiveInkPreview(undefined);
     setActivePath(undefined);
     setActiveShape(undefined);
     setActiveSpace(undefined);
@@ -1536,7 +1539,6 @@ function SpatialCanvasImpl(
     pageId,
     publishLocalLaserPointers,
     releaseTouchOverride,
-    renderActiveInkPreview,
     stopKeyboardPan,
     setTextGroupDropTarget,
   ]);
@@ -1550,7 +1552,6 @@ function SpatialCanvasImpl(
     resizeDragRef.current = undefined;
     shapeEditDragRef.current = undefined;
     gestureHistoryRef.current = undefined;
-    activeInkRef.current = undefined;
     activePathRef.current = undefined;
     activeShapeRef.current = undefined;
     activeSpaceRef.current = undefined;
@@ -1563,17 +1564,9 @@ function SpatialCanvasImpl(
     localGeometryPreviewRef.current = undefined;
     setLocalGeometryPreview(undefined);
     onGeometryPreviewChangeRef.current?.(undefined);
-    renderActiveInkPreview(undefined);
     releaseTouchOverride();
     setIsPanning(false);
-  }, [
-    navigationGesture,
-    readOnly,
-    releaseTouchOverride,
-    renderActiveInkPreview,
-    stopKeyboardPan,
-    setTextGroupDropTarget,
-  ]);
+  }, [navigationGesture, readOnly, releaseTouchOverride, stopKeyboardPan, setTextGroupDropTarget]);
 
   useEffect(() => {
     if (effectiveEditingMarkdownId !== undefined) stopKeyboardPan();
@@ -2237,12 +2230,11 @@ function SpatialCanvasImpl(
     (event: React.PointerEvent<HTMLDivElement>, width: number): readonly InkPoint[] => {
       const native = event.nativeEvent;
       const coalesced = native.getCoalescedEvents?.() ?? [];
-      const events = coalesced.length > 0 ? coalesced : [native];
       const surface = surfaceRef.current;
       const rect = surface?.getBoundingClientRect();
       const viewportOrigin = { x: rect?.left ?? 0, y: rect?.top ?? 0 };
       const scale = surfacePointScale(surface, rect);
-      return events.map((sample) => {
+      return [...coalesced, native].map((sample) => {
         const [x, y] = pointerSampleToWorld(sample, viewportOrigin, cameraRef.current, scale);
         const point = pointOnPage({ x, y }, pageSize, width / 2);
         return [canonicalCoordinate(point.x), canonicalCoordinate(point.y)];
@@ -2256,16 +2248,6 @@ function SpatialCanvasImpl(
     const scale = surfacePointScale(surface, surface?.getBoundingClientRect());
     return cameraRef.current.zoom / Math.max(scale.x, scale.y);
   };
-
-  const updateActiveInk = useCallback(
-    (stroke: ActiveInkStroke) => {
-      const startedAt = performanceRef.current!.now();
-      activeInkRef.current = stroke;
-      renderActiveInkPreview(stroke);
-      performanceRef.current!.recordActiveInkLatency(startedAt);
-    },
-    [renderActiveInkPreview],
-  );
 
   const updateActivePath = useCallback((path: ActivePath) => {
     activePathRef.current = path;
@@ -2467,7 +2449,7 @@ function SpatialCanvasImpl(
     inkShapeGesture.cancel(pointerId);
     if (activeInkRef.current?.pointerId === pointerId) {
       activeInkRef.current = undefined;
-      renderActiveInkPreview(undefined);
+      clearInkPreview();
     }
     if (activePathRef.current?.pointerId === pointerId) {
       activePathRef.current = undefined;
@@ -2733,15 +2715,13 @@ function SpatialCanvasImpl(
     }
     if ((tool === "pen" || tool === "highlighter") && drawingPointer && !penEraser) {
       beginCapturedPointer(event);
+      if (activeInkRef.current !== undefined) cancelActiveInk();
       setSelectedIds(new Set());
       if (event.pointerType === "pen") activePenPointerRef.current = event.pointerId;
-      const stroke = {
-        id: randomId(),
-        pointerId: event.pointerId,
-        samples: eventInkSamples(event, activeInkStyle.width),
-        style: activeInkStyle,
-      };
-      updateActiveInk(stroke);
+      const stroke = new ActiveInkStroke(randomId(), event.pointerId, activeInkStyle);
+      stroke.append(eventInkSamples(event, stroke.style.width));
+      activeInkRef.current = stroke;
+      scheduleInkPreview(stroke);
       if (tool === "pen") {
         inkShapeGesture.begin(
           stroke,
@@ -2890,18 +2870,14 @@ function SpatialCanvasImpl(
     const activeStroke = activeInkRef.current;
     if (activeStroke?.pointerId === event.pointerId) {
       event.preventDefault();
-      const stroke = {
-        ...activeStroke,
-        samples: inkShapeGesture.recognized
-          ? activeStroke.samples
-          : appendDistinctSamples(
-              activeStroke.samples,
-              eventInkSamples(event, activeStroke.style.width),
-            ),
-      };
-      if (!inkShapeGesture.recognized) updateActiveInk(stroke);
+      if (
+        !inkShapeGesture.recognized &&
+        activeStroke.append(eventInkSamples(event, activeStroke.style.width))
+      ) {
+        scheduleInkPreview(activeStroke);
+      }
       inkShapeGesture.move(
-        stroke,
+        activeStroke,
         { x: event.clientX, y: event.clientY },
         pointOnPage(
           viewportToWorld(point, cameraRef.current),
@@ -3265,21 +3241,21 @@ function SpatialCanvasImpl(
           activeStroke.style.width / 2,
         ),
       );
+      if (shape === undefined) {
+        activeStroke.append(eventInkSamples(event, activeStroke.style.width));
+      }
       const record =
         shape === undefined
           ? createInkRecord(
               activeStroke.id,
               elementsRef.current.length,
-              appendMovedSamples(
-                activeStroke.samples,
-                eventInkSamples(event, activeStroke.style.width),
-              ),
+              activeStroke.samples,
               activeStroke.style,
             )
           : inkShapeRecord(shape, elementsRef.current.length);
       activeInkRef.current = undefined;
       activePenPointerRef.current = undefined;
-      renderActiveInkPreview(undefined);
+      clearInkPreview();
       updateCursor(point, event.pointerType);
       insertCanvasElement(record);
       reportPerformance();
@@ -3426,7 +3402,7 @@ function SpatialCanvasImpl(
     }
     if (activeInkRef.current?.pointerId === event.pointerId) {
       activeInkRef.current = undefined;
-      renderActiveInkPreview(undefined);
+      clearInkPreview();
       setCursorVisible(false);
     }
     if (activePathRef.current?.pointerId === event.pointerId) {
@@ -5322,34 +5298,6 @@ function createElement(
     source: `markdown/${id}.md`,
     ...(markdownStyleId === undefined ? {} : { markdownStyleId }),
   };
-}
-
-function appendDistinctSamples(
-  current: readonly InkPoint[],
-  additions: readonly InkPoint[],
-): readonly InkPoint[] {
-  const result = [...current];
-  for (const sample of additions) {
-    const previous = result[result.length - 1];
-    if (previous?.[0] === sample[0] && previous[1] === sample[1]) {
-      continue;
-    }
-    result.push(sample);
-  }
-  return result;
-}
-
-function appendMovedSamples(
-  current: readonly InkPoint[],
-  additions: readonly InkPoint[],
-): readonly InkPoint[] {
-  const result = [...current];
-  for (const sample of additions) {
-    const previous = result[result.length - 1];
-    if (previous?.[0] === sample[0] && previous[1] === sample[1]) continue;
-    result.push(sample);
-  }
-  return result;
 }
 
 function appendDistinctPoints(
