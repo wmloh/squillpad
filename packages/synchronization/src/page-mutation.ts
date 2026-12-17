@@ -12,13 +12,15 @@ import type { SynchronizedPageContent } from "./index.js";
 import {
   equalJson,
   formatValidationIssues,
-  fromShared,
   isPlainObject,
   layerMap,
   markdown,
   objects,
   reconcileMap,
+  reconcileRecord,
+  recordFromShared,
   setMarkdownText,
+  sharedPoints,
   toShared,
 } from "./shared-page.js";
 
@@ -163,7 +165,7 @@ export function applyRecordOperations(
     if (staged.has(id)) return staged.get(id) ?? undefined;
     if (!decoded.has(id)) {
       const shared = objectMap.get(id);
-      decoded.set(id, shared === undefined ? undefined : (fromShared(shared) as never));
+      decoded.set(id, shared === undefined ? undefined : (recordFromShared(shared) as never));
     }
     return decoded.get(id);
   };
@@ -283,7 +285,7 @@ export function applyRecordOperations(
       if (inserted.has(id)) {
         const shared = new Y.Map<unknown>();
         objectMap.set(id, shared);
-        reconcileMap(shared, fields, work);
+        reconcileRecord(shared, fields, work);
         changedRecordIds.push(id);
         continue;
       }
@@ -326,9 +328,10 @@ function writeField(
     const current = shared.get(key);
     if (current instanceof Y.Map) reconcileMap(current, value);
     else shared.set(key, toShared(value));
+  } else if (key === "points" && Array.isArray(value)) {
+    // A point change replaces the whole immutable payload; other fields never touch it.
+    shared.set(key, sharedPoints(value, work));
   } else if (Array.isArray(value)) {
-    if (work !== undefined && key === "points")
-      countCanvasWork(work, "synchronization.pointsEncoded", value.length);
     shared.set(key, toShared(value));
   } else {
     shared.set(key, value);

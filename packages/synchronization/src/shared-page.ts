@@ -1,7 +1,18 @@
-import { countCanvasWork, type JsonValue } from "@squillpad/core-model";
+import {
+  countCanvasWork,
+  packInkPoints,
+  unpackInkPoints,
+  type InkPoint,
+  type JsonValue,
+} from "@squillpad/core-model";
 import * as Y from "yjs";
 
 // Shared Yjs structure helpers for whole-page and per-record page updates.
+//
+// Ink points are stored as one immutable packed binary value (see ink-point-codec.ts) under
+// the record's `points` key. Older replicas hold nested Y.Arrays of [x, y] pairs there, and
+// points the codec cannot represent exactly keep that form, so readers accept both. Packed
+// values are only exchanged with peers that negotiated PAGE_SYNC_SUBPROTOCOL.
 
 const OBJECTS_KEY = "objects";
 const MARKDOWN_KEY = "markdown";
@@ -17,15 +28,42 @@ export function markdown(document: Y.Doc): Y.Map<Y.Text> {
 export function layerMap(document: Y.Doc) {
   return document.getMap<Y.Map<unknown>>("layers");
 }
+
+const POINTS_KEY = "points";
+
+// Packed bytes by the point array they were written from or decoded into, so an unchanged
+// array is recognized by reference instead of being packed again for comparison.
+const packedPoints = new WeakMap<object, Uint8Array>();
+
+/** Reconciles a canvas record into its shared map, storing ink points in packed form. */
+export function reconcileRecord(
+  target: Y.Map<unknown>,
+  source: Record<string, unknown>,
+  work?: Record<string, number>,
+): void {
+  reconcileFields(target, source, work, true);
+}
+
 export function reconcileMap(
   target: Y.Map<unknown>,
   source: Record<string, unknown>,
   work?: Record<string, number>,
 ): void {
+  reconcileFields(target, source, work, false);
+}
+
+function reconcileFields(
+  target: Y.Map<unknown>,
+  source: Record<string, unknown>,
+  work: Record<string, number> | undefined,
+  record: boolean,
+): void {
   for (const key of target.keys()) if (!(key in source)) target.delete(key);
   for (const [key, value] of Object.entries(source)) {
     const current = target.get(key);
-    if (isPlainObject(value)) {
+    if (record && key === POINTS_KEY && Array.isArray(value)) {
+      reconcilePoints(target, current, value as readonly InkPoint[], work);
+    } else if (isPlainObject(value)) {
       let child = current instanceof Y.Map ? current : undefined;
       if (child === undefined) {
         child = new Y.Map<unknown>();
@@ -33,27 +71,107 @@ export function reconcileMap(
       }
       reconcileMap(child, value);
     } else if (Array.isArray(value)) {
-      if (current instanceof Y.Array) {
-        if (work !== undefined && key === "points") {
-          countCanvasWork(work, "synchronization.pointsDecodedForComparison", current.length);
-          countCanvasWork(
-            work,
-            "synchronization.pointsSerializedForComparison",
-            current.length + value.length,
-          );
-        }
-        if (equalJson(current.toJSON(), value)) continue;
-      }
-      if (work !== undefined && key === "points") {
-        countCanvasWork(work, "synchronization.pointsEncoded", value.length);
-      }
-      const child = new Y.Array<unknown>();
-      child.push(value.map((item) => toShared(item)));
-      target.set(key, child);
+      if (current instanceof Y.Array && equalJson(current.toJSON(), value)) continue;
+      target.set(key, toShared(value));
     } else if (current !== value) {
       target.set(key, value);
     }
   }
+}
+
+// Unchanged points are left in place in either form, so a legacy array is only replaced
+// (by a packed value) when its points change.
+function reconcilePoints(
+  target: Y.Map<unknown>,
+  current: unknown,
+  points: readonly InkPoint[],
+  work: Record<string, number> | undefined,
+): void {
+  if (current instanceof Uint8Array) {
+    if (packedPoints.get(points) === current) return;
+    const packed = packInkPoints(points);
+    if (work !== undefined)
+      countCanvasWork(work, "synchronization.pointsSerializedForComparison", points.length);
+    if (packed !== undefined && equalBytes(packed, current)) {
+      packedPoints.set(points, current);
+      return;
+    }
+    target.set(POINTS_KEY, sharedPointsFrom(points, packed, work));
+    return;
+  }
+  if (current instanceof Y.Array) {
+    if (work !== undefined) {
+      countCanvasWork(work, "synchronization.pointsDecodedForComparison", current.length);
+      countCanvasWork(
+        work,
+        "synchronization.pointsSerializedForComparison",
+        current.length + points.length,
+      );
+    }
+    if (equalJson(current.toJSON(), points)) return;
+  }
+  target.set(POINTS_KEY, sharedPoints(points, work));
+}
+
+/**
+ * The shared value for an ink point sequence: one immutable packed value, or nested arrays
+ * when the codec cannot represent every coordinate exactly.
+ */
+export function sharedPoints(
+  points: readonly InkPoint[],
+  work?: Record<string, number>,
+): Uint8Array | Y.Array<unknown> {
+  return sharedPointsFrom(points, packInkPoints(points), work);
+}
+
+function sharedPointsFrom(
+  points: readonly InkPoint[],
+  packed: Uint8Array | undefined,
+  work: Record<string, number> | undefined,
+): Uint8Array | Y.Array<unknown> {
+  if (work !== undefined) countCanvasWork(work, "synchronization.pointsEncoded", points.length);
+  if (packed === undefined) return toShared(points) as Y.Array<unknown>;
+  packedPoints.set(points, packed);
+  return packed;
+}
+
+/** Projects one shared canvas record, decoding packed ink points. */
+export function recordFromShared(value: Y.Map<unknown>): JsonValue {
+  const record: Record<string, JsonValue> = {};
+  for (const [key, item] of value.entries()) {
+    if (key === POINTS_KEY && item instanceof Uint8Array) {
+      const points = unpackInkPoints(item);
+      packedPoints.set(points, item);
+      record[key] = points as unknown as JsonValue;
+    } else {
+      record[key] = fromShared(item);
+    }
+  }
+  return record;
+}
+
+/** The number of points a shared `points` value holds, without decoding packed coordinates. */
+export function sharedPointCount(value: unknown): number {
+  if (value instanceof Y.Array) return value.length;
+  if (!(value instanceof Uint8Array)) return 0;
+  // Packed layout: version byte, then the point count as an unsigned base-128 varint.
+  let count = 0;
+  let scale = 1;
+  for (let index = 1; index < value.length && index < 9; index += 1) {
+    const byte = value[index]!;
+    count += (byte & 0x7f) * scale;
+    if (byte < 0x80) return count;
+    scale *= 128;
+  }
+  return 0;
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
 }
 
 export function toShared(value: unknown): unknown {

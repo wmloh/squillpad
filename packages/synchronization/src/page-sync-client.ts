@@ -2,7 +2,13 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
 
-import { CLIENT_LIMIT_CLOSE_CODE, PAGE_SYNC_SUBPROTOCOL, pageRoomId } from "./index.js";
+import {
+  CLIENT_LIMIT_CLOSE_CODE,
+  LEGACY_PAGE_SYNC_SUBPROTOCOL,
+  PAGE_SYNC_SUBPROTOCOL,
+  pageRoomId,
+} from "./index.js";
+import { browserReplicaName, importLegacyBrowserReplica } from "./legacy-browser-replica.js";
 import {
   decodePagePersistencePayload,
   encodePagePersistenceMessage,
@@ -30,7 +36,8 @@ export type SynchronizationStatus =
   | "project-reloaded"
   | "page-deleted"
   | "session-revoked"
-  | "host-stopped";
+  | "host-stopped"
+  | "version-mismatch";
 
 export const HOST_STOPPED_CLOSE_CODE = 4401;
 export const HOST_STOPPED_CLOSE_REASON = "Host stopped";
@@ -91,18 +98,23 @@ export class PageSyncClient {
     const roomId = pageRoomId(options.synchronizationGeneration, options.projectId, options.pageId);
     this.persistence = options.disableIndexedDb
       ? undefined
-      : new IndexeddbPersistence(`squillpad:${roomId}`, options.document);
+      : new IndexeddbPersistence(browserReplicaName(roomId), options.document);
     this.#saveProgress = initialSaveProgress(this.persistence !== undefined);
+    // The legacy subprotocol is offered only so an older host completes the handshake and
+    // this client can stop before any document state is exchanged.
+    const protocols = [PAGE_SYNC_SUBPROTOCOL, LEGACY_PAGE_SYNC_SUBPROTOCOL];
+    if (options.accessToken !== undefined) protocols.push(`squillpad-token.${options.accessToken}`);
     this.provider = new WebsocketProvider(options.serverUrl, roomId, options.document, {
+      connect: false,
       disableBc: options.accessToken !== undefined,
-      protocols:
-        options.accessToken === undefined
-          ? [PAGE_SYNC_SUBPROTOCOL]
-          : [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${options.accessToken}`],
+      protocols,
       ...(options.WebSocketPolyfill === undefined
         ? {}
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
     });
+    // Same-browser tabs of older versions share the unsuffixed channel.
+    this.provider.bcChannel = `${this.provider.bcChannel}#${PAGE_SYNC_SUBPROTOCOL}`;
+    this.provider.connect();
     this.provider.messageHandlers[PAGE_PERSISTENCE_MESSAGE] = (_encoder, decoder) => {
       const response = decodePagePersistencePayload(
         decoder.arr.subarray(decoder.pos),
@@ -113,6 +125,12 @@ export class PageSyncClient {
       if (this.#stopped) return;
       if (status === "connected") {
         this.#clearReconnectTimer();
+        // The provider sends its first sync message after this event. Disconnecting sends only
+        // an awareness removal, and a closing socket neither sends nor delivers sync messages.
+        if (this.provider.ws?.protocol !== PAGE_SYNC_SUBPROTOCOL) {
+          this.#stopForVersionMismatch();
+          return;
+        }
       }
       const next = status === "connecting" || status === "connected" ? "connecting" : "offline";
       if (next === "offline" && this.#status === "waiting-for-slot") return;
@@ -141,7 +159,11 @@ export class PageSyncClient {
       this.#scheduleHostConfirmation(SAVE_CONFIRMATION_DELAY_MS);
     };
     options.document.on("update", this.#documentUpdateHandler);
-    void this.persistence?.whenSynced.then(() => this.#confirmBrowserRetention());
+    void this.persistence?.whenSynced.then(async (persistence) => {
+      // A failed import leaves the legacy replica untouched for the next attempt.
+      await importLegacyBrowserReplica(roomId, options.document, persistence).catch(() => 0);
+      await this.#confirmBrowserRetention();
+    });
     this.provider.on("connection-error", () => {
       if (!this.#stopped) {
         this.#hostDisconnected = true;
@@ -298,6 +320,14 @@ export class PageSyncClient {
     this.provider.destroy();
     void this.persistence?.destroy();
     this.#listeners.clear();
+  }
+
+  /** Stops syncing with a host of another version; edits stay in the browser replica. */
+  #stopForVersionMismatch(): void {
+    this.#stopped = true;
+    this.#clearReconnectTimer();
+    this.provider.disconnect();
+    this.#setStatus("version-mismatch");
   }
 
   #setStatus(status: SynchronizationStatus): void {

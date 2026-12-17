@@ -116,7 +116,7 @@ export function installCanvasBaselineProbe() {
 
 export async function browserUpdatePayload() {
   const names = (await indexedDB.databases()).flatMap(({ name }) =>
-    name?.startsWith("squillpad:") ? [name] : [],
+    name?.startsWith("squillpad.2:") ? [name] : [],
   );
   if (names.length !== 1) throw new Error(`Expected one page database, found ${names.length}`);
   return new Promise<{ entries: number; bytes: number }>((resolve, reject) => {

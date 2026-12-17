@@ -1778,6 +1778,8 @@ function synchronizationStatusDescription(status: SynchronizationStatus): string
       return "The host stopped, so this page is read-only.";
     case "session-revoked":
       return "This profile was signed out. Sign in again to keep editing.";
+    case "version-mismatch":
+      return "The host runs an older SquillPad version, so this page stopped syncing. Edits stay in this browser and sync after the host is updated and the page reloads.";
   }
 }
 

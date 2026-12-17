@@ -10,6 +10,7 @@ import {
   replacePageContent,
   updateMarkdownSource,
   materializePageDocument,
+  PAGE_SYNC_SUBPROTOCOL,
 } from "@squillpad/synchronization";
 import { AuthenticationService } from "./authentication.js";
 import { createAccessToken, createRequestGuard } from "./security.js";
@@ -142,7 +143,9 @@ it("protects every HTTP API and WS rooms before loading project data", async () 
     ).toBe(401);
   }
   expect(await rejectedSocket(f.room)).toBe(401);
-  expect(await rejectedSocket(f.room, {}, ["squillpad", "squillpad-token.wrong"])).toBe(401);
+  expect(await rejectedSocket(f.room, {}, [PAGE_SYNC_SUBPROTOCOL, "squillpad-token.wrong"])).toBe(
+    401,
+  );
   expect(f.synchronization.status().activeRooms).toBe(0);
   const response = await fetch(f.base + "/api/hierarchy", {
     headers: { authorization: `Bearer ${f.token}` },
@@ -194,7 +197,10 @@ it("rejects foreign and null origins, DNS rebinding hosts, and cross-site reques
       (await fetch(f.base + "/api/hierarchy", { headers: { authorization, origin } })).status,
     ).toBe(403);
     expect(
-      await rejectedSocket(f.room, { origin }, ["squillpad", `squillpad-token.${f.token}`]),
+      await rejectedSocket(f.room, { origin }, [
+        PAGE_SYNC_SUBPROTOCOL,
+        `squillpad-token.${f.token}`,
+      ]),
     ).toBe(403);
   }
   const rebound = await new Promise<number>((resolve, reject) => {
@@ -264,7 +270,7 @@ it("rejects malformed WS paths without crashing the host", async () => {
   const f = await fixture();
   expect(
     await rejectedSocket(f.base.replace("http:", "ws:") + "/sync/%ZZ", {}, [
-      "squillpad",
+      PAGE_SYNC_SUBPROTOCOL,
       `squillpad-token.${f.token}`,
     ]),
   ).toBe(400);
@@ -276,7 +282,7 @@ it("rejects symlinked synchronization runtime directories", async () => {
   const f = await fixture();
   await symlink(f.directory, join(f.directory, "project", ".squillpad-runtime", "sync"), "dir");
   const code = await new Promise<number>((resolve) => {
-    const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${f.token}`]);
+    const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
     socket.on("close", (code) => resolve(code));
     socket.on("error", () => undefined);
   });
@@ -294,7 +300,7 @@ it("rejects runtime hard links without modifying the file outside the project", 
   const key = createHash("sha256").update(roomId).digest("hex");
   await link(outside, join(sync, `${key}.updates`));
   const code = await new Promise<number>((resolve) => {
-    const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${f.token}`]);
+    const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
     socket.on("close", resolve);
     socket.on("error", () => undefined);
   });
@@ -309,7 +315,7 @@ it("closes invalid protocol messages and oversized synchronization frames", asyn
     [new Uint8Array(8 * 1024 * 1024 + 1), 1009],
   ] as const) {
     const code = await new Promise<number>((resolve) => {
-      const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${f.token}`]);
+      const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
       socket.once("message", () => socket.send(data));
       socket.on("close", (code) => resolve(code));
       socket.on("error", () => undefined);
@@ -554,7 +560,9 @@ it.each(["logout", "reset", "remove", "evict"] as const)(
     if (action === "remove") await auth.removeAccount("victim");
     if (action === "evict") for (let i = 0; i < 9; i++) await auth.login("victim", "x");
     expect(await closed).toBe(4401);
-    expect(await rejectedSocket(f.room, {}, ["squillpad", `squillpad-token.${token}`])).toBe(401);
+    expect(
+      await rejectedSocket(f.room, {}, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${token}`]),
+    ).toBe(401);
     const observer = await connect(otherToken);
     updateMarkdownSource(survivor.document, id, action);
     updateMarkdownSource(victim.document, id, "forbidden");
@@ -588,10 +596,14 @@ it("revokes a cookie-authenticated socket while its room is still loading", asyn
     await pending;
     return loadPage(...args);
   });
-  const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${auth.invitationToken}`], {
-    localAddress: "127.0.0.2",
-    headers: { cookie: `squillpad_session=${token}` },
-  });
+  const socket = new WebSocket(
+    f.room,
+    [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${auth.invitationToken}`],
+    {
+      localAddress: "127.0.0.2",
+      headers: { cookie: `squillpad_session=${token}` },
+    },
+  );
   const received: unknown[] = [];
   socket.on("message", (message) => received.push(message));
   const closed = new Promise<number>((resolve) => socket.on("close", resolve));

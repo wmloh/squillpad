@@ -1,5 +1,6 @@
 import { access, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import * as Y from "yjs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -17,7 +18,9 @@ import {
 import {
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
+  LEGACY_PAGE_SYNC_SUBPROTOCOL,
   PAGE_UNAVAILABLE_CLOSE_CODE,
+  PROJECT_RELOADED_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_REASON,
   type PageSyncClient,
@@ -32,7 +35,7 @@ import {
   type ProjectSession,
 } from "@squillpad/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 
 import { createHostServer } from "./app.js";
 import {
@@ -54,6 +57,7 @@ import {
 } from "./test-support/host-fixtures.js";
 
 const synchronizationGenerations = new Map<string, string>();
+const LEGACY_INK_ID = "823e4567-e89b-42d3-a456-426614174008";
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -956,6 +960,122 @@ describe("host synchronization", () => {
       }
     });
     await access(join(fixture.root, ".squillpad-runtime", ".gitignore"));
+  });
+
+  it("refuses version 1 clients and recovers mixed legacy and packed runtime ink", async () => {
+    const fixture = await startHost();
+    const generation = fixture.synchronization.status().synchronizationGeneration;
+    const legacySocket = new WebSocket(
+      `${fixture.url}/${generation}:${fixture.projectId}:${fixture.pageId}`,
+      [LEGACY_PAGE_SYNC_SUBPROTOCOL],
+    );
+    let legacyMessages = 0;
+    legacySocket.on("message", () => (legacyMessages += 1));
+    const legacyClose = await new Promise<number>((resolve) =>
+      legacySocket.once("close", (code) => resolve(code)),
+    );
+    expect(legacyClose).toBe(PROJECT_RELOADED_CLOSE_CODE);
+    expect(legacyMessages).toBe(0);
+
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(first);
+    const packed = inkRecord({
+      points: [
+        [0, 0],
+        [20.125, -10.5],
+        [41, 3],
+      ],
+    });
+    replacePageContent(first.document, { canvas: [packed], markdown: {} });
+    const objects = first.document.getMap<Y.Map<unknown>>("objects");
+    expect(objects.get(INK_ID)!.get("points")).toBeInstanceOf(Uint8Array);
+    // A version 1 replica imported by this client contributes nested point arrays.
+    const legacy = inkRecord({
+      id: LEGACY_INK_ID,
+      z: 2,
+      points: [
+        [1, 1],
+        [2, 3],
+      ],
+    });
+    first.document.transact(() => {
+      const shared = new Y.Map<unknown>();
+      for (const [key, value] of Object.entries(legacy)) {
+        shared.set(
+          key,
+          key === "points"
+            ? Y.Array.from(legacy.points.map((point) => Y.Array.from([...point])))
+            : key === "style"
+              ? new Y.Map(Object.entries(legacy.style))
+              : key === "position"
+                ? Y.Array.from([...legacy.position])
+                : value,
+        );
+      }
+      objects.set(LEGACY_INK_ID, shared);
+    });
+    const expected = [packed, legacy];
+    await eventually(async () => {
+      try {
+        const canonical = await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId);
+        return isDeepStrictEqual(canonical.canvas, expected);
+      } catch {
+        return false;
+      }
+    });
+    first.destroy();
+    await fixture.stop();
+
+    const restarted = await restartHost(fixture);
+    const second = client(restarted.url, fixture.projectId, fixture.pageId);
+    await synced(second);
+    expect(materializePageDocument(second.document).canvas).toEqual(expected);
+    replacePageContent(second.document, {
+      canvas: [packed, { ...legacy, position: [5, 6] }],
+      markdown: {},
+    });
+    await eventually(
+      async () =>
+        (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).canvas[1]
+          ?.position[0] === 5,
+    );
+    // Moving the legacy stroke leaves its nested points in place.
+    expect(
+      second.document.getMap<Y.Map<unknown>>("objects").get(LEGACY_INK_ID)!.get("points"),
+    ).toBeInstanceOf(Y.Array);
+    second.destroy();
+    await restarted.stop();
+  });
+
+  it("stops before exchanging state with a host that only speaks version 1", async () => {
+    let received = 0;
+    const legacyHost = new WebSocketServer({
+      port: 0,
+      host: "127.0.0.1",
+      handleProtocols: (protocols) =>
+        protocols.has(LEGACY_PAGE_SYNC_SUBPROTOCOL) ? LEGACY_PAGE_SYNC_SUBPROTOCOL : false,
+    });
+    onTestCleanup(() => new Promise<void>((resolve) => legacyHost.close(() => resolve())));
+    // The first byte is the message type: 0 carries document state, 1 awareness.
+    legacyHost.on("connection", (socket) =>
+      socket.on("message", (message: Buffer) => {
+        if (message[0] !== 1) received += 1;
+      }),
+    );
+    await new Promise<void>((resolve) => legacyHost.once("listening", () => resolve()));
+    const address = legacyHost.address();
+    if (address === null || typeof address === "string") throw new Error("Missing legacy host");
+    const value = liveClient({
+      url: `ws://127.0.0.1:${address.port}`,
+      projectId: "018f1f2e-7c8a-7b1c-8d2e-3f4a5b6c7d8e",
+      pageId: "223e4567-e89b-42d3-a456-426614174001",
+      synchronizationGeneration: "a23e4567-e89b-42d3-a456-426614174009",
+    });
+    replacePageContent(value.document, { canvas: [inkRecord()], markdown: {} });
+    await eventually(() => value.status === "version-mismatch");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(received).toBe(0);
+    expect(value.provider.wsconnected).toBe(false);
   });
 
   it("fences stale host and device CRDT state after a canonical snapshot replacement", async () => {

@@ -211,10 +211,16 @@ it("holds the last valid publication through partial state and repairs it on upd
   layerMap(document).set(layer.id, toShared(layer) as Y.Map<unknown>);
   expect(view.read()!.canvas[1]).toBe(before.canvas[1]);
 
+  // Nested points written by a version 1 replica can arrive partially.
+  objects(document)
+    .get(ink.id)!
+    .set("points", toShared(ink.points) as Y.Array<unknown>);
+  const legacy = view.read()!.canvas[1];
+  expect(legacy).toEqual(before.canvas[1]);
   const points = objects(document).get(ink.id)!.get("points") as Y.Array<Y.Array<number>>;
   const point = points.get(1);
   point.delete(0, 2);
-  expect(view.read()!.canvas[1]).toBe(before.canvas[1]);
+  expect(view.read()!.canvas[1]).toBe(legacy);
   point.insert(0, [20, 30]);
   expect(view.read()!.canvas[1]).toMatchObject({
     points: [

@@ -20,7 +20,10 @@ import {
   markdown,
   objects,
   reconcileMap,
+  reconcileRecord,
+  recordFromShared,
   setMarkdownText,
+  sharedPointCount,
 } from "./shared-page.js";
 import {
   applyRecordOperations,
@@ -36,7 +39,15 @@ export const DEFAULT_CLIENT_LIMIT = 5;
 export const MIN_CLIENT_LIMIT = 1;
 /** The largest client limit a host can configure. */
 export const MAX_CLIENT_LIMIT = 20;
-export const PAGE_SYNC_SUBPROTOCOL = "squillpad";
+/**
+ * Page synchronization WebSocket subprotocol. Version 2 peers store ink points as packed binary
+ * values that version 1 code cannot read. Hosts close version 1 clients as if the project had
+ * been reloaded, which makes them reload into the current client, and version 2 clients stop
+ * syncing with a host that only speaks version 1.
+ */
+export const PAGE_SYNC_SUBPROTOCOL = "squillpad.2";
+/** The subprotocol of clients and hosts that store ink points only as nested arrays. */
+export const LEGACY_PAGE_SYNC_SUBPROTOCOL = "squillpad";
 /** Close code used when no client slot is available. */
 export const CLIENT_LIMIT_CLOSE_CODE = 4429;
 export const CLIENT_LIMIT_CLOSE_REASON = "Client limit reached";
@@ -115,7 +126,7 @@ export function replacePageContent(
         shared = new Y.Map<unknown>();
         objectMap.set(record.id, shared);
       }
-      reconcileMap(shared, record as unknown as Record<string, unknown>, work);
+      reconcileRecord(shared, record as unknown as Record<string, unknown>, work);
     }
 
     const textMap = markdown(document);
@@ -177,7 +188,7 @@ export function reconcilePageContentById(
         shared = new Y.Map<unknown>();
         objectMap.set(id, shared);
       }
-      reconcileMap(shared, after as unknown as Record<string, unknown>);
+      reconcileRecord(shared, after as unknown as Record<string, unknown>);
     }
 
     const textMap = markdown(document);
@@ -210,12 +221,9 @@ export function updateMarkdownSource(
 export function materializePageDocument(document: Y.Doc): SynchronizedPageContent {
   const work = globalThis.__squillpadCanvasMeasurement?.work;
   const records = [...objects(document).values()].map((value) => {
-    if (work !== undefined) {
-      const points = value.get("points");
-      if (points instanceof Y.Array)
-        countCanvasWork(work, "projection.pointsDecoded", points.length);
-    }
-    return fromShared(value);
+    if (work !== undefined)
+      countCanvasWork(work, "projection.pointsDecoded", sharedPointCount(value.get("points")));
+    return recordFromShared(value);
   });
   if (work !== undefined) {
     countCanvasWork(work, "projection.materializations", 1);
@@ -321,5 +329,11 @@ function reconcileLayers(
 export * from "./page-mutation.js";
 export * from "./page-projection.js";
 export * from "./page-sync-client.js";
+export {
+  browserReplicaName,
+  importLegacyBrowserReplica,
+  legacyBrowserReplicaName,
+  LEGACY_REPLICA_ORIGIN,
+} from "./legacy-browser-replica.js";
 export * from "./page-persistence.js";
 export * from "./save-stages.js";

@@ -13,7 +13,15 @@ import {
 } from "@squillpad/core-model";
 import * as Y from "yjs";
 import type { SynchronizedPageContent } from "./index.js";
-import { formatValidationIssues, fromShared, layerMap, markdown, objects } from "./shared-page.js";
+import {
+  formatValidationIssues,
+  fromShared,
+  layerMap,
+  markdown,
+  objects,
+  recordFromShared,
+  sharedPointCount,
+} from "./shared-page.js";
 
 export interface PageDocumentChanges {
   readonly recordIds: ReadonlySet<string>;
@@ -144,11 +152,9 @@ function projectPage(
   const records = projectEntries(previous?.records, recordIds, objectMap, (shared) => {
     if (work !== undefined) {
       countCanvasWork(work, "projection.recordsDecoded", 1);
-      const points = shared.get("points");
-      if (points instanceof Y.Array)
-        countCanvasWork(work, "projection.pointsDecoded", points.length);
+      countCanvasWork(work, "projection.pointsDecoded", sharedPointCount(shared.get("points")));
     }
-    const valid = validateCanvasRecord(fromShared(shared));
+    const valid = validateCanvasRecord(recordFromShared(shared));
     if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
     const record = valid.data;
     return { record, notes: record.kind === "board" ? boardNoteIds(record) : [] };

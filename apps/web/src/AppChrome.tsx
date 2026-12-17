@@ -575,6 +575,8 @@ function syncStatusLabel(status: SynchronizationStatus): string {
       return "Host stopped";
     case "session-revoked":
       return "Signed out";
+    case "version-mismatch":
+      return "Version mismatch";
   }
 }
 
