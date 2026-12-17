@@ -40,6 +40,7 @@ import {
   orderedBoardColumns,
   setBoardCardDetail,
   type CanvasRecord,
+  type CanvasRecordEncoding,
   type NotebookHierarchy,
   type NotebookManifest,
   type SectionManifest,
@@ -1501,13 +1502,16 @@ describe("interrupted operation recovery", () => {
     return await temporaryProjectRoot("squillpad-journal-");
   }
 
-  async function savedPageProject() {
+  async function savedPageProject(encoding: CanvasRecordEncoding = "legacy") {
     const root = await newProjectRoot();
     const session = await createProject(root);
     const sectionId = (await session.loadNotebook()).sectionIds[0] as string;
     const pageId = (await session.loadSection(sectionId)).pageIds[0] as string;
-    await session.savePage(sectionId, pageRevision(pageId, "old"));
     await session.close();
+    await new FileSystemProjectStorage(root, [], { canvasRecordEncoding: encoding }).savePage(
+      sectionId,
+      pageRevision(pageId, "old"),
+    );
     return { root, sectionId, pageId };
   }
 
@@ -1539,9 +1543,10 @@ describe("interrupted operation recovery", () => {
     }
   }
 
-  async function interruptedSave(target: number) {
-    const fixture = await savedPageProject();
+  async function interruptedSave(target: number, encoding: CanvasRecordEncoding = "legacy") {
+    const fixture = await savedPageProject(encoding);
     const storage = new FileSystemProjectStorage(fixture.root, [], {
+      canvasRecordEncoding: encoding,
       beforeOperationStep: interruptAt(target),
     });
     await expect(
@@ -1550,30 +1555,45 @@ describe("interrupted operation recovery", () => {
     return fixture;
   }
 
-  async function countedSaveSteps(): Promise<OperationStep[]> {
-    const { root, sectionId, pageId } = await savedPageProject();
+  async function countedSaveSteps(
+    encoding: CanvasRecordEncoding = "legacy",
+  ): Promise<OperationStep[]> {
+    const { root, sectionId, pageId } = await savedPageProject(encoding);
     const steps: OperationStep[] = [];
     await new FileSystemProjectStorage(root, [], {
+      canvasRecordEncoding: encoding,
       beforeOperationStep: recordSteps(steps),
     }).savePage(sectionId, pageRevision(pageId, "new"));
     return steps;
   }
 
-  it("recovers a complete old or new page after interruption at every save step", async () => {
-    const steps = await countedSaveSteps();
-    expect(steps.map((step) => step.phase)).toEqual([
-      ...Array<string>(4).fill("stage"),
-      "commit",
-      ...Array<string>(4).fill("apply"),
-      "complete",
-    ]);
+  it.each(["legacy", "compact"] as const)(
+    "recovers a complete %s page after interruption at every save step",
+    async (encoding) => {
+      const steps = await countedSaveSteps(encoding);
+      expect(steps.map((step) => step.phase)).toEqual([
+        ...Array<string>(4).fill("stage"),
+        "commit",
+        ...Array<string>(4).fill("apply"),
+        "complete",
+      ]);
 
-    for (const [index, step] of steps.entries()) {
-      const { root, sectionId, pageId } = await interruptedSave(index);
-      const committed = step.phase === "apply" || step.phase === "complete";
-      await expectCompleteRevision(root, sectionId, pageId, committed ? "new" : "old");
-    }
-  });
+      for (const [index, step] of steps.entries()) {
+        const { root, sectionId, pageId } = await interruptedSave(index, encoding);
+        const committed = step.phase === "apply" || step.phase === "complete";
+        const revision = committed ? "new" : "old";
+        await expectCompleteRevision(root, sectionId, pageId, revision);
+        expect(
+          await readFile(
+            join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl"),
+            "utf8",
+          ),
+        ).toBe(
+          serializeCanvasJsonLines(pageRevision(pageId, revision).canvas, undefined, encoding),
+        );
+      }
+    },
+  );
 
   it("fails a live journaled save when an external edit wins before commit", async () => {
     const { root, sectionId, pageId } = await savedPageProject();

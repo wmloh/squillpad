@@ -202,7 +202,8 @@ describe("canvas records", () => {
     expect(compact).toBe(serializeCanvasJsonLines([...records].reverse(), layers, "compact"));
     const bytes = measureCanonicalCanvasRecordBytes(records, "compact");
     const legacyBytes = measureCanonicalCanvasRecordBytes(records);
-    expect(bytes[INK_ID]).toBeLessThan(legacyBytes[INK_ID]!);
+    expect(bytes[INK_ID]).toBeLessThan(legacyBytes[INK_ID]! * 0.7);
+    expect(bytes[MARKDOWN_ID]).toBeLessThan(legacyBytes[MARKDOWN_ID]!);
     expect(bytes[PROJECT_ID]).toBe(legacyBytes[PROJECT_ID]);
     expect(measureCanonicalCanvasBytes(records, layers, "compact")).toBe(
       new TextEncoder().encode(compact).byteLength,

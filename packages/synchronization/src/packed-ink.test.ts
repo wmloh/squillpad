@@ -75,6 +75,11 @@ describe("packed live ink", () => {
     expect(stored).toBeInstanceOf(Uint8Array);
     expect(stored).toEqual(packInkPoints(points));
     expect(materializePageDocument(document).canvas[0]).toEqual(ink(INK_ID, points));
+    const legacy = new Y.Doc();
+    writeLegacyRecord(legacy, ink(INK_ID, points));
+    expect(Y.encodeStateAsUpdate(document).length).toBeLessThan(
+      Y.encodeStateAsUpdate(legacy).length * 0.4,
+    );
 
     // Coordinates the codec cannot represent exactly keep the nested form.
     const unsupported: InkPoint[] = [

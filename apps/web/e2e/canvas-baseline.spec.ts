@@ -185,6 +185,25 @@ for (const { name, viewport, ...seed } of workloads) {
     });
     for (const value of values) {
       expect(value.network.sentYjsUpdate).toBeGreaterThan(0);
+      expect(value.network.sentYjsUpdate).toBeLessThan(512);
+      const work = value.work;
+      for (const [counter, budget] of Object.entries({
+        "history.recordsSerialized": 0,
+        "history.pointsSerialized": 0,
+        "synchronization.recordsReconciled": 1,
+        "synchronization.pointsEncoded": 3,
+        "synchronization.pointsSerializedForComparison": 0,
+        "synchronization.pointsDecodedForComparison": 0,
+        "projection.recordsDecoded": 1,
+        "projection.pointsDecoded": 3,
+        "projection.recordsOrdered": 1,
+        "indexing.recordsIndexed": 1,
+        "indexing.rebuilds": 0,
+        "rendering.inkPathCacheMisses": 1,
+        "rendering.pointsMappedToPaths": 3,
+      })) {
+        expect(work[counter] ?? 0, counter).toBeLessThanOrEqual(budget);
+      }
     }
     const finalBrowser = {
       indexedDb: await page.evaluate(browserUpdatePayload),
@@ -230,6 +249,9 @@ for (const { name, viewport, ...seed } of workloads) {
       environment: {
         browser: browser.version(),
         mode: "headless Chromium, Vite development build, LAN-sharing autosave",
+        ...(process.env.SQUILLPAD_CANVAS_FORMAT === "compact"
+          ? { canonicalFormat: "compact" }
+          : {}),
         revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
         node: process.version,
         platform: platform(),

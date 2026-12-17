@@ -22,9 +22,16 @@ import { HostSynchronizationService } from "../src/host-synchronization.js";
 import { canvasBaselineStorage, seedCanvasBaseline } from "./canvas-baseline.js";
 
 const directory = resolve("../../.squillpad-runtime/e2e");
+const canvasRecordEncoding =
+  process.env.SQUILLPAD_CANVAS_FORMAT === "compact" ? "compact" : "legacy";
+const lanAddress = process.env.SQUILLPAD_E2E_LAN_ADDRESS;
+const lanToken = process.env.SQUILLPAD_E2E_LAN_TOKEN;
+if (lanAddress !== undefined && lanToken === undefined) {
+  throw new Error("SQUILLPAD_E2E_LAN_TOKEN is required for the LAN test listener");
+}
 await mkdir(directory, { recursive: true });
 let root = await temporaryProjectRoot("phase6-");
-let session = await createProject(root);
+let session = await createE2eProject();
 let synchronization!: HostSynchronizationService;
 let sharingEnabled = true;
 let saveGate:
@@ -33,6 +40,7 @@ let saveGate:
 let baselineSeed: Awaited<ReturnType<typeof seedCanvasBaseline>> | undefined;
 const baselineKnownIds = new Set<string>();
 const baselineWrites: Record<string, number> = {};
+let lanHost: ReturnType<typeof createHostServer> | undefined;
 let host = await createE2eHost();
 const server = createServer((request, response) => {
   if (request.url === "/e2e/reset" && request.method === "POST") {
@@ -47,7 +55,7 @@ const server = createServer((request, response) => {
       await session.close();
       await secured.close();
       root = await temporaryProjectRoot("phase6-");
-      session = await createProject(root);
+      session = await createE2eProject();
       sharingEnabled = true;
       host = await createE2eHost();
       secured = await createSecuredHost();
@@ -132,7 +140,7 @@ const server = createServer((request, response) => {
   void (async () => {
     await synchronization.close();
     await session.close();
-    session = await openProject(root);
+    session = await openProject(root, { canvasRecordEncoding });
     host = await createE2eHost();
     response.end("Reopened canonical project");
   })().catch((error: unknown) => {
@@ -148,16 +156,32 @@ const securedServer = createServer((request, response) =>
 securedServer.on("upgrade", (request, socket, head) =>
   secured.host.emit("upgrade", request, socket, head),
 );
+const lanServer =
+  lanAddress === undefined
+    ? undefined
+    : createServer((request, response) => lanHost!.emit("request", request, response));
+lanServer?.on("upgrade", (request, socket, head) =>
+  lanHost!.emit("upgrade", request, socket, head),
+);
+if (lanAddress !== undefined) lanServer?.listen(4273, lanAddress);
 securedServer.listen(4274, "127.0.0.1", () => server.listen(4273, "127.0.0.1"));
 process.on("SIGTERM", () => {
   server.close();
   securedServer.close();
+  lanServer?.close();
   void synchronization.close().then(() => session.close());
   void secured.close();
 });
 
 async function temporaryProjectRoot(prefix: string): Promise<string> {
   return join(await mkdtemp(join(directory, prefix)), "project");
+}
+
+async function createE2eProject() {
+  const created = await createProject(root);
+  if (canvasRecordEncoding === "legacy") return created;
+  await created.close();
+  return openProject(root, { canvasRecordEncoding, decideCanvasMigration: () => "migrate" });
 }
 
 async function createSecuredHost() {
@@ -203,41 +227,38 @@ async function createSecuredHost() {
 
 async function createE2eHost() {
   const hierarchy = new ProjectHierarchyService(session);
+  const saveLivePageContent = hierarchy.saveLivePageContent.bind(hierarchy);
+  hierarchy.saveLivePageContent = async (sectionId, pageId, content, options) => {
+    const gate = saveGate;
+    if (gate !== undefined) {
+      gate.reached = true;
+      await gate.wait;
+    }
+    const started = baselineSeed?.pageIds[0] === pageId ? performance.now() : undefined;
+    const saved = await saveLivePageContent(sectionId, pageId, content, options);
+    if (started !== undefined) {
+      const writeMs = performance.now() - started;
+      for (const { id } of content.canvas) {
+        if (!baselineKnownIds.has(id)) baselineWrites[id] = writeMs;
+        baselineKnownIds.add(id);
+      }
+    }
+    return saved;
+  };
   const notebook = await session.loadNotebook();
   const lanHostingAvailable = readLanHostingEnabled(notebook.settings.metadata);
   synchronization = new HostSynchronizationService({
     hierarchy,
     projectId: notebook.projectId,
     projectRoot: session.projectRoot,
+    canvasRecordEncoding,
     sharingEnabled: lanHostingAvailable && sharingEnabled,
     // Short enough for browser checks to observe idle room release.
     idleRoomReleaseMs: 1_000,
     autosaveIntervalSeconds:
       readAutosaveIntervalSeconds(notebook.settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-    materializePage: async (sectionId, pageId, content) => {
-      const gate = saveGate;
-      if (gate !== undefined) {
-        gate.reached = true;
-        await gate.wait;
-      }
-      const writeStarted = performance.now();
-      await hierarchy.savePageContent(
-        sectionId,
-        pageId,
-        content.canvas,
-        content.markdown,
-        content.layers,
-      );
-      if (baselineSeed?.pageIds[0] === pageId) {
-        const writeMs = performance.now() - writeStarted;
-        for (const { id } of content.canvas) {
-          if (!baselineKnownIds.has(id)) baselineWrites[id] = writeMs;
-          baselineKnownIds.add(id);
-        }
-      }
-    },
   });
-  return createHostServer({
+  const hostOptions = {
     hierarchy,
     synchronization,
     ...projectMaintenanceOptions(session, hierarchy, synchronization),
@@ -260,5 +281,15 @@ async function createE2eHost() {
     },
     setClientLimit: async (limit) => synchronization.setClientLimit(limit),
     allowedOrigins: ["http://127.0.0.1:5273"],
-  });
+  } satisfies Parameters<typeof createHostServer>[0];
+  if (lanAddress !== undefined && lanToken !== undefined) {
+    lanHost = createHostServer({
+      ...hostOptions,
+      token: lanToken,
+      sharingEnabled: () => lanHostingAvailable && sharingEnabled,
+      allowedOrigins: [`http://${lanAddress}:4273`],
+      webRoot: resolve(process.env.SQUILLPAD_E2E_WEB_ROOT ?? "../web/dist"),
+    });
+  }
+  return createHostServer(hostOptions);
 }
