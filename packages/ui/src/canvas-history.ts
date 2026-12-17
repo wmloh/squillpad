@@ -5,6 +5,7 @@ import {
   orderedLayers,
   type CanvasLayer,
 } from "@squillpad/core-model";
+import type { CanvasElementsChange } from "./canvas-element-changes";
 import type {
   CanvasElement,
   MarkdownColorStyleLibrary,
@@ -66,15 +67,21 @@ const deleteValueAt = (value: MutableContainer, key: string): void => {
 };
 
 function diff(before: unknown, after: unknown, path: string[] = []): Change[] {
-  if (equal(before, after)) return [];
+  if (before === after) return [];
   if (container(before) && container(after)) {
     if (Array.isArray(before) !== Array.isArray(after)) return [{ path, before, after }];
     if (Array.isArray(before) && before.length !== (after as unknown[]).length) {
       return [{ path, before, after }];
     }
-    return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) =>
-      diff(valueAt(before, key), valueAt(after, key), [...path, key]),
-    );
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) => {
+      if (
+        key === "height" &&
+        valueAt(before, "kind") === "markdown" &&
+        valueAt(after, "kind") === "markdown"
+      )
+        return [];
+      return diff(valueAt(before, key), valueAt(after, key), [...path, key]);
+    });
   }
   return [{ path, before, after }];
 }
@@ -88,9 +95,47 @@ function state(snapshot: PageSnapshot) {
   };
 }
 
-export interface CanvasHistorySnapshot extends PageSnapshot {
+interface SharedHistoryValues {
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
   readonly profileDrawingPalettes: ProfileDrawingPalettes;
+}
+
+type CanvasHistoryValues = SharedHistoryValues & Pick<PageSnapshot, "sources">;
+
+export interface CanvasHistorySnapshot extends PageSnapshot, SharedHistoryValues {}
+
+function mutationChanges(
+  pageId: string,
+  mutation: CanvasElementsChange,
+  before: CanvasHistoryValues,
+  after: CanvasHistoryValues,
+): CanvasChange[] {
+  const elements = ["page", "elements"];
+  return [
+    ...mutation.inserted.map((record) => ({
+      pageId,
+      path: [...elements, record.id],
+      before: undefined,
+      after: record,
+    })),
+    ...mutation.updated.flatMap(({ before, after }) =>
+      diff(before, after, [...elements, after.id]).map((change) => ({ ...change, pageId })),
+    ),
+    ...mutation.removed.map((record) => ({
+      pageId,
+      path: [...elements, record.id],
+      before: record,
+      after: undefined,
+    })),
+    ...diff(before.sources, after.sources, ["page", "sources"]).map((change) => ({
+      ...change,
+      pageId,
+    })),
+    ...diff(before.markdownColorStyles, after.markdownColorStyles, ["markdownColorStyles"]),
+    ...diff(before.profileDrawingPalettes, after.profileDrawingPalettes, [
+      "profileDrawingPalettes",
+    ]),
+  ];
 }
 
 function canvasState(snapshot: CanvasHistorySnapshot) {
@@ -174,6 +219,18 @@ export class CanvasHistory {
     time = Date.now(),
   ): void {
     this.recordChanges(pageId, canvasChanges(pageId, before, after), group, time);
+  }
+
+  /** Records an element mutation with any accompanying source or shared-setting changes. */
+  recordMutation(
+    pageId: string,
+    mutation: CanvasElementsChange,
+    before: CanvasHistoryValues,
+    after: CanvasHistoryValues,
+    group?: string,
+    time = Date.now(),
+  ): void {
+    this.recordChanges(pageId, mutationChanges(pageId, mutation, before, after), group, time);
   }
 
   recordMarkdownSource(
@@ -289,24 +346,39 @@ function applyEntry(
   entry: CanvasEntry,
   current: CanvasHistorySnapshot,
 ): { readonly snapshot: CanvasHistorySnapshot; readonly applied: CanvasChange[] } {
-  const next = structuredClone(canvasState(current));
+  const next = canvasState(current);
   const applied: CanvasChange[] = [];
+  const owned = new WeakSet<MutableContainer>([
+    next,
+    next.page,
+    next.page.elements,
+    next.page.layers,
+  ]);
   for (const change of entry.changes) {
     let target: MutableContainer = next;
-    let reachable = true;
+    const ancestors: [string, MutableContainer][] = [];
     for (const key of change.path.slice(0, -1)) {
       const child = valueAt(target, key);
-      if (!container(child)) {
-        reachable = false;
-        break;
-      }
+      if (!container(child)) break;
+      ancestors.push([key, child]);
       target = child;
     }
-    if (!reachable) continue;
+    if (ancestors.length !== change.path.length - 1) continue;
     const key = change.path.at(-1)!;
     if (!equal(valueAt(target, key), change.after)) continue;
+    // Copy only the shared containers along the path of a change that passed its conflict check.
+    target = next;
+    for (const [parentKey, child] of ancestors) {
+      let writable = child;
+      if (!owned.has(child)) {
+        writable = Array.isArray(child) ? [...child] : { ...child };
+        setValueAt(target, parentKey, writable);
+        owned.add(writable);
+      }
+      target = writable;
+    }
     if (change.before === undefined) deleteValueAt(target, key);
-    else setValueAt(target, key, structuredClone(change.before));
+    else setValueAt(target, key, change.before);
     applied.push({ ...change, before: change.after, after: change.before });
   }
   // A remote edit may have created a new dependency on a layer or removed its target.

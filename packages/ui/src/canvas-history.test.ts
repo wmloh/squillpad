@@ -15,6 +15,7 @@ import {
   type MarkdownColors,
 } from "@squillpad/core-model";
 import { deleteLayer, layerView, orderWithinLayers } from "./canvas-layers";
+import { describeElementChanges, reconcileElementSources } from "./canvas-element-changes";
 import { CanvasHistory, type CanvasHistorySnapshot, type PageSnapshot } from "./canvas-history";
 import { createInkRecord, DEFAULT_INK_STYLE } from "./ink-engine";
 import { createShapeRecord } from "./drawing-tools";
@@ -254,21 +255,58 @@ describe("canvas history", () => {
       ...initial,
       elements: moveElements(initial.elements, new Set(["text"]), { x: 10, y: 10 }),
     };
-    history.record("page-a", canvasSnapshot(initial), canvasSnapshot(moved));
+    history.recordMutation(
+      "page-a",
+      describeElementChanges(initial.elements, moved.elements),
+      canvasSnapshot(initial),
+      canvasSnapshot(moved),
+    );
     const remote = {
       ...moved,
       elements: moved.elements.map((element) =>
         element.id === "text"
-          ? { ...element, position: [999, element.position[1]] as const }
+          ? { ...element, height: 123, position: [999, element.position[1]] as const }
           : element,
       ),
       sources: { text: "Remote typing" },
     };
     const undone = history.undo("page-a", canvasSnapshot(remote));
     expect(undone.elements[0]?.position).toEqual([999, 20]);
+    expect(undone.elements[0]).toMatchObject({ height: 123 });
+    expect(undone.elements[1]).toBe(ink);
     expect(undone.sources.text).toBe("Remote typing");
     expect(history.redo("page-a", undone).elements[0]?.position).toEqual([999, 30]);
   });
+});
+
+it("restores a removed board and its card notes from mutation history", () => {
+  let counter = 0;
+  const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+  const board = createBoardRecord("board", { x: 0, y: 0 }, nextId);
+  const [column] = orderedBoardColumns(board);
+  const withCard = addBoardCard(board, column![0], "card", "With notes");
+  const withNotes: BoardCanvasRecord = {
+    ...withCard,
+    cards: { card: { ...withCard.cards.card!, notes: true } },
+  };
+  const before = canvasSnapshot({
+    elements: [withNotes, text],
+    sources: { card: "Notes", text: "Text" },
+  });
+  const change = describeElementChanges(before.elements, [text]);
+  const after = {
+    ...before,
+    elements: [text],
+    sources: reconcileElementSources(change, before.sources),
+  };
+  const history = new CanvasHistory();
+  history.recordMutation("page", change, before, after);
+
+  expect(after.sources).toEqual({ text: "Text" });
+  const undone = history.undo("page", after);
+  expect(undone.elements.find((element) => element.id === board.id)).toBe(withNotes);
+  expect(undone.sources).toEqual(before.sources);
+  expect(history.redo("page", undone)).toEqual(after);
 });
 
 it("records only local deltas when external changes arrive during a long gesture", () => {
@@ -277,13 +315,27 @@ it("records only local deltas when external changes arrive during a long gesture
     ...initial,
     elements: moveElements(initial.elements, new Set(["text"]), { x: 5, y: 0 }),
   };
-  history.record("page-a", canvasSnapshot(initial), canvasSnapshot(first), "gesture", 0);
+  history.recordMutation(
+    "page-a",
+    describeElementChanges(initial.elements, first.elements),
+    canvasSnapshot(initial),
+    canvasSnapshot(first),
+    "gesture",
+    0,
+  );
   const external = { ...first, sources: { text: "Remote edit during drag" } };
   const last = {
     ...external,
     elements: moveElements(external.elements, new Set(["text"]), { x: 5, y: 0 }),
   };
-  history.record("page-a", canvasSnapshot(external), canvasSnapshot(last), "gesture", 0);
+  history.recordMutation(
+    "page-a",
+    describeElementChanges(external.elements, last.elements),
+    canvasSnapshot(external),
+    canvasSnapshot(last),
+    "gesture",
+    0,
+  );
   const undone = history.undo("page-a", canvasSnapshot(last));
   expect(undone.elements).toEqual(initial.elements);
   expect(undone.sources.text).toBe("Remote edit during drag");

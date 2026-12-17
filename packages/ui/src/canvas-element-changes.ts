@@ -1,4 +1,4 @@
-import type { CanvasElement } from "@squillpad/core-model";
+import { markdownSourceIds, type CanvasElement } from "@squillpad/core-model";
 
 /** One element as it stood before a canvas edit and after it. */
 export interface CanvasElementUpdate {
@@ -31,4 +31,30 @@ export function describeElementChanges(
     else if (old !== element) updated.push({ before: old, after: element });
   }
   return { inserted, updated, removed: [...previous.values()] };
+}
+
+/** Keeps sources in step with Markdown blocks and board notes owned by the edited records. */
+export function reconcileElementSources(
+  change: CanvasElementsChange,
+  sources: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const before = [...change.removed];
+  const after = [...change.inserted];
+  for (const update of change.updated) {
+    if (update.before.kind === update.after.kind) {
+      if (update.before.kind !== "board") continue;
+      if (update.after.kind === "board" && update.before.cards === update.after.cards) continue;
+    }
+    before.push(update.before);
+    after.push(update.after);
+  }
+  const beforeIds = markdownSourceIds(before);
+  const afterIds = new Set(markdownSourceIds(after));
+  const removed = beforeIds.filter((id) => !afterIds.has(id) && Object.hasOwn(sources, id));
+  const missing = [...afterIds].filter((id) => !Object.hasOwn(sources, id));
+  if (removed.length === 0 && missing.length === 0) return sources;
+  const next = { ...sources };
+  for (const id of removed) delete next[id];
+  for (const id of missing) next[id] = "";
+  return next;
 }

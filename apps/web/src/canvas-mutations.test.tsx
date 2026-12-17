@@ -10,6 +10,7 @@ import {
   recordOperations,
 } from "@squillpad/synchronization";
 import {
+  createInkRecord,
   DEFAULT_DRAWING_PREFERENCES,
   SpatialCanvas,
   type CanvasElementsChange,
@@ -117,12 +118,12 @@ function mount(document: ReturnType<typeof createPageDocument>, projectBack: boo
   const show = () =>
     render({ elements: materializePageDocument(document).canvas, layers, onElementsChange });
   show();
-  return changes;
+  return { changes, show };
 }
 
 it("describes each canvas edit by ID and leaves hidden and locked records untouched", () => {
   const document = createPageDocument({ layers, canvas: [locked, hidden], markdown: {} });
-  const changes = mount(document, true);
+  const { changes } = mount(document, true);
   for (const y of [100, 200, 300]) stroke(y);
 
   expect(changes).toHaveLength(3);
@@ -139,7 +140,7 @@ it("describes each canvas edit by ID and leaves hidden and locked records untouc
 
 it("keeps an earlier stroke when a second one is drawn before the page projection returns", () => {
   const document = createPageDocument({ layers, canvas: [locked, hidden], markdown: {} });
-  const changes = mount(document, false);
+  const { changes } = mount(document, false);
   stroke(100);
   stroke(200);
 
@@ -149,4 +150,65 @@ it("keeps an earlier stroke when a second one is drawn before the page projectio
   expect(new Set(inserted).size).toBe(2);
   const ids = materializePageDocument(document).canvas.map((record) => record.id);
   expect(ids).toEqual(expect.arrayContaining([locked.id, hidden.id, ...inserted]));
+});
+
+it("undoes and redoes a stroke across remote edits without serializing background ink", () => {
+  const background = createInkRecord(
+    "d23e4567-e89b-42d3-a456-426614174013",
+    1,
+    Array.from({ length: 1000 }, (_, index) => [400 + index, 300 + (index % 10)] as const),
+  );
+  const document = createPageDocument({
+    layers,
+    canvas: [locked, hidden, background],
+    markdown: {},
+  });
+  const { changes, show } = mount(document, true);
+  const work: Record<string, number> = {};
+  vi.stubGlobal("__squillpadCanvasMeasurement", { work });
+
+  stroke(100);
+  const added = changes[0]!.inserted[0]!;
+  expect(added.kind).toBe("ink");
+  expect(changes[0]!.updated).toEqual([]);
+  expect(work["history.pointsSerialized"] ?? 0).toBe(0);
+
+  const remoteMove = (x: number) => {
+    applyPageMutation(
+      document,
+      {
+        kind: "batch",
+        operations: [{ type: "patch", id: background.id, set: { position: [x, 300] } }],
+      },
+      "remote",
+    );
+    show();
+  };
+  const clickHistory = (label: string) => {
+    const button = [
+      ...container.querySelectorAll<HTMLButtonElement>(".canvas-history-group button"),
+    ].find((button) => button.querySelector(".canvas-toolbar-label")?.textContent === label)!;
+    expect(button.disabled).toBe(false);
+    act(() => button.click());
+  };
+  const records = () => materializePageDocument(document).canvas;
+
+  remoteMove(500);
+  clickHistory("Undo");
+  expect(changes[1]).toEqual({ inserted: [], updated: [], removed: [added] });
+  expect(records().find((record) => record.id === added.id)).toBeUndefined();
+  expect(records().find((record) => record.id === background.id)?.position).toEqual([500, 300]);
+
+  remoteMove(600);
+  clickHistory("Redo");
+  expect(changes[2]).toEqual({ inserted: [added], updated: [], removed: [] });
+  expect(records().find((record) => record.id === added.id)).toEqual(added);
+  expect(records().find((record) => record.id === background.id)).toEqual({
+    ...background,
+    position: [600, 300],
+  });
+  // Preview and undo may compare the inserted record with its synchronized copy.
+  expect(work["history.pointsSerialized"] ?? 0).toBeLessThanOrEqual(
+    added.kind === "ink" ? 4 * added.points.length : 0,
+  );
 });

@@ -54,6 +54,7 @@ import {
   insertElement,
   insertTextBoxGroupBlock,
   isLockedElement,
+  markdownSourceIds,
   moveShapeEditPoint,
   arrowPoints,
   preserveLockedElements,
@@ -217,7 +218,11 @@ import {
   type KanbanCanvasServices,
 } from "./KanbanBoard";
 import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
-import { describeElementChanges, type CanvasElementsChange } from "./canvas-element-changes";
+import {
+  describeElementChanges,
+  reconcileElementSources,
+  type CanvasElementsChange,
+} from "./canvas-element-changes";
 import {
   describeCanvasOperationFailure,
   type CanvasOperation,
@@ -491,14 +496,18 @@ function SpatialCanvasImpl(
     publishedElementsRef.current = allElements;
   }
   const publish = useCallback(
-    (records: readonly CanvasElement[], nextLayers?: readonly CanvasLayer[]) => {
-      if (publishElements === undefined) return;
+    (
+      records: readonly CanvasElement[],
+      nextLayers?: readonly CanvasLayer[],
+      recordMutation?: (change: CanvasElementsChange) => void,
+    ) => {
       const change =
         nextLayers === undefined
           ? describeElementChanges(publishedElementsRef.current, records)
           : undefined;
       publishedElementsRef.current = records;
-      publishElements(records, nextLayers, change);
+      if (change !== undefined) recordMutation?.(change);
+      publishElements?.(records, nextLayers, change);
     },
     [publishElements],
   );
@@ -566,7 +575,8 @@ function SpatialCanvasImpl(
     return false;
   };
   const emitElements = useCallback(
-    (records: readonly CanvasElement[]) => publish(view.canonical(records, activeLayer.id)),
+    (records: readonly CanvasElement[], recordMutation?: (change: CanvasElementsChange) => void) =>
+      publish(view.canonical(records, activeLayer.id), undefined, recordMutation),
     [publish, view, activeLayer.id],
   );
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -1025,25 +1035,38 @@ function SpatialCanvasImpl(
 
   const canvasHistory = canvasSession.history;
   const gestureHistoryRef = useRef<string | undefined>(undefined);
-  const snapshot = (): CanvasHistorySnapshot => ({
-    layers,
-    elements: view.canonical(elementsRef.current, activeLayer.id),
+  const historyValues = () => ({
     sources: sourcesRef.current,
     markdownColorStyles: markdownColorStylesRef.current,
     profileDrawingPalettes: profileDrawingPalettesRef.current,
   });
-  const setElementRefs = useCallback(
-    (next: readonly CanvasElement[]) => {
-      elementsRef.current = next;
-      sourcesRef.current = Object.fromEntries(
-        view
-          .canonical(next, activeLayer.id)
-          .filter((element) => element.kind === "markdown")
-          .map((element) => [element.id, sourcesRef.current[element.id] ?? ""]),
+  const snapshot = (): CanvasHistorySnapshot => ({
+    ...historyValues(),
+    layers,
+    elements: publishedElementsRef.current,
+  });
+  const recordMutation =
+    (before: ReturnType<typeof historyValues>, group?: string) =>
+    (change: CanvasElementsChange) => {
+      sourcesRef.current = reconcileElementSources(change, sourcesRef.current);
+      canvasHistory.recordMutation(
+        pageId,
+        change,
+        before,
+        historyValues(),
+        group,
+        group === undefined ? Date.now() : 0,
       );
-    },
-    [view, activeLayer.id],
-  );
+    };
+  const recordAndEmit = (
+    before: ReturnType<typeof historyValues>,
+    records?: readonly CanvasElement[],
+    group?: string,
+  ) => {
+    const record = recordMutation(before, group);
+    if (records === undefined) record({ inserted: [], updated: [], removed: [] });
+    else emitElements(records, record);
+  };
   const setMarkdownColorStylesValue = (next: MarkdownColorStyleLibrary) => {
     markdownColorStylesRef.current = next;
     if (controlledMarkdownColorStyles === undefined) setLocalMarkdownColorStyles(next);
@@ -1072,7 +1095,6 @@ function SpatialCanvasImpl(
     return requested.map((record) => byId.get(record.id) ?? record);
   };
   const commitCanvasChange = (
-    before: CanvasHistorySnapshot,
     next: {
       readonly elements?: readonly CanvasElement[];
       readonly markdownColorStyles?: MarkdownColorStyleLibrary;
@@ -1080,35 +1102,28 @@ function SpatialCanvasImpl(
     },
     group?: string,
   ) => {
+    const before = historyValues();
     const records =
       next.elements !== undefined && acceptsPageGeometry(next.elements) ? next.elements : undefined;
-    if (records !== undefined) setElementRefs(records);
+    if (records !== undefined) elementsRef.current = records;
     if (next.markdownColorStyles !== undefined) {
       setMarkdownColorStylesValue(next.markdownColorStyles);
     }
     if (next.profileDrawingPalettes !== undefined) {
       updateProfileDrawingPalettes(next.profileDrawingPalettes);
     }
-    canvasHistory.record(pageId, before, snapshot(), group, group === undefined ? Date.now() : 0);
-    if (records !== undefined) emitElements?.(records);
+    recordAndEmit(before, records, group);
   };
   const onElementsChange = (requested: readonly CanvasElement[], fitNew = true) => {
     if (readOnlyRef.current) return false;
-    const before = snapshot();
+    const before = historyValues();
     if (requested.some((element) => !view.originals.has(element.id)) && !canInsert()) return false;
     // Edits never change locked objects; only the lock commands bypass this.
     const preserved = preserveLockedElements(elementsRef.current, requested);
     const next = fitNew ? fitAdditions(elementsRef.current, preserved) : preserved;
     if (next === undefined || !acceptsPageGeometry(next)) return false;
-    setElementRefs(next);
-    canvasHistory.record(
-      pageId,
-      before,
-      snapshot(),
-      gestureHistoryRef.current,
-      gestureHistoryRef.current ? 0 : Date.now(),
-    );
-    emitElements?.(next);
+    elementsRef.current = next;
+    recordAndEmit(before, next, gestureHistoryRef.current);
     return true;
   };
   useEffect(() => {
@@ -1135,14 +1150,13 @@ function SpatialCanvasImpl(
       const { markdownStyleId: _removed, ...original } = element;
       return original;
     });
-    setElementRefs(next);
-    emitElements?.(next);
+    elementsRef.current = next;
+    emitElements(next);
   }, [
     controlledMarkdownColorStyles,
     effectiveMarkdownColorStyles.styles,
     elements,
     emitElements,
-    setElementRefs,
     readOnly,
   ]);
   const updateGeometryPreview = (preview: GeometryPreview | undefined) => {
@@ -1183,9 +1197,9 @@ function SpatialCanvasImpl(
   };
   const updateMarkdownColorStyles = (next: MarkdownColorStyleLibrary, group?: string) => {
     if (readOnlyRef.current) return;
-    const before = snapshot();
+    const before = historyValues();
     setMarkdownColorStylesValue(next);
-    canvasHistory.record(pageId, before, snapshot(), group, group === undefined ? Date.now() : 0);
+    recordAndEmit(before, undefined, group);
   };
   const onMarkdownSourceChange = (id: string, source: string) => {
     if (readOnlyRef.current) return;
@@ -1235,7 +1249,7 @@ function SpatialCanvasImpl(
   const addMarkdownSource = (source: string, position: Point) => {
     if (readOnlyRef.current || !canInsert()) return;
     const id = randomId();
-    const before = snapshot();
+    const before = historyValues();
     const element = createElement(
       "markdown",
       id,
@@ -1246,8 +1260,7 @@ function SpatialCanvasImpl(
     if (next === undefined) return;
     elementsRef.current = next;
     sourcesRef.current = { ...sourcesRef.current, [id]: source };
-    canvasHistory.record(pageId, before, snapshot());
-    emitElements?.(next);
+    recordAndEmit(before, next);
     emitSource?.(id, source);
     if (fullscreen)
       centerCanvasElement(
@@ -1344,7 +1357,11 @@ function SpatialCanvasImpl(
       setLocalMarkdownColorStyles(next.markdownColorStyles);
     }
     if (palettesChanged) setLocalProfileDrawingPalettes(next.profileDrawingPalettes);
-    for (const [id, source] of Object.entries(next.sources)) emitSource?.(id, source);
+    if (next.sources !== before.sources) {
+      for (const [id, source] of Object.entries(next.sources)) {
+        if (before.sources[id] !== source) emitSource?.(id, source);
+      }
+    }
     publish(
       next.elements,
       JSON.stringify(next.layers ?? DEFAULT_LAYERS) === JSON.stringify(layers)
@@ -1980,13 +1997,15 @@ function SpatialCanvasImpl(
     for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
     elementsRef.current = [...elementsRef.current, ...copies];
     gestureHistoryRef.current = undefined;
-    canvasHistory.record(pageId, before, {
-      ...before,
-      layers: match.layers,
-      elements: canonical,
-      sources,
-    });
-    publish(canonical, match.changed ? match.layers : undefined);
+    if (match.changed) {
+      canvasHistory.record(pageId, before, {
+        ...before,
+        layers: match.layers,
+        elements: canonical,
+        sources,
+      });
+      publish(canonical, match.layers);
+    } else publish(canonical, undefined, recordMutation(before));
     setSelectedIds(new Set(copies.map((element) => element.id)));
     setTool("select");
   };
@@ -2072,13 +2091,13 @@ function SpatialCanvasImpl(
       randomId,
     );
     if (nextBoard === board) return false;
-    const before = snapshot();
+    const before = historyValues();
     const replaced = elementsRef.current.map((element) =>
       element.id === boardId ? nextBoard : element,
     );
     const next = removeId === undefined ? replaced : deleteElements(replaced, new Set([removeId]));
     if (!acceptsPageGeometry(next)) return false;
-    setElementRefs(next);
+    elementsRef.current = next;
     const notes = entries.filter(
       ([id, draft]) => draft.notes !== undefined && nextBoard.cards[id] !== undefined,
     );
@@ -2086,8 +2105,7 @@ function SpatialCanvasImpl(
       sourcesRef.current = { ...sourcesRef.current, [id]: draft.notes! };
     }
     gestureHistoryRef.current = undefined;
-    canvasHistory.record(pageId, before, snapshot());
-    emitElements?.(next);
+    recordAndEmit(before, next);
     for (const [id, draft] of notes) emitSource?.(id, draft.notes!);
     setSelectedIds(new Set([boardId]));
     return true;
@@ -2131,7 +2149,7 @@ function SpatialCanvasImpl(
     }
     const world = viewportToWorld(localPoint(client.x, client.y), cameraRef.current);
     const id = randomId();
-    const before = snapshot();
+    const before = historyValues();
     const note = createElement(
       "markdown",
       id,
@@ -2146,11 +2164,10 @@ function SpatialCanvasImpl(
     );
     const next = fitAdditions(elementsRef.current, requested);
     if (next === undefined || !acceptsPageGeometry(next)) return;
-    setElementRefs(next);
+    elementsRef.current = next;
     sourcesRef.current = { ...sourcesRef.current, [id]: source };
     gestureHistoryRef.current = undefined;
-    canvasHistory.record(pageId, before, snapshot());
-    emitElements?.(next);
+    recordAndEmit(before, next);
     emitSource?.(id, source);
     setSelectedIds(new Set([id]));
   };
@@ -2171,7 +2188,6 @@ function SpatialCanvasImpl(
     if (readOnlyRef.current) return;
     const currentLibrary = markdownColorStylesRef.current;
     if (!currentLibrary.styles.some((style) => style.id === styleId)) return;
-    const before = snapshot();
     const styles = currentLibrary.styles.filter((style) => style.id !== styleId);
     const nextLibrary =
       currentLibrary.defaultStyleId === styleId ? { styles } : { ...currentLibrary, styles };
@@ -2180,7 +2196,7 @@ function SpatialCanvasImpl(
       const { markdownStyleId: _removed, ...original } = element;
       return original;
     });
-    commitCanvasChange(before, {
+    commitCanvasChange({
       markdownColorStyles: nextLibrary,
       elements: nextElements,
     });
@@ -3720,7 +3736,7 @@ function SpatialCanvasImpl(
       locked,
     );
     if (next.every((element, index) => element === elementsRef.current[index])) return;
-    commitCanvasChange(snapshot(), { elements: next });
+    commitCanvasChange({ elements: next });
   };
 
   const setShapePreference = (
@@ -3899,7 +3915,6 @@ function SpatialCanvasImpl(
     patch: Partial<DrawingPaletteSlot>,
     group?: string,
   ): DrawingPaletteSlot => {
-    const before = snapshot();
     const nextPalettes = updatePalette(kind, (palette) => {
       const currentSlot = palette.slots[index] ?? palette.slots[0]!;
       const nextSlot: DrawingPaletteSlot = {
@@ -3932,7 +3947,6 @@ function SpatialCanvasImpl(
     const nextElements =
       nextPalette.selectedIndex === index ? elementsForPaletteStyle(kind, appliedPatch) : undefined;
     commitCanvasChange(
-      before,
       {
         profileDrawingPalettes: nextPalettes,
         ...(nextElements === undefined ? {} : { elements: nextElements }),
@@ -3954,7 +3968,6 @@ function SpatialCanvasImpl(
     anchor?: HTMLElement,
   ) => {
     if (readOnlyRef.current) return;
-    const before = snapshot();
     const current = profileDrawingPalettesRef.current;
     const palette = current[kind];
     const boundedIndex = Math.min(palette.slots.length - 1, Math.max(0, Math.round(index)));
@@ -3970,7 +3983,7 @@ function SpatialCanvasImpl(
       paletteEditorAnchorRef.current = anchor;
       togglePaletteEditorMenu(kind);
     } else if (!wasSelected) closePaletteEditorMenu(kind);
-    commitCanvasChange(before, {
+    commitCanvasChange({
       profileDrawingPalettes: nextPalettes,
       ...(nextElements === undefined ? {} : { elements: nextElements }),
     });
@@ -3981,10 +3994,9 @@ function SpatialCanvasImpl(
     if (readOnlyRef.current) return;
     const palette = profileDrawingPalettesRef.current[kind];
     if (!canAddPaletteSlot(palette)) return;
-    const before = snapshot();
     const slot = palette.slots[palette.selectedIndex] ?? palette.slots[0]!;
     const nextPalettes = updatePalette(kind, (value) => addPaletteSlot(value, slot));
-    commitCanvasChange(before, { profileDrawingPalettes: nextPalettes });
+    commitCanvasChange({ profileDrawingPalettes: nextPalettes });
     // Open once the new swatch has rendered, so the editor can grow from it.
     requestAnimationFrame(() => {
       paletteEditorAnchorRef.current = anchor?.();
@@ -3996,9 +4008,8 @@ function SpatialCanvasImpl(
     if (readOnlyRef.current) return;
     const palette = profileDrawingPalettesRef.current[kind];
     if (!canRemovePaletteSlot(palette)) return;
-    const before = snapshot();
     closePaletteEditorMenu(kind);
-    commitCanvasChange(before, {
+    commitCanvasChange({
       profileDrawingPalettes: updatePalette(kind, (value) => removePaletteSlot(value, index)),
     });
   };
@@ -4130,7 +4141,7 @@ function SpatialCanvasImpl(
     },
     applyBatch: (batch) => {
       if (!canInsert()) return;
-      const before = snapshot();
+      const before = historyValues();
       const next = applyClipboardBatch(
         { elements: elementsRef.current, sources: sourcesRef.current },
         batch,
@@ -4140,8 +4151,7 @@ function SpatialCanvasImpl(
       sourcesRef.current = next.sources;
       for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
       elementsRef.current = placed;
-      canvasSession.history.record(pageId, before, snapshot());
-      emitElements?.(placed);
+      recordAndEmit(before, placed);
       setSelectedIds(new Set(batch.elements.map((element) => element.id)));
     },
     deleteSelection: (ids) => {
@@ -4169,10 +4179,9 @@ function SpatialCanvasImpl(
       for (const [id, source] of Object.entries(newSources)) emitSource?.(id, source);
     }
     const sources = Object.fromEntries(
-      nextElements
-        .filter((element) => element.kind === "markdown")
-        .map((element) => [element.id, sourcesRef.current[element.id] ?? ""]),
+      markdownSourceIds(nextElements).map((id) => [id, sourcesRef.current[id] ?? ""]),
     );
+    sourcesRef.current = sources;
     canvasHistory.record(
       pageId,
       before,
