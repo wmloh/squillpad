@@ -4,10 +4,9 @@ import {
   PageSyncClient,
   createPageDocument,
   isPageDocumentEmpty,
-  materializePageDocument,
   PageMutationError,
   applyPageMutation,
-  observePageDocument,
+  observePageProjection,
   recordOperations,
   updateMarkdownSource,
   type PageSaveProgress,
@@ -272,29 +271,21 @@ export function useLivePages({
         const document = createPageDocument();
         const recordPageEdit = () => markPageDirty(pageId);
         document.on("update", recordPageEdit);
-        const publishDocument = () => {
-          try {
-            const content = materializePageDocument(document);
-            const current = pagesRef.current[pageId];
-            if (current === undefined) return;
-            pagesRef.current = {
-              ...pagesRef.current,
-              [pageId]: {
-                manifest: current.manifest,
-                ...content,
-                markdown: {
-                  ...content.markdown,
-                  ...pendingMarkdownRef.current.get(pageId),
-                  ...pendingSynchronizedMarkdownRef.current.get(pageId),
-                },
-              },
-            };
-            setPages(pagesRef.current);
-          } catch {
-            // A remote update is projected only after it forms a complete valid page.
-          }
-        };
-        const disposePageObserver = observePageDocument(document, publishDocument);
+        const projection = observePageProjection(document, (content) => {
+          const current = pagesRef.current[pageId];
+          if (current === undefined) return;
+          const pending = pendingMarkdownRef.current.get(pageId);
+          const synchronized = pendingSynchronizedMarkdownRef.current.get(pageId);
+          const markdown =
+            pending === undefined && synchronized === undefined
+              ? content.markdown
+              : { ...content.markdown, ...pending, ...synchronized };
+          pagesRef.current = {
+            ...pagesRef.current,
+            [pageId]: { manifest: current.manifest, ...content, markdown },
+          };
+          setPages(pagesRef.current);
+        });
         const client = new PageSyncClient({
           document,
           pageId,
@@ -333,7 +324,7 @@ export function useLivePages({
           if (status === "synchronized") {
             handleRemoteHostReconnected();
             flushPendingMarkdown(pageId);
-            publishDocument();
+            projection.refresh();
             setReadyPageIds((current) => new Set(current).add(pageId));
           }
         });
@@ -345,7 +336,7 @@ export function useLivePages({
           document,
           disposeObserver: () => {
             document.off("update", recordPageEdit);
-            disposePageObserver();
+            projection.dispose();
             disposePresenceObserver();
             disposeStatusObserver();
             disposeSaveProgressObserver();
@@ -355,7 +346,7 @@ export function useLivePages({
         void client.persistence?.whenSynced.then(() => {
           if (livePagesRef.current.get(pageId) !== livePage) return;
           if (!isPageDocumentEmpty(document) || (page.canvas.length === 0 && !page.layers)) {
-            publishDocument();
+            projection.refresh();
             setReadyPageIds((current) => new Set(current).add(pageId));
           }
         });
@@ -631,9 +622,12 @@ export function useLivePages({
         if (commit) markdownPublisherRef.current?.flush(key, value);
         else markdownPublisherRef.current?.publish(key, value);
       }
+      // Flushing can synchronously publish a new projection, including other canvas edits.
+      const latest = pagesRef.current[pageId];
+      if (latest === undefined || latest.markdown[elementId] === source) return;
       pagesRef.current = {
         ...pagesRef.current,
-        [pageId]: { ...current, markdown: { ...current.markdown, [elementId]: source } },
+        [pageId]: { ...latest, markdown: { ...latest.markdown, [elementId]: source } },
       };
       setPages(pagesRef.current);
     },

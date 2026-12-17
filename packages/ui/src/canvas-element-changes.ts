@@ -6,7 +6,7 @@ export interface CanvasElementUpdate {
   readonly after: CanvasElement;
 }
 
-/** Canonical elements a canvas edit added, changed and removed since the received elements. */
+/** Canonical elements a canvas edit added, changed and removed since the previous canvas state. */
 export interface CanvasElementsChange {
   readonly inserted: readonly CanvasElement[];
   readonly updated: readonly CanvasElementUpdate[];

@@ -144,6 +144,7 @@ it("keeps an earlier stroke when a second one is drawn before the page projectio
   stroke(200);
 
   expect(changes.map((change) => change.removed)).toEqual([[], []]);
+  expect(changes.map((change) => change.inserted.length)).toEqual([1, 1]);
   const inserted = changes.map((change) => change.inserted[0]!.id);
   expect(new Set(inserted).size).toBe(2);
   const ids = materializePageDocument(document).canvas.map((record) => record.id);

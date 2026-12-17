@@ -11,6 +11,7 @@ import {
   type CanvasRecord,
 } from "@squillpad/core-model";
 import * as Y from "yjs";
+import { observePageChanges } from "./page-projection.js";
 import {
   equalJson,
   formatValidationIssues,
@@ -250,15 +251,7 @@ export function materializePageDocument(document: Y.Doc): SynchronizedPageConten
 
 /** Observes any durable page content change. */
 export function observePageDocument(document: Y.Doc, listener: () => void): () => void {
-  const notify = () => listener();
-  layerMap(document).observeDeep(notify);
-  objects(document).observeDeep(notify);
-  markdown(document).observeDeep(notify);
-  return () => {
-    layerMap(document).unobserveDeep(notify);
-    objects(document).unobserveDeep(notify);
-    markdown(document).unobserveDeep(notify);
-  };
+  return observePageChanges(document, listener);
 }
 
 /** Builds a revision-fenced transport and IndexedDB key for one project page. */
@@ -326,6 +319,7 @@ function reconcileLayers(
   }
 }
 export * from "./page-mutation.js";
+export * from "./page-projection.js";
 export * from "./page-sync-client.js";
 export * from "./page-persistence.js";
 export * from "./save-stages.js";

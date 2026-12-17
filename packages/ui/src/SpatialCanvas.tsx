@@ -482,17 +482,23 @@ function SpatialCanvasImpl(
   ref: ForwardedRef<SpatialCanvasHandle>,
 ) {
   const view = useMemo(() => layerView(allElements, layers), [allElements, layers]);
-  // Edits are described against the received elements, so an edit made before an earlier one
-  // returns as props repeats it rather than removing it.
-  const receivedElementsRef = useRef(allElements);
-  receivedElementsRef.current = allElements;
+  const receivedViewRef = useRef({ view, pageId });
+  const publishedElementsRef = useRef(allElements);
+  const receivedViewChanged =
+    receivedViewRef.current.view !== view || receivedViewRef.current.pageId !== pageId;
+  if (receivedViewChanged) {
+    receivedViewRef.current = { view, pageId };
+    publishedElementsRef.current = allElements;
+  }
   const publish = useCallback(
     (records: readonly CanvasElement[], nextLayers?: readonly CanvasLayer[]) => {
+      if (publishElements === undefined) return;
       const change =
         nextLayers === undefined
-          ? describeElementChanges(receivedElementsRef.current, records)
+          ? describeElementChanges(publishedElementsRef.current, records)
           : undefined;
-      publishElements?.(records, nextLayers, change);
+      publishedElementsRef.current = records;
+      publishElements(records, nextLayers, change);
     },
     [publishElements],
   );
@@ -866,7 +872,7 @@ function SpatialCanvasImpl(
     touchOverrideHeldRef.current = false;
     setTouchOverrideHeld(false);
   }, []);
-  elementsRef.current = elements;
+  if (receivedViewChanged) elementsRef.current = elements;
   const sourcesRef = useRef(markdownSources);
   sourcesRef.current = markdownSources;
   const onLaserPointerChangeRef = useRef(onLaserPointerChange);
@@ -4436,7 +4442,8 @@ function SpatialCanvasImpl(
     }
     const current = elementsRef.current;
     if (pageSize === undefined) {
-      emitElements?.(resizeElement(current, element.id, { ...bounds, height }));
+      elementsRef.current = resizeElement(current, element.id, { ...bounds, height });
+      emitElements?.(elementsRef.current);
       return;
     }
     const resized = applyGeometryPreviews(
@@ -4445,8 +4452,10 @@ function SpatialCanvasImpl(
       pageSize,
     );
     const resizedBlock = resized.find((record) => record.id === element.id);
-    if (resizedBlock?.kind === "markdown" && resizedBlock.height > element.height + 0.001)
+    if (resizedBlock?.kind === "markdown" && resizedBlock.height > element.height + 0.001) {
+      elementsRef.current = resized;
       emitElements?.(resized);
+    }
   };
   const openContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     if (readOnlyRef.current || presentationOnly || isEditableTarget(event.target)) return;
