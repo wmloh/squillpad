@@ -50,11 +50,12 @@ export interface SaveSnapshot {
 }
 
 export interface SynchronizationStatusResponse {
-  readonly synchronizationGeneration: string;
+  readonly synchronizationGeneration?: string;
 }
 
 export interface AuthenticationStatusResponse {
   readonly authenticated: boolean;
+  readonly readOnly?: boolean;
   readonly canRegister?: boolean;
   readonly hostAuthorized: boolean;
   readonly passwordsRequired?: boolean;

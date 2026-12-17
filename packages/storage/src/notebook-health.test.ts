@@ -1,12 +1,12 @@
-import { mkdir, readdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { CanvasRecord } from "@squillpad/core-model";
+import { DEFAULT_LAYERS, type CanvasRecord } from "@squillpad/core-model";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ORPHAN_IMAGE_GRACE_MS, cleanupOrphanImageAssets } from "./diagnostics.js";
 import { ProjectHierarchyService } from "./hierarchy.js";
-import { createProject } from "./project-lifecycle.js";
+import { createProject, openProject } from "./project-lifecycle.js";
 import { removeTemporaryDirectories, temporaryProjectRoot } from "./test-support.js";
 
 const INK_ID = "a23e4567-e89b-42d3-a456-426614174001";
@@ -33,10 +33,12 @@ function image(id: string, asset: string, z: number): CanvasRecord {
 describe("notebook health report", () => {
   it("measures pages, counts shared images once and finds problems without exposing paths", async () => {
     const projectRoot = await temporaryProjectRoot("squillpad-health-");
-    const session = await createProject(projectRoot, {
+    const starter = await createProject(projectRoot, {
       starterSectionTitle: "Notes",
       starterPageTitle: "Alpha",
     });
+    await starter.close();
+    const session = await openProject(projectRoot, { canvasRecordEncoding: "compact" });
     const hierarchy = new ProjectHierarchyService(session);
     const initial = await hierarchy.load();
     const sectionId = initial.sections[0]!.manifest.id;
@@ -106,7 +108,16 @@ describe("notebook health report", () => {
         [MARKDOWN_ID]: "See [[Beta]], [[Nowhere]] and [[Doomed]]. `[[Code]]`\n",
         [CARD_ID]: "Notes link [[Beta]].\n",
       },
+      DEFAULT_LAYERS,
     );
+    const canvasPath = join(pageDirectory(alphaId), "canvas.jsonl");
+    const canvasLines = (await readFile(canvasPath, "utf8")).trimEnd().split("\n");
+    expect(JSON.parse(canvasLines[1]!)).toMatchObject({ v: 1, kind: "ink" });
+    expect(JSON.parse(canvasLines[3]!)).toMatchObject({ v: 1, kind: "markdown" });
+    expect(JSON.parse(canvasLines[4]!)).not.toHaveProperty("v");
+    canvasLines[1] = `  ${canvasLines[1]}`;
+    const editedCanvas = canvasLines.join("\r\n");
+    await writeFile(canvasPath, editedCanvas);
     for (const pageId of [betaId, doomedId]) {
       expect(await hierarchy.saveImageAsset(sectionId, pageId, PNG)).toBe(sharedAsset);
       await hierarchy.savePageContent(
@@ -159,13 +170,21 @@ describe("notebook health report", () => {
       images: { count: 2 },
     });
     expect(alpha.elements.images.bytes).toBeGreaterThan(PNG.byteLength);
+    expect(alpha.elements.strokes.bytes).toBe(Buffer.byteLength(canvasLines[1] + "\r\n"));
+    expect(alpha.elements.markdown.bytes).toBe(
+      Buffer.byteLength(canvasLines[3]! + "\r\n") +
+        (await stat(join(pageDirectory(alphaId), "markdown", `${MARKDOWN_ID}.md`))).size,
+    );
     expect(alpha.elements.boards.bytes).toBeGreaterThan(
       Buffer.byteLength("Notes link [[Beta]].\n"),
     );
     expect(alpha.sharedImageCount).toBe(1);
     expect(report.pages[1]!.sharedImageCount).toBe(1);
     const elementBytes = Object.values(alpha.elements).reduce((sum, usage) => sum + usage.bytes, 0);
-    expect(alpha.bytes).toBeGreaterThan(elementBytes);
+    const manifestBytes = (await stat(join(pageDirectory(alphaId), "page.json"))).size;
+    expect(alpha.bytes).toBe(
+      elementBytes + manifestBytes + Buffer.byteLength(canvasLines[0]! + "\r\n"),
+    );
 
     const notebookPages = report.pages.filter((page) => page.location !== "trash");
     expect(report.totals).toMatchObject({

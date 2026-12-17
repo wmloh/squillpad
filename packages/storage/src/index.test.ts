@@ -452,6 +452,119 @@ describe("project lifecycle", () => {
     projectRoot = join(parentDirectory, "project");
   });
 
+  it("asks before migration and backs up every changed canvas in the working notebook", async () => {
+    const session = await createProject(projectRoot);
+    const hierarchy = new ProjectHierarchyService(session);
+    const { sections } = await hierarchy.load();
+    const sectionId = sections[0]!.manifest.id;
+    const pageId = sections[0]!.pages[0]!.id;
+    const markdown = { [markdownRecord.id]: "Preserve source text\n" };
+    const save = (section: string, page: string) =>
+      session.savePageContent(section, page, { canvas: [markdownRecord, shapeRecord], markdown });
+    await save(sectionId, pageId);
+    await hierarchy.updatePageArchived(sectionId, pageId, true);
+    const { createdId: trashPageId } = await hierarchy.createPage(sectionId, "Trashed page");
+    await save(sectionId, trashPageId);
+    await hierarchy.deletePage(sectionId, trashPageId, true);
+    const { createdId: trashSectionId } = await hierarchy.createSection("Trashed section");
+    const { createdId: sectionPageId } = await hierarchy.createPage(
+      trashSectionId,
+      "Trashed with section",
+    );
+    await save(trashSectionId, sectionPageId);
+    await hierarchy.deleteSection(trashSectionId, true);
+    const template = await hierarchy.templates.save({
+      name: "Legacy",
+      scope: "selection",
+      canvas: [markdownRecord, shapeRecord],
+      markdown,
+    });
+    await session.close();
+
+    const paths = [
+      `sections/${sectionId}/pages/${pageId}/canvas.jsonl`,
+      `templates/${template.id}/canvas.jsonl`,
+      `trash/pages/${trashPageId}/canvas.jsonl`,
+      `trash/sections/${trashSectionId}/pages/${sectionPageId}/canvas.jsonl`,
+    ];
+    const oldBytes = await Promise.all(paths.map((path) => readFile(join(projectRoot, path))));
+    await expect(
+      openProject(projectRoot, { canvasRecordEncoding: "compact" }),
+    ).rejects.toMatchObject({
+      code: "canvas-migration-required",
+      affectedFiles: 4,
+    });
+    const preview = await openProject(projectRoot, {
+      canvasRecordEncoding: "compact",
+      decideCanvasMigration: (count) => {
+        expect(count).toBe(4);
+        return "read-only";
+      },
+    });
+    expect(preview.readOnly).toBe(true);
+    expect((await preview.loadPage(sectionId, pageId)).markdown).toEqual(markdown);
+    expect(() => preview.saveMarkdown(sectionId, pageId, markdownRecord.id, "edited")).toThrow(
+      /read-only/,
+    );
+    await preview.close();
+    expect(await Promise.all(paths.map((path) => readFile(join(projectRoot, path))))).toEqual(
+      oldBytes,
+    );
+    expect(await readdir(parentDirectory)).toEqual(["project"]);
+
+    const migrated = await openProject(projectRoot, {
+      canvasRecordEncoding: "compact",
+      decideCanvasMigration: () => "migrate",
+    });
+    expect(migrated.readOnly).toBe(false);
+    expect(
+      await Promise.all(paths.map((path) => readFile(join(migrated.canvasBackupDirectory!, path)))),
+    ).toEqual(oldBytes);
+    for (const path of paths) {
+      expect(await readFile(join(projectRoot, path), "utf8")).toContain('"v":1');
+    }
+    expect((await migrated.loadPage(sectionId, pageId)).markdown).toEqual(markdown);
+    expect((await migrated.loadTemplate(template.id)).markdown).toEqual(markdown);
+    await migrated.close();
+
+    // A deliberate restore keeps its exact JSONL bytes until the next save.
+    await writeFile(join(projectRoot, paths[0]!), oldBytes[0]!);
+    const restored = await openProject(projectRoot, { canvasRecordEncoding: "compact" });
+    expect(await readFile(join(projectRoot, paths[0]!))).toEqual(oldBytes[0]);
+    await restored.saveCanvas(sectionId, pageId, [markdownRecord, shapeRecord]);
+    expect(await readFile(join(projectRoot, paths[0]!), "utf8")).toContain('"v":1');
+    await restored.close();
+  });
+
+  it("recovers an approved notebook migration interrupted before the final marker", async () => {
+    const session = await createProject(projectRoot);
+    const notebook = await session.loadNotebook();
+    const sectionId = notebook.sectionIds[0]!;
+    const pageId = (await session.loadSection(sectionId)).pageIds[0]!;
+    await session.savePageContent(sectionId, pageId, {
+      canvas: [markdownRecord],
+      markdown: { [markdownRecord.id]: "Keep me" },
+    });
+    await session.close();
+    const storage = new FileSystemProjectStorage(projectRoot, [], {
+      beforeOperationStep: ({ phase, path }) => {
+        if (phase === "apply" && path?.endsWith("/canvas-format.json")) {
+          throw new Error("Interrupted migration");
+        }
+      },
+    });
+    const plan = (await storage.planCanvasMigration(notebook))!;
+    expect(plan.changes).toHaveLength(1);
+    await expect(storage.applyCanvasMigration(plan)).rejects.toThrow("Interrupted migration");
+    const recovered = await openProject(projectRoot, { canvasRecordEncoding: "compact" });
+    expect((await recovered.loadPage(sectionId, pageId)).canvas).toEqual([markdownRecord]);
+    expect(await readdir(join(projectRoot, RECOVERY_DIRECTORY))).toEqual([]);
+    expect(
+      (await readdir(parentDirectory)).some((entry) => entry.startsWith("project.canvas-backup-")),
+    ).toBe(true);
+    await recovered.close();
+  });
+
   it("creates a valid starter hierarchy in a missing or empty directory", async () => {
     const session = await createProject(projectRoot, {
       title: "My notebook",
@@ -1254,7 +1367,9 @@ describe("project hierarchy", () => {
     // Unarchiving the section keeps the page's own flag.
     await hierarchy.updateSectionArchived(sectionId, false);
     await hierarchy.updateSectionIcon(sectionId, undefined);
-    expect(JSON.parse(await readFile(sectionPath, "utf8")).metadata).toEqual({});
+    expect((JSON.parse(await readFile(sectionPath, "utf8")) as SectionManifest).metadata).toEqual(
+      {},
+    );
     expect((await hierarchy.load()).sections[0]?.pages[0]?.metadata).toMatchObject({
       [ARCHIVED_METADATA_KEY]: true,
     });
@@ -1419,6 +1534,42 @@ describe("interrupted operation recovery", () => {
       const { root, sectionId, pageId } = await interruptedSave(index);
       const committed = step.phase === "apply" || step.phase === "complete";
       await expectCompleteRevision(root, sectionId, pageId, committed ? "new" : "old");
+    }
+  });
+
+  it("recovers a mixed canvas upgrade atomically with its Markdown sources", async () => {
+    const steps = await countedSaveSteps();
+    for (const phase of ["commit", "apply"] as const) {
+      const { root, sectionId, pageId } = await savedPageProject();
+      const path = join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl");
+      const before = await readFile(path, "utf8");
+      const storage = new FileSystemProjectStorage(root, [], {
+        canvasRecordEncoding: "compact",
+        beforeOperationStep: interruptAt(steps.findIndex((step) => step.phase === phase)),
+      });
+      await expect(storage.savePage(sectionId, pageRevision(pageId, "new"))).rejects.toBeInstanceOf(
+        Interruption,
+      );
+      await expectCompleteRevision(root, sectionId, pageId, phase === "commit" ? "old" : "new");
+      const after = await readFile(path, "utf8");
+      if (phase === "commit") {
+        expect(after).toBe(before);
+      } else {
+        const lines = after
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line) as unknown);
+        expect(lines).toContainEqual(expect.objectContaining({ kind: "markdown", v: 1 }));
+        expect(lines.find((line) => (line as CanvasRecord).kind === "shape")).not.toHaveProperty(
+          "v",
+        );
+        const session = await openProject(root, { canvasRecordEncoding: "legacy" });
+        const page = await session.loadPage(sectionId, pageId);
+        expect(await readFile(path, "utf8")).toBe(after);
+        await session.saveCanvas(sectionId, pageId, page.canvas);
+        expect(await readFile(path, "utf8")).toBe(serializeCanvasJsonLines(page.canvas));
+        await session.close();
+      }
     }
   });
 

@@ -6,6 +6,7 @@ import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   isAutosaveIntervalSeconds,
   type AutosaveIntervalSeconds,
+  type CanvasRecordEncoding,
   type NotebookHierarchy,
 } from "@squillpad/core-model";
 import {
@@ -124,6 +125,7 @@ export interface HostSynchronizationOptions {
   readonly hierarchy: ProjectHierarchyService;
   readonly projectId: string;
   readonly projectRoot: string;
+  readonly canvasRecordEncoding?: CanvasRecordEncoding;
   readonly sharingEnabled?: boolean;
   readonly clientLimit?: number;
   readonly autosaveIntervalSeconds?: AutosaveIntervalSeconds;
@@ -212,6 +214,7 @@ export class HostSynchronizationService {
     }
     this.#watcher = new CanonicalFileWatcher({
       projectRoot: options.projectRoot,
+      canvasRecordEncoding: options.canvasRecordEncoding ?? "legacy",
       rescanDelayMs: options.canonicalRescanDelayMs ?? CANONICAL_RESCAN_DELAY_MS,
       isActive: () => !this.#closed,
       // Local saves wait for the rescan so they cannot overwrite an external change.

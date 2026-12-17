@@ -34,8 +34,22 @@ const LOGIN_ATTEMPTS_PER_WINDOW = 5;
 export const authenticationRoutes: HostRoute = {
   matches: (url) => url.startsWith("/api/auth/"),
   pausedDuringSnapshot: (url) => url === "/api/auth/preferences",
-  handle: (request, response, { options, loginAttempts }) =>
-    handleAuthenticationRequest(request, response, options.authentication, loginAttempts),
+  handle: (request, response, { options, loginAttempts }) => {
+    if (
+      options.readOnly === true &&
+      request.method === "GET" &&
+      request.url === "/api/auth/status"
+    ) {
+      const authorized = options.authentication?.isHostRequest(request) === true;
+      sendJson(response, 200, {
+        authenticated: authorized,
+        hostAuthorized: authorized,
+        readOnly: true,
+      });
+      return;
+    }
+    return handleAuthenticationRequest(request, response, options.authentication, loginAttempts);
+  },
 };
 
 /** Profile settings for the signed-in account, and host-wide profile listing. */

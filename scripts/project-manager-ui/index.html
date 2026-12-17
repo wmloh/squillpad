@@ -28,6 +28,28 @@
       </header>
 
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <section
+        id="canvas-migration"
+        class="notice"
+        aria-labelledby="canvas-migration-heading"
+        hidden
+      >
+        <h2 id="canvas-migration-heading" tabindex="-1"></h2>
+        <p id="canvas-migration-description"></p>
+        <p>
+          SquillPad backs up the original canvas files before converting them. Older hosts require
+          those legacy files.
+        </p>
+        <div class="button-row">
+          <button id="cancel-canvas-migration" class="quiet-button" type="button">Cancel</button>
+          <button id="preview-legacy-canvas" class="quiet-button" type="button">
+            Open read-only
+          </button>
+          <button id="approve-canvas-migration" class="primary-button" type="button">
+            Migrate and open
+          </button>
+        </div>
+      </section>
 
       <section class="workspace" aria-label="SquillPad project manager">
         <div class="catalog-column">

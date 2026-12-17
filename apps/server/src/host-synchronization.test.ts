@@ -1145,7 +1145,15 @@ describe("host synchronization", () => {
   });
 
   it("reconciles an externally edited canvas record by stable object ID", async () => {
-    const fixture = await startHost();
+    const project = await disposableProject();
+    await project.session.close();
+    const session = await openProject(project.root, { canvasRecordEncoding: "compact" });
+    onTestCleanup(() => session.close());
+    const fixture = await launch(
+      { ...project, session, hierarchy: new ProjectHierarchyService(session) },
+      undefined,
+      { canvasRecordEncoding: "compact" },
+    );
     const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
     await synced(clientValue);
     const initialInk = inkRecord({ position: [10, 20] });
@@ -1161,11 +1169,15 @@ describe("host synchronization", () => {
         return false;
       }
     });
+    expect(await readFile(canvasPath(fixture), "utf8")).toBe(
+      serializeCanvasJsonLines([markdownRecord(), initialInk], undefined, "compact"),
+    );
 
     const movedInk = { ...initialInk, position: [88, 99] as const };
     await writeFile(
       canvasPath(fixture),
-      serializeCanvasJsonLines([markdownRecord(), movedInk]),
+      serializeCanvasJsonLines([movedInk], undefined, "compact") +
+        serializeCanvasJsonLines([markdownRecord()]),
       "utf8",
     );
     await eventually(() => {
@@ -1618,6 +1630,7 @@ interface HostFixtureBase {
 
 type HostTimingOptions = Pick<
   HostSynchronizationOptions,
+  | "canvasRecordEncoding"
   | "materializeDelayMs"
   | "canonicalRescanDelayMs"
   | "runtimeFlushDelayMs"

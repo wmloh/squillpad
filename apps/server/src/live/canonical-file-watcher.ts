@@ -2,6 +2,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import type { CanvasRecordEncoding } from "@squillpad/core-model";
 import { serializePageContentFiles, validatePageContent } from "@squillpad/storage";
 import type { SynchronizedPageContent } from "@squillpad/synchronization";
 
@@ -33,6 +34,7 @@ export interface CanonicalRescan {
 
 export interface CanonicalFileWatcherOptions {
   readonly projectRoot: string;
+  readonly canvasRecordEncoding: CanvasRecordEncoding;
   readonly rescanDelayMs: number;
   /** Whether events still matter; the owner stops reacting before it closes the watcher. */
   readonly isActive: () => boolean;
@@ -129,7 +131,13 @@ export class CanonicalFileWatcher {
     content: SynchronizedPageContent,
     previous: SynchronizedPageContent,
   ): CanonicalFileMap {
-    const expected = expectedPageFiles(sectionId, pageId, content, previous);
+    const expected = expectedPageFiles(
+      sectionId,
+      pageId,
+      content,
+      previous,
+      this.#options.canvasRecordEncoding,
+    );
     for (const [path, state] of expected) {
       this.#expectedWrites.set(path, {
         expected: state,
@@ -265,12 +273,18 @@ function expectedPageFiles(
   pageId: string,
   content: SynchronizedPageContent,
   previous: SynchronizedPageContent,
+  encoding: CanvasRecordEncoding,
 ): CanonicalFileMap {
   const files: CanonicalFileMap = new Map();
   const valid = validatePageContent(content);
   // Storage rejects invalid content before writing, so it produces no file changes to expect.
   if (!valid.success) return files;
-  for (const [path, contents] of serializePageContentFiles(sectionId, pageId, valid.data)) {
+  for (const [path, contents] of serializePageContentFiles(
+    sectionId,
+    pageId,
+    valid.data,
+    encoding,
+  )) {
     files.set(path, presentFileState(contents));
   }
   for (const objectId of Object.keys(previous.markdown)) {

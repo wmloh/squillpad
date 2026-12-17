@@ -1,6 +1,7 @@
 import {
   markdownSourceIds,
   serializeCanvasJsonLines,
+  type CanvasRecordEncoding,
   validateCanvasContent,
   type CanvasRecord,
   type CanvasLayer,
@@ -101,6 +102,7 @@ export function serializePageContentFiles(
   sectionId: string,
   pageId: string,
   content: StoredPageContent,
+  encoding?: CanvasRecordEncoding,
 ): ReadonlyMap<string, string> {
   const files = new Map<string, string>();
   for (const objectId of markdownRecordIds(content.canvas)) {
@@ -111,7 +113,7 @@ export function serializePageContentFiles(
   }
   files.set(
     canvasPath(sectionId, pageId),
-    serializeCanvasJsonLines(content.canvas, content.layers),
+    serializeCanvasJsonLines(content.canvas, content.layers, encoding),
   );
   return files;
 }
@@ -119,12 +121,13 @@ export function serializePageContentFiles(
 /** Serializes validated content to paths relative to its own directory, as templates store it. */
 export function serializeStoredContentFiles(
   content: StoredPageContent,
+  encoding?: CanvasRecordEncoding,
 ): ReadonlyMap<string, string> {
   const files = new Map<string, string>();
   for (const objectId of markdownRecordIds(content.canvas)) {
     files.set(`markdown/${objectId}.md`, canonicalMarkdown(content.markdown[objectId] as string));
   }
-  files.set("canvas.jsonl", serializeCanvasJsonLines(content.canvas, content.layers));
+  files.set("canvas.jsonl", serializeCanvasJsonLines(content.canvas, content.layers, encoding));
   return files;
 }
 

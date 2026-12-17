@@ -20,6 +20,7 @@ import {
   CANONICAL_SCHEMA_VERSION,
   serializeCanonicalJson,
   validateCanvasLines,
+  type CanvasRecordEncoding,
   validateNotebookManifest,
   validatePageManifest,
   validateProfileSettingsRecord,
@@ -88,6 +89,8 @@ export type ProjectLifecycleErrorCode =
   | "project-locked"
   | "session-closed"
   | "target-not-empty"
+  | "canvas-migration-required"
+  | "read-only"
   | "unsupported-schema";
 
 /** Actionable failure raised while creating, opening, or closing a project. */
@@ -116,6 +119,24 @@ export interface CreateProjectOptions {
 
 export interface OpenProjectOptions {
   readonly migrations?: CanonicalMigrationRegistry;
+  readonly canvasRecordEncoding?: CanvasRecordEncoding;
+  readonly readOnly?: boolean;
+  readonly decideCanvasMigration?: (
+    affectedFiles: number,
+  ) => "migrate" | "read-only" | Promise<"migrate" | "read-only">;
+}
+
+export class CanvasMigrationRequiredError extends ProjectLifecycleError {
+  constructor(
+    filePath: string,
+    readonly affectedFiles: number,
+  ) {
+    super(
+      "canvas-migration-required",
+      "Canvas migration requires approval before editing.",
+      filePath,
+    );
+  }
 }
 
 interface LockRecord {
@@ -139,7 +160,13 @@ export class ProjectSession implements ProjectStorage {
   #state: "open" | "closing" | "closed" = "open";
   #closePromise: Promise<void> | undefined;
 
-  constructor(projectRoot: string, storage: FileSystemProjectStorage, lock: HeldLock) {
+  constructor(
+    projectRoot: string,
+    storage: FileSystemProjectStorage,
+    lock: HeldLock,
+    readonly readOnly = false,
+    readonly canvasBackupDirectory?: string,
+  ) {
     this.projectRoot = projectRoot;
     this.#storage = storage;
     this.#lock = lock;
@@ -291,13 +318,13 @@ export class ProjectSession implements ProjectStorage {
 
   /** Removes only disposable synchronization history while preserving the project lock. */
   cleanupRuntimeCache(): Promise<RuntimeCacheCleanupResult> {
-    this.#assertOpen();
+    this.#assertWritable();
     return cleanupProjectRuntimeCache(this.projectRoot);
   }
 
   /** Removes verified unreferenced page-local image assets across the project. */
   cleanupOrphanImageAssets(options?: OrphanImageCleanupOptions): Promise<OrphanAssetCleanupResult> {
-    this.#assertOpen();
+    this.#assertWritable();
     return cleanupProjectOrphanImageAssets(this.projectRoot, options);
   }
 
@@ -339,8 +366,19 @@ export class ProjectSession implements ProjectStorage {
     }
   }
 
-  #trackWrite<T>(operation: () => Promise<T>): Promise<T> {
+  #assertWritable(): void {
     this.#assertOpen();
+    if (this.readOnly) {
+      throw new ProjectLifecycleError(
+        "read-only",
+        "This project is open read-only.",
+        this.projectRoot,
+      );
+    }
+  }
+
+  #trackWrite<T>(operation: () => Promise<T>): Promise<T> {
+    this.#assertWritable();
     const pending = operation();
     this.#pendingWrites.add(pending);
     void pending.then(
@@ -430,20 +468,39 @@ export async function openProject(
   const root = validateAbsoluteRoot(projectRoot);
   await assertExistingProjectRoot(root);
   const lock = await acquireLock(root);
-  const storage = new FileSystemProjectStorage(root, options.migrations);
+  const storage = new FileSystemProjectStorage(root, options.migrations, {
+    ...(options.canvasRecordEncoding === undefined
+      ? {}
+      : { canvasRecordEncoding: options.canvasRecordEncoding }),
+  });
   try {
     // Journaled operations reference staged data that temporary-file cleanup must not see first.
     await recoverInterruptedOperations(root);
     await recoverInterruptedWrites(root);
-    await validateProject(storage);
-    return new ProjectSession(root, storage, lock);
+    const notebook = await validateProject(storage);
+    if (options.readOnly === true) return new ProjectSession(root, storage, lock, true);
+    const migration =
+      options.canvasRecordEncoding === "compact"
+        ? await storage.planCanvasMigration(notebook)
+        : undefined;
+    if (migration === undefined) return new ProjectSession(root, storage, lock);
+
+    if (migration.changes.length > 0) {
+      const decision = await options.decideCanvasMigration?.(migration.changes.length);
+      if (decision === "read-only") return new ProjectSession(root, storage, lock, true);
+      if (decision !== "migrate") {
+        throw new CanvasMigrationRequiredError(root, migration.changes.length);
+      }
+    }
+    const backupDirectory = await storage.applyCanvasMigration(migration);
+    return new ProjectSession(root, storage, lock, false, backupDirectory);
   } catch (error) {
     await releaseLock(lock).catch(() => undefined);
     throw lifecycleError(error, root, "open the project");
   }
 }
 
-async function validateProject(storage: FileSystemProjectStorage): Promise<void> {
+async function validateProject(storage: FileSystemProjectStorage): Promise<NotebookManifest> {
   const notebook = await storage.loadNotebook();
   const pageIds = new Set<string>();
   for (const sectionId of notebook.sectionIds) {
@@ -459,6 +516,7 @@ async function validateProject(storage: FileSystemProjectStorage): Promise<void>
       await storage.loadPage(sectionId, pageId);
     }
   }
+  return notebook;
 }
 
 async function prepareEmptyProjectRoot(root: string): Promise<void> {

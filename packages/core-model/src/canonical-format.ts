@@ -6,6 +6,11 @@ import {
   type CardFieldValue,
   type CardTemplateSnapshot,
 } from "./card-template-format.js";
+import {
+  decodeInkPointsBase64,
+  encodeInkPointsBase64,
+  InkPointCodecError,
+} from "./ink-point-codec.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 
 /** Current canonical project schema version. */
@@ -530,17 +535,23 @@ export function serializeCanonicalJson(value: unknown): string {
   return `${JSON.stringify(sortJsonValue(value), null, 2)}\n`;
 }
 
-/** Serializes canvas records in stable z/ID order with one compact object per LF line. */
+/** Selects the canvas writer independently of the notebook manifest schema. */
+export type CanvasRecordEncoding = "legacy" | "compact";
+
+const COMPACT_RECORD_VERSION = 1;
+const COMPACT_V1_INK_DEFAULTS = { opacity: 1, highlighter: false } as const;
+const UTF8_ENCODER = new TextEncoder();
+
+/** Serializes canvas records in stable z/ID order with one object per LF line. */
 export function serializeCanvasJsonLines(
   records: readonly CanvasRecord[],
   layers?: readonly CanvasLayer[],
+  encoding: CanvasRecordEncoding = "legacy",
 ): string {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
   );
-  const lines = ordered
-    .map((record) => JSON.stringify(sortJsonValue(canonicalCanvasRecord(record))))
-    .join("\n");
+  const lines = ordered.map((record) => serializeCanvasRecord(record, encoding)).join("\n");
   const header =
     layers === undefined
       ? ""
@@ -549,13 +560,18 @@ export function serializeCanvasJsonLines(
 }
 
 /** Measures the UTF-8 bytes occupied by the canonical canvas JSONL representation. */
-export function measureCanonicalCanvasBytes(records: readonly CanvasRecord[]): number {
-  return new TextEncoder().encode(serializeCanvasJsonLines(records)).byteLength;
+export function measureCanonicalCanvasBytes(
+  records: readonly CanvasRecord[],
+  layers?: readonly CanvasLayer[],
+  encoding: CanvasRecordEncoding = "legacy",
+): number {
+  return UTF8_ENCODER.encode(serializeCanvasJsonLines(records, layers, encoding)).byteLength;
 }
 
 /** Measures each canonical canvas record as an independent JSONL line. */
 export function measureCanonicalCanvasRecordBytes(
   records: readonly CanvasRecord[],
+  encoding: CanvasRecordEncoding = "legacy",
 ): Readonly<Record<string, number>> {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
@@ -563,10 +579,42 @@ export function measureCanonicalCanvasRecordBytes(
   return Object.fromEntries(
     ordered.map((record) => [
       record.id,
-      new TextEncoder().encode(`${JSON.stringify(sortJsonValue(canonicalCanvasRecord(record)))}\n`)
-        .byteLength,
+      UTF8_ENCODER.encode(`${serializeCanvasRecord(record, encoding)}\n`).byteLength,
     ]),
   );
+}
+
+function serializeCanvasRecord(value: CanvasRecord, encoding: CanvasRecordEncoding): string {
+  const record = canonicalCanvasRecord(value);
+  const legacy = JSON.stringify(sortJsonValue(record));
+  if (encoding !== "compact") return legacy;
+
+  if (record.kind === "markdown") {
+    const { source, ...fields } = record;
+    if (STABLE_ID_PATTERN.test(record.id) && source === `markdown/${record.id}.md`) {
+      return JSON.stringify(sortJsonValue({ ...fields, v: COMPACT_RECORD_VERSION }));
+    }
+  } else if (record.kind === "ink") {
+    const points = encodeInkPointsBase64(record.points);
+    if (points === undefined) return legacy;
+    const { opacity, highlighter, ...requiredStyle } = record.style;
+    const compact = JSON.stringify(
+      sortJsonValue({
+        ...record,
+        v: COMPACT_RECORD_VERSION,
+        points,
+        style: {
+          ...requiredStyle,
+          ...(opacity === COMPACT_V1_INK_DEFAULTS.opacity ? {} : { opacity }),
+          ...(highlighter === COMPACT_V1_INK_DEFAULTS.highlighter ? {} : { highlighter }),
+        },
+      }),
+    );
+    if (UTF8_ENCODER.encode(compact).byteLength < UTF8_ENCODER.encode(legacy).byteLength) {
+      return compact;
+    }
+  }
+  return legacy;
 }
 
 /** Omits an explicit unlocked flag so locking and unlocking round-trip to the same bytes. */
@@ -1172,11 +1220,56 @@ export function validateCanvasContent(
   };
 }
 
-/** A layer header is optional so unlayered pages retain their original bytes. */
+/** Decodes versioned records before validating the canonical records and optional layer header. */
 export function validateCanvasLines(lines: unknown): ValidationResult<CanvasContent> {
-  if (Array.isArray(lines) && isRecord(lines[0]) && "layers" in lines[0]) {
-    if (Object.keys(lines[0]).length !== 1) return invalidRoot("invalid layer header");
-    return validateCanvasContent(lines.slice(1), lines[0].layers);
+  if (!Array.isArray(lines)) return validateCanvasContent(lines);
+  const header = isRecord(lines[0]) && "layers" in lines[0] ? lines[0] : undefined;
+  if (header !== undefined && Object.keys(header).length !== 1) {
+    return invalidRoot("invalid layer header");
   }
-  return validateCanvasContent(lines);
+  const issues: ValidationIssue[] = [];
+  const records = (header === undefined ? lines : lines.slice(1)).map((line, index) =>
+    decodeCanvasRecord(line, `$[${index}]`, issues),
+  );
+  if (issues.length > 0) return { success: false, issues };
+  return validateCanvasContent(records, header?.layers);
+}
+
+function decodeCanvasRecord(value: unknown, path: string, issues: ValidationIssue[]): unknown {
+  if (!isRecord(value) || !("v" in value)) return value;
+  const { v, ...record } = value;
+  if (v !== COMPACT_RECORD_VERSION) {
+    issues.push({ path: `${path}.v`, message: "unsupported canvas record version" });
+  } else if (record.kind === "markdown") {
+    stableId(record.id, `${path}.id`, issues);
+    if ("source" in record) {
+      issues.push({
+        path: `${path}.source`,
+        message: "must be omitted on a compact Markdown record",
+      });
+    }
+    if (typeof record.id === "string" && STABLE_ID_PATTERN.test(record.id)) {
+      return { ...record, source: `markdown/${record.id}.md` };
+    }
+  } else if (record.kind === "ink") {
+    if (typeof record.points !== "string") {
+      issues.push({ path: `${path}.points`, message: "must be packed ink points in Base64" });
+    } else {
+      try {
+        return {
+          ...record,
+          points: decodeInkPointsBase64(record.points),
+          style: isRecord(record.style)
+            ? { ...COMPACT_V1_INK_DEFAULTS, ...record.style }
+            : record.style,
+        };
+      } catch (error) {
+        if (!(error instanceof InkPointCodecError)) throw error;
+        issues.push({ path: `${path}.points`, message: error.message });
+      }
+    }
+  } else {
+    issues.push({ path: `${path}.kind`, message: "compact records support Markdown and ink" });
+  }
+  return value;
 }

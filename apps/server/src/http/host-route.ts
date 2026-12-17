@@ -26,6 +26,7 @@ export interface HostHello {
 }
 
 export interface HostServerOptions extends HostSecurityOptions {
+  readonly readOnly?: boolean;
   readonly cleanupRuntimeCache?: () => Promise<RuntimeCacheCleanupResult>;
   readonly authentication?: AuthenticationService;
   readonly sharing?: () => unknown;

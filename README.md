@@ -160,14 +160,49 @@ The project folder uses versioned, deterministic text files rather than a databa
       assets/<sha256>.<png|jpg|gif|webp>
 ```
 
-`canvas.jsonl` stores the stable IDs, geometry, order, and styles of Markdown, ink, shape, and image
-objects. Markdown prose remains in ordinary `.md` files, and raster assets are stored under the
-owning page. The current canonical schema is version 2. Host-side runtime synchronization state,
-locks, caches, sessions, and other disposable project data live under `.squillpad-runtime/` and are
-not project content; browser offline state is kept separately by the browser. Multi-file page saves
-and page moves stage their files under `.squillpad-runtime/recovery/` first, and an interrupted
-operation is completed the next time the project opens, so keep that directory while it is not
-empty.
+`canvas.jsonl` stores Markdown blocks, ink strokes, shapes (including tables), images, and Kanban
+boards. Markdown blocks and board card notes use ordinary `markdown/<id>.md` files. Images use
+page-local content-addressed files. The notebook, section, and page manifests use schema version 2.
+The canvas writer sorts records by z and then ID, sorts JSON keys, and ends every line with LF.
+An optional first line holds the ordered layer list. Shared templates use the same canvas format.
+
+### Compact canvas records
+
+The host reads both encodings and defaults to writing compact records. When an existing notebook
+has legacy records that can be compacted, the project manager or interactive terminal asks for
+approval before editing. Declining opens the saved notebook locally for browsing and export. LAN
+sharing and offline edit replay resume on a later writable launch. For unattended launches, pass
+`--migrate-canvas` to approve or `--open-canvas-read-only` to view the saved notebook.
+
+Migration covers live and archived pages, shared templates, and the recycle bin. SquillPad saves
+the original canvas files that will change in a sibling `.canvas-backup-*` directory and prints its
+path. The recovery journal finishes an interrupted approved migration on reopening. Existing Git
+commits and deliberately restored snapshots retain their original bytes. Later saves use the
+compact writer.
+
+- Legacy lines have no `v` field. Images, shapes, and boards always use these lines.
+- A Markdown line with `"v":1` omits `source`. Readers derive `markdown/<id>.md` after checking that
+  the ID is a valid lowercase UUID.
+- An ink line with `"v":1` stores `points` as padded standard Base64. The payload starts with codec
+  version byte 1 and an unsigned base-128 point count. Each point stores two ZigZag base-128
+  deltas in coordinate thousandths, starting from the origin. The codec accepts 1 to 100,000 points
+  with absolute coordinates up to 2⁵⁰ thousandths. Compact v1 ink defaults omitted
+  `style.opacity` to `1` and `style.highlighter` to `false`. The writer uses this line only when
+  the codec can preserve every point and the complete UTF-8 line is smaller than the legacy line.
+
+Pre-compact hosts and tools reject compact lines, including in historical snapshots that contain
+them. To downgrade the working notebook while retaining later edits, use the current reader on a
+stopped, recovered copy and reserialize each
+canvas with the legacy writer, including shared templates and pages in the recycle bin. Storage
+tools can use `validateCanvasLines` followed by `serializeCanvasJsonLines(canvas, layers, "legacy")`.
+Verify the entire copy before switching hosts. Compact snapshots in Git still require an updated
+reader. Browser clients receive ordinary canvas records through the current host, and the live
+synchronization protocol has its own version.
+
+Host-side runtime synchronization, locks, caches, and sessions live under `.squillpad-runtime/`.
+Browser offline state is kept separately. Multi-file page saves and page moves stage their files
+under `.squillpad-runtime/recovery/`. Keep pending recovery files so the current host can complete
+the operation on reopening.
 
 The React/Vite browser client is in `apps/web`; the Node.js host and its HTTP/WebSocket,
 authentication, and repository integration are in `apps/server`. Shared schemas and serialization,

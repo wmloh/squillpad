@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { startHostService, type HostServiceOptions } from "./host-service.js";
 import {
   disposableProject,
+  markdownRecord,
   onTestCleanup,
   postJson,
   registerProfile,
@@ -21,6 +22,60 @@ async function startService(options: HostServiceOptions) {
   onTestCleanup(() => service.close());
   return service;
 }
+
+it("opens declined migrations with saved content, no editing, and no live rooms", async () => {
+  const { root, session, sectionId, pageId } = await disposableProject();
+  const record = markdownRecord();
+  const markdown = { [record.id]: "Saved content" };
+  await session.savePageContent(sectionId, pageId, { canvas: [record], markdown });
+  await session.close();
+  const canvas = join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl");
+  const before = await readFile(canvas);
+  await expect(startHostService({ projectPath: root })).rejects.toMatchObject({
+    code: "canvas-migration-required",
+  });
+  const preview = await startService({
+    projectPath: root,
+    decideCanvasMigration: () => "read-only",
+  });
+  const headers = {
+    authorization: `Bearer ${preview.accessToken}`,
+    "content-type": "application/json",
+  };
+  const pageUrl = `${preview.origin}/api/pages/${sectionId}/${pageId}`;
+  expect(await (await fetch(pageUrl, { headers })).json()).toMatchObject({
+    canvas: [record],
+    markdown,
+  });
+  expect(await (await fetch(`${preview.origin}/api/sync/status`, { headers })).json()).toEqual({
+    activeRooms: 0,
+    connectedClients: 0,
+  });
+  expect(await (await fetch(`${preview.origin}/api/auth/status`, { headers })).json()).toEqual({
+    authenticated: true,
+    hostAuthorized: true,
+    readOnly: true,
+  });
+  expect(
+    (
+      await fetch(pageUrl, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ canvas: [], markdown: {} }),
+      })
+    ).status,
+  ).toBe(403);
+  expect(preview.sharing()).toMatchObject({ available: false, enabled: false });
+  await preview.close();
+  expect(await readFile(canvas)).toEqual(before);
+
+  const migrated = await startService({
+    projectPath: root,
+    decideCanvasMigration: () => "migrate",
+  });
+  expect(await readFile(canvas, "utf8")).toContain('"v":1');
+  expect(migrated.canvasBackupDirectory).toBeDefined();
+});
 
 it("starts a reusable host and stops its listener from the host API", async () => {
   const webRoot = await temporaryDirectory("squillpad-host-service-");

@@ -6,10 +6,16 @@ import {
   STARTER_TEMPLATES,
   type CanvasLayer,
   type CanvasRecord,
+  type CanvasRecordEncoding,
 } from "@squillpad/core-model";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ProjectHierarchyService, createProject, validatePageContent } from "./index.js";
+import {
+  ProjectHierarchyService,
+  createProject,
+  openProject,
+  validatePageContent,
+} from "./index.js";
 import { removeTemporaryDirectories, temporaryProjectRoot } from "./test-support.js";
 
 const NOTE_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -19,9 +25,13 @@ const IMAGE_BYTES = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 7]);
 
 afterEach(removeTemporaryDirectories);
 
-async function setup() {
+async function setup(encoding?: CanvasRecordEncoding) {
   const projectRoot = await temporaryProjectRoot("squillpad-templates-");
-  const session = await createProject(projectRoot, { starterPageTitle: "Source" });
+  let session = await createProject(projectRoot, { starterPageTitle: "Source" });
+  if (encoding !== undefined) {
+    await session.close();
+    session = await openProject(projectRoot, { canvasRecordEncoding: encoding });
+  }
   const hierarchy = new ProjectHierarchyService(session);
   const initial = await hierarchy.load();
   const sectionId = initial.sections[0]!.manifest.id;
@@ -59,7 +69,7 @@ async function setup() {
 describe("project templates", () => {
   it("stores a template with its Markdown and copied assets, then lists, renames and deletes it", async () => {
     const { projectRoot, session, hierarchy, sectionId, pageId, asset, layers, canvas, markdown } =
-      await setup();
+      await setup("compact");
     const manifest = await hierarchy.templates.save({
       name: "  Weekly   review ",
       scope: "page",
@@ -79,6 +89,10 @@ describe("project templates", () => {
     expect(await readFile(join(directory, "markdown", `${NOTE_ID}.md`), "utf8")).toBe(
       markdown[NOTE_ID],
     );
+    const canvasSource = await readFile(join(directory, "canvas.jsonl"), "utf8");
+    const [, noteLine, imageLine] = canvasSource.trimEnd().split("\n");
+    expect(JSON.parse(noteLine!)).toMatchObject({ v: 1, kind: "markdown" });
+    expect(JSON.parse(imageLine!)).not.toHaveProperty("v");
     expect(await hierarchy.templates.loadAsset(manifest.id, asset)).toEqual(IMAGE_BYTES);
     expect(await hierarchy.templates.load(manifest.id)).toMatchObject({ layers, canvas, markdown });
     // Staging directories are gone once the template is in place.

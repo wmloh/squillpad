@@ -19,6 +19,7 @@ import {
   ProfileSettingsStore,
   ProjectHierarchyService,
   type ProjectSession,
+  type OpenProjectOptions,
 } from "@squillpad/storage";
 import { DEFAULT_CLIENT_LIMIT } from "@squillpad/synchronization";
 
@@ -47,6 +48,8 @@ export interface HostSharing {
 
 export interface HostServiceOptions {
   readonly projectPath?: string;
+  readonly readOnly?: boolean;
+  readonly decideCanvasMigration?: OpenProjectOptions["decideCanvasMigration"];
   readonly port?: number;
   readonly webRoot?: string;
   readonly logger?: StructuredLogger;
@@ -59,6 +62,7 @@ export interface HostService {
   readonly projectPath?: string;
   readonly projectId?: string;
   readonly accessToken?: string;
+  readonly canvasBackupDirectory?: string;
   readonly sharing: () => HostSharing;
   flush(): Promise<void>;
   close(): Promise<void>;
@@ -67,6 +71,7 @@ export interface HostService {
 /** Starts one host server and owns its project and synchronization lifecycles. */
 export async function startHostService(options: HostServiceOptions = {}): Promise<HostService> {
   const port = options.port ?? 0;
+  const canvasRecordEncoding = "compact";
   assertPort(port);
   const allowedOrigins: string[] = ["http://127.0.0.1:5173", "http://localhost:5173"];
 
@@ -78,14 +83,22 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
   let server: ReturnType<typeof createHostServer> | undefined;
 
   try {
-    if (options.projectPath !== undefined) session = await openProject(options.projectPath);
+    if (options.projectPath !== undefined) {
+      session = await openProject(options.projectPath, {
+        canvasRecordEncoding,
+        readOnly: options.readOnly === true,
+        ...(options.decideCanvasMigration === undefined
+          ? {}
+          : { decideCanvasMigration: options.decideCanvasMigration }),
+      });
+    }
     notebook = session === undefined ? undefined : await session.loadNotebook();
     const projectOpen = session !== undefined && notebook !== undefined;
+    const readOnly = session?.readOnly === true;
     const lanHostingAvailable =
-      notebook !== undefined && readLanHostingEnabled(notebook.settings.metadata);
-    profileSettings = projectOpen
-      ? await ProfileSettingsStore.open(session!.projectRoot)
-      : undefined;
+      !readOnly && notebook !== undefined && readLanHostingEnabled(notebook.settings.metadata);
+    profileSettings =
+      projectOpen && !readOnly ? await ProfileSettingsStore.open(session!.projectRoot) : undefined;
     const defaultSharingEnabled = projectOpen
       ? (readLanSharingDefault(notebook!.settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED)
       : false;
@@ -111,12 +124,13 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           });
     const hierarchy = session === undefined ? undefined : new ProjectHierarchyService(session);
     synchronization =
-      session === undefined || hierarchy === undefined || notebook === undefined
+      readOnly || session === undefined || hierarchy === undefined || notebook === undefined
         ? undefined
         : new HostSynchronizationService({
             hierarchy,
             projectId: notebook.projectId,
             projectRoot: session.projectRoot,
+            canvasRecordEncoding,
             sharingEnabled: sharing.enabled,
             autosaveIntervalSeconds:
               readAutosaveIntervalSeconds(notebook.settings.metadata) ??
@@ -130,6 +144,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         ? undefined
         : new RepositorySynchronizationService({
             projectRoot: projectSession.projectRoot,
+            canvasRecordEncoding,
             flushCanonical: () => synchronization!.flush(),
             flushProfileSettings: () => profileSettings?.flush() ?? Promise.resolve(),
             cleanupOrphanImageAssets: () => projectSession.cleanupOrphanImageAssets(),
@@ -271,6 +286,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       };
     };
     server = createHostServer({
+      readOnly,
       ...(token === undefined ? {} : { token }),
       ...(authentication === undefined
         ? {}
@@ -328,6 +344,9 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       authorizedUrl: token === undefined ? origin : `${origin}/#access_token=${token}`,
       port: actualPort,
       ...(session === undefined ? {} : { projectPath: session.projectRoot }),
+      ...(session?.canvasBackupDirectory === undefined
+        ? {}
+        : { canvasBackupDirectory: session.canvasBackupDirectory }),
       ...(notebook === undefined ? {} : { projectId: notebook.projectId }),
       ...(token === undefined ? {} : { accessToken: token }),
       sharing: currentSharing,

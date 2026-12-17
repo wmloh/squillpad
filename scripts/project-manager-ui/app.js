@@ -8,6 +8,10 @@ const successView = document.querySelector("#creation-success");
 const creationSummary = document.querySelector("#creation-summary");
 const openCreatedButton = document.querySelector("#open-created");
 let createdProject = null;
+const migrationPrompt = document.querySelector("#canvas-migration");
+const migrationHeading = document.querySelector("#canvas-migration-heading");
+const migrationDescription = document.querySelector("#canvas-migration-description");
+let pendingMigration;
 
 function setNotice(message, kind = "info") {
   notice.hidden = message === "";
@@ -78,14 +82,30 @@ async function loadProjects() {
   }
 }
 
-async function openProject(project, button) {
+async function openProject(project, button, canvasMigration) {
+  if (pendingMigration !== undefined) return;
   button.disabled = true;
-  setNotice(`Preparing ${project.name}…`);
+  setNotice(
+    canvasMigration === "migrate"
+      ? `Backing up and migrating ${project.name}…`
+      : `Preparing ${project.name}…`,
+  );
   try {
     const result = await request("/api/open", {
       method: "POST",
-      body: JSON.stringify({ id: project.id }),
+      body: JSON.stringify({ id: project.id, canvasMigration }),
     });
+    if (Number.isSafeInteger(result.migrationFiles)) {
+      pendingMigration = { project, button };
+      migrationHeading.textContent = `Migrate ${project.name}?`;
+      const files =
+        result.migrationFiles === 1 ? "1 canvas file" : `${result.migrationFiles} canvas files`;
+      migrationDescription.textContent = `${files} can use the compact format. Approve migration to edit the notebook, or open the saved notebook read-only.`;
+      setNotice("");
+      migrationPrompt.hidden = false;
+      migrationHeading.focus();
+      return;
+    }
     const portMessage = result.overridden
       ? ` Port ${project.defaultPort} was busy, so this run will use port ${result.port}.`
       : ` This run will use port ${result.port}.`;
@@ -97,6 +117,32 @@ async function openProject(project, button) {
     button.disabled = false;
   }
 }
+
+function finishMigrationPrompt(choice) {
+  if (pendingMigration === undefined) return;
+  const { project, button } = pendingMigration;
+  pendingMigration = undefined;
+  migrationPrompt.hidden = true;
+  if (choice === undefined) {
+    button.disabled = false;
+    button.focus();
+  } else {
+    void openProject(project, button, choice);
+  }
+}
+
+document
+  .querySelector("#approve-canvas-migration")
+  .addEventListener("click", () => finishMigrationPrompt("migrate"));
+document
+  .querySelector("#preview-legacy-canvas")
+  .addEventListener("click", () => finishMigrationPrompt("read-only"));
+document
+  .querySelector("#cancel-canvas-migration")
+  .addEventListener("click", () => finishMigrationPrompt());
+migrationPrompt.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") finishMigrationPrompt();
+});
 
 createForm.addEventListener("submit", async (event) => {
   event.preventDefault();

@@ -148,12 +148,17 @@ describe("repository synchronization", () => {
   it("publishes shared templates and rejects a GitHub snapshot with an incomplete template", async () => {
     const fixture = await createFixture();
     const hierarchy = new ProjectHierarchyService(fixture.session);
+    const record = markdownRecord({ id: "423e4567-e89b-42d3-a456-426614174003" });
     const template = await hierarchy.templates.save({
       name: "Standup",
       scope: "selection",
-      canvas: [markdownRecord({ id: "423e4567-e89b-42d3-a456-426614174003" })],
-      markdown: { "423e4567-e89b-42d3-a456-426614174003": "# {{title}}" },
+      canvas: [record, lineRecord()],
+      markdown: { [record.id]: "# {{title}}" },
     });
+    await writeFile(
+      join(fixture.projectRoot, "templates", template.id, "canvas.jsonl"),
+      serializeCanvasJsonLines([record, lineRecord()], undefined, "compact"),
+    );
     const service = fixture.service();
     await expect(service.configure(fixture.remoteUrl)).resolves.toMatchObject({
       outcome: "synced",
@@ -618,7 +623,7 @@ describe("repository synchronization", () => {
 
   it("combines independent local and GitHub canvas changes into one published snapshot", async () => {
     const fixture = await createFixture();
-    const service = fixture.service();
+    const service = fixture.service({ canvasRecordEncoding: "compact" });
     await service.configure(fixture.remoteUrl);
 
     const hierarchy = new ProjectHierarchyService(fixture.session);
@@ -668,6 +673,13 @@ describe("repository synchronization", () => {
     ).resolves.toMatchObject({ outcome: "synced", projectReloaded: true });
 
     const combined = await hierarchy.loadPage(section.manifest.id, page.id);
+    const combinedSource = await readFile(
+      join(fixture.projectRoot, "sections", section.manifest.id, "pages", page.id, "canvas.jsonl"),
+      "utf8",
+    );
+    expect(combinedSource).toBe(
+      serializeCanvasJsonLines(combined.canvas, combined.layers, "compact"),
+    );
     expect(combined.canvas.map((record) => record.id)).toEqual([lineId, textId]);
     expect(combined.markdown[textId]).toBe("# GitHub text\n");
     expect((await service.history())[0]?.message).toContain("Combine local and GitHub snapshots");

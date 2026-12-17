@@ -378,14 +378,15 @@ function parseHostAnnouncement(line) {
 
 /**
  * Runs a project launcher, forwarding its output, and resolves `hostUrlReady`
- * with the first complete host announcement. Until then only a bounded tail of
- * output is kept for the failure message; after readiness nothing is kept.
+ * with a complete host announcement or a migration request after host exit.
+ * Keeps only a bounded output tail for failures.
  */
 export function startProjectLauncher(command, args, options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   const diagnostics = createTextTail(launcherDiagnosticLimit);
   let hostUrl;
+  let migrationFiles;
   let exited = false;
   let resolveHostUrl;
   let rejectHostUrl;
@@ -398,6 +399,11 @@ export function startProjectLauncher(command, args, options = {}) {
     diagnostics.append(`${line}${truncated ? "…" : ""}\n`);
     // An unterminated final line may be cut short, and its host is gone.
     if (truncated || exited) return;
+    const migration = /^SquillPad canvas migration required: ([1-9]\d*)$/.exec(line.trimEnd());
+    if (migration !== null) {
+      migrationFiles = Number(migration[1]);
+      return;
+    }
     const url = parseHostAnnouncement(line);
     if (url === undefined) return;
     hostUrl = url;
@@ -410,16 +416,26 @@ export function startProjectLauncher(command, args, options = {}) {
     if (hostUrl === undefined) framer.push(text);
   };
   const result = runCommand(command, args, {
-    env: { ...process.env, SQUILLPAD_OPEN_BROWSER: "0", ...options.env },
+    env: {
+      ...process.env,
+      SQUILLPAD_OPEN_BROWSER: "0",
+      SQUILLPAD_CANVAS_LAUNCHER: "1",
+      ...options.env,
+    },
     outputLimit: 0,
     onStdout: forward(stdout, framers[0]),
     onStderr: forward(stderr, framers[1]),
   });
   result
-    .then(() => {
+    .then(({ code }) => {
       exited = true;
       for (const framer of framers) framer.end();
       if (hostUrl !== undefined) return;
+      if (code === 0 && Number.isSafeInteger(migrationFiles)) {
+        diagnostics.clear();
+        resolveHostUrl({ migrationFiles });
+        return;
+      }
       const details = redactCredentials(diagnostics.toString().trim());
       diagnostics.clear();
       rejectHostUrl(
@@ -545,19 +561,36 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         const body = await readJson(request);
         if (body === null || typeof body.id !== "string")
           throw new Error("Project id is required.");
+        if (
+          body.canvasMigration !== undefined &&
+          body.canvasMigration !== "migrate" &&
+          body.canvasMigration !== "read-only"
+        ) {
+          throw new Error("Invalid canvas migration choice.");
+        }
         const projects = await listProjects();
         const project = projects.find((candidate) => candidate.id === body.id);
         if (project === undefined) throw new Error("Project launcher was not found.");
         if (!project.available) throw new Error(project.problem ?? "Project is unavailable.");
         const launchPort = await chooseLaunchPort(project.defaultPort);
+        if (creationInProgress || handoffStarted)
+          throw new Error("Another project operation is already in progress.");
         handoffStarted = true;
         const launch = startProjectLauncher(join(launcherDirectory, `${project.id}.sh`), [
           "--port",
           String(launchPort.port),
+          ...(body.canvasMigration === "migrate" ? ["--migrate-canvas"] : []),
+          ...(body.canvasMigration === "read-only" ? ["--open-canvas-read-only"] : []),
         ]);
         pendingLaunch = { project, launchPort, command: launch.command };
         try {
           const hostUrl = await launch.hostUrlReady;
+          if (typeof hostUrl !== "string") {
+            pendingLaunch = undefined;
+            handoffStarted = false;
+            sendJson(response, 200, hostUrl);
+            return;
+          }
           sendJson(response, 202, {
             project: project.name,
             ...launchPort,

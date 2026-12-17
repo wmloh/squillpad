@@ -401,6 +401,12 @@ process.exit(3);`);
   assert.equal(result.output, "");
 });
 
+test("returns the migration prompt after the host releases its project lock", async () => {
+  const launch = simulateLauncher('console.log("SquillPad canvas migration required: 4");');
+  assert.deepEqual(await launch.hostUrlReady, { migrationFiles: 4 });
+  assert.equal((await launch.command).code, 0);
+});
+
 test("forwards sustained output after readiness without retaining it", async () => {
   const stdout = createSink();
   const stderr = createSink();

@@ -14,6 +14,13 @@ const PAGE_DIRECTORY_PATTERN = new RegExp(`^sections/(${UUID})/pages/(${UUID})$`
 const SECTION_DIRECTORY_PATTERN = new RegExp(`^sections/(${UUID})$`);
 const TRASHED_PAGE_PATTERN = new RegExp(`^trash/pages/(${UUID})$`);
 const TRASHED_SECTION_PATTERN = new RegExp(`^trash/sections/(${UUID})$`);
+export const CANVAS_MIGRATION_MARKER = ".squillpad-runtime/canvas-format.json";
+const MIGRATION_FILE_PATTERNS = [
+  new RegExp(`^sections/${UUID}/pages/${UUID}/canvas\\.jsonl$`),
+  new RegExp(`^templates/${UUID}/canvas\\.jsonl$`),
+  new RegExp(`^trash/pages/${UUID}/canvas\\.jsonl$`),
+  new RegExp(`^trash/sections/${UUID}/pages/${UUID}/canvas\\.jsonl$`),
+];
 const JOURNAL_FILE_PATTERNS = [
   /^notebook\.json$/,
   /^trash\/manifest\.json$/,
@@ -24,13 +31,19 @@ const JOURNAL_FILE_PATTERNS = [
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const STAGED_PATTERN = /^staged-\d+$/;
 
-export type JournaledOperationKind = "page-save" | "page-move" | "trash-move" | "trash-restore";
+export type JournaledOperationKind =
+  | "page-save"
+  | "page-move"
+  | "trash-move"
+  | "trash-restore"
+  | "canvas-migration";
 
 const OPERATION_LABELS: Readonly<Record<JournaledOperationKind, string>> = {
   "page-save": "page save",
   "page-move": "page move",
   "trash-move": "move to the recycle bin",
   "trash-restore": "restore from the recycle bin",
+  "canvas-migration": "canvas migration",
 };
 
 /** Boundary reported before each durable step, used by tests to simulate interruption. */
@@ -330,10 +343,13 @@ function validateJournal(value: unknown, directory: string): Journal {
     if (
       record.type !== "file" ||
       typeof record.path !== "string" ||
-      !JOURNAL_FILE_PATTERNS.some((pattern) => pattern.test(record.path as string)) ||
+      !isAllowedFileChange(journal.operation, record.path, index, journal.entries.length) ||
       paths.has(record.path) ||
       !isOptionalHash(record.before) ||
       !isOptionalHash(record.after) ||
+      (journal.operation === "canvas-migration" &&
+        (record.after === null ||
+          (record.path !== CANVAS_MIGRATION_MARKER && record.before === null))) ||
       record.before === record.after ||
       !(
         record.staged === null ||
@@ -346,6 +362,20 @@ function validateJournal(value: unknown, directory: string): Journal {
     paths.add(record.path);
   }
   return value as Journal;
+}
+
+function isAllowedFileChange(
+  operation: string,
+  path: string,
+  index: number,
+  total: number,
+): boolean {
+  if (operation !== "canvas-migration") {
+    return JOURNAL_FILE_PATTERNS.some((pattern) => pattern.test(path));
+  }
+  return index === total - 1
+    ? path === CANVAS_MIGRATION_MARKER
+    : MIGRATION_FILE_PATTERNS.some((pattern) => pattern.test(path));
 }
 
 /** Page moves stay between sections; recycle bin moves keep the page or section ID. */
@@ -481,7 +511,7 @@ async function ensureRealParent(
   }
 }
 
-async function writeDurable(filePath: string, contents: Uint8Array): Promise<void> {
+export async function writeDurable(filePath: string, contents: Uint8Array): Promise<void> {
   const handle = await open(
     filePath,
     fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
@@ -496,7 +526,7 @@ async function writeDurable(filePath: string, contents: Uint8Array): Promise<voi
 }
 
 /** Persists directory entries where the platform supports synchronizing directories. */
-async function syncDirectory(directory: string): Promise<void> {
+export async function syncDirectory(directory: string): Promise<void> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(directory, fsConstants.O_RDONLY);

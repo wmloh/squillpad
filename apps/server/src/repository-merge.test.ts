@@ -52,17 +52,27 @@ describe("canonical repository merge", () => {
       height: 120,
       source: `markdown/${MARKDOWN_ID}.md`,
     };
-    const files = (item: CanvasRecord) =>
+    const files = (item: CanvasRecord, encoding: "legacy" | "compact" = "legacy") =>
       new Map([
-        [CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([item], [DEFAULT_LAYER, layer]))],
+        [
+          CANVAS_PATH,
+          Buffer.from(serializeCanvasJsonLines([item], [DEFAULT_LAYER, layer], encoding)),
+        ],
       ]);
     const result = mergeCanonicalFiles(
       files(record),
-      files({ ...record, layerId: layer.id }),
+      files({ ...record, layerId: layer.id }, "compact"),
       files({ ...record, width: 300 }),
+      "compact",
     );
     expect(result.conflicts).toEqual([]);
-    expect(result.files).toEqual(files({ ...record, width: 300, layerId: layer.id }));
+    expect(result.files).toEqual(files({ ...record, width: 300, layerId: layer.id }, "compact"));
+    const deleted = mergeCanonicalFiles(files(record), files(record, "compact"), new Map());
+    expect(deleted.conflicts).toEqual([]);
+    expect(deleted.files.has(CANVAS_PATH)).toBe(false);
+    const sameAddition = mergeCanonicalFiles(new Map(), files(record), files(record, "compact"));
+    expect(sameAddition.conflicts).toEqual([]);
+    expect(sameAddition.files).toEqual(files(record));
   });
   it("combines independently added canvas records and Markdown files", () => {
     const line: CanvasRecord = {

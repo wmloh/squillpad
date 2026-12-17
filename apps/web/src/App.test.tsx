@@ -483,6 +483,20 @@ describe("App session and chrome", () => {
     ).toBe(false);
   });
 
+  it("opens the migration preview for the authorized host without creating a profile", () => {
+    expect(
+      requiresProfileAuthentication({ authenticated: true, hostAuthorized: true, readOnly: true }),
+    ).toBe(false);
+    expect(
+      requiresProfileAuthentication({
+        authenticated: true,
+        hostAuthorized: false,
+        readOnly: true,
+        username: "reader",
+      }),
+    ).toBe(true);
+  });
+
   it("links Guide to the full guide in a new tab without opener access", () => {
     const link = [...staticDom(<HelpGuides />).querySelectorAll("a")].find(
       (anchor) => anchor.textContent === "Guide",

@@ -162,6 +162,93 @@ describe("canvas records", () => {
     expect(validateCanvasRecord({ ...ink, textGroupId: SECTION_ID }).success).toBe(false);
   });
 
+  it("writes smaller versioned lines, preserving nonzero ink starts and the legacy fallback", () => {
+    const longInk = {
+      ...ink,
+      points: Array.from({ length: 100 }, (_, i) => [-20 + i / 10, -0.125] as const),
+      style: { ...ink.style, color: "紫", smoothing: 0 },
+    };
+    const tap = {
+      ...ink,
+      id: PROJECT_ID,
+      z: 0,
+      points: [[0, 0] as const],
+      style: { ...ink.style, opacity: 0.35, highlighter: true },
+    };
+    const records = [image, shape, markdown, longInk, tap];
+    const layers = [DEFAULT_LAYER];
+    const compact = serializeCanvasJsonLines(records, layers, "compact");
+    const lines = compact
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+    expect(lines).toEqual([
+      { layers },
+      tap,
+      expect.objectContaining({
+        v: 1,
+        style: { color: "紫", width: 2.5, smoothing: 0 },
+      }),
+      expect.objectContaining({ v: 1, kind: "markdown" }),
+      shape,
+      image,
+    ]);
+    expect(typeof (lines[2] as { points: unknown }).points).toBe("string");
+    expect(lines[3]).not.toHaveProperty("source");
+    expect(validateCanvasLines(lines)).toEqual({
+      success: true,
+      data: { canvas: [...records].reverse(), layers },
+    });
+    expect(compact).toBe(serializeCanvasJsonLines([...records].reverse(), layers, "compact"));
+    const bytes = measureCanonicalCanvasRecordBytes(records, "compact");
+    const legacyBytes = measureCanonicalCanvasRecordBytes(records);
+    expect(bytes[INK_ID]).toBeLessThan(legacyBytes[INK_ID]!);
+    expect(bytes[PROJECT_ID]).toBe(legacyBytes[PROJECT_ID]);
+    expect(measureCanonicalCanvasBytes(records, layers, "compact")).toBe(
+      new TextEncoder().encode(compact).byteLength,
+    );
+    expect(measureCanonicalCanvasBytes(records, layers, "compact")).toBe(
+      Object.values(bytes).reduce((sum, length) => sum + length, 0) +
+        measureCanonicalCanvasBytes([], layers),
+    );
+    const outOfRange = { ...ink, points: [[2 ** 41, 0] as const] };
+    expect(serializeCanvasJsonLines([outOfRange], undefined, "compact")).toBe(
+      serializeCanvasJsonLines([outOfRange]),
+    );
+    const highlighter = { ...longInk, style: tap.style };
+    const encoded = JSON.parse(
+      serializeCanvasJsonLines([highlighter], undefined, "compact"),
+    ) as unknown;
+    expect(encoded).toMatchObject({ v: 1, style: tap.style });
+    expect(validateCanvasLines([encoded])).toEqual({
+      success: true,
+      data: { canvas: [highlighter] },
+    });
+  });
+
+  it("rejects malformed compact lines and applies collection validation after decoding", () => {
+    const { source: _source, ...note } = markdown;
+    const compactNote = { ...note, v: 1 };
+    const packed = { ...ink, v: 1, points: "AQEAAA==" };
+    for (const lines of [
+      [{ ...compactNote, v: 2 }],
+      [{ ...compactNote, id: "../escape" }],
+      [{ ...compactNote, source: markdown.source }],
+      [markdown, compactNote],
+      [{ ...compactNote, layerId: SECTION_ID }],
+      [{ ...packed, points: ink.points }],
+      [{ ...packed, points: "AQE=" }],
+      [{ ...packed, style: { ...ink.style, opacity: null } }],
+      [{ ...packed, extra: true }],
+      [{ ...shape, v: 1 }],
+      [{ layers: [DEFAULT_LAYER], v: 1 }, compactNote],
+    ]) {
+      expect(validateCanvasLines(lines).success).toBe(false);
+    }
+    expect(validateCanvasRecord(compactNote).success).toBe(false);
+    expect(validateCanvasLines([note]).success).toBe(false);
+  });
+
   it("rejects duplicate permanent object IDs across the page", () => {
     const result = validateCanvasRecords([markdown, { ...markdown, z: 4 }]);
     expect(result.success).toBe(false);

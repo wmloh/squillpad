@@ -12,7 +12,7 @@ export const NOTEBOOK_HEALTH_ELEMENT_KINDS: readonly NotebookHealthElementKind[]
   "images",
 ];
 
-/** Element count and estimated canonical bytes for one element group. */
+/** Element count and stored canonical bytes for one element group. */
 export interface NotebookHealthElementUsage {
   readonly count: number;
   readonly bytes: number;

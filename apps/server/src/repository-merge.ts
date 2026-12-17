@@ -7,6 +7,7 @@ import {
   layerIdOf,
   type CanvasLayer,
   type CanvasRecord,
+  type CanvasRecordEncoding,
   type RepositoryMergeConflict,
 } from "@squillpad/core-model";
 
@@ -24,13 +25,21 @@ export function mergeCanonicalFiles(
   base: ReadonlyMap<string, Buffer>,
   local: ReadonlyMap<string, Buffer>,
   remote: ReadonlyMap<string, Buffer>,
+  encoding: CanvasRecordEncoding = "legacy",
 ): CanonicalMergeResult {
   const conflicts: RepositoryMergeConflict[] = [];
   const files = new Map<string, Buffer>();
   const paths = new Set([...base.keys(), ...local.keys(), ...remote.keys()]);
 
   for (const path of [...paths].sort()) {
-    const merged = mergeFile(path, base.get(path), local.get(path), remote.get(path), conflicts);
+    const merged = mergeFile(
+      path,
+      base.get(path),
+      local.get(path),
+      remote.get(path),
+      conflicts,
+      encoding,
+    );
     if (merged !== undefined) files.set(path, merged);
   }
   return { files, conflicts };
@@ -47,13 +56,20 @@ export function mergeCanonicalFiles(
 export function mergeCanonicalFilesWithGitHubBase(
   local: ReadonlyMap<string, Buffer>,
   remote: ReadonlyMap<string, Buffer>,
+  encoding: CanvasRecordEncoding = "legacy",
 ): CanonicalMergeResult {
   const conflicts: RepositoryMergeConflict[] = [];
   const files = new Map<string, Buffer>();
   const paths = new Set([...local.keys(), ...remote.keys()]);
 
   for (const path of [...paths].sort()) {
-    const merged = mergeGitHubBaseFile(path, local.get(path), remote.get(path), conflicts);
+    const merged = mergeGitHubBaseFile(
+      path,
+      local.get(path),
+      remote.get(path),
+      conflicts,
+      encoding,
+    );
     if (merged !== undefined) files.set(path, merged);
   }
   return { files, conflicts };
@@ -65,19 +81,34 @@ function mergeFile(
   local: Buffer | undefined,
   remote: Buffer | undefined,
   conflicts: RepositoryMergeConflict[],
+  encoding: CanvasRecordEncoding,
 ): Buffer | undefined {
-  if (
-    path.endsWith("/canvas.jsonl") &&
-    base !== undefined &&
-    local !== undefined &&
-    remote !== undefined
-  ) {
-    return mergeCanvas(path, base, local, remote, conflicts);
+  if (path.endsWith("/canvas.jsonl")) {
+    if (base !== undefined && local !== undefined && remote !== undefined) {
+      return mergeCanvas(path, base, local, remote, conflicts, encoding);
+    }
+    if (sameCanvasFile(local, remote, path)) return cloneBytes(local);
+    if (sameCanvasFile(local, base, path)) return cloneBytes(remote);
+    if (sameCanvasFile(remote, base, path)) return cloneBytes(local);
   }
   if (path.endsWith(".json") && base !== undefined && local !== undefined && remote !== undefined) {
     return mergeJsonFile(path, base, local, remote, conflicts);
   }
   return mergeBytes(path, base, local, remote, conflicts);
+}
+
+function sameCanvasFile(
+  left: Buffer | undefined,
+  right: Buffer | undefined,
+  path: string,
+): boolean {
+  if (sameBytes(left, right)) return true;
+  if (left === undefined || right === undefined) return false;
+  const canonical = (source: Buffer) => {
+    const { records, layers } = canvasRecords(source, path);
+    return serializeCanvasJsonLines([...records.values()], layers);
+  };
+  return canonical(left) === canonical(right);
 }
 
 function mergeBytes(
@@ -119,8 +150,10 @@ function mergeCanvas(
   local: Buffer,
   remote: Buffer,
   conflicts: RepositoryMergeConflict[],
+  encoding: CanvasRecordEncoding,
 ): Buffer {
   const basePage = canvasRecords(base, path);
+  if (base.equals(local) && base.equals(remote)) return Buffer.from(base);
   const baseRecords = basePage.records;
   const localPage = canvasRecords(local, path);
   const localRecords = localPage.records;
@@ -146,6 +179,7 @@ function mergeCanvas(
     localPage.layers,
     remotePage.layers,
     conflicts,
+    encoding,
   );
 }
 
@@ -221,13 +255,14 @@ function mergeGitHubBaseFile(
   local: Buffer | undefined,
   remote: Buffer | undefined,
   conflicts: RepositoryMergeConflict[],
+  encoding: CanvasRecordEncoding,
 ): Buffer | undefined {
   if (local === undefined) return cloneBytes(remote);
   if (remote === undefined) return cloneBytes(local);
   if (sameBytes(local, remote)) return cloneBytes(remote);
 
   if (path.endsWith("/canvas.jsonl")) {
-    return mergeGitHubBaseCanvas(path, local, remote, conflicts);
+    return mergeGitHubBaseCanvas(path, local, remote, conflicts, encoding);
   }
   if (path === "notebook.json") {
     return mergeGitHubBaseNotebook(local, remote);
@@ -259,6 +294,7 @@ function mergeGitHubBaseCanvas(
   local: Buffer,
   remote: Buffer,
   conflicts: RepositoryMergeConflict[],
+  encoding: CanvasRecordEncoding,
 ): Buffer {
   const localPage = canvasRecords(local, path);
   const localRecords = localPage.records;
@@ -289,7 +325,15 @@ function mergeGitHubBaseCanvas(
       records.push(remoteRecord);
     }
   }
-  return mergeLayers(path, records, undefined, localPage.layers, remotePage.layers, conflicts);
+  return mergeLayers(
+    path,
+    records,
+    undefined,
+    localPage.layers,
+    remotePage.layers,
+    conflicts,
+    encoding,
+  );
 }
 
 function mergeGitHubBaseNotebook(local: Buffer, remote: Buffer): Buffer {
@@ -344,8 +388,11 @@ function mergeLayers(
   local: readonly CanvasLayer[] | undefined,
   remote: readonly CanvasLayer[] | undefined,
   conflicts: RepositoryMergeConflict[],
+  encoding: CanvasRecordEncoding,
 ) {
-  if (!base && !local && !remote) return Buffer.from(serializeCanvasJsonLines(records));
+  if (!base && !local && !remote) {
+    return Buffer.from(serializeCanvasJsonLines(records, undefined, encoding));
+  }
   const index = (layers: readonly CanvasLayer[] = DEFAULT_LAYERS) =>
     Object.fromEntries(layers.map((layer) => [layer.id, layer]));
   const left = index(local),
@@ -366,7 +413,7 @@ function mergeLayers(
       merged[id] = (left[id] ?? right[id])!;
     }
   }
-  return Buffer.from(serializeCanvasJsonLines(records, Object.values(merged)));
+  return Buffer.from(serializeCanvasJsonLines(records, Object.values(merged), encoding));
 }
 function canvasRecords(source: Buffer, path: string) {
   const text = source.toString("utf8");

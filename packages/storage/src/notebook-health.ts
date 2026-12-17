@@ -6,7 +6,6 @@ import {
   boardNoteIds,
   createPageLinkIndex,
   findPageLinks,
-  measureCanonicalCanvasRecordBytes,
   readArchived,
   validateCanvasLines,
   type CanvasRecord,
@@ -23,6 +22,7 @@ import {
   type TrashManifest,
 } from "@squillpad/core-model";
 
+import { decodeUtf8, parseJsonLines } from "./canonical-documents.js";
 import { UUID_PATTERN } from "./canonical-paths.js";
 import { ORPHAN_IMAGE_GRACE_MS, inspectProjectStorage, orphanAssets } from "./diagnostics.js";
 import { RECOVERY_DIRECTORY } from "./operation-journal.js";
@@ -33,6 +33,7 @@ const RECOVERY_JOURNAL_GRACE_MS = 60 * 1000;
 const OPERATION_DIRECTORY_PATTERN =
   /^\d{13}-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const OPERATION_LABELS: Readonly<Record<string, string>> = {
+  "canvas-migration": "canvas migration",
   "page-save": "page save",
   "page-move": "page move",
   "trash-move": "move to the recycle bin",
@@ -66,7 +67,7 @@ interface ScannedPage {
 }
 
 /**
- * Builds a health report from canonical files: per-page element counts and estimated bytes,
+ * Builds a health report from canonical files: per-page element counts and stored bytes,
  * notebook totals that count shared images once, and problems worth fixing. It reads only; an
  * unreadable page is reported as an issue rather than failing the report.
  */
@@ -206,24 +207,26 @@ async function scanPage(directory: string, identity: PageIdentity): Promise<Scan
   try {
     if (!(await isRealDirectory(directory))) return unreadable();
     const manifestBytes = await fileSize(join(directory, "page.json"));
-    const canvasSource = await readRegularFile(join(directory, "canvas.jsonl"));
-    const validation = validateCanvasLines(
-      canvasSource
-        .split("\n")
-        .filter((line) => line !== "")
-        .map((line) => JSON.parse(line) as unknown),
-    );
+    const canvasPath = join(directory, "canvas.jsonl");
+    await fileSize(canvasPath);
+    const canvasBytes = await readFile(canvasPath);
+    const jsonl = decodeUtf8(canvasBytes);
+    const parsed = parseJsonLines(jsonl, canvasPath);
+    const validation = validateCanvasLines(parsed);
     if (!validation.success) return unreadable();
     const canvas = validation.data.canvas;
-    const recordBytes = measureCanonicalCanvasRecordBytes(canvas);
+    const lines = jsonl.split("\n");
+    const headerCount = parsed.length - canvas.length;
     const elements = emptyBreakdown();
     const markdown = new Map<string, string>();
     const assets = new Map<string, number>();
-    for (const record of canvas) {
+    let bytes = manifestBytes + canvasBytes.byteLength;
+    for (const [index, record] of canvas.entries()) {
       const group = elementKind(record);
       const usage = elements[group];
       usage.count += 1;
-      usage.bytes += recordBytes[record.id] ?? 0;
+      const line = index + headerCount;
+      usage.bytes += Buffer.byteLength(lines[line]!, "utf8") + Number(line < lines.length - 1);
       const noteIds =
         record.kind === "markdown"
           ? [record.id]
@@ -234,26 +237,23 @@ async function scanPage(directory: string, identity: PageIdentity): Promise<Scan
         const text = await readOptionalRegularFile(join(directory, "markdown", `${noteId}.md`));
         if (text === undefined) continue;
         markdown.set(noteId, text);
-        usage.bytes += Buffer.byteLength(text, "utf8");
+        const size = Buffer.byteLength(text, "utf8");
+        usage.bytes += size;
+        bytes += size;
       }
       if (record.kind === "image" && !assets.has(record.asset)) {
         const size = await optionalFileSize(join(directory, record.asset));
         if (size !== undefined) {
           assets.set(record.asset, size);
           usage.bytes += size;
+          bytes += size;
         }
       }
     }
-    const recordTotal = Object.values(recordBytes).reduce((total, bytes) => total + bytes, 0);
-    const layoutBytes = Math.max(0, Buffer.byteLength(canvasSource, "utf8") - recordTotal);
-    const elementBytes = NOTEBOOK_HEALTH_ELEMENT_KINDS.reduce(
-      (total, kind) => total + elements[kind].bytes,
-      0,
-    );
     return {
       page: {
         ...identity,
-        bytes: elementBytes + manifestBytes + layoutBytes,
+        bytes,
         elements,
         sharedImageCount: 0,
       },
