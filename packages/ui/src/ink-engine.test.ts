@@ -106,6 +106,31 @@ describe("ink engine", () => {
     ).toBeLessThan(4.1);
   });
 
+  it.each([2, 20])(
+    "keeps the tip of a fast retraced stem with %s samples per direction",
+    (samples) => {
+      // A "d" stem drawn up and back down; decimation reduces straight runs to their ends.
+      const points = [
+        ...Array.from({ length: samples + 1 }, (_, i) => [0, (-30 * i) / samples] as const),
+        ...Array.from(
+          { length: samples },
+          (_, i) => [0.5, (-30 * (samples - 1 - i)) / samples] as const,
+        ),
+      ];
+      const top = Math.min(...strokeOutline(points, 4, 0.65, 0.15).map((point) => point.y));
+      expect(top).toBeLessThan(-29.5);
+    },
+  );
+
+  it("still smooths small pen jitter", () => {
+    const points = Array.from({ length: 9 }, (_, i) => [i * 0.4, i % 2 === 0 ? 0 : 0.4] as const);
+    // Interior left-edge vertices; reversals this small must not disable smoothing.
+    const left = strokeOutline(points, 4)
+      .slice(2, points.length - 2)
+      .map((point) => point.y);
+    expect(Math.max(...left) - Math.min(...left)).toBeLessThan(0.15);
+  });
+
   it("renders a single accepted sample as a vector dot", () => {
     const outline = strokeOutline([[3, 4]], 4);
     const first = outline[0]!;

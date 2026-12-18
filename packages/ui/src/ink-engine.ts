@@ -131,8 +131,8 @@ function outlineFromRenderPoints(
   }
 
   const smoothed = highlighter
-    ? smoothHighlighterPoints(renderPoints, smoothing)
-    : smoothPoints(renderPoints, smoothing);
+    ? smoothHighlighterPoints(renderPoints, smoothing, width / 2)
+    : smoothPoints(renderPoints, smoothing, width / 2);
   const left = cache?.left ?? [];
   const right = cache?.right ?? [];
   let start = 0;
@@ -296,7 +296,11 @@ export function outlineToSvgPath(outline: readonly Point[]): string {
   return `${path} Z`;
 }
 
-function smoothPoints(points: readonly InkPoint[], smoothing: number): readonly InkPoint[] {
+function smoothPoints(
+  points: readonly InkPoint[],
+  smoothing: number,
+  radius: number,
+): readonly InkPoint[] {
   const amount = Math.min(1, Math.max(0, smoothing));
   return points.map((point, index) => {
     if (index === 0 || index === points.length - 1) return point;
@@ -304,22 +308,56 @@ function smoothPoints(points: readonly InkPoint[], smoothing: number): readonly 
     const next = points[index + 1] as InkPoint;
     const averageX = (previous[0] + point[0] + next[0]) / 3;
     const averageY = (previous[1] + point[1] + next[1]) / 3;
+    const weight = amount * cornerSmoothingWeight(previous, point, next, radius);
     return [
-      point[0] * (1 - amount) + averageX * amount,
-      point[1] * (1 - amount) + averageY * amount,
+      point[0] * (1 - weight) + averageX * weight,
+      point[1] * (1 - weight) + averageY * weight,
     ];
   });
+}
+
+/**
+ * Fades smoothing out at sharp turns such as a retraced letter stem. Averaging a reversal with
+ * distant neighbours (sparse fast samples or decimated straight runs) would pull its tip inward.
+ */
+function cornerSmoothingWeight(
+  previous: InkPoint,
+  point: InkPoint,
+  next: InkPoint,
+  radius: number,
+): number {
+  const inX = point[0] - previous[0];
+  const inY = point[1] - previous[1];
+  const outX = next[0] - point[0];
+  const outY = next[1] - point[1];
+  const inLength = Math.hypot(inX, inY);
+  const outLength = Math.hypot(outX, outY);
+  if (inLength === 0 || outLength === 0) return 1;
+  // Turns that full smoothing would move by under half the radius are pen noise; smooth them.
+  const displacement = Math.hypot(outX - inX, outY - inY) / 3;
+  const noiseLength = Math.max(0.0001, radius / 2);
+  const significance = clamp01((displacement - noiseLength) / noiseLength);
+  if (significance === 0) return 1;
+  const cosine = (inX * outX + inY * outY) / (inLength * outLength);
+  // Full smoothing below about 66 degrees of turn, none beyond about 102 degrees.
+  const turnWeight = clamp01((cosine + 0.2) / 0.6);
+  return 1 - significance * (1 - turnWeight);
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
 
 function smoothHighlighterPoints(
   points: readonly InkPoint[],
   smoothing: number,
+  radius: number,
 ): readonly InkPoint[] {
   const amount = Math.min(0.9, Math.max(0.35, smoothing));
   const passes = amount >= 0.7 ? 3 : 2;
   let smoothed = points;
   for (let pass = 0; pass < passes; pass += 1) {
-    smoothed = smoothPoints(smoothed, amount);
+    smoothed = smoothPoints(smoothed, amount, radius);
   }
   return smoothed;
 }
