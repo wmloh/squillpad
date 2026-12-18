@@ -39,6 +39,8 @@ const PAGE_BACKGROUND_OPTIONS = [
   { value: "ruled", label: "Ruled" },
   { value: "grid", label: "Grid" },
 ] as const;
+const AUTOSAVE_NOTE =
+  "Used only while LAN sharing is off. With sharing on, changes save at once.";
 
 export interface AppSettingsProps {
   readonly detailsRef: RefObject<HTMLDetailsElement | null>;
@@ -164,14 +166,17 @@ export function AppSettings({
          */}
         <section className="settings-scope" aria-labelledby="settings-profile-heading">
           <header className="settings-scope__header">
-            <h2 id="settings-profile-heading" className="settings-scope__heading">
+            <h2
+              id="settings-profile-heading"
+              className="settings-scope__heading"
+              title={
+                authenticatedUsername === undefined
+                  ? "Saved in this browser. Sign in to keep them with a profile."
+                  : `Saved to the ${authenticatedUsername} profile on this host.`
+              }
+            >
               Your preferences
             </h2>
-            <p className="settings-fineprint">
-              {authenticatedUsername === undefined
-                ? "Saved in this browser. Sign in to keep them with a profile."
-                : `Saved to the ${authenticatedUsername} profile on this host.`}
-            </p>
           </header>
           <SettingsGroup id="settings-profile-canvas" title="Canvas">
             <label className="settings-select-control">
@@ -297,10 +302,13 @@ export function AppSettings({
         </section>
         <section className="settings-scope" aria-labelledby="settings-project-heading">
           <header className="settings-scope__header">
-            <h2 id="settings-project-heading" className="settings-scope__heading">
+            <h2
+              id="settings-project-heading"
+              className="settings-scope__heading"
+              title="Shared with everyone who opens this project."
+            >
               This project
             </h2>
-            <p className="settings-fineprint">Shared with everyone who opens this project.</p>
           </header>
           <SettingsGroup id="settings-project-markdown" title="Markdown">
             <label className="settings-range-control">
@@ -363,12 +371,11 @@ export function AppSettings({
           {hostSession && (
             <>
               <SettingsGroup id="settings-project-hosting" title="Saving and access">
-                <label className="settings-select-control">
+                <label className="settings-select-control" title={AUTOSAVE_NOTE}>
                   <span>Autosave</span>
                   <Dropdown
                     ariaLabel="Autosave frequency"
-                    ariaDescribedBy="settings-autosave-note"
-                    title="Autosave frequency while LAN sharing is off"
+                    title={AUTOSAVE_NOTE}
                     value={String(autosaveIntervalSeconds)}
                     disabled={clientReadOnly}
                     options={AUTOSAVE_INTERVAL_SECONDS.map((seconds) => ({
@@ -380,9 +387,6 @@ export function AppSettings({
                     }
                   />
                 </label>
-                <small className="settings-fineprint" id="settings-autosave-note">
-                  Used only while LAN sharing is off. With sharing on, changes save at once.
-                </small>
                 <ToggleSwitch
                   className="settings-toggle"
                   checked={efficiencyMode}

@@ -177,9 +177,6 @@
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
 }
-.settings-toggle + .settings-fineprint {
-  margin-top: calc(var(--ui-space-5) * -1);
-}
 .toggle-switch {
   display: inline-flex;
   min-height: var(--ui-control-height);
