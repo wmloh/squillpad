@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import {
   applyTodoCommand,
@@ -9,10 +9,22 @@ import {
 import { request as httpRequest } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { WebSocket } from "ws";
+import { once } from "node:events";
+import {
+  CLIENT_LIMIT_CLOSE_CODE,
+  PAGE_SYNC_SUBPROTOCOL,
+  PROJECT_EVENTS_PATH,
+  PROJECT_EVENTS_SUBPROTOCOL,
+  SESSION_REVOKED_CLOSE_REASON,
+  HOST_STOPPED_CLOSE_REASON,
+  type ProjectEvent,
+} from "@squillpad/synchronization";
 
 import { startHostService, type HostServiceOptions } from "./host-service.js";
 import {
   disposableProject,
+  eventually,
   markdownRecord,
   onTestCleanup,
   postJson,
@@ -321,4 +333,199 @@ it("only listens on loopback when LAN hosting is disabled at startup", async () 
   const restored = await startService({ projectPath: root });
   expect(restored.sharing()).toMatchObject({ available: true, enabled: true });
   expect((await lanHealth(restored.port)).status).toBe(lanHost === undefined ? 403 : 200);
+});
+
+it("delivers project revisions and tracks authenticated LAN browsers independently of page slots", async () => {
+  const { root, session, projectId, sectionId, pageId } = await disposableProject();
+  await session.close();
+  const service = await startService({ projectPath: root });
+  const token = service.accessToken!;
+  const headers = { authorization: `Bearer ${token}` };
+  const alice = await registerProfile(service.origin, token, "alice");
+  const bob = await registerProfile(service.origin, token, "bob");
+  const url = service.origin.replace("http:", "ws:") + PROJECT_EVENTS_PATH;
+  const connect = (cookie?: string, remote = false) => {
+    const socket = new WebSocket(
+      url,
+      cookie === undefined
+        ? [PROJECT_EVENTS_SUBPROTOCOL, `squillpad-token.${token}`]
+        : [PROJECT_EVENTS_SUBPROTOCOL],
+      {
+        ...(cookie === undefined ? {} : { headers: { cookie } }),
+        ...(remote ? { localAddress: "127.0.0.2" } : {}),
+      },
+    );
+    const events: ProjectEvent[] = [];
+    socket.on("message", (data) => {
+      if (!Buffer.isBuffer(data)) throw new Error("Expected a text project event");
+      events.push(JSON.parse(data.toString()) as ProjectEvent);
+    });
+    onTestCleanup(() => socket.terminate());
+    return { socket, events };
+  };
+  const closeResult = (socket: WebSocket) =>
+    new Promise<{ code: number; reason: string }>((resolve) => {
+      socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+    });
+
+  const rejected = new WebSocket(url, PROJECT_EVENTS_SUBPROTOCOL, { localAddress: "127.0.0.2" });
+  rejected.on("error", () => undefined);
+  await new Promise<void>((resolve) => rejected.once("close", () => resolve()));
+  expect(service.sharing().connectedLanBrowsers).toBe(0);
+  const crossOrigin = new WebSocket(url, PROJECT_EVENTS_SUBPROTOCOL, {
+    headers: { cookie: alice, origin: "http://untrusted.example" },
+    localAddress: "127.0.0.2",
+  });
+  crossOrigin.on("error", () => undefined);
+  await new Promise<void>((resolve) => crossOrigin.once("close", () => resolve()));
+  expect(service.sharing().connectedLanBrowsers).toBe(0);
+
+  const host = connect();
+  const first = connect(alice, true);
+  const second = connect(alice, true);
+  const other = connect(bob);
+  await eventually(() => [host, first, second, other].every((entry) => entry.events.length > 0));
+  await eventually(
+    () =>
+      host.events.filter((event) => event.domains.includes("sharing")).at(-1)
+        ?.connectedLanBrowsers === 2,
+  );
+  expect(service.sharing()).toMatchObject({
+    connectedLanBrowsers: 2,
+    clientSlotsUsed: 1,
+    connectedClients: 0,
+  });
+  expect(first.events[0]).toMatchObject({
+    initial: true,
+    revision: 1,
+  });
+  expect(typeof first.events[0]?.currentMemberId).toBe("string");
+  expect(first.events[0]?.currentMemberId).not.toBe(second.events[0]?.currentMemberId);
+  expect(first.events[0]?.domains).not.toContain("sharing");
+  expect(first.events[0]?.domains).not.toContain("repository");
+  expect(first.events.every((event) => event.connectedLanBrowsers === undefined)).toBe(true);
+  expect(host.events[0]?.domains).not.toContain("todo");
+
+  const changed = await postJson(
+    `${service.origin}/api/hierarchy/commands`,
+    {
+      action: "rename-page",
+      sectionId,
+      pageId,
+      title: "Renamed",
+    },
+    headers,
+  );
+  expect(changed.status).toBe(200);
+  await eventually(() =>
+    first.events.some((event) => !event.initial && event.domains.includes("hierarchy")),
+  );
+  expect(await (await fetch(`${service.origin}/api/hierarchy`, { headers })).json()).toMatchObject({
+    sections: [{ pages: [{ id: pageId, title: "Renamed" }] }],
+  });
+
+  const externalStart = first.events.length;
+  const pagePath = join(root, "sections", sectionId, "pages", pageId, "page.json");
+  const manifest = JSON.parse(await readFile(pagePath, "utf8")) as Record<string, unknown>;
+  await writeFile(pagePath, JSON.stringify({ ...manifest, title: "External" }));
+  await eventually(() =>
+    first.events.slice(externalStart).some((event) => event.domains.includes("hierarchy")),
+  );
+
+  const otherStart = other.events.length;
+  const todo = await postJson(
+    `${service.origin}/api/profile/todo`,
+    {
+      expectedUsername: "alice",
+      command: {
+        action: "create-group",
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "Personal",
+      },
+    },
+    { cookie: alice },
+  );
+  expect(todo.status).toBe(200);
+  await eventually(() =>
+    first.events.some((event) => !event.initial && event.domains.includes("todo")),
+  );
+  await eventually(() =>
+    second.events.some((event) => !event.initial && event.domains.includes("todo")),
+  );
+  expect(other.events.slice(otherStart).some((event) => event.domains.includes("todo"))).toBe(
+    false,
+  );
+
+  expect(
+    (await postJson(`${service.origin}/api/sharing`, { clientLimit: 1 }, headers)).status,
+  ).toBe(200);
+  const status = (await (await fetch(`${service.origin}/api/sync/status`, { headers })).json()) as {
+    synchronizationGeneration: string;
+  };
+  const pageSocket = new WebSocket(
+    service.origin.replace("http:", "ws:") +
+      `/sync/${status.synchronizationGeneration}:${projectId}:${pageId}`,
+    PAGE_SYNC_SUBPROTOCOL,
+    { headers: { cookie: alice }, localAddress: "127.0.0.2" },
+  );
+  onTestCleanup(() => pageSocket.terminate());
+  expect(await closeResult(pageSocket)).toMatchObject({ code: CLIENT_LIMIT_CLOSE_CODE });
+  expect(service.sharing()).toMatchObject({ connectedLanBrowsers: 2, connectedClients: 0 });
+
+  first.socket.terminate();
+  await eventually(() => service.sharing().connectedLanBrowsers === 1);
+  const reconnected = connect(alice, true);
+  await eventually(() => reconnected.events.length > 0);
+  expect(reconnected.events[0]).toMatchObject({ initial: true, revision: 1 });
+  expect(reconnected.events[0]?.domains).toContain("hierarchy");
+  expect(reconnected.events[0]?.domains).toContain("todo");
+  expect(reconnected.events[0]?.currentMemberId).not.toBe(first.events[0]?.currentMemberId);
+  const revoked = closeResult(reconnected.socket);
+  const revokedSecond = closeResult(second.socket);
+  expect((await postJson(`${service.origin}/api/auth/logout`, {}, { cookie: alice })).status).toBe(
+    200,
+  );
+  expect(await revoked).toMatchObject({ reason: SESSION_REVOKED_CLOSE_REASON });
+  expect(await revokedSecond).toMatchObject({ reason: SESSION_REVOKED_CLOSE_REASON });
+  await eventually(() => service.sharing().connectedLanBrowsers === 0);
+  const remote = connect(bob, true);
+  await eventually(() => remote.events.length > 0);
+  const stopped = closeResult(remote.socket);
+  expect(
+    (await postJson(`${service.origin}/api/sharing`, { enabled: false }, headers)).status,
+  ).toBe(200);
+  expect(await stopped).toMatchObject({ reason: HOST_STOPPED_CLOSE_REASON });
+  expect(service.sharing().connectedLanBrowsers).toBe(0);
+  expect(host.socket.readyState).toBe(WebSocket.OPEN);
+  for (const { events } of [host, first, second, other, reconnected, remote]) {
+    expect(events.map((event) => event.revision)).toEqual(events.map((_, index) => index + 1));
+  }
+});
+
+it("expires an unresponsive project socket and removes its LAN presence", async () => {
+  const { root, session } = await disposableProject();
+  await session.close();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const service = await startService({ projectPath: root });
+  try {
+    const cookie = await registerProfile(service.origin, service.accessToken!, "reader");
+    const socket = new WebSocket(
+      service.origin.replace("http:", "ws:") + PROJECT_EVENTS_PATH,
+      PROJECT_EVENTS_SUBPROTOCOL,
+      { headers: { cookie }, localAddress: "127.0.0.2", autoPong: false },
+    );
+    onTestCleanup(() => socket.terminate());
+    await once(socket, "message");
+    expect(service.sharing().connectedLanBrowsers).toBe(1);
+    const ping = once(socket, "ping");
+    vi.advanceTimersByTime(15_000);
+    await ping;
+    const closed = once(socket, "close");
+    vi.advanceTimersByTime(15_000);
+    await closed;
+    expect(service.sharing().connectedLanBrowsers).toBe(0);
+  } finally {
+    await service.close();
+    vi.useRealTimers();
+  }
 });

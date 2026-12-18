@@ -28,6 +28,7 @@ export class ProfileSettingsStore {
   #mutationQueue: Promise<unknown> = Promise.resolve();
   #writeQueue: Promise<void> = Promise.resolve();
   #repositoryOperationActive = false;
+  readonly #changeListeners = new Set<(username: string, domain: "profile" | "todo") => void>();
 
   private constructor(projectRoot: string) {
     this.#projectRoot = resolve(projectRoot);
@@ -123,6 +124,9 @@ export class ProfileSettingsStore {
         else this.#profiles.set(username, previous);
         throw error;
       }
+      if (JSON.stringify(previous) !== JSON.stringify(next)) {
+        for (const listener of this.#changeListeners) listener(username, "profile");
+      }
       return cloneProfileSettings(next);
     });
   }
@@ -143,8 +147,19 @@ export class ProfileSettingsStore {
         else this.#profiles.set(username, previous);
         throw error;
       }
+      if (JSON.stringify(previous) !== JSON.stringify(next)) {
+        for (const listener of this.#changeListeners) listener(username, "profile");
+      }
       return cloneProfileSettings(next);
     });
+  }
+
+  /** Observes committed profile changes, including scheduled task clearing. */
+  onChange(listener: (username: string, domain: "profile" | "todo") => void): () => void {
+    this.#changeListeners.add(listener);
+    return () => {
+      this.#changeListeners.delete(listener);
+    };
   }
 
   /** Mutates task state independently of preference updates. */
@@ -165,6 +180,7 @@ export class ProfileSettingsStore {
         assertProfileSettings(next);
         await this.#persist(username, next);
         this.#profiles.set(username, next);
+        for (const listener of this.#changeListeners) listener(username, "todo");
       }
       return structuredClone(todo);
     });

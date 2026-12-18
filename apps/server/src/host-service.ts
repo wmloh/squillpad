@@ -25,6 +25,7 @@ import { DEFAULT_CLIENT_LIMIT } from "@squillpad/synchronization";
 
 import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
+import { ProjectEvents } from "./project-events.js";
 import { HostSynchronizationService } from "./host-synchronization.js";
 import { projectMaintenanceOptions } from "./notebook-health.js";
 import { RepositorySynchronizationService } from "./repository-synchronization.js";
@@ -43,6 +44,7 @@ export interface HostSharing {
   readonly clientLimit?: number;
   readonly connectedClients?: number;
   readonly clientSlotsUsed?: number;
+  readonly connectedLanBrowsers?: number;
   readonly connections: readonly HostConnection[];
 }
 
@@ -80,6 +82,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
   let token: string | undefined;
   let profileSettings: ProfileSettingsStore | undefined;
   let synchronization: HostSynchronizationService | undefined;
+  let projectEvents: ProjectEvents | undefined;
   let server: ReturnType<typeof createHostServer> | undefined;
   let todoTimer: ReturnType<typeof setInterval> | undefined;
   let todoPass: Promise<void> | undefined;
@@ -124,6 +127,8 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             projectId: notebook.projectId,
             passwordsRequired: readPasswordsRequired(notebook.settings.metadata),
           });
+    projectEvents = authentication === undefined ? undefined : new ProjectEvents();
+    profileSettings?.onChange((username, domain) => projectEvents?.invalidate([domain], username));
     const hierarchy = session === undefined ? undefined : new ProjectHierarchyService(session);
     synchronization =
       readOnly || session === undefined || hierarchy === undefined || notebook === undefined
@@ -134,6 +139,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             projectRoot: session.projectRoot,
             canvasRecordEncoding,
             sharingEnabled: sharing.enabled,
+            onProjectChange: (domains) => projectEvents?.invalidate(domains),
             autosaveIntervalSeconds:
               readAutosaveIntervalSeconds(notebook.settings.metadata) ??
               DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
@@ -141,7 +147,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           });
     await synchronization?.ready();
     const projectSession = session;
-    const repositorySynchronization =
+    const repositorySynchronization: RepositorySynchronizationService | undefined =
       projectSession === undefined || synchronization === undefined || hierarchy === undefined
         ? undefined
         : new RepositorySynchronizationService({
@@ -151,14 +157,35 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             flushProfileSettings: () => profileSettings?.flush() ?? Promise.resolve(),
             cleanupOrphanImageAssets: () => projectSession.cleanupOrphanImageAssets(),
             reloadCanonical: async (projectId) => {
-              const restored = await projectSession.loadNotebook();
-              projectName = restored.title;
-              await authentication?.updatePasswordPolicy(
-                readPasswordsRequired(restored.settings.metadata),
-                () => Promise.resolve(),
-              );
-              await synchronization!.reloadCanonicalProject(projectId);
-              await profileSettings?.reload();
+              try {
+                const restored = await projectSession.loadNotebook();
+                projectName = restored.title;
+                await authentication?.updatePasswordPolicy(
+                  readPasswordsRequired(restored.settings.metadata),
+                  () => Promise.resolve(),
+                );
+                await synchronization!.reloadCanonicalProject(projectId);
+                await profileSettings?.reload();
+              } finally {
+                // Publish after the repository operation releases its canonical/profile gates,
+                // including when canonical files were replaced but reloading them failed.
+                void repositorySynchronization
+                  ?.settled()
+                  .then(() =>
+                    projectEvents?.invalidate([
+                      "hierarchy",
+                      "sharing",
+                      "activity",
+                      "persistence",
+                      "health",
+                      "templates",
+                      "profiles",
+                      "profile",
+                      "todo",
+                      "repository",
+                    ]),
+                  );
+              }
             },
             beginExclusiveProfileOperation: async () =>
               profileSettings === undefined
@@ -183,6 +210,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         let failure: unknown;
         try {
           clearInterval(todoTimer);
+          projectEvents?.close();
           await todoPass;
           await repositorySynchronization?.settled();
           await synchronization?.close({ notifyClients });
@@ -230,6 +258,8 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         if (sharing.enabled === enabled) return;
         if (!enabled) {
           sharing = { ...sharing, enabled: false, connections: [] };
+          projectEvents?.disconnectRemote();
+          projectEvents?.invalidate(["sharing"]);
           await synchronization?.setSharingEnabled(false);
           return;
         }
@@ -240,6 +270,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         const connections = await makeConnections(address.port);
         await synchronization?.setSharingEnabled(true);
         sharing = { ...sharing, enabled: true, connections };
+        projectEvents?.invalidate(["sharing"]);
       });
       sharingTransition = transition.catch(() => undefined);
       await transition;
@@ -251,6 +282,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         }
         synchronization.setClientLimit(limit);
         sharing = { ...sharing, clientLimit: limit };
+        projectEvents?.invalidate(["sharing"]);
       });
       sharingTransition = transition.catch(() => undefined);
       await transition;
@@ -258,6 +290,18 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     const onHierarchyMutation = (action: string, next: NotebookManifest | undefined): void => {
       if (next === undefined) return;
       projectName = next.title;
+      projectEvents?.invalidate(["hierarchy", "activity", "health", "persistence"]);
+      if (
+        [
+          "save-card-template",
+          "delete-card-template",
+          "save-markdown-template",
+          "delete-markdown-template",
+          "import-project-settings",
+        ].includes(action)
+      ) {
+        projectEvents?.invalidate(["templates"]);
+      }
       if (
         lanHostingAvailable &&
         (action === "update-lan-sharing-default" || action === "import-project-settings")
@@ -267,6 +311,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           defaultEnabled:
             readLanSharingDefault(next.settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED,
         };
+        projectEvents?.invalidate(["sharing"]);
       }
       if (action === "update-autosave-frequency" || action === "import-project-settings") {
         synchronization?.setAutosaveIntervalSeconds(
@@ -280,6 +325,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       const synchronizationStatus = synchronization?.status();
       return {
         ...sharing,
+        connectedLanBrowsers: projectEvents?.connectedLanBrowsers ?? 0,
         ...(synchronizationStatus === undefined
           ? {}
           : {
@@ -291,6 +337,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     };
     server = createHostServer({
       readOnly,
+      ...(projectEvents === undefined ? {} : { projectEvents }),
       ...(token === undefined ? {} : { token }),
       ...(authentication === undefined
         ? {}
@@ -379,6 +426,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       close,
     };
   } catch (error) {
+    projectEvents?.close();
     clearInterval(todoTimer);
     await todoPass;
     await synchronization?.close().catch(() => undefined);

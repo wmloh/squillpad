@@ -57,6 +57,7 @@ import {
 } from "./host-api";
 import { fetchImageAsset, uploadImageAsset, restoreImageAssets } from "./page-assets";
 import { pageStatusKey, useLivePages } from "./useLivePages";
+import { useProjectEvents } from "./useProjectEvents";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
 import { usePageShortcuts } from "./usePageShortcuts";
 import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./PageLinks";
@@ -85,17 +86,11 @@ import type {
   AuthenticationStatusResponse,
   CanvasFullscreenPhase,
   HierarchyCommand,
-  ProjectPresenceMember,
-  ProjectPresenceResponse,
   SaveStatus,
   SynchronizationStatusResponse,
 } from "./app-types";
 
-const PROJECT_PRESENCE_INTERVAL_MS = 5_000;
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
-const PRESENCE_CLIENT_ID_HEADER = "x-squillpad-presence-id";
-const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
-const PROJECT_PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const SAVE_STATUS_POSSIBILITIES = "Saved, Unsaved, Saving, Save failed";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
   "Synced, Connecting, Waiting for a slot, Offline, Sync failed, Host disconnected, Reloading, Page deleted, Host stopped, Signed out";
@@ -235,7 +230,6 @@ export function App() {
   const [projectLoadAttempt, setProjectLoadAttempt] = useState(0);
   const [authenticationRequired, setAuthenticationRequired] = useState(false);
   const [hostSession, setHostSession] = useState(false);
-  const [projectPresence, setProjectPresence] = useState<readonly ProjectPresenceMember[]>([]);
   const [exportRegionMode, setExportRegionMode] = useState<CanvasExportRegionMode>("content");
   const [canvasSelectionCount, setCanvasSelectionCount] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -385,14 +379,10 @@ export function App() {
   const projectSettingsImportRef = useRef<HTMLInputElement>(null);
   const hostSessionRef = useRef(false);
   const clientHostingStoppedRef = useRef(false);
-  const projectPresenceClientIdRef = useRef<string | undefined>(undefined);
   const canvasFullscreenRef = useRef(false);
   const canvasFullscreenPhaseRef = useRef<CanvasFullscreenPhase>("closed");
   // Set once the closing animation has settled and native fullscreen is being exited.
   const canvasFullscreenExitingRef = useRef(false);
-  if (projectPresenceClientIdRef.current === undefined) {
-    projectPresenceClientIdRef.current = createProjectPresenceClientId();
-  }
   hostSessionRef.current = hostSession;
   clientHostingStoppedRef.current = clientHostingStopped;
   canvasFullscreenRef.current = canvasFullscreen;
@@ -810,36 +800,24 @@ export function App() {
     };
   }, [applyHierarchy, invalidateProfileSession, openProfileSession, projectLoadAttempt]);
 
-  useEffect(() => {
-    const projectId = hierarchy?.notebook.projectId;
-    const username = authenticatedUsername;
-    const clientId = projectPresenceClientIdRef.current;
-    if (projectId === undefined || username === undefined || clientId === undefined) {
-      setProjectPresence([]);
-      return;
-    }
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const next = await requestJson<ProjectPresenceResponse>("/api/presence", {
-          method: "GET",
-          headers: { [PRESENCE_CLIENT_ID_HEADER]: clientId },
-        });
-        if (!cancelled) setProjectPresence(next.participants);
-      } catch {
-        const status = await requestJson<AuthenticationStatusResponse>("/api/auth/status", {
-          method: "GET",
-        }).catch(() => undefined);
-        if (!cancelled && requiresProfileAuthentication(status)) location.reload();
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), PROJECT_PRESENCE_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [authenticatedUsername, hierarchy?.notebook.projectId]);
+  const { participants: projectPresence, currentMemberId: currentPresenceId } = useProjectEvents({
+    projectId: hierarchy?.notebook.projectId,
+    username: authenticatedUsername,
+    enabled:
+      (authenticatedUsername !== undefined || canvasMigrationReadOnly) &&
+      !loading &&
+      !authenticationRequired &&
+      !hostingStopped &&
+      !clientHostingStopped,
+    onHostStopped: handleRemoteHostStopped,
+    onSessionCheck: () => {
+      void requestJson<AuthenticationStatusResponse>("/api/auth/status", { method: "GET" })
+        .then((status) => {
+          if (requiresProfileAuthentication(status)) location.reload();
+        })
+        .catch(() => undefined);
+    },
+  });
 
   // Project profiles are offered as Kanban card assignees; free text works without them.
   const [profileNames, setProfileNames] = useState<readonly string[]>([]);
@@ -1222,13 +1200,6 @@ export function App() {
   const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
   const logout = async () => {
     invalidateProfileSession();
-    const clientId = projectPresenceClientIdRef.current;
-    if (clientId !== undefined) {
-      await requestJson<ProjectPresenceResponse>("/api/presence", {
-        method: "POST",
-        headers: { [PRESENCE_CLIENT_ID_HEADER]: clientId },
-      }).catch(() => undefined);
-    }
     await fetch("/api/auth/logout", { method: "POST", headers: accessHeaders() }).catch(
       () => undefined,
     );
@@ -1348,7 +1319,7 @@ export function App() {
         projectTitleDisabled={mutationDisabled}
         onProjectTitleCommit={(title) => void command({ action: "rename-project", title })}
         projectPresence={projectPresence}
-        currentPresenceId={projectPresenceClientIdRef.current}
+        currentPresenceId={currentPresenceId}
         selectedPageId={selectedPage?.id}
         busy={busy}
         selectedSaveLabel={selectedSaveLabel}
@@ -1790,26 +1761,6 @@ export function App() {
 
 async function fetchSynchronizationStatus(): Promise<SynchronizationStatusResponse> {
   return requestJson<SynchronizationStatusResponse>("/api/sync/status", { method: "GET" });
-}
-
-export function createProjectPresenceClientId(): string {
-  try {
-    const stored = window.sessionStorage.getItem(PROJECT_PRESENCE_CLIENT_ID_KEY);
-    if (stored !== null && PROJECT_PRESENCE_CLIENT_ID_PATTERN.test(stored)) return stored;
-  } catch {
-    // Restricted tab storage must not prevent presence from being announced.
-  }
-
-  const clientId =
-    typeof globalThis.crypto?.randomUUID === "function"
-      ? globalThis.crypto.randomUUID()
-      : `client-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  try {
-    window.sessionStorage.setItem(PROJECT_PRESENCE_CLIENT_ID_KEY, clientId);
-  } catch {
-    // Restricted tab storage only forfeits refresh continuity.
-  }
-  return clientId;
 }
 
 function synchronizationStatusDescription(status: SynchronizationStatus): string {

@@ -1,10 +1,7 @@
-const PROJECT_PRESENCE_STALE_AFTER_MS = 15_000;
+import type { ProjectPresenceMember } from "@squillpad/synchronization";
+export type { ProjectPresenceMember } from "@squillpad/synchronization";
 
-export interface ProjectPresenceMember {
-  readonly id: string;
-  readonly username: string;
-  readonly ipAddress: string;
-}
+const PROJECT_PRESENCE_STALE_AFTER_MS = 15_000;
 
 interface ProjectPresenceEntry extends ProjectPresenceMember {
   readonly lastSeenAt: number;

@@ -70,15 +70,7 @@ export interface AuthenticationStatusResponse {
   readonly toolbarHeight?: number;
 }
 
-export interface ProjectPresenceMember {
-  readonly id: string;
-  readonly username: string;
-  readonly ipAddress: string;
-}
-
-export interface ProjectPresenceResponse {
-  readonly participants: readonly ProjectPresenceMember[];
-}
+export type { ProjectPresenceMember } from "@squillpad/synchronization";
 
 export type CanvasFullscreenPhase = "closed" | "opening" | "open" | "closing";
 

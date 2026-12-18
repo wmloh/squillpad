@@ -158,6 +158,12 @@ function handlePresenceRequest(
   response: ServerResponse,
   options: HostServerOptions,
 ): void {
+  if (options.projectEvents !== undefined) {
+    if (request.method === "GET" || request.method === "POST") {
+      sendJson(response, 200, { participants: options.projectEvents.participants() });
+    } else sendMethodNotAllowed(response);
+    return;
+  }
   const synchronization = options.synchronization;
   if (synchronization === undefined) {
     sendJson(response, 200, { participants: [] });

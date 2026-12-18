@@ -357,3 +357,5 @@ export {
 } from "./legacy-browser-replica.js";
 export * from "./page-persistence.js";
 export * from "./save-stages.js";
+
+export * from "./project-events.js";

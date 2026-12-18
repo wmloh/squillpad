@@ -3,6 +3,7 @@ apps/:
     src/:
       main.tsx: Browser entry point
       App.tsx: Browser startup, session state, and composition
+      useProjectEvents.ts: Authenticated project event connection, reconnect, and browser presence
       useLivePages.ts: Live page connections, edits, awareness, and save acknowledgements
       "{live-page-retention,page-assets}.ts": Live page retention and image asset access
       "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, ordered refreshes, and routing
@@ -43,6 +44,7 @@ apps/:
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups including templates, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
+      project-events.ts: Revisioned resource invalidations, project presence and LAN browser liveness
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
       "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
@@ -87,6 +89,7 @@ packages/:
   synchronization/:
     src/:
       index.ts: Shared Yjs page documents and synchronization types
+      project-events.ts: Versioned project event protocol and resource domains
       page-sync-client.ts: Client page synchronization and persistence requests
       save-stages.ts: Per-page save stage tracking and derivation
       page-persistence.ts: Ordered persistence request and response messages

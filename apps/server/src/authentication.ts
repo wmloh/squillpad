@@ -141,9 +141,8 @@ export class AuthenticationService {
   }
 
   status(request: IncomingMessage): AuthenticationStatus {
-    const credential = requestCredential(request);
     const hostAuthorized = this.isHostRequest(request);
-    const username = this.#sessionUsername(requestSessionCredential(request) ?? credential);
+    const username = this.sessionUsername(request);
     const account = this.#document.accounts.find((candidate) => candidate.username === username);
     const profile = username === undefined ? undefined : this.#profileSettings?.get(username);
     const toolbarHeight = profile?.toolbarHeight ?? account?.preferences?.toolbarHeight;
@@ -163,6 +162,13 @@ export class AuthenticationService {
       ...(drawingPalettes === undefined ? {} : { drawingPalettes }),
       ...(username === undefined ? {} : { username }),
     };
+  }
+
+  /** Identifies the authenticated profile without loading its preferences or tasks. */
+  sessionUsername(request: IncomingMessage, websocket = false): string | undefined {
+    return this.#sessionUsername(
+      requestSessionCredential(request) ?? requestCredential(request, websocket),
+    );
   }
 
   acceptsCredential(credential: string | undefined): boolean {

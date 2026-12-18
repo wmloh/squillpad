@@ -28,7 +28,6 @@ import {
 
 import {
   App,
-  createProjectPresenceClientId,
   HelpGuides,
   HostStoppedNotification,
   ProjectPresenceAvatars,
@@ -385,20 +384,6 @@ describe("App session and chrome", () => {
     expect([...root.querySelectorAll("[title]")].map((node) => node.getAttribute("title"))).toEqual(
       expect.arrayContaining(["alice — 192.168.1.20", "alice — 192.168.1.21"]),
     );
-  });
-
-  it("keeps the project presence client ID across a tab refresh", () => {
-    const key = "squillpad:project-presence-client-id";
-    const previous = sessionStorage.getItem(key);
-    try {
-      sessionStorage.removeItem(key);
-      const first = createProjectPresenceClientId();
-      expect(sessionStorage.getItem(key)).toBe(first);
-      expect(createProjectPresenceClientId()).toBe(first);
-    } finally {
-      if (previous === null) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, previous);
-    }
   });
 
   it("waits for a disclosure to open before measuring its menu origin", () => {

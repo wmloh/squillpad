@@ -127,6 +127,11 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expect(guest.getByLabel("Password", { exact: true })).toBeHidden();
     await name.press("Enter");
     await expectNotebookHome(guest);
+    await expect(page.locator(".project-presence-avatar[title^='lan-writer']")).toBeVisible();
+    await expect(guest.locator(".project-presence-avatar.is-current-user")).toHaveAttribute(
+      "title",
+      /lan-writer/,
+    );
     await openNavigation(guest);
     await guest.locator(".section-settings > summary").click();
     await expect(guest.getByRole("checkbox", { name: "Require profile passwords" })).toHaveCount(0);
@@ -137,8 +142,7 @@ test("supports passwordless profile creation, revocation and first-password setu
     await expectNotebookHome(guest);
 
     await page.getByText("Require profile passwords", { exact: true }).click();
-    // On Home no page connection is open to be closed, so the guest notices at its next
-    // five-second presence check.
+    // Home receives session revocation through its project event connection.
     await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible({
       timeout: 15_000,
     });
@@ -159,8 +163,9 @@ test("supports passwordless profile creation, revocation and first-password setu
       data: { username: "lan-writer" },
     });
     expect(removal).toBeOK();
-    // The guest notices at its next five-second presence check.
+    // Account removal revokes the project event connection.
     await expect(profiles).toHaveAttribute("data-value", "", { timeout: 15_000 });
+    await expect(page.locator(".project-presence-avatar[title^='lan-writer']")).toHaveCount(0);
     await profiles.click();
     await expect(guest.getByRole("option", { name: "lan-writer" })).toHaveCount(0);
   } finally {

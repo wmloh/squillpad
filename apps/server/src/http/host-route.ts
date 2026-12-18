@@ -11,6 +11,7 @@ import type {
   RuntimeCacheCleanupResult,
 } from "@squillpad/storage";
 
+import type { ProjectEvents } from "../project-events.js";
 import type { AuthenticationService } from "../authentication.js";
 import type { HostSynchronizationService } from "../host-synchronization.js";
 import type { RepositorySynchronizationService } from "../repository-synchronization.js";
@@ -27,6 +28,7 @@ export interface HostHello {
 
 export interface HostServerOptions extends HostSecurityOptions {
   readonly readOnly?: boolean;
+  readonly projectEvents?: ProjectEvents;
   readonly cleanupRuntimeCache?: () => Promise<RuntimeCacheCleanupResult>;
   readonly authentication?: AuthenticationService;
   readonly sharing?: () => unknown;

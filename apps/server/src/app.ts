@@ -91,13 +91,52 @@ export function createHostServer(options: HostServerOptions = {}): Server {
     }
     if (!admitRoute(route, request, response, options)) return;
     void Promise.resolve()
-      .then(() => route.handle(request, response, context))
+      .then(async () => {
+        await route.handle(request, response, context);
+        const events = options.projectEvents;
+        if (
+          events === undefined ||
+          response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          request.method === "GET" ||
+          request.method === "HEAD"
+        )
+          return;
+        if (route === pageRoutes) events.invalidate(["activity", "health", "persistence"]);
+        if (route === templateRoutes) events.invalidate(["templates", "health"]);
+        if (
+          route === repositoryRoutes &&
+          [
+            "/api/repository-sync/configure",
+            "/api/repository-sync/run",
+            "/api/repository-sync/apply-remote",
+            "/api/repository-sync/merge/apply",
+            "/api/repository-sync/resolve",
+            "/api/repository-sync/history/restore",
+          ].includes(url)
+        )
+          events.invalidate(["repository", "health"]);
+        if (route === orphanImageCleanupRoute || route === runtimeCacheCleanupRoute) {
+          events.invalidate(["health"]);
+        }
+        if (
+          route === authenticationRoutes &&
+          ["/api/auth/register", "/api/auth/remove-account"].includes(url)
+        ) {
+          events.invalidate(["profiles"]);
+        }
+      })
       .catch(() => {
         if (!response.headersSent) sendJson(response, 500, { error: "Internal server error" });
         else response.destroy();
       });
   });
-  options.synchronization?.attach(server, guard, options.authentication);
+  const { projectEvents, authentication } = options;
+  const projectEventsAttached = projectEvents !== undefined && authentication !== undefined;
+  if (projectEvents !== undefined && authentication !== undefined) {
+    projectEvents.attach(server, guard, authentication);
+  }
+  options.synchronization?.attach(server, guard, options.authentication, projectEventsAttached);
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   return server;

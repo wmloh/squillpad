@@ -18,6 +18,7 @@ import {
 import { createHostServer } from "../src/app.js";
 import { projectMaintenanceOptions } from "../src/notebook-health.js";
 import { AuthenticationService } from "../src/authentication.js";
+import { ProjectEvents } from "../src/project-events.js";
 import { HostSynchronizationService } from "../src/host-synchronization.js";
 import { canvasBaselineStorage, seedCanvasBaseline } from "./canvas-baseline.js";
 
@@ -191,10 +192,12 @@ async function createSecuredHost() {
   });
   const securedHierarchy = new ProjectHierarchyService(securedSession);
   const notebook = await securedSession.loadNotebook();
+  const projectEvents = new ProjectEvents();
   const securedSynchronization = new HostSynchronizationService({
     hierarchy: securedHierarchy,
     projectId: notebook.projectId,
     projectRoot: securedSession.projectRoot,
+    onProjectChange: (domains) => projectEvents.invalidate(domains),
   });
   const securedAuthentication = await AuthenticationService.open(
     securedSession.projectRoot,
@@ -208,6 +211,8 @@ async function createSecuredHost() {
   const connectionUrl = `http://127.0.0.1:4274/#access_token=${securedAuthentication.invitationToken}`;
   const qr = await QRCode.toDataURL(connectionUrl);
   const securedHost = createHostServer({
+    projectEvents,
+    onHierarchyMutation: () => projectEvents.invalidate(["hierarchy", "health", "activity"]),
     authentication: securedAuthentication,
     authenticate: (credential) => securedAuthentication.acceptsCredential(credential),
     hierarchy: securedHierarchy,
@@ -219,6 +224,7 @@ async function createSecuredHost() {
   return {
     host: securedHost,
     close: async () => {
+      projectEvents.close();
       await securedSynchronization.close();
       await securedSession.close();
     },

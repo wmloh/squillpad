@@ -38,6 +38,8 @@ import {
   updateMarkdownSource,
   type PagePersistenceSnapshot,
   type SynchronizedPageContent,
+  PROJECT_EVENTS_PATH,
+  type ProjectEventDomain,
 } from "@squillpad/synchronization";
 import {
   cleanupRuntimeCache,
@@ -145,6 +147,7 @@ export interface HostSynchronizationOptions {
   /** How long a clean room stays loaded after its last client leaves. */
   readonly idleRoomReleaseMs?: number;
   readonly logger?: StructuredLogger;
+  readonly onProjectChange?: (domains: readonly ProjectEventDomain[]) => void;
 }
 
 /**
@@ -228,7 +231,10 @@ export class HostSynchronizationService {
       onRescanDue: () => {
         void this.#serializeCanonicalOperation(() => this.#rescanCanonicalFiles());
       },
-      onWatchError: (directory, message) => this.#canonicalErrors.set(directory, message),
+      onWatchError: (directory, message) => {
+        this.#canonicalErrors.set(directory, message);
+        this.#options.onProjectChange?.(["health", "persistence"]);
+      },
     });
     this.#persistence = new PagePersistenceScheduler(
       {
@@ -261,8 +267,10 @@ export class HostSynchronizationService {
     server: Server,
     guard: (request: IncomingMessage, websocket: boolean) => number | undefined,
     authentication?: AuthenticationService,
+    projectEventsAttached = false,
   ): void {
     server.on("upgrade", (request, socket, head) => {
+      if (projectEventsAttached && request.url === PROJECT_EVENTS_PATH) return;
       // A client can reset the socket before ws has attached its own listener.
       socket.on("error", () => undefined);
       const rejected = guard(request, true);
@@ -357,6 +365,7 @@ export class HostSynchronizationService {
       throw new Error("Client limit must be a whole number between 1 and 20");
     }
     this.#clientLimit = limit;
+    this.#options.onProjectChange?.(["sharing"]);
   }
 
   /** Resolves after the initial canonical snapshot and filesystem watchers are ready. */
@@ -846,6 +855,7 @@ export class HostSynchronizationService {
       this.#localClientCount += 1;
     }
     this.#connectedClients += 1;
+    this.#options.onProjectChange?.(["sharing"]);
     room.controlledAwarenessIds.set(client, new Set());
     client.binaryType = "arraybuffer";
     // The provider replies to this step before receiving its own sync response and becoming ready.
@@ -1125,6 +1135,7 @@ export class HostSynchronizationService {
     }
     if (expected !== undefined) this.#watcher.completeWrites(expected, true);
     this.pageActivity.record(room.identity.pageId, room.lastEditor);
+    this.#options.onProjectChange?.(["activity", "health"]);
   }
 
   #disconnect(room: HostPageRoom, client: WebSocket): void {
@@ -1133,6 +1144,7 @@ export class HostSynchronizationService {
       this.#localClientCount = Math.max(0, this.#localClientCount - 1);
     }
     this.#connectedClients = Math.max(0, this.#connectedClients - 1);
+    this.#options.onProjectChange?.(["sharing"]);
     const ids = [...(room.controlledAwarenessIds.get(client) ?? [])];
     room.controlledAwarenessIds.delete(client);
     if (ids.length > 0) removeAwarenessStates(room.awareness, ids, client);
@@ -1214,8 +1226,19 @@ export class HostSynchronizationService {
       const scan = await this.#watcher.scan(eventPaths);
       await this.#reconcileCanonicalChanges(scan.changed, scan.massChange);
       this.#watcher.accept(scan.current);
+      if (scan.changed.length > 0) {
+        const manifests = scan.changed.some((path) =>
+          isManifestPath(canonicalRelativePath(path, this.#options.projectRoot)),
+        );
+        this.#options.onProjectChange?.(
+          manifests
+            ? ["hierarchy", "activity", "health", "persistence", "templates"]
+            : ["activity", "health", "persistence"],
+        );
+      }
     } catch (error) {
       this.#canonicalErrors.set("project", errorMessage(error));
+      this.#options.onProjectChange?.(["hierarchy", "health", "persistence"]);
       this.#logger.error("sync.external_rescan_failed", {
         error: errorMessage(error),
         projectId: this.#projectId,
@@ -1342,9 +1365,15 @@ export class HostSynchronizationService {
 
   #publishRoomStatus(room: HostPageRoom): void {
     if (room.deletionState === "retired") return;
-    this.#pageStatuses.set(
-      `${this.#projectId}:${room.identity.pageId}`,
-      pagePersistenceSnapshot(room),
+    const key = `${this.#projectId}:${room.identity.pageId}`;
+    const next = pagePersistenceSnapshot(room);
+    const previous = this.#pageStatuses.get(key);
+    if (JSON.stringify(previous) === JSON.stringify(next)) return;
+    this.#pageStatuses.set(key, next);
+    this.#options.onProjectChange?.(
+      previous?.revision !== next.revision
+        ? ["persistence", "health", "activity"]
+        : ["persistence", "health"],
     );
   }
 }
