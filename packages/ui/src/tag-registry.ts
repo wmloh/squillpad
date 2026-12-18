@@ -85,3 +85,39 @@ export function tagTargetCompletions(
   );
   return [...local, ...pages];
 }
+
+const TAG_TOKEN_QUERY = /\{\{tag:([a-z0-9/-]*)$/u;
+
+/**
+ * Finds an unfinished `{{tag:...` token ending at the caret, given the text before it. `from`
+ * is where the target text starts, right after `{{tag:`.
+ */
+export function tagTokenQuery(
+  before: string,
+): { readonly from: number; readonly text: string } | undefined {
+  const match = TAG_TOKEN_QUERY.exec(before);
+  if (match === null || before[match.index - 1] === "\\") return undefined;
+  const text = match[1] ?? "";
+  return { from: before.length - text.length, text };
+}
+
+/**
+ * Completes the token whose target starts at `from`, replacing the target text through any rest
+ * of it after the caret and its closing braces. A page completion leaves the caret before `}}`
+ * to continue with a tag ID; a tag completion puts it after the token.
+ */
+export function completeTagToken(
+  source: string,
+  from: number,
+  caret: number,
+  completion: Pick<TagTargetCompletion, "target" | "kind">,
+): { readonly from: number; readonly to: number; readonly insert: string; readonly caret: number } {
+  const rest = /^[a-z0-9/-]*(?:\}\})?/u.exec(source.slice(caret))?.[0] ?? "";
+  const insert = `${completion.target}}}`;
+  return {
+    from,
+    to: caret + rest.length,
+    insert,
+    caret: from + completion.target.length + (completion.kind === "tag" ? 2 : 0),
+  };
+}

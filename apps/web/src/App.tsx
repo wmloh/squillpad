@@ -39,6 +39,7 @@ import {
   MarkdownTemplateContext,
   CanvasTagContext,
   PageLinkContext,
+  TagReferenceContext,
   TagRegistryContext,
   closeAnimatedMenuOnEscape,
   dismissAnimatedMenuFromInteraction,
@@ -48,6 +49,7 @@ import {
   type CanvasOperationFailure,
   type CanvasTemplateServices,
   type MarkdownTemplateServices,
+  type TagReferenceServices,
   type PictureInPictureCapture,
   type CanvasView,
   type SpatialCanvasHandle,
@@ -622,6 +624,17 @@ export function App() {
     navigationBlocked: () => markdownEditingRef.current,
     setPageKey,
   });
+  const followTagFromTodo = canvasTags.services?.follow;
+  // To-Do tasks belong to no page, so their references name the page and keep no Back place.
+  const todoTagReferences = useMemo<TagReferenceServices>(
+    () => ({
+      contextPageId: undefined,
+      ...(followTagFromTodo === undefined
+        ? {}
+        : { follow: (target: string) => followTagFromTodo(target) }),
+    }),
+    [followTagFromTodo],
+  );
   const pageKeyPage = useMemo(() => {
     if (pageKeyTarget === undefined || hierarchy === undefined) return undefined;
     const page = hierarchy.sections
@@ -1600,12 +1613,14 @@ export function App() {
               <KanbanBoardContext.Provider value={boardServices}>
                 <MarkdownTemplateContext.Provider value={markdownTemplateServices}>
                   {selection.todo === true ? (
-                    <TodoWorkspace
-                      key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
-                      username={authenticatedUsername}
-                      disabled={clientReadOnly}
-                      refreshRevision={eventRevisions.todo}
-                    />
+                    <TagReferenceContext.Provider value={todoTagReferences}>
+                      <TodoWorkspace
+                        key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
+                        username={authenticatedUsername}
+                        disabled={clientReadOnly}
+                        refreshRevision={eventRevisions.todo}
+                      />
+                    </TagReferenceContext.Provider>
                   ) : selectedPage === undefined ? (
                     <NotebookHome
                       hierarchy={hierarchy}

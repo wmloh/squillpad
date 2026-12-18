@@ -5,6 +5,7 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified, type PluggableList } from "unified";
+import { findTagTokens } from "@squillpad/core-model";
 
 const KATEX_OPTIONS = {
   errorColor: "#a3203e",
@@ -33,6 +34,7 @@ export const MARKDOWN_PREVIEW_REMARK_PLUGINS: PluggableList = [
   remarkGfm,
   remarkMath,
   remarkPageLinks,
+  remarkTagReferences,
   remarkMarkdownCallouts,
   remarkMarkdownHeadingIds,
   remarkSingleLineDisplayMath,
@@ -428,6 +430,98 @@ function pageLinkNodes(value: string): MarkdownAstNode[] {
     cursor = match.index + match[0].length;
   }
   if (cursor === 0) return [{ type: "text", value }];
+  if (cursor < value.length) nodes.push({ type: "text", value: value.slice(cursor) });
+  return nodes;
+}
+
+/** Data attribute carrying a `{{tag:...}}` token's target from the Markdown tree to its chip. */
+export const TAG_REFERENCE_TARGET_ATTRIBUTE = "data-tag-reference";
+
+const TAG_TOKEN_TEXT = /\{\{tag:([^{}\s]*)\}\}/gu;
+const TAG_REFERENCE_SKIPPED_PARENTS = new Set([
+  "link",
+  "linkReference",
+  "inlineCode",
+  "code",
+  "math",
+  "inlineMath",
+]);
+
+/**
+ * Turns valid `{{tag:...}}` tokens into nodes that the preview renders as reference chips.
+ * Escaped tokens (`\{{tag:...}}`) and invalid targets stay as text.
+ */
+export function remarkTagReferences() {
+  return (tree: MarkdownAstNode, file: { readonly value: unknown }): void => {
+    if (typeof file.value !== "string" || !file.value.includes("{{tag:")) return;
+    const source = file.value;
+    const valid = new Set(findTagTokens(source).map((token) => token.start));
+    transformTagReferences(tree, source, valid);
+  };
+}
+
+function transformTagReferences(
+  node: MarkdownAstNode,
+  source: string,
+  valid: ReadonlySet<number>,
+): void {
+  if (node.children === undefined || TAG_REFERENCE_SKIPPED_PARENTS.has(node.type)) return;
+  const children: MarkdownAstNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && child.value?.includes("{{tag:") === true) {
+      children.push(...tagReferenceNodes(child, source, valid));
+      continue;
+    }
+    transformTagReferences(child, source, valid);
+    children.push(child);
+  }
+  node.children = children;
+}
+
+/**
+ * Splits a text node at its valid tokens. Escapes change the text from its source, so the k-th
+ * occurrence of a token's text maps to the k-th occurrence in the node's source slice, and only
+ * tokens starting at an offset that `findTagTokens` accepted become chips.
+ */
+function tagReferenceNodes(
+  node: MarkdownAstNode,
+  source: string,
+  valid: ReadonlySet<number>,
+): MarkdownAstNode[] {
+  const value = node.value ?? "";
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  if (start === undefined || end === undefined) return [node];
+  const raw = source.slice(start, end);
+  const seen = new Map<string, number>();
+  const nodes: MarkdownAstNode[] = [];
+  let cursor = 0;
+  for (const match of value.matchAll(TAG_TOKEN_TEXT)) {
+    const text = match[0];
+    const occurrence = seen.get(text) ?? 0;
+    seen.set(text, occurrence + 1);
+    let rawIndex = -1;
+    for (let found = 0; found <= occurrence; found += 1) {
+      rawIndex = raw.indexOf(text, rawIndex + 1);
+      if (rawIndex === -1) break;
+    }
+    if (rawIndex === -1 || !valid.has(start + rawIndex)) continue;
+    if (match.index > cursor) nodes.push({ type: "text", value: value.slice(cursor, match.index) });
+    const target = match[1] ?? "";
+    nodes.push({
+      type: "tagReference",
+      data: {
+        hName: "a",
+        hProperties: {
+          [TAG_REFERENCE_TARGET_ATTRIBUTE]: target,
+          className: ["tag-reference-chip"],
+        },
+      },
+      children: [{ type: "text", value: target }],
+    });
+    cursor = match.index + text.length;
+  }
+  if (cursor === 0) return [node];
   if (cursor < value.length) nodes.push({ type: "text", value: value.slice(cursor) });
   return nodes;
 }

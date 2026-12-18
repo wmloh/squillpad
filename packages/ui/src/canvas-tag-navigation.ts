@@ -36,8 +36,11 @@ export interface SourceTagDraft {
 
 /** Tag dialogs and navigation, provided by the application around its page canvas. */
 export interface CanvasTagServices {
-  /** Follows a reference target written on `origin.pageId`; the app records `origin` for Back. */
-  readonly follow: (target: string, origin: TagJumpOrigin) => void;
+  /**
+   * Follows a reference target written on `origin.pageId`; the app records `origin` for Back.
+   * Without an origin, as from a To-Do task, the target must name its page and Back is not kept.
+   */
+  readonly follow: (target: string, origin?: TagJumpOrigin) => void;
   /**
    * Asks for a new source tag on a page, first giving the page an ID when it has none. Resolves
    * undefined when cancelled. Absent when tags cannot be created.

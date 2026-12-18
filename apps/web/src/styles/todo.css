@@ -446,6 +446,9 @@
   width: 100%;
   resize: vertical;
 }
+.todo-workspace .todo-composer .tag-token-suggestions {
+  margin-inline-start: calc(1.75rem + var(--ui-space-6));
+}
 
 /* Task cards. */
 .todo-task-list {

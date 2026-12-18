@@ -1,4 +1,4 @@
-import { autocompletion, completionStatus } from "@codemirror/autocomplete";
+import { autocompletion, completionStatus, startCompletion } from "@codemirror/autocomplete";
 import {
   defaultKeymap,
   history,
@@ -20,7 +20,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { localDateString } from "@squillpad/core-model";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   indentMarkdownLines,
@@ -40,8 +40,11 @@ import {
   createSlashCommandCompletionSource,
   type SlashTemplateSource,
 } from "./markdown-slash-commands";
+import { tagCompletionSource, type TagCompletionSource } from "./markdown-tag-completion";
 import { useMarkdownTemplates } from "./markdown-template-context";
 import { pageLinkCompletionSource, usePageLinks } from "./page-links";
+import { TagRegistryContext, tagTokenQuery } from "./tag-registry";
+import { useTagReferences } from "./tag-references";
 
 const MARKDOWN_EDITOR_SETUP = [
   highlightSpecialChars(),
@@ -129,6 +132,35 @@ export function useMarkdownEditor({
           templates: markdownTemplates.templates,
           values: () => ({ date: localDateString(), title: markdownTemplates.pageTitle }),
         };
+  const contextPageId = useTagReferences()?.contextPageId;
+  const tagRegistry = useContext(TagRegistryContext);
+  // The registry loads once a `{{tag:` token is typed, then stays loaded while the editor is open.
+  const [tagsRequested, setTagsRequested] = useState(false);
+  const retainTagRegistry = tagRegistry?.retain;
+  useEffect(
+    () => (tagsRequested ? retainTagRegistry?.() : undefined),
+    [retainTagRegistry, tagsRequested],
+  );
+  const tagLookup = tagRegistry?.lookup;
+  const tagSourceRef = useRef<TagCompletionSource | undefined>(undefined);
+  tagSourceRef.current = {
+    lookup: tagLookup,
+    contextPageId,
+    request: () => setTagsRequested(true),
+  };
+  // Suggestions asked for before the registry loaded appear once it arrives.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view === undefined || tagLookup === undefined || !tagsRequested) return;
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    if (
+      completionStatus(view.state) === null &&
+      tagTokenQuery(line.text.slice(0, head - line.from)) !== undefined
+    ) {
+      startCompletion(view);
+    }
+  }, [tagLookup, tagsRequested]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -173,6 +205,7 @@ export function useMarkdownEditor({
             override: [
               pageLinkCompletionSource(() => pageLinksRef.current?.index),
               createSlashCommandCompletionSource(() => slashTemplatesRef.current),
+              tagCompletionSource(() => tagSourceRef.current),
             ],
             icons: false,
           }),

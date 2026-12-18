@@ -1,5 +1,6 @@
 import {
   acceptCompletion,
+  startCompletion,
   type Completion,
   type CompletionContext,
   type CompletionResult,
@@ -45,6 +46,8 @@ interface SlashCommand {
   readonly blankLineBefore?: boolean;
   /** Moves text after the caret to a following line. */
   readonly ownLine?: boolean;
+  /** Opens the next completion menu after inserting, such as tag targets. */
+  readonly continues?: boolean;
   readonly build: (continuation: string) => SlashInsertion;
 }
 
@@ -103,6 +106,17 @@ export function tableSizeFromQuery(
 
 const DEFAULT_TABLE = tableCommand(2, 1, "Table", "/table4x3 sets rows × columns");
 
+/** `{{tag:}}` with the caret on its target, continuing with page ID and tag ID suggestions. */
+const TAG_REFERENCE_COMMAND: SlashCommand = {
+  label: "Tag reference",
+  detail: "{{tag:…}}",
+  keywords: ["link", "anchor"],
+  continues: true,
+  build: () => ({ text: "{{tag:}}", from: "{{tag:".length }),
+};
+/** A query that may be heading for `/tag` in the middle of a line. */
+const INLINE_TAG_QUERY = /^(?:t|ta|tag)$/iu;
+
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { label: "Heading 1", detail: "#", keywords: ["h1", "title"], build: () => caretAfter("# ") },
   { label: "Heading 2", detail: "##", keywords: ["h2"], build: () => caretAfter("## ") },
@@ -149,26 +163,41 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   callout("IMPORTANT", "Important", []),
   callout("WARNING", "Warning", []),
   callout("CAUTION", "Caution", ["danger"]),
+  TAG_REFERENCE_COMMAND,
 ];
 
-/** Finds a `/query` trigger ending at `pos`, or undefined where a `/` is ordinary text. */
+/**
+ * Finds a `/query` trigger ending at `pos`, or undefined where a `/` is ordinary text. After a
+ * space in the middle of a line, only `/t`, `/ta` and `/tag` trigger, offering just the tag
+ * reference (`inline`).
+ */
 export function slashCommandTrigger(
   state: EditorState,
   pos: number,
-): { readonly from: number; readonly query: string; readonly prefix: string } | undefined {
+):
+  | {
+      readonly from: number;
+      readonly query: string;
+      readonly prefix: string;
+      readonly inline: boolean;
+    }
+  | undefined {
   const line = state.doc.lineAt(pos);
   const before = line.text.slice(0, pos - line.from);
-  const slash = before.indexOf("/");
+  const slash = before.lastIndexOf("/");
   if (slash < 0) return undefined;
   const prefix = before.slice(0, slash);
   const query = before.slice(slash + 1);
-  if (!QUERY.test(query) || !LINE_PREFIX.test(prefix)) return undefined;
+  if (!QUERY.test(query)) return undefined;
+  const inline = !LINE_PREFIX.test(prefix);
+  if (inline && !(/\s$/u.test(prefix) && INLINE_TAG_QUERY.test(query))) return undefined;
   const from = line.from + slash;
-  if (insideExcludedSyntax(state, from) || insideMath(state, line.number)) return undefined;
-  return { from, query, prefix };
+  if (insideExcludedSyntax(state, from) || insideMath(state, line.number, prefix)) return undefined;
+  return { from, query, prefix, inline };
 }
 
-function insideExcludedSyntax(state: EditorState, pos: number): boolean {
+/** Reports whether a position lies in code, a link destination or raw HTML. */
+export function insideExcludedSyntax(state: EditorState, pos: number): boolean {
   const tree = ensureSyntaxTree(state, pos + 1, 50) ?? syntaxTree(state);
   for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, 1); node; ) {
     if (EXCLUDED_SYNTAX.has(node.name)) return true;
@@ -179,9 +208,9 @@ function insideExcludedSyntax(state: EditorState, pos: number): boolean {
 
 /**
  * The Markdown parser has no math syntax, so track `$$` blocks outside code fences and unbalanced
- * inline `$` delimiters in the paragraph before the line.
+ * inline `$` delimiters in the paragraph before the line and the line's text before `pos`.
  */
-function insideMath(state: EditorState, lineNumber: number): boolean {
+function insideMath(state: EditorState, lineNumber: number, lineBefore: string): boolean {
   let fence: string | undefined;
   let displayMath = false;
   let paragraph = "";
@@ -213,7 +242,7 @@ function insideMath(state: EditorState, lineNumber: number): boolean {
       paragraph = content.length === 0 ? "" : `${paragraph}${content}\n`;
     }
   }
-  return displayMath || hasOpenInlineMath(paragraph);
+  return displayMath || hasOpenInlineMath(paragraph + lineBefore);
 }
 
 function hasOpenInlineMath(text: string): boolean {
@@ -336,14 +365,17 @@ export function createSlashCommandCompletionSource(
     if (trigger === undefined) return null;
     const partialTable =
       tableSizeFromQuery(trigger.query) === undefined && TABLE_PARTIAL_QUERY.test(trigger.query);
-    const insertions = builtinCommands(trigger.query).map((command) => ({
+    const commands = trigger.inline ? [TAG_REFERENCE_COMMAND] : builtinCommands(trigger.query);
+    const insertions = commands.map((command) => ({
       command,
       // The sized table and a table query still being typed always match their table entry.
       forced: command === DEFAULT_TABLE ? partialTable : command.label.startsWith("Table "),
-      apply: (view: EditorView, from: number, to: number) =>
-        view.dispatch(applySlashCommand(view.state, command, from, to, trigger.prefix)),
+      apply: (view: EditorView, from: number, to: number) => {
+        view.dispatch(applySlashCommand(view.state, command, from, to, trigger.prefix));
+        if (command.continues === true) startCompletion(view);
+      },
     }));
-    const source = getTemplates();
+    const source = trigger.inline ? undefined : getTemplates();
     const templates = (source?.templates ?? []).map((template) => ({
       command: { label: template.name, detail: "Template", keywords: [] as readonly string[] },
       forced: false,

@@ -21,6 +21,8 @@ import {
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
   randomId,
+  TagTokenText,
+  TagTokenTextarea,
 } from "@squillpad/ui";
 import { errorMessage, requestJson } from "./host-api";
 
@@ -697,14 +699,15 @@ function TaskForm({
         )}
       </div>
       {showDescription && (
-        <textarea
+        <TagTokenTextarea
           className="todo-description-input"
           aria-label="Task description"
-          placeholder="Add details, links, or notes (optional)"
+          placeholder="Add details, links, or notes (optional). Type {{tag: to link a source tag."
           rows={3}
           maxLength={20000}
           value={description}
-          onChange={(event) => setDescription(event.target.value)}
+          onValueChange={setDescription}
+          requirePageKey
           disabled={disabled}
         />
       )}
@@ -764,7 +767,11 @@ function TaskRow({
         </button>
         <div className="todo-task-copy">
           <h4>{task.title}</h4>
-          {task.description && <p>{task.description}</p>}
+          {task.description && (
+            <p>
+              <TagTokenText text={task.description} />
+            </p>
+          )}
         </div>
         {status === "pending" && (
           <button

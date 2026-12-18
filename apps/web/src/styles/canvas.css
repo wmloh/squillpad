@@ -3032,6 +3032,62 @@
   color: var(--app-danger);
 }
 
+/* Inline `{{tag:...}}` chips in Markdown previews, card text and To-Do tasks. */
+.tag-reference-chip,
+.markdown-content .tag-reference-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  max-width: 100%;
+  padding: 0 0.5em 0 0.4em;
+  border: 1px solid var(--app-accent-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-accent-soft) 82%, transparent);
+  color: var(--app-accent-foreground);
+  font-size: 0.9em;
+  font-weight: 600;
+  line-height: 1.5;
+  text-decoration: none;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+a.tag-reference-chip {
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-feedback, 100ms) ease,
+    border-color var(--ui-motion-feedback, 100ms) ease;
+}
+a.tag-reference-chip:hover {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+a.tag-reference-chip:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.tag-reference-chip__icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.tag-reference-chip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-reference-chip.is-missing-page,
+.tag-reference-chip.is-missing-tag {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--app-muted) 65%, transparent);
+  background: transparent;
+  color: var(--app-muted);
+  cursor: default;
+}
+.tag-reference-chip.is-missing-page .tag-reference-chip__icon,
+.tag-reference-chip.is-missing-tag .tag-reference-chip__icon {
+  color: var(--app-danger);
+}
+
 /* The transient Back pill after a tag jump, on glass at the top of the canvas. */
 .canvas-tag-back {
   position: absolute;

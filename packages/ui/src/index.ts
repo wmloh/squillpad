@@ -58,6 +58,13 @@ export {
   type TagTargetCompletion,
 } from "./tag-registry";
 export {
+  TagReferenceChip,
+  TagReferenceContext,
+  TagTokenText,
+  TagTokenTextarea,
+  type TagReferenceServices,
+} from "./tag-references";
+export {
   MarkdownTemplateContext,
   type MarkdownTemplateServices,
 } from "./markdown-template-context";

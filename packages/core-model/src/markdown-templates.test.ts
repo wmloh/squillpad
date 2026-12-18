@@ -14,6 +14,7 @@ import {
   isProjectSettingsExport,
   mergePortableProjectSettings,
 } from "./project-settings.js";
+import { substituteTemplateText } from "./templates.js";
 
 const id = (n: number) => `20000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
 const template = (n: number, name: string, body = `${name} body`): MarkdownTemplate => ({
@@ -48,6 +49,17 @@ describe("Markdown templates", () => {
       "Another Markdown template already has this name.",
     ]);
     expect(markdownTemplateProblems(template(1, "Standup", "new"), existing)).toEqual([]);
+  });
+
+  it("leaves tag reference tokens untouched", () => {
+    const body = "{{tag:date}} {{tag:guide/title}} {{tag:cursor}} {{title}}{{cursor}}";
+    expect(expandMarkdownTemplate(body, VALUES)).toEqual({
+      text: `{{tag:date}} {{tag:guide/title}} {{tag:cursor}} ${VALUES.title}`,
+      caret: `{{tag:date}} {{tag:guide/title}} {{tag:cursor}} ${VALUES.title}`.length,
+    });
+    expect(substituteTemplateText("{{ tag:date }} {{tag:date}}", VALUES)).toBe(
+      "{{ tag:date }} {{tag:date}}",
+    );
   });
 
   it("fills placeholders and places the caret at the first cursor marker", () => {

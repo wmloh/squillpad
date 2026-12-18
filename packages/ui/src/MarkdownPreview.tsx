@@ -7,10 +7,12 @@ import ReactMarkdown from "react-markdown";
 import {
   MARKDOWN_PREVIEW_REHYPE_PLUGINS,
   MARKDOWN_PREVIEW_REMARK_PLUGINS,
+  TAG_REFERENCE_TARGET_ATTRIBUTE,
   type MarkdownAstNode,
 } from "./markdown-preview-pipeline";
 import { highlightMarkdownSearchMatches } from "./markdown-search";
 import { PAGE_LINK_TARGET_ATTRIBUTE, PageLink } from "./page-links";
+import { TagReferenceChip } from "./tag-references";
 
 const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -128,6 +130,10 @@ function SafeMarkdownLink({
   const pageLinkTarget = (props as Record<string, unknown>)[PAGE_LINK_TARGET_ATTRIBUTE];
   if (typeof pageLinkTarget === "string") {
     return <PageLink target={pageLinkTarget}>{children}</PageLink>;
+  }
+  const tagTarget = (props as Record<string, unknown>)[TAG_REFERENCE_TARGET_ATTRIBUTE];
+  if (typeof tagTarget === "string") {
+    return <TagReferenceChip target={tagTarget}>{children}</TagReferenceChip>;
   }
   const safeHref = href === undefined ? undefined : sanitizeMarkdownHref(href);
   if (href !== undefined && safeHref === undefined) return <span {...props}>{children}</span>;

@@ -354,3 +354,50 @@
     transition: none;
   }
 }
+
+/* Page and tag suggestions under a textarea while a `{{tag:` token is typed. */
+.tag-token-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+.tag-token-suggestions {
+  display: grid;
+  gap: 1px;
+  max-height: 14rem;
+  margin: 0;
+  padding: var(--ui-space-2, 3px);
+  overflow-y: auto;
+  border: var(--ui-control-border-width, 1px) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-surface);
+  list-style: none;
+}
+.tag-token-suggestions__option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-3) var(--ui-space-6);
+  border-radius: calc(var(--ui-radius-action) - 2px);
+  color: var(--app-text);
+  cursor: pointer;
+}
+.tag-token-suggestions__option:hover,
+.tag-token-suggestions__option.is-active {
+  background: var(--app-accent-soft);
+  color: var(--app-accent-foreground);
+}
+.tag-token-suggestions__target {
+  overflow: hidden;
+  font-family: var(--app-font-family-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-token-suggestions__detail {
+  overflow: hidden;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

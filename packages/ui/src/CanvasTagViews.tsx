@@ -111,7 +111,7 @@ export function TagReferenceView({
   );
 }
 
-function LinkIcon({ className }: { readonly className: string }) {
+export function LinkIcon({ className }: { readonly className: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path
@@ -125,7 +125,7 @@ function LinkIcon({ className }: { readonly className: string }) {
   );
 }
 
-function WarningIcon({ className }: { readonly className: string }) {
+export function WarningIcon({ className }: { readonly className: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path

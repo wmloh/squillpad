@@ -138,7 +138,7 @@ export function useCanvasTagServices({
   const arrive = useCallback(
     (
       pageId: string,
-      place: { elementId: string; zoom: number } | { camera: TagJumpOrigin["camera"] },
+      place: { elementId: string; zoom?: number } | { camera: TagJumpOrigin["camera"] },
     ) => {
       const { hierarchy: current, selectedPageId: shownPageId } = latest.current;
       const section = sectionOf(pageId);
@@ -153,16 +153,16 @@ export function useCanvasTagServices({
   );
 
   const follow = useCallback(
-    (target: string, origin: TagJumpOrigin) => {
+    (target: string, origin?: TagJumpOrigin) => {
       const { lookup: registry, navigationBlocked: blocked } = latest.current;
       if (blocked() || registry === undefined) return;
-      const resolution = registry.resolve(target, origin.pageId);
+      const resolution = registry.resolve(target, origin?.pageId);
       if (resolution.status !== "resolved") return;
       const moved = arrive(resolution.pageId, {
         elementId: resolution.tag.elementId,
-        zoom: origin.camera.zoom,
+        ...(origin === undefined ? {} : { zoom: origin.camera.zoom }),
       });
-      if (!moved) return;
+      if (!moved || origin === undefined) return;
       backStackRef.current = [...backStackRef.current, origin].slice(-TAG_BACK_LIMIT);
       setBackPill(true);
       setBackRevision((revision) => revision + 1);

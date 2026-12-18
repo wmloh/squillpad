@@ -170,13 +170,25 @@ describe("slash command completion", () => {
     expect(labels).toEqual([
       ["Task list", "- [ ]"],
       ["Table", "/table4x3 sets rows × columns"],
+      ["Tag reference", "{{tag:…}}"],
       ["Table", "Template"],
     ]);
     expect(choose("Notes\n- /st|", (options) => options[0])).toBe(
       "Notes\n- ## Standup 2026-12-15\n\n- |\n\nPlans",
     );
     // Without a cursor marker the caret goes after the text.
-    expect(choose("/ta", (options) => options[2])).toBe("| a ||");
+    expect(choose("/ta", (options) => options[3])).toBe("| a ||");
+  });
+
+  it("inserts a tag token at line starts or after a space mid-line", () => {
+    const labels = (doc: string) => complete(doc)?.options.map((option) => option.label);
+    expect(insert("/tag", "Tag reference")).toBe("{{tag:|}}");
+    expect(labels("See /t")).toEqual(["Tag reference"]);
+    expect(labels("See /TAG")).toEqual(["Tag reference"]);
+    expect(choose("See /tag| now", (options) => options[0])).toBe("See {{tag:|}} now");
+    for (const doc of ["See /", "See /h", "See/tag", "a /tags", "`x /tag|`", "$x /tag"]) {
+      expect(complete(doc), doc).toBeNull();
+    }
   });
 });
 

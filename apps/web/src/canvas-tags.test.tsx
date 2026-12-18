@@ -196,6 +196,49 @@ describe("canvas tags", () => {
     );
   });
 
+  it("follows tag chips in Markdown from the page that holds them", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const follow = vi.fn();
+    const markdownId = "f0000000-0000-4000-8000-000000000006";
+    renderCanvas(
+      {
+        pageId: PAGE_B,
+        readOnly: true,
+        elements: [
+          {
+            id: markdownId,
+            kind: "markdown",
+            position: [40, 40],
+            z: 0,
+            width: 400,
+            height: 120,
+            source: `markdown/${markdownId}.md`,
+          } as CanvasElement,
+        ],
+        markdownSources: { [markdownId]: "See {{tag:guide/intro}} or {{tag:intro}}" },
+      },
+      { follow },
+    );
+    const [resolved, broken] = container.querySelectorAll<HTMLElement>(".tag-reference-chip");
+    expect(resolved?.dataset.tagStatus).toBe("resolved");
+    expect(resolved?.textContent).toBe("Introduction");
+    // A bare tag ID resolves on the page that holds the text, which has no `intro`.
+    expect(broken?.dataset.tagStatus).toBe("missing-tag");
+    act(() => broken!.click());
+    expect(follow).not.toHaveBeenCalled();
+    act(() => resolved!.click());
+    const [target, origin] = follow.mock.lastCall as [string, TagJumpOrigin];
+    expect(target).toBe("guide/intro");
+    expect(origin.pageId).toBe(PAGE_B);
+  });
+
   it("confirms before deleting a source tag that still has references", async () => {
     const onElementsChange = vi.fn();
     let answer = false;
@@ -366,6 +409,21 @@ describe("tag navigation history", () => {
     });
     // With nothing left, the key goes back to the browser.
     expect(handled).toBe(false);
+  });
+
+  it("follows targets that name their page without an origin and keeps no Back", () => {
+    const { result } = mountServices(PAGE_B);
+    act(() => result.current!.services!.follow("intro"));
+    expect(result.current!.services!.arrival).toBeUndefined();
+    act(() => result.current!.services!.follow("guide/intro"));
+    expect(navigateToPage).toHaveBeenCalledWith("project", SECTION, PAGE_A);
+    expect(result.current!.services!.arrival).toMatchObject({
+      pageId: PAGE_A,
+      elementId: SOURCE_ID,
+    });
+    expect(result.current!.services!.arrival).not.toHaveProperty("zoom");
+    expect(result.current!.services!.back).toBeUndefined();
+    expect(result.current!.goBack()).toBe(false);
   });
 
   it("ignores unresolved targets and keeps a bounded history", () => {

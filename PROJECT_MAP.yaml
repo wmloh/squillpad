@@ -18,7 +18,7 @@ apps/:
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
-      TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules and archive
+      TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules, archive and tag references
       "{NotebookHome,HomePinnedBoards}.tsx": Home dashboard with pinned board tabs and card filters, recent changes, shortcuts and create actions
       "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
@@ -122,7 +122,8 @@ packages/:
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
       tag-registry.ts: Tag registry context, resolution hook and reference target completions
-      "markdown-*.ts": Markdown formatting, slash commands with sized tables and project templates, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
+      tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
+      "markdown-*.ts": Markdown formatting, slash commands with sized tables, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports

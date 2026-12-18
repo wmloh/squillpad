@@ -210,6 +210,7 @@ import {
   type TagArrival,
 } from "./canvas-tag-navigation";
 import { TagRegistryContext } from "./tag-registry";
+import { TagReferenceContext, type TagReferenceServices } from "./tag-references";
 import { prefersReducedMotion } from "./motion";
 import {
   CanvasRadialToolbar,
@@ -2151,6 +2152,12 @@ function SpatialCanvasImpl(
       tagServicesRef.current?.follow(target, { pageId, camera: cameraRef.current });
     },
     [cameraRef, pageId],
+  );
+  const canFollowTags = tagServices !== undefined;
+  // Tag tokens in this page's Markdown, card descriptions and comments resolve on this page.
+  const tagReferences = useMemo<TagReferenceServices>(
+    () => ({ contextPageId: pageId, ...(canFollowTags ? { follow: followTag } : {}) }),
+    [canFollowTags, followTag, pageId],
   );
   /**
    * Removes objects after confirming when source tags among them still have references. Runs at
@@ -4964,7 +4971,7 @@ function SpatialCanvasImpl(
   const controlSide = canvasControlSide(preferences.leftHandedMode);
   const minimapOpen = fullscreen && preferences.minimapEnabled === true;
   const layerPickerShown = !presentationOnly && !layersOpen && layers.length > 1;
-  return (
+  const frame = (
     <div
       className="spatial-canvas-frame"
       data-control-side={controlSide}
@@ -5542,6 +5549,7 @@ function SpatialCanvasImpl(
       </div>
     </div>
   );
+  return <TagReferenceContext.Provider value={tagReferences}>{frame}</TagReferenceContext.Provider>;
 }
 
 function browserLocalStorage(): Storage | undefined {
