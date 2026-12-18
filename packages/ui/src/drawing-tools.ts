@@ -506,7 +506,13 @@ function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]
       polygon.some((point) => pointInPolygon(point, outline))
     );
   }
-  if (element.kind === "markdown" || element.kind === "image" || element.kind === "board") {
+  if (
+    element.kind === "markdown" ||
+    element.kind === "image" ||
+    element.kind === "board" ||
+    element.kind === "source-tag" ||
+    element.kind === "tag-reference"
+  ) {
     const bounds = elementBounds(element);
     const corners = [
       { x: bounds.x, y: bounds.y },

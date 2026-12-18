@@ -322,8 +322,8 @@ function reconcileLayers(
     const shared = target.get(key);
     if (shared !== undefined && equalJson(fromShared(shared), { take })) continue;
     const entry = new Y.Map<unknown>();
-    reconcileMap(entry, { take });
     target.set(key, entry);
+    reconcileMap(entry, { take });
   }
   for (const [id, { inkReplayTakes: _takes, ...layer }] of next) {
     const previousLayer = before.get(id);

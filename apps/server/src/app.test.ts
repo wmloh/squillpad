@@ -51,6 +51,7 @@ const EMPTY_ELEMENTS = {
   markdown: EMPTY_USAGE,
   boards: EMPTY_USAGE,
   images: EMPTY_USAGE,
+  tags: EMPTY_USAGE,
 };
 const EMPTY_HEALTH_REPORT: NotebookHealthReport = {
   measuredAt: "2026-12-15T00:00:00.000Z",

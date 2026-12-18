@@ -741,6 +741,9 @@ function elementKind(record: CanvasRecord): NotebookHealthElementKind {
       return "boards";
     case "image":
       return "images";
+    case "source-tag":
+    case "tag-reference":
+      return "tags";
   }
 }
 
@@ -866,6 +869,7 @@ function emptyBreakdown(): MutableBreakdown {
     markdown: { count: 0, bytes: 0 },
     boards: { count: 0, bytes: 0 },
     images: { count: 0, bytes: 0 },
+    tags: { count: 0, bytes: 0 },
   };
 }
 

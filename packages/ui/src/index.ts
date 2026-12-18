@@ -50,6 +50,14 @@ export {
 export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
 export { PageLinkContext, type PageLinkServices } from "./page-links";
 export {
+  TagRegistryContext,
+  tagTargetCompletions,
+  useTagRegistry,
+  useTagResolution,
+  type TagRegistryServices,
+  type TagTargetCompletion,
+} from "./tag-registry";
+export {
   MarkdownTemplateContext,
   type MarkdownTemplateServices,
 } from "./markdown-template-context";

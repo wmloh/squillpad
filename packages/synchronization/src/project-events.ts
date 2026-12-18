@@ -14,6 +14,7 @@ export const PROJECT_EVENT_DOMAINS = [
   "profile",
   "todo",
   "repository",
+  "tags",
 ] as const;
 
 export type ProjectEventDomain = (typeof PROJECT_EVENT_DOMAINS)[number];

@@ -67,6 +67,7 @@ const ELEMENT_LABELS: Readonly<Record<NotebookHealthElementKind, string>> = {
   markdown: "Markdown",
   boards: "Kanban boards and card notes",
   images: "Images",
+  tags: "Source and reference tags",
 };
 
 /** Top-bar Health chip with an issue count, opening a tabbed report of notebook storage. */

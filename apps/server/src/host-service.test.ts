@@ -563,6 +563,74 @@ it("delivers project revisions and tracks authenticated LAN browsers independent
   }
 });
 
+it("publishes page IDs and source tags through the tag registry and its event domain", async () => {
+  const { root, session, sectionId, pageId } = await disposableProject();
+  await session.close();
+  const service = await startService({ projectPath: root });
+  const headers = { authorization: `Bearer ${service.accessToken!}` };
+  const socket = new WebSocket(service.origin.replace("http:", "ws:") + PROJECT_EVENTS_PATH, [
+    PROJECT_EVENTS_SUBPROTOCOL,
+    `squillpad-token.${service.accessToken!}`,
+  ]);
+  onTestCleanup(() => socket.terminate());
+  const events: ProjectEvent[] = [];
+  socket.on("message", (data) => {
+    if (!Buffer.isBuffer(data)) throw new Error("Expected a text project event");
+    events.push(JSON.parse(data.toString()) as ProjectEvent);
+  });
+  await eventually(() => events.length > 0);
+  expect(events[0]?.domains).toContain("tags");
+  const tagsUrl = `${service.origin}/api/hierarchy/tags`;
+  const registry = async () => (await fetch(tagsUrl, { headers })).json();
+  expect(await registry()).toMatchObject({ pages: [], references: {} });
+  const command = (body: Record<string, unknown>) =>
+    postJson(`${service.origin}/api/hierarchy/commands`, body, headers);
+
+  expect(
+    (await command({ action: "set-page-key", sectionId, pageId, pageKey: "Bad ID" })).status,
+  ).toBe(400);
+  expect(
+    (await command({ action: "set-page-key", sectionId, pageId, pageKey: "intro" })).status,
+  ).toBe(200);
+  await eventually(() => events.some((event) => !event.initial && event.domains.includes("tags")));
+  expect(await registry()).toMatchObject({ pages: [{ pageId, pageKey: "intro", tags: [] }] });
+
+  const tagEvents = events.filter((event) => event.domains.includes("tags")).length;
+  const saved = await fetch(`${service.origin}/api/pages/${sectionId}/${pageId}`, {
+    method: "PUT",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({
+      canvas: [
+        {
+          id: "00000000-0000-4000-8000-0000000000f1",
+          kind: "source-tag",
+          tagId: "start",
+          header: "Start",
+          position: [40, 60],
+          z: 0,
+        },
+        markdownRecord({ z: 1 }),
+      ],
+      markdown: { [markdownRecord().id]: "Go to {{tag:start}}" },
+    }),
+  });
+  expect(saved.status).toBe(200);
+  await eventually(
+    () => events.filter((event) => event.domains.includes("tags")).length > tagEvents,
+  );
+  expect(await registry()).toMatchObject({
+    pages: [
+      { pageId, pageKey: "intro", tags: [{ tagId: "start", header: "Start", position: [40, 60] }] },
+    ],
+    references: { [pageId]: { start: 1 } },
+  });
+
+  // The page ID cannot be cleared while the page holds a source tag.
+  const cleared = await command({ action: "set-page-key", sectionId, pageId });
+  expect(cleared.status).toBe(400);
+  expect(((await cleared.json()) as { error: string }).error).toMatch(/source tags/u);
+});
+
 it("expires an unresponsive project socket and removes its LAN presence", async () => {
   const { root, session } = await disposableProject();
   await session.close();

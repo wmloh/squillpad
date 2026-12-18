@@ -14,6 +14,7 @@ export * from "./markdown-tasks.js";
 export * from "./markdown-templates.js";
 export * from "./notebook-organization.js";
 export * from "./page-links.js";
+export * from "./page-tags.js";
 export * from "./profile-preferences.js";
 export * from "./recycle-bin.js";
 export * from "./templates.js";

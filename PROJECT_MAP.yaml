@@ -11,6 +11,7 @@ apps/:
       "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
+      "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
       "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
       "CardTemplate{s,sDialog,FormDialog,Controls}.tsx": Project card template manager, new-card-from-template form and their board services
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
@@ -49,6 +50,7 @@ apps/:
       project-events.ts: Revisioned resource invalidations, project presence and LAN browser liveness
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
+      tag-registry.ts: Incremental index of page IDs, source tags and reference counts from canonical pages and live rooms
       "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
       notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
@@ -73,6 +75,7 @@ packages/:
       markdown-templates.ts: Project Markdown templates for the slash menu, storage, import merging and placeholder expansion
       notebook-organization.ts: Section and page icon and archive metadata
       page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion
+      "{page-tags,markdown-code-ranges}.ts": Page and tag IDs, tag token parsing outside code, tag summaries, registry building and lookup
       recycle-bin.ts: Recycle bin manifest items and validation
       "{templates,starter-templates}.ts": Template manifests, date and title placeholders, bounds, layer matching, and built-in read-only starters
       repository-snapshots.ts: Snapshot API response types shared by host and browser
@@ -116,6 +119,7 @@ packages/:
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
+      tag-registry.ts: Tag registry context, resolution hook and reference target completions
       "markdown-*.ts": Markdown formatting, slash commands with sized tables and project templates, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer

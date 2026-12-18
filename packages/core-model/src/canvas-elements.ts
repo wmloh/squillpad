@@ -8,6 +8,8 @@ import {
   type ImageCanvasRecord,
   type MarkdownCanvasRecord,
   type ShapeCanvasRecord,
+  type SourceTagCanvasRecord,
+  type TagReferenceCanvasRecord,
 } from "./canonical-format.js";
 import {
   boxShapeFromCenter,
@@ -67,6 +69,27 @@ export interface DuplicateElementsResult {
   readonly duplicatedIds: ReadonlySet<string>;
   /** Each copied Markdown source ID (a block or card notes) mapped to the original's. */
   readonly sourceIds: ReadonlyMap<string, string>;
+}
+
+/**
+ * World-space size of a source tag or reference, estimated from its text so bounds stay
+ * deterministic without measuring fonts. Tags scale with the canvas like other objects.
+ */
+export function tagElementSize(element: SourceTagCanvasRecord | TagReferenceCanvasRecord): {
+  readonly width: number;
+  readonly height: number;
+} {
+  if (element.kind === "source-tag") {
+    const characters = Math.max(element.header?.length ?? 0, element.tagId.length + 1);
+    return {
+      width: canonicalCoordinate(Math.min(360, Math.max(96, 32 + characters * 8.5))),
+      height: element.header === undefined ? 36 : 56,
+    };
+  }
+  return {
+    width: canonicalCoordinate(Math.min(360, Math.max(120, 72 + element.target.length * 7.5))),
+    height: 32,
+  };
 }
 
 /** Padding between grouped Markdown blocks and their visual frame. */
@@ -198,6 +221,10 @@ function calculateElementBounds(element: CanvasElement): CanvasBounds {
   }
   if (element.kind === "ink") {
     return pointBounds(element.position, element.points, element.style.width / 2);
+  }
+  if (element.kind === "source-tag" || element.kind === "tag-reference") {
+    const { width, height } = tagElementSize(element);
+    return { x: element.position[0], y: element.position[1], width, height };
   }
   if (element.kind === "board") {
     const { width, height } = boardLayout(element);

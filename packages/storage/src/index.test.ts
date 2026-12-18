@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   access,
   chmod,
@@ -31,6 +32,7 @@ import {
   ARCHIVED_METADATA_KEY,
   NOTEBOOK_ICON_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
+  readPageKey,
   serializeCanonicalJson,
   DEFAULT_LAYER,
   serializeCanvasJsonLines,
@@ -1109,6 +1111,55 @@ describe("project hierarchy", () => {
     await expect(
       access(join(projectRoot, "sections", secondSectionId, "pages", secondPageId)),
     ).rejects.toThrow();
+    await session.close();
+  });
+
+  it("keeps page IDs unique, guards clearing with source tags and drops them from copies", async () => {
+    const session = await createProject(projectRoot, { starterSectionTitle: "Notes" });
+    const hierarchy = new ProjectHierarchyService(session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]?.manifest.id as string;
+    const first = initial.sections[0]?.pages[0]?.id as string;
+    const second = (await hierarchy.createPage(sectionId, "Second")).createdId;
+    const keyOf = async (pageId: string) => {
+      const page = (await hierarchy.load()).sections[0]?.pages.find(({ id }) => id === pageId);
+      return page === undefined ? undefined : readPageKey(page.metadata);
+    };
+
+    await expect(hierarchy.updatePageKey(sectionId, first, "Not Valid")).rejects.toThrow(
+      /Page ID must/u,
+    );
+    await hierarchy.updatePageKey(sectionId, first, "intro");
+    await expect(hierarchy.updatePageKey(sectionId, second, "intro")).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(await keyOf(first)).toBe("intro");
+
+    await hierarchy.savePageContent(
+      sectionId,
+      first,
+      [{ id: randomUUID(), kind: "source-tag", tagId: "start", position: [0, 0], z: 0 }],
+      {},
+    );
+    await expect(hierarchy.updatePageKey(sectionId, first, undefined)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    await hierarchy.updatePageKey(sectionId, second, "other");
+    await expect(
+      hierarchy.updatePageKey(sectionId, second, undefined, { hasSourceTags: async () => true }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    await hierarchy.updatePageKey(sectionId, second, undefined);
+    expect(await keyOf(second)).toBeUndefined();
+
+    const copy = (await hierarchy.duplicatePage(sectionId, first, sectionId)).createdId;
+    expect(await keyOf(copy)).toBeUndefined();
+
+    // A page restored after its page ID was taken comes back without it.
+    await hierarchy.deletePage(sectionId, first, true);
+    await hierarchy.updatePageKey(sectionId, second, "intro");
+    await hierarchy.restoreTrashItem(first);
+    expect(await keyOf(first)).toBeUndefined();
+    expect(await keyOf(second)).toBe("intro");
     await session.close();
   });
 

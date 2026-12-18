@@ -11,6 +11,7 @@ import {
   encodeInkPointsBase64,
   InkPointCodecError,
 } from "./ink-point-codec.js";
+import { isSourceTagHeader, isTagId, parseTagTarget } from "./page-tags.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 
 /** Current canonical project schema version. */
@@ -348,12 +349,27 @@ export function markdownSourceIds(canvas: readonly CanvasRecord[]): string[] {
     .sort();
 }
 
+/** A destination point that references can jump to; its tag ID is unique on its page. */
+export interface SourceTagCanvasRecord extends CanvasRecordBase {
+  readonly kind: "source-tag";
+  readonly tagId: string;
+  readonly header?: string;
+}
+
+/** A link to one source tag: `page-id/tag-id`, or a bare `tag-id` on the same page. */
+export interface TagReferenceCanvasRecord extends CanvasRecordBase {
+  readonly kind: "tag-reference";
+  readonly target: string;
+}
+
 export type CanvasRecord =
   | MarkdownCanvasRecord
   | ImageCanvasRecord
   | InkCanvasRecord
   | ShapeCanvasRecord
-  | BoardCanvasRecord;
+  | BoardCanvasRecord
+  | SourceTagCanvasRecord
+  | TagReferenceCanvasRecord;
 
 export interface ValidationIssue {
   readonly path: string;
@@ -528,8 +544,33 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
     if (value.density !== undefined && value.density !== "detailed") {
       issues.push({ path: "$.density", message: "must be detailed when present" });
     }
+  } else if (value.kind === "source-tag") {
+    exactKeys(value, ["id", "kind", "position", "tagId", "z"], "$", issues, [
+      "layerId",
+      "groupId",
+      "locked",
+      "header",
+    ]);
+    if (!isTagId(value.tagId)) {
+      issues.push({ path: "$.tagId", message: "must be a kebab-case tag ID" });
+    }
+    if (value.header !== undefined && !isSourceTagHeader(value.header)) {
+      issues.push({ path: "$.header", message: "must be a trimmed single-line header" });
+    }
+  } else if (value.kind === "tag-reference") {
+    exactKeys(value, ["id", "kind", "position", "target", "z"], "$", issues, [
+      "layerId",
+      "groupId",
+      "locked",
+    ]);
+    if (typeof value.target !== "string" || parseTagTarget(value.target) === undefined) {
+      issues.push({ path: "$.target", message: "must be page-id/tag-id or tag-id" });
+    }
   } else {
-    issues.push({ path: "$.kind", message: "must be markdown, image, ink, shape, or board" });
+    issues.push({
+      path: "$.kind",
+      message: "must be markdown, image, ink, shape, board, source-tag, or tag-reference",
+    });
   }
   if (issues.length === 0 && value.kind === "board") {
     const board = value as unknown as BoardCanvasRecord;

@@ -17,6 +17,7 @@ import {
   isProjectSettingsExport,
   markdownSourceIds,
   readLanHostingEnabled,
+  readPageKey,
   readPasswordsRequired,
   serializeCanonicalJson,
   type NotebookHierarchy,
@@ -37,6 +38,7 @@ import {
   MOTION_LAYOUT_MS,
   MarkdownTemplateContext,
   PageLinkContext,
+  TagRegistryContext,
   closeAnimatedMenuOnEscape,
   dismissAnimatedMenuFromInteraction,
   downloadExport,
@@ -69,6 +71,8 @@ import { useProjectEvents } from "./useProjectEvents";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
 import { usePageShortcuts } from "./usePageShortcuts";
 import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./PageLinks";
+import { PageKeyDialog } from "./PageKeyDialog";
+import { useTagRegistry } from "./useTagRegistry";
 import { TemplateDialog, type TemplateRequest } from "./TemplateDialog";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { useAppShortcuts, type AppShortcutHandlers } from "./useAppShortcuts";
@@ -99,6 +103,7 @@ import type {
 } from "./app-types";
 
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const SAVE_STATUS_POSSIBILITIES = "Saved, Unsaved, Saving, Save failed";
 const SYNCHRONIZATION_STATUS_POSSIBILITIES =
   "Synced, Connecting, Waiting for a slot, Offline, Sync failed, Host disconnected, Reloading, Page deleted, Host stopped, Signed out";
@@ -308,6 +313,7 @@ export function App() {
     duplicatePage,
     updateSectionColor,
     setIcon,
+    setPageKey,
     setArchived,
     reorderSection,
     navigateToSelectedSectionPage,
@@ -329,6 +335,10 @@ export function App() {
   }, [selection.pageId]);
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
   const [boundedPageSection, setBoundedPageSection] = useState<string>();
+  const [pageKeyTarget, setPageKeyTarget] = useState<{
+    readonly sectionId: string;
+    readonly pageId: string;
+  }>();
   const openBoundedPageDialog = () => setBoundedPageSection(selectedSection?.manifest.id);
   const [keyboardShortcutsOpen, setKeyboardShortcutsOpen] = useState(false);
   /** The open page as template commands see it when they run. */
@@ -600,6 +610,26 @@ export function App() {
     setPageLinkPrompt(undefined);
     navigateToPage(hierarchy.notebook.projectId, page.sectionId, page.pageId);
   };
+  const tagRegistry = useTagRegistry(hierarchy?.notebook.projectId, eventRevisions.tags);
+  const pageKeyPage = useMemo(() => {
+    if (pageKeyTarget === undefined || hierarchy === undefined) return undefined;
+    const page = hierarchy.sections
+      .find((section) => section.manifest.id === pageKeyTarget.sectionId)
+      ?.pages.find((candidate) => candidate.id === pageKeyTarget.pageId);
+    if (page === undefined) return undefined;
+    const takenKeys = new Set<string>();
+    for (const section of hierarchy.sections) {
+      for (const other of section.pages) {
+        const key = other.id === page.id ? undefined : readPageKey(other.metadata);
+        if (key !== undefined) takenKeys.add(key);
+      }
+    }
+    return { page, pageKey: readPageKey(page.metadata), takenKeys };
+  }, [hierarchy, pageKeyTarget]);
+  // The dialog keeps showing its page while it animates closed.
+  const shownPageKeyPageRef = useRef(pageKeyPage);
+  if (pageKeyPage !== undefined) shownPageKeyPageRef.current = pageKeyPage;
+  const shownPageKeyPage = pageKeyPage ?? shownPageKeyPageRef.current;
   const { services: pageLinkServices, trash: pageLinkTrash } = usePageLinkServices({
     hierarchy,
     trashRevision: recycleBinRevision,
@@ -857,7 +887,8 @@ export function App() {
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
           domain === "health" ||
-          (domain === "todo" && selection.todo === true),
+          (domain === "todo" && selection.todo === true) ||
+          domain === "tags",
       );
       if (affected.length === 0) return;
       setEventRevisions((previous) => {
@@ -1519,6 +1550,7 @@ export function App() {
         }
         onSectionColorChange={updateSectionColor}
         onSetIcon={setIcon}
+        onEditPageKey={(sectionId, pageId) => setPageKeyTarget({ sectionId, pageId })}
         onSetArchived={setArchived}
         onDeleteSection={requestDeleteSection}
         onReorderSection={reorderSection}
@@ -1551,185 +1583,202 @@ export function App() {
         onToggleTheme={toggleTheme}
       >
         <PageLinkContext.Provider value={pageLinkServices}>
-          <KanbanBoardContext.Provider value={boardServices}>
-            <MarkdownTemplateContext.Provider value={markdownTemplateServices}>
-              {selection.todo === true ? (
-                <TodoWorkspace
-                  key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
-                  username={authenticatedUsername}
-                  disabled={clientReadOnly}
-                  refreshRevision={eventRevisions.todo}
-                />
-              ) : selectedPage === undefined ? (
-                <NotebookHome
-                  hierarchy={hierarchy}
-                  selectedSection={selectedSection}
-                  favorites={pageShortcuts.favorites}
-                  recent={pageShortcuts.recent}
-                  dashboard={dashboard}
-                  creationDisabled={mutationDisabled}
-                  navigationDisabled={navigationDisabled}
-                  homeBoards={homeBoards}
-                  onCreatePage={() => createPage()}
-                  onCreateBoundedPage={openBoundedPageDialog}
-                  onCreatePageFromTemplate={chooseTemplateForNewPage}
-                  onCreateSection={() => createSection()}
-                  onOpenPage={openDashboardPage}
-                  onOpenCard={openDashboardCard}
-                />
-              ) : (
-                <PageWorkspace
-                  selectedSection={selectedSection}
-                  selectedPage={selectedPage}
-                  selectedPageData={selectedPageData}
-                  pages={pages}
-                  pictureInPictures={pictureInPictures}
-                  session={canvasSessionRef.current}
-                  pageReady={selectedPageReady}
-                  pageUnavailable={
-                    selectedPage !== undefined &&
-                    selectedPageData === undefined &&
-                    unavailablePageIds.has(selectedPage.id)
-                  }
-                  mutationDisabled={mutationDisabled}
-                  busy={busy}
-                  clientReadOnly={clientReadOnly}
-                  pageFavorite={
-                    selectedPage !== undefined && pageShortcuts.isFavorite(selectedPage.id)
-                  }
-                  favoriteDisabled={pageShortcuts.favoritesDisabled}
-                  onToggleFavorite={() => {
-                    if (selectedPage !== undefined) pageShortcuts.toggleFavorite(selectedPage.id);
-                  }}
-                  pageBackground={applicationPreferences.pageBackground}
-                  theme={applicationPreferences.theme}
-                  canvasFullscreen={canvasFullscreen}
-                  canvasToolbarHeight={canvasToolbarHeight}
-                  exportRegionMode={exportRegionMode}
-                  canvasSelectionCount={canvasSelectionCount}
-                  laserPointerDecaySeconds={laserPointerSettings.decaySeconds}
-                  keyboardPanSpeedMultiplier={keyboardPanSpeedMultiplier}
-                  drawingPreferences={drawingPreferences}
-                  palmRejection={palmRejection}
-                  profileDrawingPalettes={profileDrawingPalettes}
-                  markdownSearchQuery={markdownSearchQuery}
-                  markdownSearchActiveIndex={markdownSearchActiveIndex}
-                  markdownSearch={markdownSearch}
-                  markdownSearchInputRef={markdownSearchInputRef}
-                  markdownBoxAppearance={markdownBoxAppearance}
-                  markdownColorStyles={markdownColorStyles}
-                  geometryPreviews={geometryPreviewsByPage[selectedPage?.id ?? ""] ?? []}
-                  laserPointers={laserPointersByPage[selectedPage?.id ?? ""] ?? []}
-                  canvasRef={canvasRef}
-                  initialCanvasView={
-                    suspendedCanvasView?.pageId === selectedPage?.id
-                      ? suspendedCanvasView?.view
-                      : undefined
-                  }
-                  fileMenuRef={fileMenuRef}
-                  onPageTitleCommit={(title) => {
-                    if (selectedSection === undefined || selectedPage === undefined) return;
-                    void command({
-                      action: "rename-page",
-                      sectionId: selectedSection.manifest.id,
-                      pageId: selectedPage.id,
-                      title,
-                    });
-                  }}
-                  onMarkdownSearchQueryChange={(query) => {
-                    setMarkdownSearchQuery(query);
-                    setMarkdownSearchActiveIndex(0);
-                  }}
-                  onMarkdownSearchActiveIndexChange={setMarkdownSearchActiveIndex}
-                  onMoveMarkdownSearch={moveMarkdownSearch}
-                  onExportRegionModeChange={setExportRegionMode}
-                  onFullscreenChange={toggleCanvasFullscreen}
-                  onSelectionChange={handleCanvasSelectionChange}
-                  onPictureInPictureCapture={createPictureInPicture}
-                  onPictureInPictureActivate={activatePictureInPicture}
-                  onPictureInPictureChange={changePictureInPicture}
-                  onPictureInPictureClose={(id) =>
-                    setPictureInPictures((current) => current.filter((view) => view.id !== id))
-                  }
-                  onDrawingPreferencesChange={setDrawingPreferences}
-                  onProfileDrawingPalettesChange={saveProfileDrawingPalettes}
-                  onMarkdownColorStylesChange={updateMarkdownColorStyles}
-                  onMarkdownEditingChange={handleMarkdownEditingChange}
-                  onGeometryPreviewChange={(preview) => {
-                    if (selectedPage !== undefined) updateGeometryPreview(selectedPage.id, preview);
-                  }}
-                  onLaserPointerChange={(pointers) => {
-                    if (selectedPage !== undefined) updateLaserPointers(selectedPage.id, pointers);
-                  }}
-                  onElementsChange={(elements, layers, change) => {
-                    if (selectedPage === undefined) return;
-                    updatePage(
-                      selectedPage.id,
-                      (page) => {
-                        const markdown = Object.fromEntries(
-                          markdownSourceIds(elements).map((id) => [id, page.markdown[id] ?? ""]),
-                        );
-                        return {
-                          ...page,
-                          ...(layers ? { layers } : {}),
-                          canvas: elements,
-                          markdown,
-                        };
-                      },
-                      change,
-                    );
-                  }}
-                  onMarkdownSourceChange={(elementId, source) => {
-                    if (selectedPage !== undefined)
-                      updateMarkdown(selectedPage.id, elementId, source);
-                  }}
-                  onMarkdownCommit={(elementId, source) => {
-                    if (selectedPage !== undefined)
-                      updateMarkdown(selectedPage.id, elementId, source, true);
-                  }}
-                  loadImageAsset={(asset) =>
-                    selectedSection === undefined || selectedPage === undefined
-                      ? Promise.reject(new Error("Page is unavailable"))
-                      : fetchImageAsset(selectedSection.manifest.id, selectedPage.id, asset)
-                  }
-                  saveImageAsset={(blob) =>
-                    selectedSection === undefined || selectedPage === undefined
-                      ? Promise.reject(new Error("Page is unavailable"))
-                      : uploadImageAsset(selectedSection.manifest.id, selectedPage.id, blob)
-                  }
-                  restoreImageAssets={(assets) =>
-                    selectedSection === undefined || selectedPage === undefined
-                      ? Promise.reject(new Error("Page is unavailable"))
-                      : restoreImageAssets(selectedSection.manifest.id, selectedPage.id, assets)
-                  }
-                  loadPictureInPictureImageAsset={(sectionId, pageId, asset) =>
-                    fetchImageAsset(sectionId, pageId, asset)
-                  }
-                  onOperationError={handleCanvasOperationError}
-                  templates={templateServices}
-                  onSavePageAsTemplate={() => {
-                    const target = templateTargetRef.current;
-                    if (target === undefined || selectedPageData === undefined) return;
-                    setTemplateRequest({
-                      kind: "save",
-                      defaultName: target.title,
-                      content: {
-                        scope: "page",
-                        ...(selectedPageData.layers === undefined
-                          ? {}
-                          : { layers: selectedPageData.layers }),
-                        canvas: selectedPageData.canvas,
-                        markdown: selectedPageData.markdown,
-                        source: { sectionId: target.sectionId, pageId: target.pageId },
-                      },
-                    });
-                  }}
-                />
-              )}
-            </MarkdownTemplateContext.Provider>
-          </KanbanBoardContext.Provider>
+          <TagRegistryContext.Provider value={tagRegistry}>
+            <KanbanBoardContext.Provider value={boardServices}>
+              <MarkdownTemplateContext.Provider value={markdownTemplateServices}>
+                {selection.todo === true ? (
+                  <TodoWorkspace
+                    key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
+                    username={authenticatedUsername}
+                    disabled={clientReadOnly}
+                    refreshRevision={eventRevisions.todo}
+                  />
+                ) : selectedPage === undefined ? (
+                  <NotebookHome
+                    hierarchy={hierarchy}
+                    selectedSection={selectedSection}
+                    favorites={pageShortcuts.favorites}
+                    recent={pageShortcuts.recent}
+                    dashboard={dashboard}
+                    creationDisabled={mutationDisabled}
+                    navigationDisabled={navigationDisabled}
+                    homeBoards={homeBoards}
+                    onCreatePage={() => createPage()}
+                    onCreateBoundedPage={openBoundedPageDialog}
+                    onCreatePageFromTemplate={chooseTemplateForNewPage}
+                    onCreateSection={() => createSection()}
+                    onOpenPage={openDashboardPage}
+                    onOpenCard={openDashboardCard}
+                  />
+                ) : (
+                  <PageWorkspace
+                    selectedSection={selectedSection}
+                    selectedPage={selectedPage}
+                    selectedPageData={selectedPageData}
+                    pages={pages}
+                    pictureInPictures={pictureInPictures}
+                    session={canvasSessionRef.current}
+                    pageReady={selectedPageReady}
+                    pageUnavailable={
+                      selectedPage !== undefined &&
+                      selectedPageData === undefined &&
+                      unavailablePageIds.has(selectedPage.id)
+                    }
+                    mutationDisabled={mutationDisabled}
+                    busy={busy}
+                    clientReadOnly={clientReadOnly}
+                    pageFavorite={
+                      selectedPage !== undefined && pageShortcuts.isFavorite(selectedPage.id)
+                    }
+                    favoriteDisabled={pageShortcuts.favoritesDisabled}
+                    onToggleFavorite={() => {
+                      if (selectedPage !== undefined) pageShortcuts.toggleFavorite(selectedPage.id);
+                    }}
+                    pageBackground={applicationPreferences.pageBackground}
+                    theme={applicationPreferences.theme}
+                    canvasFullscreen={canvasFullscreen}
+                    canvasToolbarHeight={canvasToolbarHeight}
+                    exportRegionMode={exportRegionMode}
+                    canvasSelectionCount={canvasSelectionCount}
+                    laserPointerDecaySeconds={laserPointerSettings.decaySeconds}
+                    keyboardPanSpeedMultiplier={keyboardPanSpeedMultiplier}
+                    drawingPreferences={drawingPreferences}
+                    palmRejection={palmRejection}
+                    profileDrawingPalettes={profileDrawingPalettes}
+                    markdownSearchQuery={markdownSearchQuery}
+                    markdownSearchActiveIndex={markdownSearchActiveIndex}
+                    markdownSearch={markdownSearch}
+                    markdownSearchInputRef={markdownSearchInputRef}
+                    markdownBoxAppearance={markdownBoxAppearance}
+                    markdownColorStyles={markdownColorStyles}
+                    geometryPreviews={geometryPreviewsByPage[selectedPage?.id ?? ""] ?? []}
+                    laserPointers={laserPointersByPage[selectedPage?.id ?? ""] ?? []}
+                    canvasRef={canvasRef}
+                    initialCanvasView={
+                      suspendedCanvasView?.pageId === selectedPage?.id
+                        ? suspendedCanvasView?.view
+                        : undefined
+                    }
+                    fileMenuRef={fileMenuRef}
+                    onPageTitleCommit={(title) => {
+                      if (selectedSection === undefined || selectedPage === undefined) return;
+                      void command({
+                        action: "rename-page",
+                        sectionId: selectedSection.manifest.id,
+                        pageId: selectedPage.id,
+                        title,
+                      });
+                    }}
+                    onMarkdownSearchQueryChange={(query) => {
+                      setMarkdownSearchQuery(query);
+                      setMarkdownSearchActiveIndex(0);
+                    }}
+                    onMarkdownSearchActiveIndexChange={setMarkdownSearchActiveIndex}
+                    onMoveMarkdownSearch={moveMarkdownSearch}
+                    onExportRegionModeChange={setExportRegionMode}
+                    onFullscreenChange={toggleCanvasFullscreen}
+                    onSelectionChange={handleCanvasSelectionChange}
+                    onPictureInPictureCapture={createPictureInPicture}
+                    onPictureInPictureActivate={activatePictureInPicture}
+                    onPictureInPictureChange={changePictureInPicture}
+                    onPictureInPictureClose={(id) =>
+                      setPictureInPictures((current) => current.filter((view) => view.id !== id))
+                    }
+                    onDrawingPreferencesChange={setDrawingPreferences}
+                    onProfileDrawingPalettesChange={saveProfileDrawingPalettes}
+                    onMarkdownColorStylesChange={updateMarkdownColorStyles}
+                    onMarkdownEditingChange={handleMarkdownEditingChange}
+                    onGeometryPreviewChange={(preview) => {
+                      if (selectedPage !== undefined)
+                        updateGeometryPreview(selectedPage.id, preview);
+                    }}
+                    onLaserPointerChange={(pointers) => {
+                      if (selectedPage !== undefined)
+                        updateLaserPointers(selectedPage.id, pointers);
+                    }}
+                    onElementsChange={(elements, layers, change) => {
+                      if (selectedPage === undefined) return;
+                      updatePage(
+                        selectedPage.id,
+                        (page) => {
+                          const markdown = Object.fromEntries(
+                            markdownSourceIds(elements).map((id) => [id, page.markdown[id] ?? ""]),
+                          );
+                          return {
+                            ...page,
+                            ...(layers ? { layers } : {}),
+                            canvas: elements,
+                            markdown,
+                          };
+                        },
+                        change,
+                      );
+                    }}
+                    onMarkdownSourceChange={(elementId, source) => {
+                      if (selectedPage !== undefined)
+                        updateMarkdown(selectedPage.id, elementId, source);
+                    }}
+                    onMarkdownCommit={(elementId, source) => {
+                      if (selectedPage !== undefined)
+                        updateMarkdown(selectedPage.id, elementId, source, true);
+                    }}
+                    loadImageAsset={(asset) =>
+                      selectedSection === undefined || selectedPage === undefined
+                        ? Promise.reject(new Error("Page is unavailable"))
+                        : fetchImageAsset(selectedSection.manifest.id, selectedPage.id, asset)
+                    }
+                    saveImageAsset={(blob) =>
+                      selectedSection === undefined || selectedPage === undefined
+                        ? Promise.reject(new Error("Page is unavailable"))
+                        : uploadImageAsset(selectedSection.manifest.id, selectedPage.id, blob)
+                    }
+                    restoreImageAssets={(assets) =>
+                      selectedSection === undefined || selectedPage === undefined
+                        ? Promise.reject(new Error("Page is unavailable"))
+                        : restoreImageAssets(selectedSection.manifest.id, selectedPage.id, assets)
+                    }
+                    loadPictureInPictureImageAsset={(sectionId, pageId, asset) =>
+                      fetchImageAsset(sectionId, pageId, asset)
+                    }
+                    onOperationError={handleCanvasOperationError}
+                    templates={templateServices}
+                    onSavePageAsTemplate={() => {
+                      const target = templateTargetRef.current;
+                      if (target === undefined || selectedPageData === undefined) return;
+                      setTemplateRequest({
+                        kind: "save",
+                        defaultName: target.title,
+                        content: {
+                          scope: "page",
+                          ...(selectedPageData.layers === undefined
+                            ? {}
+                            : { layers: selectedPageData.layers }),
+                          canvas: selectedPageData.canvas,
+                          markdown: selectedPageData.markdown,
+                          source: { sectionId: target.sectionId, pageId: target.pageId },
+                        },
+                      });
+                    }}
+                  />
+                )}
+              </MarkdownTemplateContext.Provider>
+            </KanbanBoardContext.Provider>
+          </TagRegistryContext.Provider>
         </PageLinkContext.Provider>
       </AppNavigation>
+      <PageKeyDialog
+        open={pageKeyPage !== undefined && !clientReadOnly}
+        pageTitle={shownPageKeyPage?.page.title ?? ""}
+        pageKey={shownPageKeyPage?.pageKey}
+        takenKeys={shownPageKeyPage?.takenKeys ?? EMPTY_KEYS}
+        disabled={mutationDisabled}
+        onCancel={() => setPageKeyTarget(undefined)}
+        onSubmit={async (pageKey) => {
+          if (pageKeyTarget === undefined) return;
+          await setPageKey(pageKeyTarget.sectionId, pageKeyTarget.pageId, pageKey);
+          setPageKeyTarget(undefined);
+        }}
+      />
       <BoundedPageDialog
         open={
           boundedPageSection !== undefined && boundedPageSection === selectedSection?.manifest.id

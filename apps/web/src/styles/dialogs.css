@@ -2240,3 +2240,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Page ID: a single prefixed field and an optional clear action on the left. */
+.page-key-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  grid-template-columns: minmax(0, 1fr);
+}
+.page-key-dialog__input {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  color: var(--app-muted);
+  font-family: var(--app-font-family-mono);
+}
+.page-key-dialog__input input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--app-font-family-mono);
+}
+.page-key-dialog__hint {
+  margin: var(--ui-space-6) 0 0;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.confirmation-dialog__actions .page-key-dialog__clear {
+  margin-right: auto;
+}

@@ -9,7 +9,7 @@ import type {
   PageManifest,
   ProfileDrawingPalettes,
 } from "@squillpad/core-model";
-import { readNotebookIcon } from "@squillpad/core-model";
+import { readNotebookIcon, readPageKey } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
   type CanvasSession,
@@ -179,6 +179,7 @@ export function PageWorkspace({
   onSavePageAsTemplate,
 }: PageWorkspaceProps) {
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
+  const pageKey = selectedPage === undefined ? undefined : readPageKey(selectedPage.metadata);
   const pageArchived =
     selectedSection !== undefined &&
     selectedPage !== undefined &&
@@ -203,6 +204,11 @@ export function PageWorkspace({
               disabled={mutationDisabled}
               onCommit={onPageTitleCommit}
             />
+            {pageKey !== undefined && (
+              <span className="page-heading__page-key" title="Page ID">
+                #{pageKey}
+              </span>
+            )}
             <button
               className="page-favorite-toggle"
               type="button"

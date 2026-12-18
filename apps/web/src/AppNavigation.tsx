@@ -17,6 +17,7 @@ import {
   isEmojiIcon,
   readArchived,
   readNotebookIcon,
+  readPageKey,
   readSectionColor,
   type NotebookHierarchy,
   type NotebookIcon,
@@ -198,6 +199,8 @@ export interface AppNavigationProps {
     pageId: string | undefined,
     icon: string | undefined,
   ) => void;
+  /** Opens the dialog that sets, changes or clears a page's page ID. */
+  readonly onEditPageKey: (sectionId: string, pageId: string) => void;
   /** Archives or unarchives a section, or a page when `pageId` is given. */
   readonly onSetArchived: (
     sectionId: string,
@@ -253,6 +256,7 @@ export function AppNavigation({
   onRenameSection,
   onSectionColorChange,
   onSetIcon,
+  onEditPageKey,
   onSetArchived,
   onDeleteSection,
   onReorderSection,
@@ -1572,6 +1576,18 @@ export function AppNavigation({
           archived={contextMenuMetadata !== undefined && readArchived(contextMenuMetadata)}
           favorite={contextMenu.kind === "page" && pageShortcuts.isFavorite(contextMenu.pageId)}
           favoriteDisabled={pageShortcuts.favoritesDisabled}
+          pageKey={
+            contextMenu.kind === "page" && contextMenuMetadata !== undefined
+              ? readPageKey(contextMenuMetadata)
+              : undefined
+          }
+          onEditPageKey={() =>
+            runContextMenuAction(() => {
+              if (contextMenu.kind === "page") {
+                onEditPageKey(contextMenu.sectionId, contextMenu.pageId);
+              }
+            })
+          }
           onFavoriteChange={() =>
             runContextMenuAction(() => {
               if (contextMenu.kind === "page") pageShortcuts.toggleFavorite(contextMenu.pageId);
@@ -1688,6 +1704,9 @@ const NavigationContextMenu = (props: {
   readonly archived: boolean;
   readonly favorite: boolean;
   readonly favoriteDisabled: boolean;
+  /** The page's page ID, shown on its menu action. */
+  readonly pageKey: string | undefined;
+  readonly onEditPageKey: () => void;
   /** A page whose section is archived stays hidden whatever its own flag says. */
   readonly sectionArchived: boolean;
   readonly itemCount: number;
@@ -1715,6 +1734,8 @@ const NavigationContextMenu = (props: {
     archived,
     favorite,
     favoriteDisabled,
+    pageKey,
+    onEditPageKey,
     sectionArchived,
     itemCount,
     onSectionColorChange,
@@ -2122,6 +2143,18 @@ const NavigationContextMenu = (props: {
                 {favorite ? "Remove from favorites" : "Add to favorites"}
               </button>
             )}
+            {target.kind === "page" && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={mutationDisabled}
+                title={pageKey === undefined ? undefined : `Page ID: ${pageKey}`}
+                onClick={onEditPageKey}
+              >
+                <NavigationIcon name="pageKey" /> {pageKey === undefined ? "Set" : "Change"} page
+                ID…
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -2275,6 +2308,7 @@ const navigationPaths = {
   icon: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9 14.5c1.6 1.6 4.4 1.6 6 0M9.5 10h.01M14.5 10h.01",
   back: "M20 12H4m6-6-6 6 6 6",
   favorite: BUILT_IN_ICON_DEFINITIONS.star.path,
+  pageKey: "M10 4 8 20M16 4l-2 16M4.5 9h15M4.5 15h15",
   unfavorite: `${BUILT_IN_ICON_DEFINITIONS.star.path}M4 4l16 16`,
 };
 

@@ -105,6 +105,7 @@ import {
 } from "./live/runtime-page-store.js";
 import { consoleLogger, type StructuredLogger } from "./logging.js";
 import { PageActivityIndex } from "./page-activity.js";
+import { TagRegistry, hasSourceTags, type TagRegistryPageContent } from "./tag-registry.js";
 import { isLoopbackAddress } from "./security.js";
 
 export type { CanonicalMaterializationStatus } from "./live/page-room.js";
@@ -165,6 +166,8 @@ export interface HostSynchronizationOptions {
 export class HostSynchronizationService {
   /** Page modification times and last editors, updated by every canonical page save. */
   readonly pageActivity: PageActivityIndex;
+  /** Page IDs, source tags and reference counts from canonical pages and live rooms. */
+  readonly tagRegistry: TagRegistry;
   readonly #options: HostSynchronizationOptions;
   readonly #logger: StructuredLogger;
   readonly #rooms = new Map<string, Promise<HostPageRoom>>();
@@ -208,6 +211,14 @@ export class HostSynchronizationService {
   constructor(options: HostSynchronizationOptions) {
     this.#options = options;
     this.pageActivity = new PageActivityIndex(options.projectRoot);
+    this.tagRegistry = new TagRegistry(
+      {
+        loadHierarchy: () => options.hierarchy.loadCached(),
+        loadCanonicalPage: (sectionId, pageId) => options.hierarchy.loadPage(sectionId, pageId),
+        loadLivePages: (pageIds) => this.#projectedPageContent(pageIds),
+      },
+      { onChange: () => options.onProjectChange?.(["tags"]) },
+    );
     this.#projectId = options.projectId;
     this.#logger = options.logger ?? consoleLogger;
     this.#sharingEnabled = options.sharingEnabled ?? true;
@@ -237,8 +248,8 @@ export class HostSynchronizationService {
       onWatchError: (directory, message) => {
         this.#canonicalErrors.set(directory, message);
         // External changes may go unobserved until watching recovers.
-        this.#options.onHealthChange?.({ all: true });
-        this.#options.onProjectChange?.(["health", "persistence"]);
+        this.#canonicalChanged({ all: true });
+        this.#projectChanged(["health", "persistence"]);
       },
     });
     this.#persistence = new PagePersistenceScheduler(
@@ -370,7 +381,7 @@ export class HostSynchronizationService {
       throw new Error("Client limit must be a whole number between 1 and 20");
     }
     this.#clientLimit = limit;
-    this.#options.onProjectChange?.(["sharing"]);
+    this.#projectChanged(["sharing"]);
   }
 
   /** Resolves after the initial canonical snapshot and filesystem watchers are ready. */
@@ -448,6 +459,7 @@ export class HostSynchronizationService {
             invalidateCanonicalSave(room);
           }
         }
+        this.tagRegistry.invalidate({ hierarchy: true });
         return next;
       }
       await this.#watchReady;
@@ -504,6 +516,7 @@ export class HostSynchronizationService {
         for (const room of rooms) {
           if (room.deletionState === "pending") delete room.deletionState;
         }
+        this.tagRegistry.invalidate({ hierarchy: true });
         // On either outcome, reconcile the resulting disk state and refresh directory watches.
         await this.#rescanCanonicalFiles();
         this.#hierarchyDeletion = undefined;
@@ -590,7 +603,11 @@ export class HostSynchronizationService {
         const room = loaded.get(pageId);
         if (room !== undefined) content.set(pageId, materializePageDocument(room.document));
       }
-      return duplicate(content);
+      try {
+        return await duplicate(content);
+      } finally {
+        this.tagRegistry.invalidate({ hierarchy: true });
+      }
     });
   }
 
@@ -647,7 +664,7 @@ export class HostSynchronizationService {
     this.pageActivity.reset();
     this.#projectId = projectId;
     this.#hierarchyRevision += 1;
-    this.#options.onHealthChange?.({ all: true });
+    this.#canonicalChanged({ all: true });
     await cleanupRuntimeCache(this.#options.projectRoot);
     await this.#startWatching();
   }
@@ -678,6 +695,7 @@ export class HostSynchronizationService {
     this.#notifyClientsOnClose = options.notifyClients === true;
     // New connections, messages, saves and file events are refused from here on.
     this.#closed = true;
+    this.tagRegistry.close();
     await this.#canonicalOperations;
     this.#watcher.close();
     for (const room of await Promise.all(this.#rooms.values())) {
@@ -709,6 +727,47 @@ export class HostSynchronizationService {
   /** Returns named clients whose five-second heartbeats have not gone stale. */
   listProjectPresence(): readonly ProjectPresenceMember[] {
     return this.#presence.list();
+  }
+
+  /**
+   * Reports whether a page holds source tags, reading its live room when loaded so unsaved tags
+   * count. Call from inside a serialized hierarchy mutation.
+   */
+  async pageHasSourceTags(sectionId: string, pageId: string): Promise<boolean> {
+    const live = (await this.#projectedPageContent(new Set([pageId]))).get(pageId);
+    return hasSourceTags(live ?? (await this.#options.hierarchy.loadPage(sectionId, pageId)));
+  }
+
+  /** Current content of loaded rooms from their incremental projections. */
+  async #projectedPageContent(
+    pageIds: ReadonlySet<string>,
+  ): Promise<ReadonlyMap<string, TagRegistryPageContent>> {
+    const result = new Map<string, TagRegistryPageContent>();
+    for (const room of await this.#loadedRooms()) {
+      if (room.deletionState !== undefined || !pageIds.has(room.identity.pageId)) continue;
+      try {
+        result.set(room.identity.pageId, capturePageRevision(room).content);
+      } catch {
+        // An unreadable room is skipped; its page is read from canonical files instead.
+      }
+    }
+    return result;
+  }
+
+  /** Reports canonical changes to cached health summaries and the tag registry. */
+  #canonicalChanged(change: NotebookHealthChange): void {
+    const pageIds = change.pageIds === undefined ? undefined : [...change.pageIds];
+    this.tagRegistry.invalidate({
+      ...(change.all === true ? { all: true } : {}),
+      ...(change.structure === true ? { hierarchy: true } : {}),
+      ...(pageIds === undefined ? {} : { pageIds }),
+    });
+    this.#options.onHealthChange?.(pageIds === undefined ? change : { ...change, pageIds });
+  }
+
+  #projectChanged(domains: readonly ProjectEventDomain[]): void {
+    if (domains.includes("hierarchy")) this.tagRegistry.invalidate({ hierarchy: true });
+    this.#options.onProjectChange?.(domains);
   }
 
   async #initialize(): Promise<void> {
@@ -863,7 +922,7 @@ export class HostSynchronizationService {
       this.#localClientCount += 1;
     }
     this.#connectedClients += 1;
-    this.#options.onProjectChange?.(["sharing"]);
+    this.#projectChanged(["sharing"]);
     room.controlledAwarenessIds.set(client, new Set());
     client.binaryType = "arraybuffer";
     // The provider replies to this step before receiving its own sync response and becoming ready.
@@ -971,6 +1030,7 @@ export class HostSynchronizationService {
         if (client !== origin) send(client, message);
       }
       this.#persistence.recordUpdate(room, update, origin);
+      this.tagRegistry.livePageChanged(room.identity.pageId);
     });
     room.awareness.on(
       "update",
@@ -1143,8 +1203,8 @@ export class HostSynchronizationService {
     }
     if (expected !== undefined) this.#watcher.completeWrites(expected, true);
     this.pageActivity.record(room.identity.pageId, room.lastEditor);
-    this.#options.onHealthChange?.({ pageIds: [room.identity.pageId] });
-    this.#options.onProjectChange?.(["activity", "health"]);
+    this.#canonicalChanged({ pageIds: [room.identity.pageId] });
+    this.#projectChanged(["activity", "health"]);
   }
 
   #disconnect(room: HostPageRoom, client: WebSocket): void {
@@ -1153,7 +1213,7 @@ export class HostSynchronizationService {
       this.#localClientCount = Math.max(0, this.#localClientCount - 1);
     }
     this.#connectedClients = Math.max(0, this.#connectedClients - 1);
-    this.#options.onProjectChange?.(["sharing"]);
+    this.#projectChanged(["sharing"]);
     const ids = [...(room.controlledAwarenessIds.get(client) ?? [])];
     room.controlledAwarenessIds.delete(client);
     if (ids.length > 0) removeAwarenessStates(room.awareness, ids, client);
@@ -1236,9 +1296,9 @@ export class HostSynchronizationService {
       await this.#reconcileCanonicalChanges(scan.changed, scan.massChange);
       this.#watcher.accept(scan.current);
       const health = healthChangeFromPaths(scan.changed, eventPaths, this.#options.projectRoot);
-      if (health !== undefined) this.#options.onHealthChange?.(health);
+      if (health !== undefined) this.#canonicalChanged(health);
       if (scan.changed.length === 0 && health !== undefined) {
-        this.#options.onProjectChange?.(["health"]);
+        this.#projectChanged(["health"]);
       }
       if (scan.changed.length > 0) {
         const affectedPages = new Map<string, string>();
@@ -1250,7 +1310,7 @@ export class HostSynchronizationService {
         const manifests = scan.changed.some((path) =>
           isManifestPath(canonicalRelativePath(path, this.#options.projectRoot)),
         );
-        this.#options.onProjectChange?.(
+        this.#projectChanged(
           manifests
             ? ["hierarchy", "activity", "health", "persistence", "templates"]
             : ["activity", "health", "persistence"],
@@ -1259,8 +1319,8 @@ export class HostSynchronizationService {
     } catch (error) {
       this.#canonicalErrors.set("project", errorMessage(error));
       this.#options.hierarchy.invalidateCachedHierarchy();
-      this.#options.onHealthChange?.({ all: true });
-      this.#options.onProjectChange?.(["hierarchy", "health", "persistence"]);
+      this.#canonicalChanged({ all: true });
+      this.#projectChanged(["hierarchy", "health", "persistence"]);
       this.#logger.error("sync.external_rescan_failed", {
         error: errorMessage(error),
         projectId: this.#projectId,
@@ -1395,7 +1455,7 @@ export class HostSynchronizationService {
     this.#pageStatuses.set(key, next);
     // Health shows only failed saves; content changes are reported when saves complete.
     const failureChanged = (previous?.status === "error") !== (next.status === "error");
-    this.#options.onProjectChange?.([
+    this.#projectChanged([
       "persistence",
       ...(failureChanged ? (["health"] as const) : []),
       ...(previous?.revision !== next.revision ? (["activity"] as const) : []),

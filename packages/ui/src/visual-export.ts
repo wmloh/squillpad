@@ -27,6 +27,9 @@ import {
   type ImageCanvasRecord,
   type InkCanvasRecord,
   type ShapeCanvasRecord,
+  type SourceTagCanvasRecord,
+  type TagReferenceCanvasRecord,
+  tagElementSize,
 } from "@squillpad/core-model";
 
 import { renderInkPath } from "./ink-engine";
@@ -277,7 +280,23 @@ function serializeElement(
   if (element.kind === "image") return serializeImage(element, region, imageSources[element.asset]);
   if (element.kind === "ink") return serializeInk(element, region);
   if (element.kind === "board") return serializeBoard(element, region);
+  if (element.kind === "source-tag" || element.kind === "tag-reference") {
+    return serializeTag(element, region);
+  }
   return serializeShape(element, region);
+}
+
+/** Draws a source tag or reference as a labelled rounded rectangle. */
+function serializeTag(
+  element: SourceTagCanvasRecord | TagReferenceCanvasRecord,
+  region: CanvasBounds,
+): string {
+  const { width, height } = tagElementSize(element);
+  const x = element.position[0] - region.x;
+  const y = element.position[1] - region.y;
+  const label =
+    element.kind === "source-tag" ? (element.header ?? `#${element.tagId}`) : element.target;
+  return `<g class="tag-export tag-export--${element.kind}"><rect x="${numberValue(x)}" y="${numberValue(y)}" width="${numberValue(width)}" height="${numberValue(height)}" rx="${numberValue(Math.min(12, height / 2))}"/><text x="${numberValue(x + 12)}" y="${numberValue(y + height / 2 + 5)}">${escapeXml(label)}</text></g>`;
 }
 
 /** Draws a board from its shared layout so the export matches the canvas and the minimap. */

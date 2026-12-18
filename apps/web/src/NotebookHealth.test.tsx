@@ -37,6 +37,7 @@ function healthPage(pageId: string, title: string, bytes: number) {
       markdown: usage(1, bytes / 2),
       boards: usage(0, 0),
       images: usage(0, 0),
+      tags: usage(0, 0),
     },
     sharedImageCount: 0,
   };
@@ -55,6 +56,7 @@ const REPORT: NotebookHealthReport = {
       markdown: usage(2, 550),
       boards: usage(0, 0),
       images: usage(0, 0),
+      tags: usage(0, 0),
     },
     sharedImages: 0,
     sharedImageDuplicateBytes: 0,

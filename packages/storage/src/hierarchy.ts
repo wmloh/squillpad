@@ -14,9 +14,11 @@ import {
   isMarkdownBoxAppearance,
   isMarkdownColorStyleLibrary,
   isNotebookIconValue,
+  isPageKey,
   isSectionColor,
   isSynchronizedInkColors,
   readMarkdownBoxAppearance,
+  readPageKey,
   mergePortableProjectSettings,
   serializeCanonicalJson,
   starterTemplate,
@@ -50,6 +52,7 @@ import {
   withLanSharingDefault,
   withLaserPointerSettings,
   withNotebookIcon,
+  withPageKey,
   withSectionColor,
   withSynchronizedInkColors,
 } from "@squillpad/core-model";
@@ -68,6 +71,15 @@ export interface DuplicationOptions {
    * Pages without an entry are copied from canonical storage.
    */
   readonly content?: ReadonlyMap<string, StoredPageContent>;
+}
+
+/** Optional inputs for assigning or clearing a page ID. */
+export interface PageKeyOptions {
+  /**
+   * Reports whether the page currently holds source tags, including unsaved live content.
+   * Defaults to reading the page's canonical canvas.
+   */
+  readonly hasSourceTags?: () => Promise<boolean>;
 }
 
 /** A hierarchy returned by a create or duplicate command, with the ID of the item it added. */
@@ -673,6 +685,47 @@ export class ProjectHierarchyService {
     });
   }
 
+  /**
+   * Assigns a page ID unique among the notebook's pages, or clears it when undefined. Clearing is
+   * refused while the page holds source tags, since they would become unreachable.
+   */
+  updatePageKey(
+    sectionId: string,
+    pageId: string,
+    pageKey: string | undefined,
+    options: PageKeyOptions = {},
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      if (pageKey !== undefined && !isPageKey(pageKey)) {
+        throw new Error(
+          "Page ID must use lowercase letters, digits and single hyphens, at most 64 characters",
+        );
+      }
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      if (readPageKey(page.metadata) === pageKey) return;
+      if (pageKey === undefined) {
+        const hasSourceTags =
+          options.hasSourceTags ??
+          (async () =>
+            (await this.#session.loadPage(sectionId, pageId)).canvas.some(
+              (record) => record.kind === "source-tag",
+            ));
+        if (await hasSourceTags()) {
+          throw new HierarchyError(
+            "conflict",
+            "Remove this page's source tags before clearing its page ID",
+          );
+        }
+      } else if ((await this.#pageKeyOwners(pageId)).has(pageKey)) {
+        throw new HierarchyError("conflict", `Another page already uses the page ID ${pageKey}`);
+      }
+      await this.#session.savePageManifest(sectionId, {
+        ...page,
+        metadata: withPageKey(page.metadata, pageKey),
+      });
+    });
+  }
+
   updatePageArchived(
     sectionId: string,
     pageId: string,
@@ -865,6 +918,7 @@ export class ProjectHierarchyService {
       { from: trashedSectionPath(item.id), to: sectionPath(item.id) },
       [notebookChange({ ...notebook, sectionIds }), trashChange(withoutTrashItem(trash, item.id))],
     );
+    await this.#releaseTakenPageKeys(item.id, section.pageIds);
   }
 
   async #restoreTrashedPage(item: TrashItem): Promise<void> {
@@ -882,6 +936,7 @@ export class ProjectHierarchyService {
         sectionChange({ ...section, pageIds }),
         remaining,
       ]);
+      await this.#releaseTakenPageKeys(item.sectionId, [item.id]);
       return;
     }
     // The original section is gone for good: recreate it at the end of the notebook.
@@ -905,6 +960,52 @@ export class ProjectHierarchyService {
       notebookChange({ ...notebook, sectionIds: [...notebook.sectionIds, item.sectionId] }),
       remaining,
     ]);
+    await this.#releaseTakenPageKeys(item.sectionId, [item.id]);
+  }
+
+  /** Page IDs used by notebook pages other than `exceptPageId`. */
+  async #pageKeyOwners(exceptPageId?: string): Promise<ReadonlySet<string>> {
+    const keys = new Set<string>();
+    const notebook = await this.#session.loadNotebook();
+    for (const sectionId of notebook.sectionIds) {
+      const section = await this.#session.loadSection(sectionId);
+      for (const pageId of section.pageIds) {
+        if (pageId === exceptPageId) continue;
+        const key = readPageKey((await this.#session.loadPageManifest(sectionId, pageId)).metadata);
+        if (key !== undefined) keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * Drops the page IDs of restored pages that another page took while they were in the recycle
+   * bin; their source tags stay but are unreachable until a new page ID is set.
+   */
+  async #releaseTakenPageKeys(sectionId: string, pageIds: readonly string[]): Promise<void> {
+    const restored = new Set(pageIds);
+    const notebook = await this.#session.loadNotebook();
+    const owners = new Map<string, string>();
+    for (const candidateSectionId of notebook.sectionIds) {
+      const section = await this.#session.loadSection(candidateSectionId);
+      for (const pageId of section.pageIds) {
+        if (restored.has(pageId)) continue;
+        const manifest = await this.#session.loadPageManifest(candidateSectionId, pageId);
+        const key = readPageKey(manifest.metadata);
+        if (key !== undefined) owners.set(key, pageId);
+      }
+    }
+    for (const pageId of pageIds) {
+      const manifest = await this.#session.loadPageManifest(sectionId, pageId);
+      const key = readPageKey(manifest.metadata);
+      if (key === undefined) continue;
+      if (owners.has(key)) {
+        await this.#session.savePageManifest(sectionId, {
+          ...manifest,
+          metadata: withPageKey(manifest.metadata, undefined),
+        });
+      } else owners.set(key, pageId);
+    }
   }
 
   async #assertPagesUnreferenced(
@@ -981,6 +1082,8 @@ export class ProjectHierarchyService {
         ...sourcePage.manifest,
         id: targetPageId,
         title: copiedTitle(sourcePage.manifest.title),
+        // Page IDs are project-unique, so a copy starts without one.
+        metadata: withPageKey(sourcePage.manifest.metadata, undefined),
       },
     });
   }

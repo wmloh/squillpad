@@ -873,6 +873,23 @@ export function CanvasElementView({
   const replayProgress = useReplayStrokeProgress(inkPlayback, element.id, element.kind !== "ink");
   if (replayProgress === 0) return null;
   if (element.kind === "markdown" || element.kind === "board") return null;
+  if (element.kind === "source-tag") {
+    return (
+      <div className="canvas-source-tag" title={`#${element.tagId}`}>
+        {element.header === undefined ? null : (
+          <span className="canvas-source-tag__header">{element.header}</span>
+        )}
+        <span className="canvas-source-tag__id">#{element.tagId}</span>
+      </div>
+    );
+  }
+  if (element.kind === "tag-reference") {
+    return (
+      <div className="canvas-tag-reference" title={element.target}>
+        <span className="canvas-tag-reference__label">{element.target}</span>
+      </div>
+    );
+  }
   if (element.kind === "image") {
     return (
       <LazyCanvasImage

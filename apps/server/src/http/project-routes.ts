@@ -12,6 +12,7 @@ import {
   isMarkdownColorStyleLibrary,
   isProjectSettingsExport,
   isNotebookIconValue,
+  isPageKey,
   isSectionColor,
   isSynchronizedInkColors,
   MARKDOWN_FONT_SIZE_MAX,
@@ -27,6 +28,7 @@ import {
   type NotebookHierarchy,
   type ProjectSettingsExport,
   type SynchronizedInkColors,
+  type TagRegistrySnapshot,
 } from "@squillpad/core-model";
 import {
   HierarchyError,
@@ -224,6 +226,7 @@ async function handlePageRequest(
         body.layers as readonly CanvasLayer[] | undefined,
       );
       synchronization?.pageActivity.record(pageId, authentication?.status(request).username);
+      synchronization?.tagRegistry.invalidate({ pageIds: [pageId] });
       sendJson(response, 200, saved);
       return;
     }
@@ -278,6 +281,15 @@ async function handleHierarchyRequest(
       sendJson(response, 200, { revision: synchronization?.pageActivity.revision ?? 0, pages });
       return;
     }
+    if (request.method === "GET" && request.url === "/api/hierarchy/tags") {
+      const registry: TagRegistrySnapshot = (await synchronization?.tagRegistry.snapshot()) ?? {
+        revision: 0,
+        pages: [],
+        references: {},
+      };
+      sendJson(response, 200, registry);
+      return;
+    }
     if (request.method === "GET" && request.url?.startsWith("/api/hierarchy/pinned-boards?")) {
       const pins = new URL(request.url, "http://localhost").searchParams.getAll("pin");
       if (pins.length > HOME_BOARD_PINS_MAX) throw new Error("Too many pinned boards");
@@ -320,11 +332,17 @@ async function handleHierarchyRequest(
     const execute = PAGE_LINK_REWRITING_ACTIONS.has(action)
       ? async () => {
           const before = await hierarchy.load();
-          const result = await executeHierarchyCommand(hierarchy, action, body, deletedBy);
+          const result = await executeHierarchyCommand(
+            hierarchy,
+            action,
+            body,
+            deletedBy,
+            synchronization,
+          );
           await rewritePageLinksAfterChange(hierarchy, synchronization, before, result);
           return result;
         }
-      : () => executeHierarchyCommand(hierarchy, action, body, deletedBy);
+      : () => executeHierarchyCommand(hierarchy, action, body, deletedBy, synchronization);
     const deletion =
       body.confirmed === true && (action === "delete-section" || action === "delete-page")
         ? {
@@ -418,6 +436,7 @@ async function executeHierarchyCommand(
   action: string,
   body: JsonBody,
   deletedBy: string | null,
+  synchronization: HostSynchronizationService | undefined,
 ) {
   switch (action) {
     case "create-section":
@@ -442,6 +461,24 @@ async function executeHierarchyCommand(
       return pageId === undefined
         ? hierarchy.updateSectionIcon(sectionId, icon)
         : hierarchy.updatePageIcon(sectionId, pageId, icon);
+    }
+    case "set-page-key": {
+      const sectionId = requiredString(body, "sectionId");
+      const pageId = requiredString(body, "pageId");
+      const pageKey = optionalString(body, "pageKey");
+      if (pageKey !== undefined && !isPageKey(pageKey)) {
+        throw new Error(
+          "Page ID must use lowercase letters, digits and single hyphens, at most 64 characters",
+        );
+      }
+      return hierarchy.updatePageKey(
+        sectionId,
+        pageId,
+        pageKey,
+        synchronization === undefined
+          ? {}
+          : { hasSourceTags: () => synchronization.pageHasSourceTags(sectionId, pageId) },
+      );
     }
     case "set-archived": {
       const sectionId = requiredString(body, "sectionId");

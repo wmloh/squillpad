@@ -837,6 +837,18 @@
   line-height: var(--type-secondary-leading);
   background: var(--app-surface-muted);
 }
+/* The page ID beside the favorite star: faint, so it informs without competing with the title. */
+.page-heading__page-key {
+  overflow: hidden;
+  max-width: 14rem;
+  flex: 0 1 auto;
+  color: color-mix(in srgb, var(--app-muted) 72%, transparent);
+  font-family: var(--app-font-family-mono);
+  font-size: var(--type-secondary-size);
+  line-height: var(--type-secondary-leading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The page heading's favorite star: quiet at rest, filled with the accent when on. */
 .page-favorite-toggle {
   display: inline-grid;

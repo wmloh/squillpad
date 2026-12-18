@@ -372,6 +372,32 @@ export function useNotebookHierarchy({
     });
   };
 
+  /**
+   * Assigns or clears a page ID. Unlike other commands it rejects with the host's message, such
+   * as a taken page ID, so the dialog that asked can show it.
+   */
+  const setPageKey = useCallback(
+    async (sectionId: string, pageId: string, pageKey: string | undefined) => {
+      if (clientReadOnlyRef.current) throw new Error("This notebook is read-only");
+      await mutateHierarchy((isCurrent) =>
+        withRepositoryOperationRetry(() => {
+          if (!isCurrent()) return Promise.resolve(undefined);
+          return requestJson<HierarchyCommandResult>(`${API_PATH}/commands`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "set-page-key",
+              sectionId,
+              pageId,
+              ...(pageKey === undefined ? {} : { pageKey }),
+            }),
+          });
+        }),
+      );
+    },
+    [clientReadOnlyRef, mutateHierarchy],
+  );
+
   /** Archives or unarchives a section, or a page when `pageId` is given. */
   const setArchived = (sectionId: string, pageId: string | undefined, archived: boolean) => {
     if (navigationBlocked()) return;
@@ -439,6 +465,7 @@ export function useNotebookHierarchy({
     duplicatePage,
     updateSectionColor,
     setIcon,
+    setPageKey,
     setArchived,
     reorderSection,
     navigateToSelectedSectionPage,

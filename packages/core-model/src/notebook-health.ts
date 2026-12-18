@@ -2,7 +2,13 @@
 // build can use them without importing host code. Reports never carry filesystem paths.
 
 /** Element groups in a page's storage breakdown. Shapes include tables. */
-export type NotebookHealthElementKind = "strokes" | "shapes" | "markdown" | "boards" | "images";
+export type NotebookHealthElementKind =
+  | "strokes"
+  | "shapes"
+  | "markdown"
+  | "boards"
+  | "images"
+  | "tags";
 
 export const NOTEBOOK_HEALTH_ELEMENT_KINDS: readonly NotebookHealthElementKind[] = [
   "strokes",
@@ -10,6 +16,7 @@ export const NOTEBOOK_HEALTH_ELEMENT_KINDS: readonly NotebookHealthElementKind[]
   "markdown",
   "boards",
   "images",
+  "tags",
 ];
 
 /** Element count and stored canonical bytes for one element group. */

@@ -4,6 +4,7 @@ import {
   markdownSourceIds,
   insertElement,
   validateCanvasRecords,
+  withUniqueSourceTagIds,
   type CanvasElement,
 } from "@squillpad/core-model";
 import type { PageSnapshot } from "./canvas-history";
@@ -187,7 +188,10 @@ export function applyClipboardBatch(
   batch: ClipboardBatch,
 ): { readonly elements: readonly CanvasElement[]; readonly sources: Record<string, string> } {
   let elements = current.elements;
-  for (const copy of batch.elements) elements = insertElement(elements, copy);
+  // Tag IDs are unique per page, so copies of existing source tags get suffixed IDs.
+  for (const copy of withUniqueSourceTagIds(current.elements, batch.elements)) {
+    elements = insertElement(elements, copy);
+  }
   return { elements, sources: { ...current.sources, ...batch.sources } };
 }
 

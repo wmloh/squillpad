@@ -234,3 +234,71 @@ test("keeps a page menu opened near the bottom of a long page list on screen at 
     ratio: 1,
   });
 });
+
+test("sets, rejects taken, shows and clears a page ID from the page menu at QHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNavigation(page);
+  const initial = await hierarchy(page);
+  const sectionId = initial.sections[0]?.manifest.id as string;
+  const firstPage = initial.sections[0]?.pages[0];
+  if (firstPage === undefined) throw new Error("Missing starter page");
+  await command(page, {
+    action: "rename-page",
+    sectionId,
+    pageId: firstPage.id,
+    title: "Intro Notes",
+  });
+  const created = await command(page, { action: "create-page", sectionId, title: "Other" });
+  const otherId = created.sections[0]?.pages.find(({ title }) => title === "Other")?.id as string;
+  await command(page, { action: "set-page-key", sectionId, pageId: otherId, pageKey: "taken" });
+  const row = pageRow(page, "Intro Notes");
+  await row.locator(".page-select").click();
+  const badge = page.locator(".page-heading__page-key");
+  await expect(badge).toHaveCount(0);
+
+  let menu = await openMenu(page, row);
+  await menu.getByRole("menuitem", { name: "Set page ID…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Set page ID" });
+  await expect(dialog).toHaveAttribute("data-confirmation-phase", "open");
+  const input = dialog.getByRole("textbox", { name: "Page ID" });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("intro-notes");
+  await input.fill("taken");
+  await expect(dialog.getByText("Another page already uses this page ID.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await input.fill("Bad ID");
+  await expect(input).toHaveValue("bad-id");
+  await input.fill("intro");
+  await page.screenshot({ path: "test-results/page-key-dialog-light.png" });
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(badge).toHaveText("#intro");
+  // The badge sits just before the Favourite button.
+  await expect(
+    badge.evaluate((element) =>
+      element.nextElementSibling?.classList.contains("page-favorite-toggle"),
+    ),
+  ).resolves.toBe(true);
+  await expect
+    .poll(async () => (await hierarchy(page)).sections[0]?.pages[0]?.metadata["squillpad:page-key"])
+    .toBe("intro");
+
+  // Escape leaves the page ID unchanged; Clear removes it.
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  menu = await openMenu(page, row);
+  await menu.getByRole("menuitem", { name: "Change page ID…" }).click();
+  const change = page.getByRole("dialog", { name: "Change page ID" });
+  await expect(change).toHaveAttribute("data-confirmation-phase", "open");
+  await page.screenshot({ path: "test-results/page-key-dialog-dark.png" });
+  await page.keyboard.press("Escape");
+  await expect(change).toHaveCount(0);
+  await expect(badge).toHaveText("#intro");
+  menu = await openMenu(page, row);
+  await menu.getByRole("menuitem", { name: "Change page ID…" }).click();
+  await page.getByRole("button", { name: "Clear page ID" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
+});
