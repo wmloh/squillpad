@@ -37,6 +37,8 @@ test("adds objects at the right-clicked point from the canvas context menu at FH
   await page.mouse.click(bounds.x + bounds.width - 20, bounds.y + bounds.height - 20, {
     button: "right",
   });
+  // Measure the settled menu, not a frame of its opening scale.
+  await expect(page.locator(".canvas-context-menu")).toHaveAttribute("data-menu-phase", "open");
   const flipped = (await menu.boundingBox())!;
   expect(flipped.x + flipped.width).toBeLessThanOrEqual(bounds.x + bounds.width - 19);
   expect(flipped.y + flipped.height).toBeLessThanOrEqual(bounds.y + bounds.height - 19);

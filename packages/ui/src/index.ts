@@ -196,3 +196,11 @@ export {
 export { randomId } from "./random-id";
 
 export { KanbanFilterFields } from "./KanbanBoardFilter";
+export {
+  CanvasTagContext,
+  planTagTravel,
+  type CanvasTagServices,
+  type SourceTagDraft,
+  type TagArrival,
+  type TagJumpOrigin,
+} from "./canvas-tag-navigation";

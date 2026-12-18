@@ -46,6 +46,9 @@ import {
   canonicalCoordinate,
   CanvasSpatialIndex,
   deleteElements,
+  withUniqueSourceTagIds,
+  type SourceTagCanvasRecord,
+  type TagReferenceCanvasRecord,
   detachTextBoxGroupBlock,
   elementBounds,
   elementFitsPage,
@@ -191,7 +194,23 @@ import {
   type CanvasContextMenuItem,
   type CanvasContextMenuState,
 } from "./CanvasContextMenu";
-import { BoardToolIcon, TableToolIcon, TemplateIcon, TextToolIcon } from "./canvas-tool-icons";
+import {
+  BoardToolIcon,
+  SourceTagIcon,
+  TableToolIcon,
+  TagReferenceIcon,
+  TemplateIcon,
+  TextToolIcon,
+} from "./canvas-tool-icons";
+import {
+  cameraCentredAt,
+  planTagTravel,
+  TAG_ARRIVAL_PULSE_MS,
+  useCanvasTags,
+  type TagArrival,
+} from "./canvas-tag-navigation";
+import { TagRegistryContext } from "./tag-registry";
+import { prefersReducedMotion } from "./motion";
 import {
   CanvasRadialToolbar,
   RADIAL_MENU_EXTENT_SCREEN_PX,
@@ -628,6 +647,8 @@ function SpatialCanvasImpl(
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
   const { cardTemplates } = useContext(KanbanBoardContext);
+  const canvasTagServices = useCanvasTags();
+  const tagRegistry = useContext(TagRegistryContext);
   const markdownImportRef = useRef<HTMLInputElement>(null);
   const shapeMenuRef = useRef<HTMLDetailsElement>(null);
   const shapeOpacityMenuRef = useRef<HTMLDetailsElement>(null);
@@ -1498,6 +1519,90 @@ function SpatialCanvasImpl(
   homeRef.current = home;
   const setCameraRef = useRef(setCamera);
   setCameraRef.current = setCamera;
+  const tagServices = presentationOnly ? undefined : canvasTagServices;
+  const tagServicesRef = useRef(tagServices);
+  tagServicesRef.current = tagServices;
+  const tagTravelFrameRef = useRef<number | undefined>(undefined);
+  const [arrivingTag, setArrivingTag] = useState<{ readonly id: string; readonly key: number }>();
+  const cancelTagTravel = useCallback(() => {
+    if (tagTravelFrameRef.current !== undefined) cancelAnimationFrame(tagTravelFrameRef.current);
+    tagTravelFrameRef.current = undefined;
+  }, []);
+  /** Moves the camera to a view, travelling smoothly unless motion is reduced. */
+  const travelCamera = useCallback(
+    (target: Camera, animate: boolean, onArrive?: () => void) => {
+      cancelTagTravel();
+      const surface = surfaceRef.current;
+      if (surface === null) return;
+      const end = constrainCamera(target);
+      if (!animate || prefersReducedMotion()) {
+        setCamera(end);
+        onArrive?.();
+        return;
+      }
+      const travel = planTagTravel(cameraRef.current, end, {
+        width: surface.clientWidth,
+        height: surface.clientHeight,
+      });
+      const startedAt = performance.now();
+      const step = (now: number) => {
+        const progress = (now - startedAt) / travel.durationMs;
+        setCamera(travel.at(progress));
+        if (progress < 1) {
+          tagTravelFrameRef.current = requestAnimationFrame(step);
+          return;
+        }
+        tagTravelFrameRef.current = undefined;
+        onArrive?.();
+      };
+      tagTravelFrameRef.current = requestAnimationFrame(step);
+    },
+    [cameraRef, cancelTagTravel, constrainCamera, setCamera],
+  );
+  /** Shows a tag jump or Back arrival; returns false when its source tag is gone. */
+  const showTagArrival = (arrival: TagArrival, animate: boolean): boolean => {
+    tagServicesRef.current?.onArrivalShown?.(arrival.key);
+    const surface = surfaceRef.current;
+    if (surface === null) return false;
+    if ("camera" in arrival) {
+      travelCamera(arrival.camera, animate);
+      return true;
+    }
+    const element = elementsRef.current.find((candidate) => candidate.id === arrival.elementId);
+    if (element === undefined) return false;
+    const bounds = elementBounds(element);
+    const target = cameraCentredAt(
+      { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+      arrival.zoom ?? cameraRef.current.zoom,
+      { width: surface.clientWidth, height: surface.clientHeight },
+    );
+    travelCamera(target, animate, () => setArrivingTag({ id: element.id, key: arrival.key }));
+    return true;
+  };
+  const showTagArrivalRef = useRef(showTagArrival);
+  showTagArrivalRef.current = showTagArrival;
+  /** The last arrival key shown, so each arrival moves the camera once. */
+  const shownTagArrivalRef = useRef<number | undefined>(undefined);
+  const tagArrival = tagServices?.arrival;
+  const tagArrivalRef = useRef(tagArrival);
+  tagArrivalRef.current = tagArrival;
+  useEffect(() => {
+    if (arrivingTag === undefined) return;
+    const timer = window.setTimeout(() => setArrivingTag(undefined), TAG_ARRIVAL_PULSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [arrivingTag]);
+  useEffect(() => {
+    // Any direct navigation by the person takes over from a running tag flight.
+    const surface = surfaceRef.current;
+    if (surface === null) return;
+    surface.addEventListener("pointerdown", cancelTagTravel, true);
+    surface.addEventListener("wheel", cancelTagTravel, { capture: true, passive: true });
+    return () => {
+      surface.removeEventListener("pointerdown", cancelTagTravel, true);
+      surface.removeEventListener("wheel", cancelTagTravel, true);
+      cancelTagTravel();
+    };
+  }, [cancelTagTravel]);
   const revealMarkdownSearchFrameRef = useRef<number | undefined>(undefined);
   const centerMarkdownSearchMatch = useCallback(
     (match: { readonly elementId: string; readonly index: number } | undefined) => {
@@ -1599,18 +1704,29 @@ function SpatialCanvasImpl(
       const present = new Set(elementsRef.current.map((element) => element.id));
       setSelectedIds(new Set(restoredView.selectedIds.filter((id) => present.has(id))));
     }
+    // A tag jump or Back that opened this page decides the opening view instead of the fit.
+    const arrival = tagArrivalRef.current;
+    const arriving =
+      arrival !== undefined &&
+      arrival.pageId === pageId &&
+      shownTagArrivalRef.current !== arrival.key;
+    if (arriving) shownTagArrivalRef.current = arrival.key;
+    setArrivingTag(undefined);
     const frame = requestAnimationFrame(() => {
+      if (arriving && showTagArrivalRef.current(arrival, false)) return;
       if (restoredView === undefined) homeRef.current();
       else setCameraRef.current(restoredView.camera);
     });
     return () => {
       cancelAnimationFrame(frame);
+      cancelTagTravel();
       for (const timer of laserClearTimers.values()) {
         window.clearTimeout(timer);
       }
       laserClearTimers.clear();
     };
   }, [
+    cancelTagTravel,
     navigationGesture,
     pageId,
     publishLocalLaserPointers,
@@ -1618,6 +1734,13 @@ function SpatialCanvasImpl(
     stopKeyboardPan,
     setTextGroupDropTarget,
   ]);
+  useEffect(() => {
+    // Declared after the page reset above, which takes an arrival that opens a page itself.
+    if (tagArrival === undefined || tagArrival.pageId !== pageId) return;
+    if (shownTagArrivalRef.current === tagArrival.key) return;
+    shownTagArrivalRef.current = tagArrival.key;
+    showTagArrivalRef.current(tagArrival, tagArrival.animate);
+  }, [pageId, tagArrival]);
 
   useEffect(() => {
     if (!readOnly) return;
@@ -1983,6 +2106,91 @@ function SpatialCanvasImpl(
     setSelectedIds(new Set([id]));
     setTool("select");
   };
+
+  /** Inserts a tag the person described in a dialog, if this canvas still shows the same page. */
+  const insertTagRecord = (record: SourceTagCanvasRecord | TagReferenceCanvasRecord) => {
+    if (readOnlyRef.current || !canInsert()) return;
+    const [unique] = withUniqueSourceTagIds(elementsRef.current, [record]);
+    gestureHistoryRef.current = undefined;
+    if (unique === undefined || insertCanvasElement(unique) === undefined) return;
+    setSelectedIds(new Set([unique.id]));
+    setTool("select");
+  };
+  const insertTagRecordRef = useRef(insertTagRecord);
+  insertTagRecordRef.current = insertTagRecord;
+  const requestTagInsert = (kind: "source-tag" | "tag-reference", topLeft: Point) => {
+    const services = tagServicesRef.current;
+    if (readOnlyRef.current || services === undefined || !canInsert()) return;
+    const requestedPageId = pageId;
+    const stillHere = () =>
+      mountedRef.current && !readOnlyRef.current && pageIdRef.current === requestedPageId;
+    const base = {
+      id: randomId(),
+      position: [canonicalCoordinate(topLeft.x), canonicalCoordinate(topLeft.y)] as const,
+      z: elementsRef.current.length,
+    };
+    if (kind === "source-tag") {
+      void services.createSourceTag?.(requestedPageId).then((draft) => {
+        if (draft === undefined || !stillHere()) return;
+        insertTagRecordRef.current({
+          ...base,
+          kind,
+          tagId: draft.tagId,
+          ...(draft.header === undefined ? {} : { header: draft.header }),
+        });
+      });
+    } else {
+      void services.createReference?.(requestedPageId).then((target) => {
+        if (target === undefined || !stillHere()) return;
+        insertTagRecordRef.current({ ...base, kind, target });
+      });
+    }
+  };
+  const followTag = useCallback(
+    (target: string) => {
+      tagServicesRef.current?.follow(target, { pageId, camera: cameraRef.current });
+    },
+    [cameraRef, pageId],
+  );
+  /**
+   * Removes objects after confirming when source tags among them still have references. Runs at
+   * once when none do; after a confirmation, only while the canvas still shows the same page.
+   */
+  const removeWithTagCheck = (ids: ReadonlySet<string>, remove: () => void) => {
+    const confirm = tagServicesRef.current?.confirmSourceTagRemoval;
+    const lookup = tagRegistry?.lookup;
+    let tagCount = 0;
+    let referenceCount = 0;
+    if (confirm !== undefined && lookup !== undefined) {
+      for (const element of elementsRef.current) {
+        if (element.kind !== "source-tag" || !ids.has(element.id) || isLockedElement(element)) {
+          continue;
+        }
+        const resolution = lookup.resolve({ tagId: element.tagId }, pageId);
+        if (resolution.status !== "resolved" || resolution.tag.elementId !== element.id) continue;
+        tagCount += 1;
+        referenceCount += lookup.referenceCount(pageId, element.tagId);
+      }
+    }
+    if (confirm === undefined || referenceCount === 0) {
+      remove();
+      return;
+    }
+    const requestedPageId = pageId;
+    void confirm(tagCount, referenceCount).then((confirmed) => {
+      if (confirmed && mountedRef.current && pageIdRef.current === requestedPageId) remove();
+    });
+  };
+  const hasSourceTags = useMemo(
+    () => allElements.some((element) => element.kind === "source-tag"),
+    [allElements],
+  );
+  const retainTagRegistry = tagRegistry?.retain;
+  // Deleting a source tag asks first when references remain, so its page keeps the counts loaded.
+  useEffect(
+    () => (hasSourceTags && !presentationOnly ? retainTagRegistry?.() : undefined),
+    [hasSourceTags, presentationOnly, retainTagRegistry],
+  );
 
   /** Adds a table with the current table settings, its top-left corner at a point. */
   const insertTableAt = (topLeft: Point) => {
@@ -2493,7 +2701,10 @@ function SpatialCanvasImpl(
       event.pointerType === "touch" &&
       palmRejectionActive &&
       !touchOverrideHeldRef.current &&
-      !(event.target instanceof Element && event.target.closest(".canvas-touch-override") !== null)
+      !(
+        event.target instanceof Element &&
+        event.target.closest(".canvas-touch-override, .canvas-tag-back") !== null
+      )
     ) {
       event.preventDefault();
       event.stopPropagation();
@@ -4258,10 +4469,12 @@ function SpatialCanvasImpl(
       setSelectedIds(new Set(batch.elements.map((element) => element.id)));
     },
     deleteSelection: (ids) => {
-      onElementsChange(
-        deleteElements(elementsRef.current, unlockedElementIds(elementsRef.current, ids)),
-      );
-      setSelectedIds(new Set());
+      removeWithTagCheck(ids, () => {
+        onElementsChange(
+          deleteElements(elementsRef.current, unlockedElementIds(elementsRef.current, ids)),
+        );
+        setSelectedIds(new Set());
+      });
     },
   });
   const [clipboardCommands] = useState(() =>
@@ -4529,9 +4742,13 @@ function SpatialCanvasImpl(
 
   const deleteSelection = () => {
     if (readOnlyRef.current || editableSelectedIds.size === 0) return;
-    onElementsChange(deleteElements(elementsRef.current, editableSelectedIds));
-    // Locked objects survive deletion and stay selected.
-    setSelectedIds(new Set([...effectiveSelectedIds].filter((id) => !editableSelectedIds.has(id))));
+    const removed = editableSelectedIds;
+    const kept = [...effectiveSelectedIds].filter((id) => !removed.has(id));
+    removeWithTagCheck(removed, () => {
+      onElementsChange(deleteElements(elementsRef.current, removed));
+      // Locked objects survive deletion and stay selected.
+      setSelectedIds(new Set(kept));
+    });
   };
 
   useEffect(() => {
@@ -4673,6 +4890,28 @@ function SpatialCanvasImpl(
       icon: <BoardToolIcon />,
       select: () => insertBoard(world),
     },
+    ...(tagServices?.createSourceTag === undefined
+      ? []
+      : [
+          {
+            id: "source-tag",
+            label: "Source tag…",
+            title: "Add a source tag here that references can jump to",
+            icon: <SourceTagIcon />,
+            select: () => requestTagInsert("source-tag", world),
+          },
+        ]),
+    ...(tagServices?.createReference === undefined
+      ? []
+      : [
+          {
+            id: "tag-reference",
+            label: "Reference tag…",
+            title: "Add a reference here that jumps to a source tag",
+            icon: <TagReferenceIcon />,
+            select: () => requestTagInsert("tag-reference", world),
+          },
+        ]),
     ...(templates === undefined
       ? []
       : [
@@ -5001,6 +5240,8 @@ function SpatialCanvasImpl(
           )}
           <CanvasElementLayer
             pageId={pageId}
+            arrivingTagId={arrivingTag?.id}
+            onFollowTag={tagServices === undefined ? undefined : followTag}
             transform={transform}
             inkPlayback={inkPlayback}
             visibleTextBoxGroups={visibleTextBoxGroups}
@@ -5131,6 +5372,7 @@ function SpatialCanvasImpl(
           )}
           {radialMenuOverlay}
           {contextMenuOverlay}
+          <TagBackPill back={tagServices?.back} zIndex={laserZIndex + 1} />
           {undoRipples.map((ripple) => (
             <span
               key={ripple.id}
@@ -5624,4 +5866,51 @@ function tableControlSettings(
     border: geometry.cornerRadius === undefined ? "sharp" : "rounded",
     cornerRadius: Math.round(geometry.cornerRadius ?? settings.cornerRadius),
   };
+}
+
+/** A transient pill that returns to where the last tag jump started; fades in and out. */
+function TagBackPill({
+  back,
+  zIndex,
+}: {
+  readonly back: { readonly title: string; readonly go: () => void } | undefined;
+  readonly zIndex: number;
+}) {
+  const [shown, setShown] = useState(back);
+  const closing = back === undefined && shown !== undefined;
+  useEffect(() => {
+    if (back !== undefined) setShown(back);
+    else if (prefersReducedMotion()) setShown(undefined);
+  }, [back]);
+  if (shown === undefined) return null;
+  return (
+    <button
+      type="button"
+      className={`canvas-tag-back${closing ? " is-closing" : ""}`}
+      style={{ zIndex }}
+      title={shown.title}
+      aria-label={shown.title}
+      disabled={closing}
+      onPointerDown={(event) => event.stopPropagation()}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && closing) setShown(undefined);
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        shown.go();
+      }}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        <path
+          d="M13 8H4M7.5 4.5L4 8l3.5 3.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <span>Back</span>
+    </button>
+  );
 }

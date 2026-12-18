@@ -2868,52 +2868,237 @@
   color: var(--app-danger);
 }
 
-/* Interim source tag and reference visuals; the full banner and pill designs replace these. */
-.canvas-source-tag,
-.canvas-tag-reference {
+/* Source tags: world-scaled accent banner flags that scale with the canvas. */
+.canvas-source-tag {
+  position: relative;
   box-sizing: border-box;
   display: flex;
-  overflow: hidden;
   width: 100%;
   height: 100%;
-  padding: 0 12px;
   font-family: var(--app-font-family);
   white-space: nowrap;
+  filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--app-accent-glow) 30%, transparent))
+    drop-shadow(0 4px 8px color-mix(in srgb, var(--app-accent-glow) 22%, transparent));
 }
-
-.canvas-source-tag {
+.canvas-source-tag__pole {
+  flex: 0 0 4px;
+  margin-right: 2px;
+  border-radius: 2px;
+  background: var(--app-accent-foreground);
+}
+.canvas-source-tag__flag {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   justify-content: center;
   gap: 1px;
-  border-radius: 4px 16px 16px 4px;
-  background: var(--app-accent);
+  min-width: 0;
+  padding: 0 24px 0 10px;
+  border-radius: 3px 0 0 3px;
+  background: linear-gradient(135deg, var(--app-accent-strong), var(--app-accent));
   color: var(--app-accent-contrast);
-  box-shadow: var(--app-shadow-card);
+  /* A swallow-tail banner end. */
+  clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 50%, 100% 100%, 0 100%);
 }
-
 .canvas-source-tag__header {
   overflow: hidden;
   font-size: 15px;
   font-weight: 700;
+  line-height: 1.2;
   text-overflow: ellipsis;
 }
-
 .canvas-source-tag__id {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
   font-family: var(--app-font-family-mono);
   font-size: 12px;
-  opacity: 0.85;
+  line-height: 1.2;
+  opacity: 0.88;
+}
+.canvas-source-tag.is-compact .canvas-source-tag__id {
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 1;
+}
+.canvas-source-tag__warning {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.canvas-source-tag.is-duplicate .canvas-source-tag__flag {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      transparent 0 6px,
+      color-mix(in srgb, var(--app-accent-contrast) 14%, transparent) 6px 9px
+    ),
+    color-mix(in srgb, var(--app-accent) 55%, var(--app-muted));
+}
+.canvas-source-tag.is-arriving::after {
+  position: absolute;
+  inset: -6px;
+  border: 2px solid var(--app-accent);
+  border-radius: 10px;
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  animation: source-tag-arrive 800ms ease-out 2;
+}
+@keyframes source-tag-arrive {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
 }
 
+/* Reference tags: outlined pills; only the go button navigates. */
 .canvas-tag-reference {
+  box-sizing: border-box;
+  display: flex;
   align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  padding: 0 3px 0 10px;
   border: 1.5px solid var(--app-accent-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--app-accent-soft) 70%, transparent);
-  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-accent-soft) 82%, var(--app-surface));
+  color: var(--app-accent-foreground);
+  font-family: var(--app-font-family);
   font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-
+.canvas-tag-reference__icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
 .canvas-tag-reference__label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.canvas-tag-reference__go {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--app-accent-contrast);
+  background: var(--app-accent);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition:
+    background-color var(--ui-motion-feedback, 100ms) ease,
+    border-color var(--ui-motion-feedback, 100ms) ease;
+}
+.canvas-tag-reference__go:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--app-accent-contrast) 45%, transparent);
+  background: var(--app-accent-strong);
+}
+.canvas-tag-reference__go:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.canvas-tag-reference__go:disabled {
+  color: var(--app-muted);
+  background: transparent;
+  cursor: not-allowed;
+}
+.canvas-tag-reference__go svg {
+  width: 14px;
+  height: 14px;
+}
+.canvas-tag-reference.is-broken {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--app-muted) 65%, transparent);
+  background: color-mix(in srgb, var(--app-surface) 82%, transparent);
+  color: var(--app-muted);
+  opacity: 0.78;
+}
+.canvas-tag-reference.is-broken .canvas-tag-reference__icon {
+  color: var(--app-danger);
+}
+
+/* The transient Back pill after a tag jump, on glass at the top of the canvas. */
+.canvas-tag-back {
+  position: absolute;
+  top: var(--canvas-control-margin, 0.75rem);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-3, 6px);
+  min-height: 2rem;
+  padding: 0 0.85rem 0 0.65rem;
+  border: 1px solid var(--app-glass-border-color);
+  border-radius: 999px;
+  color: var(--app-text);
+  background: rgb(var(--app-glass-floating-tint));
+  background: var(--app-glass-surface);
+  box-shadow: var(--app-glass-shadow);
+  font: inherit;
+  font-weight: var(--type-weight-strong, 600);
+  cursor: pointer;
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: var(--app-glass-backdrop);
+  backdrop-filter: var(--app-glass-backdrop);
+  animation: canvas-tag-back-in var(--ui-motion-menu-in, 150ms) ease-out both;
+}
+.canvas-tag-back.is-closing {
+  pointer-events: none;
+  animation: canvas-tag-back-out var(--ui-motion-menu-out, 120ms) ease-in both;
+}
+.canvas-tag-back:hover {
+  border-color: var(--app-accent-border);
+  background: color-mix(in srgb, var(--app-accent-soft) 60%, rgb(var(--app-glass-floating-tint)));
+}
+.canvas-tag-back:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.canvas-tag-back svg {
+  width: 15px;
+  height: 15px;
+}
+@keyframes canvas-tag-back-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+@keyframes canvas-tag-back-out {
+  from {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-source-tag.is-arriving::after {
+    opacity: 0.85;
+    animation: none;
+  }
+  .canvas-tag-back,
+  .canvas-tag-back.is-closing {
+    animation-duration: 1ms;
+  }
 }

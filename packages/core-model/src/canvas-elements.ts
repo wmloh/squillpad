@@ -82,7 +82,8 @@ export function tagElementSize(element: SourceTagCanvasRecord | TagReferenceCanv
   if (element.kind === "source-tag") {
     const characters = Math.max(element.header?.length ?? 0, element.tagId.length + 1);
     return {
-      width: canonicalCoordinate(Math.min(360, Math.max(96, 32 + characters * 8.5))),
+      // Room for the pole, padding and swallow-tail beside bold header text.
+      width: canonicalCoordinate(Math.min(380, Math.max(96, 48 + characters * 9))),
       height: element.header === undefined ? 36 : 56,
     };
   }

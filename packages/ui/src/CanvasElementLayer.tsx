@@ -55,6 +55,7 @@ import type { MarkdownSearchBlock, MarkdownSearchMatch } from "./markdown-search
 import { outlineToSvgPath, renderInkPath, strokeOutline } from "./ink-engine";
 import { randomId } from "./random-id";
 import { LockIcon } from "./ToolIcon";
+import { SourceTagView, TagReferenceView } from "./CanvasTagViews";
 import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import type { LaserPointer } from "./canvas-types";
 
@@ -179,6 +180,10 @@ export interface CanvasElementLayerProps {
   readonly localLaserPointers: readonly LaserPointer[];
   readonly laserPointerDecaySeconds: number;
   readonly laserZIndex: number;
+  /** A source tag pulsing after a tag jump arrived at it. */
+  readonly arrivingTagId?: string | undefined;
+  /** Follows a reference's target; references cannot be followed without it. */
+  readonly onFollowTag?: ((target: string) => void) | undefined;
 }
 
 const LASER_POINTER_TIP_RADIUS = 5;
@@ -224,6 +229,8 @@ const CURVED_ARROW_POINT_NAMES = ["start", "bend", "end"] as const;
 
 export function CanvasElementLayer({
   pageId,
+  arrivingTagId,
+  onFollowTag,
   transform,
   visibleTextBoxGroups,
   visibleElements,
@@ -467,6 +474,14 @@ export function CanvasElementLayer({
                 onNoteChange={onMarkdownSourceChange}
                 canvas={boardCanvas}
               />
+            ) : element.kind === "source-tag" ? (
+              <SourceTagView
+                element={element}
+                pageId={pageId}
+                arriving={arrivingTagId === element.id}
+              />
+            ) : element.kind === "tag-reference" ? (
+              <TagReferenceView element={element} pageId={pageId} onFollow={onFollowTag} />
             ) : (
               <CanvasElementView
                 element={element}
@@ -873,23 +888,8 @@ export function CanvasElementView({
   const replayProgress = useReplayStrokeProgress(inkPlayback, element.id, element.kind !== "ink");
   if (replayProgress === 0) return null;
   if (element.kind === "markdown" || element.kind === "board") return null;
-  if (element.kind === "source-tag") {
-    return (
-      <div className="canvas-source-tag" title={`#${element.tagId}`}>
-        {element.header === undefined ? null : (
-          <span className="canvas-source-tag__header">{element.header}</span>
-        )}
-        <span className="canvas-source-tag__id">#{element.tagId}</span>
-      </div>
-    );
-  }
-  if (element.kind === "tag-reference") {
-    return (
-      <div className="canvas-tag-reference" title={element.target}>
-        <span className="canvas-tag-reference__label">{element.target}</span>
-      </div>
-    );
-  }
+  if (element.kind === "source-tag") return <SourceTagView element={element} />;
+  if (element.kind === "tag-reference") return <TagReferenceView element={element} />;
   if (element.kind === "image") {
     return (
       <LazyCanvasImage

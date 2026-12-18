@@ -124,6 +124,13 @@ export const SHORTCUT_COMMANDS = [
     defaults: ["Alt+Shift+ArrowDown"],
   },
   { id: "navigation.home", label: "Open Home", group: "Navigation", scope: "app", defaults: [] },
+  {
+    id: "navigation.tagBack",
+    label: "Back after a tag jump",
+    group: "Navigation",
+    scope: "app",
+    defaults: ["Alt+ArrowLeft"],
+  },
   { id: "page.save", label: "Save page now", group: "Page", scope: "app", defaults: ["Mod+S"] },
 ] as const satisfies readonly ShortcutCommand[];
 

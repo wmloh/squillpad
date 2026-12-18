@@ -12,6 +12,7 @@ apps/:
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
+      CanvasTags.tsx: Source and reference tag dialogs, tag jump arrivals and the Back history
       "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
       "CardTemplate{s,sDialog,FormDialog,Controls}.tsx": Project card template manager, new-card-from-template form and their board services
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
@@ -104,6 +105,7 @@ packages/:
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
+      "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Source tag flags, reference pills, tag services and animated camera travel
       "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
       "{CanvasFloatingPalette.tsx,floating-palette-layout.ts}": Fullscreen floating, draggable color palette with its saved placement and orientation
       "Kanban{Board,BoardFilter,CardDetails,Menu}.tsx": Kanban boards with inline editing, card dragging to and from the canvas, filters, docked card details and chips, template cards and rule checks, menus and page links

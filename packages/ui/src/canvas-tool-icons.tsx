@@ -71,3 +71,22 @@ export function TableToolIcon() {
     </ToolIcon>
   );
 }
+
+export function SourceTagIcon() {
+  return (
+    <ToolIcon>
+      <path d="M6 20.5V3.5" />
+      <path d="M6 4.5h11.5l-2.5 4 2.5 4H6" />
+    </ToolIcon>
+  );
+}
+
+export function TagReferenceIcon() {
+  return (
+    <ToolIcon>
+      <rect x="2.5" y="7.5" width="19" height="9" rx="4.5" />
+      <path d="M12.5 12h5M15.5 10l2 2-2 2" />
+      <circle cx="7.5" cy="12" r="1.25" />
+    </ToolIcon>
+  );
+}

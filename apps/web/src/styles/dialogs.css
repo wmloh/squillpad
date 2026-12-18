@@ -2265,3 +2265,54 @@
 .confirmation-dialog__actions .page-key-dialog__clear {
   margin-right: auto;
 }
+/* Tag dialogs: the reference target's page and tag suggestions. */
+.tag-dialog__target {
+  font-family: var(--app-font-family-mono);
+}
+.tag-dialog__suggestions {
+  display: grid;
+  gap: 1px;
+  max-height: 14rem;
+  margin: var(--ui-space-3) 0 0;
+  padding: var(--ui-space-2, 3px);
+  overflow-y: auto;
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-surface);
+  list-style: none;
+}
+.tag-dialog__suggestions[hidden] {
+  display: none;
+}
+.tag-dialog__suggestion {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-3) var(--ui-space-6);
+  border-radius: calc(var(--ui-radius-action) - 2px);
+  color: var(--app-text);
+  cursor: pointer;
+}
+.tag-dialog__suggestion:hover,
+.tag-dialog__suggestion.is-active {
+  background: var(--app-accent-soft);
+  color: var(--app-accent-foreground);
+}
+.tag-dialog__suggestion-target {
+  overflow: hidden;
+  font-family: var(--app-font-family-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-dialog__suggestion-detail {
+  overflow: hidden;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-dialog code {
+  font-family: var(--app-font-family-mono);
+  font-size: 0.92em;
+}

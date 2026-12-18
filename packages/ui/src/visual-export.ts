@@ -286,7 +286,7 @@ function serializeElement(
   return serializeShape(element, region);
 }
 
-/** Draws a source tag or reference as a labelled rounded rectangle. */
+/** Draws a source tag as its banner flag and a reference as an outlined pill. */
 function serializeTag(
   element: SourceTagCanvasRecord | TagReferenceCanvasRecord,
   region: CanvasBounds,
@@ -294,9 +294,19 @@ function serializeTag(
   const { width, height } = tagElementSize(element);
   const x = element.position[0] - region.x;
   const y = element.position[1] - region.y;
-  const label =
-    element.kind === "source-tag" ? (element.header ?? `#${element.tagId}`) : element.target;
-  return `<g class="tag-export tag-export--${element.kind}"><rect x="${numberValue(x)}" y="${numberValue(y)}" width="${numberValue(width)}" height="${numberValue(height)}" rx="${numberValue(Math.min(12, height / 2))}"/><text x="${numberValue(x + 12)}" y="${numberValue(y + height / 2 + 5)}">${escapeXml(label)}</text></g>`;
+  const n = numberValue;
+  if (element.kind === "source-tag") {
+    const flagX = x + 6;
+    const right = x + width;
+    const flag = `M${n(flagX)} ${n(y)}H${n(right)}L${n(right - 12)} ${n(y + height / 2)}L${n(right)} ${n(y + height)}H${n(flagX)}Z`;
+    const id = `<text class="tag-export-id" x="${n(flagX + 10)}" y="${n(element.header === undefined ? y + height / 2 + 4.5 : y + height - 12)}">#${escapeXml(element.tagId)}</text>`;
+    const header =
+      element.header === undefined
+        ? ""
+        : `<text class="tag-export-header" x="${n(flagX + 10)}" y="${n(y + 23)}">${escapeXml(element.header)}</text>`;
+    return `<g class="tag-export tag-export--source-tag"><rect class="tag-export-pole" x="${n(x)}" y="${n(y)}" width="4" height="${n(height)}" rx="2"/><path class="tag-export-flag" d="${flag}"/>${header}${id}</g>`;
+  }
+  return `<g class="tag-export tag-export--tag-reference"><rect class="tag-export-pill" x="${n(x)}" y="${n(y)}" width="${n(width)}" height="${n(height)}" rx="${n(height / 2)}"/><text class="tag-export-target" x="${n(x + 12)}" y="${n(y + height / 2 + 4.5)}">${escapeXml(element.target)}</text></g>`;
 }
 
 /** Draws a board from its shared layout so the export matches the canvas and the minimap. */
@@ -538,6 +548,24 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
             caution: "180 35 53",
           },
         };
+  const tag =
+    theme === "dark"
+      ? {
+          pole: "#cfe3d6",
+          flag: "#5f9e7e",
+          contrast: "#0f1d16",
+          pill: "#24302a",
+          border: "#6f9a83",
+          text: "#cfe3d6",
+        }
+      : {
+          pole: "#1e4534",
+          flag: "#2f6b4f",
+          contrast: "#ffffff",
+          pill: "#e4efe8",
+          border: "#6f9a83",
+          text: "#1e4534",
+        };
   const board =
     theme === "dark"
       ? {
@@ -559,6 +587,8 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
           overdue: "#f8d7d7",
         };
   return [
+    `.tag-export-pole{fill:${tag.pole}}.tag-export-flag{fill:${tag.flag}}.tag-export-pill{fill:${tag.pill};stroke:${tag.border};stroke-width:1.5}`,
+    `.tag-export-header,.tag-export-id,.tag-export-target{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.tag-export-header{font-size:15px;font-weight:700;fill:${tag.contrast}}.tag-export-id{font-family:ui-monospace,monospace;font-size:12px;fill:${tag.contrast}}.tag-export-target{font-size:13px;font-weight:600;fill:${tag.text}}`,
     `.board-export{fill:${board.surface};stroke:${board.border}}.board-export-column{fill:${board.column}}.board-export-card{fill:${board.card};stroke:${board.border}}`,
     `.board-export-title,.board-export-column-name,.board-export-card-title,.board-export-card-link{font-family:Inter,ui-sans-serif,system-ui,sans-serif;fill:${colors.text}}.board-export-title{font-size:16px;font-weight:650}.board-export-column-name{font-size:13px;font-weight:650}.board-export-card-title{font-size:14px}.board-export-card-link{font-size:12px;fill:${colors.link}}`,
     `.board-export-chip{fill:${board.chip}}.board-export-chip.is-soon{fill:${board.soon}}.board-export-chip.is-overdue{fill:${board.overdue}}.board-export-chip-text{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:11px;fill:${colors.text}}.board-export-column-name.is-over{fill:rgb(${colors.callouts.caution})}`,
