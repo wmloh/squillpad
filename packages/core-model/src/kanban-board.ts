@@ -7,6 +7,7 @@ import {
   canonicalCoordinate,
   type BoardCanvasRecord,
   type BoardCard,
+  type BoardCardComment,
   type BoardCardPriority,
   type BoardChecklistItem,
   type BoardColumn,
@@ -270,16 +271,35 @@ export function boardDueState(due: string, today: string): BoardDueState {
   return days <= BOARD_DUE_SOON_DAYS ? "soon" : "later";
 }
 
-const PRIORITY_TEXT: Readonly<Record<BoardCardPriority, string>> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-};
-
 /** Filled card details in card-face order; the board's density chooses short or full text. */
 export function boardCardChips(board: BoardCanvasRecord, card: BoardCard): BoardCardChip[] {
   const detailed = boardDensity(board) === "detailed";
   const chips: BoardCardChip[] = [];
+  if (card.priority !== undefined) {
+    chips.push({
+      kind: "priority",
+      text: `P${card.priority}`,
+      description: `Priority ${card.priority}/5`,
+      priority: card.priority,
+    });
+  }
+  if (card.estimate !== undefined) {
+    chips.push({
+      kind: "estimate",
+      text: `E${card.estimate}`,
+      description: `Effort ${card.estimate}/5`,
+    });
+  }
+  const checklist = Object.values(card.checklist ?? {});
+  if (checklist.length > 0) {
+    const done = checklist.filter((item) => item.done).length;
+    chips.push({
+      kind: "checklist",
+      text: `${done}/${checklist.length}`,
+      description: `Subtasks ${done} of ${checklist.length} done`,
+      complete: done === checklist.length,
+    });
+  }
   if (card.labels !== undefined) {
     for (const [id, label] of orderedBoardLabels(board)) {
       if (card.labels[id] !== true) continue;
@@ -292,39 +312,6 @@ export function boardCardChips(board: BoardCanvasRecord, card: BoardCard): Board
       });
     }
   }
-  if (card.due !== undefined) {
-    chips.push({
-      kind: "due",
-      text: formatBoardDate(card.due, detailed),
-      description: `Due ${formatBoardDate(card.due, true)}`,
-      due: card.due,
-    });
-  }
-  if (card.priority !== undefined) {
-    chips.push({
-      kind: "priority",
-      text: PRIORITY_TEXT[card.priority],
-      description: `${PRIORITY_TEXT[card.priority]} priority`,
-      priority: card.priority,
-    });
-  }
-  const checklist = Object.values(card.checklist ?? {});
-  if (checklist.length > 0) {
-    const done = checklist.filter((item) => item.done).length;
-    chips.push({
-      kind: "checklist",
-      text: `${done}/${checklist.length}`,
-      description: `Checklist ${done} of ${checklist.length} done`,
-      complete: done === checklist.length,
-    });
-  }
-  if (card.estimate !== undefined) {
-    chips.push({
-      kind: "estimate",
-      text: `Est ${card.estimate}`,
-      description: `Estimate ${card.estimate}`,
-    });
-  }
   if (card.assignee !== undefined && card.assignee.trim().length > 0) {
     const name = card.assignee.trim();
     chips.push({
@@ -333,8 +320,20 @@ export function boardCardChips(board: BoardCanvasRecord, card: BoardCard): Board
       description: `Assigned to ${name}`,
     });
   }
+  if (card.due !== undefined) {
+    chips.push({
+      kind: "due",
+      text: formatBoardDate(card.due, detailed),
+      description: `Due ${formatBoardDate(card.due, true)}`,
+      due: card.due,
+    });
+  }
   if (card.notes === true) {
-    chips.push({ kind: "notes", text: detailed ? "Notes" : "", description: "Has notes" });
+    chips.push({
+      kind: "notes",
+      text: "",
+      description: "Has description",
+    });
   }
   for (const { field, text } of boardCardFieldValues(board, card)) {
     if (field.chip !== true) continue;
@@ -368,25 +367,41 @@ export function boardCardFieldValues(
 }
 
 /**
- * Places card chips in rows from estimated, font-independent widths: one row on compact boards
- * and up to four on detailed boards. Chips that do not fit are counted by a final `+n` chip.
+ * Task scores and progress occupy the first row. Metadata occupies one more row on compact
+ * boards and can wrap on detailed boards. A final `+n` chip counts remaining metadata.
  */
 export function boardCardChipRows(
   board: BoardCanvasRecord,
   card: BoardCard,
 ): readonly (readonly PlacedBoardCardChip[])[] {
   const chips = boardCardChips(board, card);
-  if (chips.length === 0) return [];
-  const maximumRows = boardDensity(board) === "detailed" ? BOARD_CHIP_ROWS_DETAILED : 1;
+  const taskChip = (chip: BoardCardChip) =>
+    chip.kind === "priority" || chip.kind === "estimate" || chip.kind === "checklist";
+  const taskChips = chips.filter(taskChip);
+  const metadata = chips.filter((chip) => !taskChip(chip));
   const rows: PlacedBoardCardChip[][] = [];
+  if (taskChips.length > 0) {
+    let x = 0;
+    rows.push(
+      taskChips.map((chip) => {
+        const width = boardChipWidth(chip);
+        const placed = { ...chip, x, width };
+        x += width + BOARD_CHIP_GAP;
+        return placed;
+      }),
+    );
+  }
+  if (metadata.length === 0) return rows;
+  const maximumRows =
+    boardDensity(board) === "detailed" ? BOARD_CHIP_ROWS_DETAILED : rows.length + 1;
   let row: PlacedBoardCardChip[] = [];
   let x = 0;
-  for (let index = 0; index < chips.length; index += 1) {
-    const chip = chips[index]!;
+  for (let index = 0; index < metadata.length; index += 1) {
+    const chip = metadata[index]!;
     const width = boardChipWidth(chip);
     if (row.length > 0 && x + width > BOARD_CARD_CONTENT_WIDTH) {
       if (rows.length + 1 >= maximumRows) {
-        return [...rows, withOverflowChip(row, chips.length - index)];
+        return [...rows, withOverflowChip(row, metadata.length - index)];
       }
       rows.push(row);
       row = [];
@@ -431,8 +446,9 @@ function boardChipWidth(chip: BoardCardChip): number {
     (chip.kind === "field" && chip.color === undefined)
       ? 0
       : 1;
+  const padding = chip.text.length === 0 ? 4 : BOARD_CHIP_PADDING_X;
   const width =
-    BOARD_CHIP_PADDING_X * 2 +
+    padding * 2 +
     icon * BOARD_CHIP_ICON_WIDTH +
     (icon && chip.text.length > 0 ? 3 : 0) +
     chip.text.length * BOARD_CHIP_CHARACTER_WIDTH +
@@ -819,14 +835,50 @@ export function updateBoardChecklistItem(
   board: BoardCanvasRecord,
   cardId: string,
   itemId: string,
-  change: Partial<Pick<BoardChecklistItem, "text" | "done">>,
+  change: Partial<Pick<BoardChecklistItem, "text" | "done">> & {
+    readonly priority?: BoardCardPriority | undefined;
+    readonly effort?: number | undefined;
+  },
 ): BoardCanvasRecord {
   return updateCard(board, cardId, (card) => {
     const item = card.checklist?.[itemId];
     if (item === undefined) return card;
     const next = { ...item, ...change };
-    if (next.text === item.text && next.done === item.done) return card;
-    return { ...card, checklist: { ...card.checklist, [itemId]: next } };
+    if (
+      next.text === item.text &&
+      next.done === item.done &&
+      next.priority === item.priority &&
+      next.effort === item.effort
+    )
+      return card;
+    const { priority, effort, ...rest } = next;
+    const updated = {
+      ...rest,
+      ...(priority === undefined ? {} : { priority }),
+      ...(effort === undefined ? {} : { effort }),
+    };
+    return { ...card, checklist: { ...card.checklist, [itemId]: updated } };
+  });
+}
+
+/** Posts, edits, or deletes one timeline entry without replacing other entries. */
+export function updateBoardCardComment(
+  board: BoardCanvasRecord,
+  cardId: string,
+  commentId: string,
+  authorId: string,
+  change: (previous: BoardCardComment | undefined) => BoardCardComment | undefined,
+): BoardCanvasRecord {
+  return updateCard(board, cardId, (card) => {
+    const previous = card.comments?.[commentId];
+    if (previous !== undefined && previous.authorId !== authorId) return card;
+    const next = change(previous);
+    if (next === previous || (next !== undefined && next.authorId !== authorId)) return card;
+    const comments = { ...card.comments };
+    if (next === undefined) delete comments[commentId];
+    else comments[commentId] = next;
+    const { comments: _previous, ...rest } = card;
+    return Object.keys(comments).length === 0 ? rest : { ...rest, comments };
   });
 }
 

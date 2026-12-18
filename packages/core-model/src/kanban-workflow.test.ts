@@ -14,6 +14,9 @@ import {
   setBoardColumnWipLimit,
   setBoardDoneColumn,
   toggleBoardCardLabel,
+  updateBoardCardComment,
+  updateBoardChecklistItem,
+  orderedBoardChecklist,
 } from "./kanban-board.js";
 import {
   boardAssignees,
@@ -166,6 +169,65 @@ describe("Kanban board workflow", () => {
     ]);
     expect(inserted.cards["10000000-0000-4000-8000-000000000002"]?.notes).toBe(true);
     expect(validateCanvasRecord(inserted).success).toBe(true);
+  });
+
+  it("migrates legacy scores and round-trips comments and subtask scores through Markdown", () => {
+    const { record, ids, columns } = board();
+    const cardId = ids["Write spec"]!;
+    const pageId = nextId();
+    const legacy = {
+      ...record,
+      cards: {
+        ...record.cards,
+        [cardId]: { ...record.cards[cardId], estimate: 12.5, priority: "high", pageId },
+      },
+    };
+    const valid = validateCanvasRecord(legacy);
+    if (!valid.success || valid.data.kind !== "board") throw new Error("Expected a valid board");
+    expect(valid.data.cards[cardId]).toMatchObject({ priority: "5", estimate: 5 });
+
+    const [subtaskId] = orderedBoardChecklist(valid.data.cards[cardId]!)[0]!;
+    const withScore = updateBoardChecklistItem(valid.data, cardId, subtaskId, {
+      priority: "2",
+      effort: 4,
+    });
+    const commentId = nextId();
+    const comment = {
+      author: "ada",
+      authorId: "profile:ada",
+      createdAt: "2026-12-17T10:15:00.000Z",
+      source: "Status with **Markdown** and @{sam}",
+    };
+    const withComment = updateBoardCardComment(
+      withScore,
+      cardId,
+      commentId,
+      comment.authorId,
+      () => comment,
+    );
+    expect(boardFilterMatches(withComment, { text: "", priority: "5", effort: 5 }, TODAY)).toEqual(
+      new Set([cardId]),
+    );
+    const [draft] = boardCardsFromText(boardCardMarkdown(withComment, cardId));
+    const restoredId = nextId();
+    const restored = insertBoardCardDrafts(
+      withComment,
+      columns.doing,
+      0,
+      [[restoredId, draft!]],
+      [],
+      nextId,
+    );
+    expect(restored.cards[restoredId]).toMatchObject({
+      priority: "5",
+      estimate: 5,
+      pageId,
+      comments: { [commentId]: comment },
+    });
+    expect(orderedBoardChecklist(restored.cards[restoredId]!)[0]?.[1]).toMatchObject({
+      priority: "2",
+      effort: 4,
+    });
   });
 
   it("lists overdue and due-soon cards outside the Done column", () => {

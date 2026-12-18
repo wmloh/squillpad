@@ -17,12 +17,15 @@ export function KanbanMenu({
   trigger,
   className,
   children,
+  form = false,
 }: {
   readonly label: string;
   /** Summary content; a three-dot icon by default. */
   readonly trigger?: ReactNode;
   readonly className?: string;
   readonly children: ReactNode;
+  /** Forms handle their own submission and keep the menu open during interaction. */
+  readonly form?: boolean;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
   // Contents render from the first opening on, so large boards keep closed menus empty.
@@ -36,14 +39,22 @@ export function KanbanMenu({
         if (event.currentTarget.open) setRendered(true);
         prepareAnimatedMenu(event.currentTarget);
       }}
-      onAnimationEnd={(event) =>
-        finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
-      }
+      onAnimationEnd={(event) => {
+        const menu = event.currentTarget;
+        finishAnimatedMenu(menu, event.animationName, event.target);
+        if (
+          form &&
+          menu.dataset.menuPhase === "open" &&
+          event.target === menu.querySelector("[data-animated-menu]")
+        ) {
+          menu.querySelector<HTMLInputElement>("form input")?.focus({ preventScroll: true });
+        }
+      }}
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => closeAnimatedMenuOnEscape(ref.current, event)}
       onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest("button") !== null) {
+        if (!form && event.target instanceof Element && event.target.closest("button") !== null) {
           closeAnimatedMenu(event.currentTarget);
         }
       }}

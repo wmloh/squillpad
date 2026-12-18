@@ -199,14 +199,40 @@ export interface BoardColumn {
   readonly wipLimit?: number;
 }
 
-export type BoardCardPriority = "low" | "medium" | "high";
-export const BOARD_CARD_PRIORITIES: readonly BoardCardPriority[] = ["low", "medium", "high"];
+export const BOARD_CARD_PRIORITIES = ["1", "2", "3", "4", "5"] as const;
+export type BoardCardPriority = (typeof BOARD_CARD_PRIORITIES)[number];
+
+export function boardPriorityScore(value: unknown): BoardCardPriority | undefined {
+  if (value === "low") return "1";
+  if (value === "medium") return "3";
+  if (value === "high") return "5";
+  return BOARD_CARD_PRIORITIES.find((score) => score === value);
+}
+
+/** Preserves legacy estimates by rounding and clamping them to the current scale. */
+export function boardEffortScore(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 9999
+    ? Math.max(1, Math.min(5, Math.round(value)))
+    : undefined;
+}
+
+export const BOARD_COMMENT_TEXT_MAX = 20_000;
+
+export interface BoardCardComment {
+  readonly author: string;
+  readonly authorId: string;
+  readonly createdAt: string;
+  readonly editedAt?: string;
+  readonly source: string;
+}
 
 /** One checklist entry; entries are keyed by ID so concurrent edits merge per item. */
 export interface BoardChecklistItem {
   readonly text: string;
   readonly done: boolean;
   readonly order: string;
+  readonly priority?: BoardCardPriority;
+  readonly effort?: number;
 }
 
 /** A board-defined colored label that cards reference by ID. */
@@ -234,7 +260,9 @@ export interface BoardCard {
   readonly checklist?: Readonly<Record<string, BoardChecklistItem>>;
   /** Accent color as six-digit hexadecimal. */
   readonly color?: string;
+  /** Effort score. The persisted key is retained for existing notebooks and templates. */
   readonly estimate?: number;
+  readonly comments?: Readonly<Record<string, BoardCardComment>>;
   /** The card has Markdown notes stored like a Markdown block, under the card's ID. */
   readonly notes?: true;
   /** ID of the project card template the card was made from. */
@@ -277,7 +305,7 @@ export const BOARD_LABEL_MAX = 30;
 export const BOARD_LABEL_NAME_MAX = 40;
 export const BOARD_ASSIGNEE_MAX = 100;
 export const BOARD_CHECKLIST_MAX = 100;
-export const BOARD_ESTIMATE_MAX = 9999;
+export const BOARD_ESTIMATE_MAX = 5;
 export const BOARD_WIP_LIMIT_MAX = 999;
 const BOARD_ORDER_KEY_PATTERN = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
 const BOARD_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -503,6 +531,23 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
   } else {
     issues.push({ path: "$.kind", message: "must be markdown, image, ink, shape, or board" });
   }
+  if (issues.length === 0 && value.kind === "board") {
+    const board = value as unknown as BoardCanvasRecord;
+    let cards: Record<string, BoardCard> | undefined;
+    for (const [id, card] of Object.entries(board.cards)) {
+      const priority = boardPriorityScore(card.priority);
+      const estimate = boardEffortScore(card.estimate);
+      if (priority === card.priority && estimate === card.estimate) continue;
+      cards ??= { ...board.cards };
+      const { priority: _priority, estimate: _estimate, ...rest } = card;
+      cards[id] = {
+        ...rest,
+        ...(priority === undefined ? {} : { priority }),
+        ...(estimate === undefined ? {} : { estimate }),
+      };
+    }
+    if (cards !== undefined) return result<CanvasRecord>({ ...board, cards }, issues);
+  }
   return result<CanvasRecord>(value, issues);
 }
 
@@ -521,7 +566,7 @@ export function validateCanvasRecords(value: unknown): ValidationResult<readonly
 
   const issues: ValidationIssue[] = [];
   const seen = new Set<string>();
-  value.forEach((record, index) => {
+  const records = value.map((record: unknown, index) => {
     const recordResult = validateCanvasRecord(record);
     if (!recordResult.success) {
       for (const issue of recordResult.issues) {
@@ -534,6 +579,7 @@ export function validateCanvasRecords(value: unknown): ValidationResult<readonly
       }
       seen.add(record.id);
     }
+    return recordResult.success ? recordResult.data : record;
   });
   // Card notes share the page's Markdown files, so their card IDs must be unique among them.
   value.forEach((record, index) => {
@@ -549,7 +595,7 @@ export function validateCanvasRecords(value: unknown): ValidationResult<readonly
       seen.add(cardId);
     }
   });
-  return result<readonly CanvasRecord[]>(value, issues);
+  return result<readonly CanvasRecord[]>(records, issues);
 }
 
 /** Serializes a structured canonical file with sorted keys, two-space indentation, and one LF. */
@@ -919,6 +965,7 @@ function boardCards(value: unknown, path: string, issues: ValidationIssue[]): vo
       "checklist",
       "color",
       "estimate",
+      "comments",
       "notes",
       "template",
       "fields",
@@ -930,11 +977,11 @@ function boardCards(value: unknown, path: string, issues: ValidationIssue[]): vo
     if (card.due !== undefined && !isBoardDate(card.due)) {
       issues.push({ path: `${itemPath}.due`, message: "must be a calendar date as YYYY-MM-DD" });
     }
-    if (
-      card.priority !== undefined &&
-      !BOARD_CARD_PRIORITIES.includes(card.priority as BoardCardPriority)
-    ) {
-      issues.push({ path: `${itemPath}.priority`, message: "must be low, medium, or high" });
+    if (card.priority !== undefined && boardPriorityScore(card.priority) === undefined) {
+      issues.push({
+        path: `${itemPath}.priority`,
+        message: "must be a priority score from 1 to 5",
+      });
     }
     if (card.labels !== undefined) {
       for (const [labelId, flag] of boardEntries(
@@ -963,18 +1010,10 @@ function boardCards(value: unknown, path: string, issues: ValidationIssue[]): vo
     if (card.color !== undefined && !isHexColor(card.color)) {
       issues.push({ path: `${itemPath}.color`, message: "must be a six-digit hexadecimal color" });
     }
-    if (
-      card.estimate !== undefined &&
-      (typeof card.estimate !== "number" ||
-        !Number.isFinite(card.estimate) ||
-        card.estimate < 0 ||
-        card.estimate > BOARD_ESTIMATE_MAX)
-    ) {
-      issues.push({
-        path: `${itemPath}.estimate`,
-        message: `must be a number from 0 to ${BOARD_ESTIMATE_MAX}`,
-      });
+    if (card.estimate !== undefined && boardEffortScore(card.estimate) === undefined) {
+      issues.push({ path: `${itemPath}.estimate`, message: "must be a valid effort score" });
     }
+    if (card.comments !== undefined) boardComments(card.comments, `${itemPath}.comments`, issues);
     if (card.notes !== undefined && card.notes !== true) {
       issues.push({ path: `${itemPath}.notes`, message: "must be true when present" });
     }
@@ -1006,11 +1045,64 @@ function boardCardTemplates(value: unknown, path: string, issues: ValidationIssu
   }
 }
 
+function boardComments(value: unknown, path: string, issues: ValidationIssue[]): void {
+  // Comments are keyed independently so concurrent posts on an empty timeline survive.
+  if (!isRecord(value)) {
+    issues.push({ path, message: "must be an object keyed by stable IDs" });
+    return;
+  }
+  for (const [id, comment] of Object.entries(value)) {
+    const itemPath = `${path}.${id}`;
+    stableId(id, itemPath, issues);
+    if (!isBoardCardComment(comment)) {
+      issues.push({
+        path: itemPath,
+        message: "must be a valid Markdown comment with an author and timestamps",
+      });
+    }
+  }
+}
+
+export function isBoardCardComment(value: unknown): value is BoardCardComment {
+  if (!isRecord(value)) return false;
+  const issues: ValidationIssue[] = [];
+  exactKeys(value, ["author", "authorId", "createdAt", "source"], "$", issues, ["editedAt"]);
+  if (issues.length > 0) return false;
+  const timestamp = (value: unknown) =>
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+  const authorField = (name: unknown) =>
+    typeof name === "string" && name.trim().length > 0 && name.length <= 100;
+  return (
+    authorField(value.author) &&
+    authorField(value.authorId) &&
+    timestamp(value.createdAt) &&
+    (value.editedAt === undefined || timestamp(value.editedAt)) &&
+    typeof value.source === "string" &&
+    value.source.length <= BOARD_COMMENT_TEXT_MAX &&
+    value.source.trim().length > 0
+  );
+}
+
 function boardChecklist(value: unknown, path: string, issues: ValidationIssue[]): void {
   for (const [id, item] of boardEntries(value, path, BOARD_CHECKLIST_MAX, issues)) {
     if (item === undefined) continue;
     const itemPath = `${path}.${id}`;
-    exactKeys(item, ["done", "order", "text"], itemPath, issues);
+    exactKeys(item, ["done", "order", "text"], itemPath, issues, ["priority", "effort"]);
+    if (
+      item.priority !== undefined &&
+      !BOARD_CARD_PRIORITIES.includes(item.priority as BoardCardPriority)
+    ) {
+      issues.push({
+        path: `${itemPath}.priority`,
+        message: "must be a priority score from 1 to 5",
+      });
+    }
+    if (item.effort !== undefined && !isIntegerInRange(item.effort, 1, 5)) {
+      issues.push({ path: `${itemPath}.effort`, message: "must be an integer from 1 to 5" });
+    }
     boardText(item.text, `${itemPath}.text`, issues);
     boardOrderKey(item.order, `${itemPath}.order`, issues);
     if (typeof item.done !== "boolean")

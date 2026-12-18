@@ -61,7 +61,7 @@ test("creates a card template, makes a card from it and enforces its rule", asyn
   await expect(submit).toBeDisabled();
   await expect(form.getByText("Title is required")).toBeVisible();
   await form.getByLabel(/^Title/).fill("Crash on launch");
-  await chooseOption(form.getByLabel(/^Priority/), "High");
+  await chooseOption(form.getByLabel(/^Priority/), "5");
   await chooseOption(form.getByLabel("Severity"), "S1");
   await expect(form.getByText("S1 bugs need an assignee")).toBeVisible();
   await expect(submit).toBeDisabled();
@@ -80,7 +80,7 @@ test("creates a card template, makes a card from it and enforces its rule", asyn
     );
     return (
       created?.template !== undefined &&
-      created.priority === "high" &&
+      created.priority === "5" &&
       created.assignee === "Alice" &&
       Object.keys(created.fields ?? {}).length === 1 &&
       saved?.cardTemplates?.[created.template]?.name === "Bug"
@@ -89,8 +89,8 @@ test("creates a card template, makes a card from it and enforces its rule", asyn
 
   // Clearing the assignee would break the rule, so the edit is refused with its message.
   await card.hover();
-  await card.locator('summary[aria-label="Card details: Crash on launch"]').click();
-  const details = card.getByRole("group", { name: "Details for Crash on launch" });
+  await card.getByRole("button", { name: "Card details: Crash on launch" }).click();
+  const details = page.getByRole("complementary", { name: "Details for Crash on launch" });
   await expect(details.getByText("Bug", { exact: true })).toBeVisible();
   await details.getByRole("button", { name: "Remove assignee" }).click();
   await expect(details.getByRole("alert")).toHaveText("S1 bugs need an assignee");

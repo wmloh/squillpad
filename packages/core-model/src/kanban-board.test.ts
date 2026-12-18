@@ -230,10 +230,10 @@ describe("Kanban boards", () => {
     detailed = addBoardChecklistItem(detailed, cardId, itemId, "Write tests");
     for (const [field, value] of [
       ["due", "2026-02-28"],
-      ["priority", "high"],
+      ["priority", "5"],
       ["assignee", "Ada"],
       ["color", "#2f80d1"],
-      ["estimate", 2.5],
+      ["estimate", 3],
       ["notes", true],
     ] as const) {
       detailed = setBoardCardDetail(detailed, cardId, field, value);
@@ -358,6 +358,31 @@ describe("Kanban boards", () => {
     );
     expect(boardLayout(record).columns[0]!.cards[0]!.height).toBe(boardCardHeight(card(), record));
     expect(setBoardDensity(record, "compact").density).toBeUndefined();
+  });
+
+  it("groups priority, effort and subtasks ahead of metadata and keeps description icon-only", () => {
+    const [todo] = columnIds(board());
+    const cardId = nextId();
+    const labelId = nextId();
+    let record = addBoardCard(board(), todo!, cardId, "Task");
+    record = setBoardCardDetail(record, cardId, "priority", "5");
+    record = setBoardCardDetail(record, cardId, "estimate", 3);
+    record = addBoardChecklistItem(record, cardId, nextId(), "Subtask");
+    record = addBoardLabel(record, labelId, { name: "Bug", color: "#d94848" });
+    record = toggleBoardCardLabel(record, cardId, labelId);
+    record = setBoardCardDetail(record, cardId, "assignee", "Ada Lovelace");
+    record = setBoardCardDetail(record, cardId, "due", "2026-12-17");
+    record = setBoardCardDetail(record, cardId, "notes", true);
+
+    const rows = boardCardChipRows(record, record.cards[cardId]!);
+    expect(rows.map((row) => row.map((chip) => chip.kind))).toEqual([
+      ["priority", "estimate", "checklist"],
+      ["label", "assignee", "due", "notes"],
+    ]);
+    expect(rows[0]?.map((chip) => chip.text)).toEqual(["P5", "E3", "0/1"]);
+    const detailed = setBoardDensity(record, "detailed");
+    const allChips = boardCardChipRows(detailed, detailed.cards[cardId]!).flat();
+    expect(allChips.find((chip) => chip.kind === "notes")?.text).toBe("");
   });
 
   it("formats due dates without a locale and classifies them against today", () => {

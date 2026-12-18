@@ -843,6 +843,7 @@ export function App() {
   const { services: kanbanBoardServices, dialogs: cardTemplateDialogs } = useKanbanCardTemplates({
     templates: cardTemplates,
     assignees: profileNames,
+    username: authenticatedUsername,
     canManage: !clientReadOnly,
     onSave: saveCardTemplate,
     onDelete: deleteCardTemplate,

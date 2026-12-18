@@ -9,6 +9,7 @@ import {
   orderedBoardColumns,
   renameBoardCard,
   setBoardCardDetail,
+  updateBoardCardComment,
   type BoardCanvasRecord,
 } from "@squillpad/core-model";
 import * as Y from "yjs";
@@ -298,6 +299,44 @@ describe("Kanban board synchronization", () => {
     });
     exchange(left, right);
     expect(materializePageDocument(left).markdown[card]).toBeUndefined();
+  });
+
+  it("merges simultaneous first comments and preserves a new post when another is deleted", () => {
+    const board = createBoardRecord(BOARD_ID, { x: 0, y: 0 }, nextId);
+    const [todo] = orderedBoardColumns(board).map(([id]) => id);
+    const cardId = nextId();
+    const [left, right] = forkPage({
+      canvas: [addBoardCard(board, todo!, cardId, "Card")],
+      markdown: {},
+    });
+    const [first, second, third] = [nextId(), nextId(), nextId()];
+    const post = (document: Y.Doc, id: string, author: string) =>
+      edit(document, (current) =>
+        updateBoardCardComment(current, cardId, id, author, () => ({
+          author,
+          authorId: author,
+          source: "**Status**",
+          createdAt: "2026-12-17T10:15:00.000Z",
+        })),
+      );
+    post(left, first, "ada");
+    post(right, second, "sam");
+    exchange(left, right);
+    expect(Object.keys(boardOf(left).cards[cardId]!.comments!).sort()).toEqual(
+      [first, second].sort(),
+    );
+
+    edit(left, (current) =>
+      updateBoardCardComment(current, cardId, second, "ada", () => undefined),
+    );
+    expect(boardOf(left).cards[cardId]!.comments?.[second]?.author).toBe("sam");
+    edit(left, (current) => updateBoardCardComment(current, cardId, first, "ada", () => undefined));
+    post(right, third, "sam");
+    exchange(left, right);
+    expect(Object.keys(boardOf(left).cards[cardId]!.comments!).sort()).toEqual(
+      [second, third].sort(),
+    );
+    expect(boardOf(left)).toEqual(boardOf(right));
   });
 
   it("keeps a card added to a column that another collaborator deleted", () => {

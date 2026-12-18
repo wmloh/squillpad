@@ -16,12 +16,14 @@ import { CardTemplatesDialog } from "./CardTemplatesDialog";
 export function useKanbanCardTemplates({
   templates,
   assignees,
+  username,
   canManage,
   onSave,
   onDelete,
 }: {
   readonly templates: readonly CardTemplate[];
   readonly assignees: readonly string[];
+  readonly username?: string | undefined;
   /** Templates can be changed: the viewer is not a read-only client. */
   readonly canManage: boolean;
   readonly onSave: (template: CardTemplate) => void;
@@ -44,6 +46,7 @@ export function useKanbanCardTemplates({
   const services = useMemo<KanbanBoardServices>(
     () => ({
       assignees,
+      username,
       cardTemplates: templates,
       manageCardTemplates: canManage ? () => setManagerOpen(true) : undefined,
       fillCardTemplate: (next) =>
@@ -54,7 +57,7 @@ export function useKanbanCardTemplates({
           setRequest(next);
         }),
     }),
-    [assignees, canManage, templates],
+    [assignees, canManage, templates, username],
   );
 
   const dialogs = (

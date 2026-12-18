@@ -27,13 +27,7 @@ import {
 import { BOARD_COLOR_PALETTE, randomId } from "@squillpad/ui";
 import { useId, useRef, useState, type ReactNode } from "react";
 
-import {
-  ColorSwatches,
-  FieldValueInput,
-  NumberInput,
-  PRIORITY_NAMES,
-  ToggleChoices,
-} from "./CardTemplateControls";
+import { ColorSwatches, FieldValueInput, NumberInput, ToggleChoices } from "./CardTemplateControls";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { Dropdown } from "./Dropdown";
 import { useModalDialog } from "./useModalDialog";
@@ -404,7 +398,7 @@ function BuiltinSettings({
               { value: "", label: "None" },
               ...BOARD_CARD_PRIORITIES.map((priority) => ({
                 value: priority,
-                label: PRIORITY_NAMES[priority],
+                label: priority,
               })),
             ]}
             onChange={(value) => update("priority", { default: value || undefined })}
@@ -416,7 +410,7 @@ function BuiltinSettings({
             label="Allowed priorities"
             choices={BOARD_CARD_PRIORITIES.map((priority) => ({
               key: priority,
-              name: PRIORITY_NAMES[priority],
+              name: priority,
             }))}
             chosen={new Set(builtins.priority?.allowed ?? BOARD_CARD_PRIORITIES)}
             onToggle={(key) => {
@@ -486,12 +480,16 @@ function BuiltinSettings({
     estimate: (
       <label className="card-template-inline">
         <span>Default</span>
-        <NumberInput
-          label="Default estimate"
-          value={builtins.estimate?.default}
-          min={0}
-          max={9999}
-          onChange={(value) => update("estimate", { default: value })}
+        <Dropdown
+          ariaLabel="Default effort"
+          value={String(builtins.estimate?.default ?? "")}
+          options={[
+            { value: "", label: "None" },
+            ...BOARD_CARD_PRIORITIES.map((value) => ({ value, label: value })),
+          ]}
+          onChange={(value) =>
+            update("estimate", { default: value === "" ? undefined : Number(value) })
+          }
         />
       </label>
     ),
@@ -941,10 +939,12 @@ function withOperator(
   const field = template.fields.find((item) => item.id === cardSubjectFieldId(condition.subject));
   const value =
     kind === "number"
-      ? 0
+      ? condition.subject === "estimate"
+        ? 1
+        : 0
       : (field?.options?.[0]?.id ??
         (condition.subject === "priority"
-          ? "high"
+          ? "5"
           : condition.subject === "labels"
             ? (template.builtins.labels?.options?.[0]?.name ?? "")
             : ""));
@@ -989,9 +989,26 @@ function ConditionEditor({
         value={String(condition.value ?? "")}
         options={BOARD_CARD_PRIORITIES.map((priority) => ({
           value: priority,
-          label: PRIORITY_NAMES[priority],
+          label: priority,
         }))}
         onChange={(value) => onChange({ ...condition, value })}
+      />
+    );
+  } else if (needsValue && condition.subject === "estimate") {
+    const score = String(condition.value ?? "");
+    const options: { value: string; label: string }[] = BOARD_CARD_PRIORITIES.map((value) => ({
+      value,
+      label: value,
+    }));
+    if (score !== "" && !options.some((option) => option.value === score)) {
+      options.unshift({ value: score, label: score });
+    }
+    valueControl = (
+      <Dropdown
+        ariaLabel={`${label} value`}
+        value={score}
+        options={options}
+        onChange={(value) => onChange({ ...condition, value: Number(value) })}
       />
     );
   } else if (needsValue && kind === "number") {

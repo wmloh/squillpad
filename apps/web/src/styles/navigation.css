@@ -379,12 +379,10 @@
   /* Touch scrolls the list vertically; mouse and pen drags reorder. */
   touch-action: pan-y;
 }
-/* Selection is a neutral fill with an accent bar, as selected rows are in floating menus. */
 .section-list li.is-active,
 .page-list li.is-active {
   color: var(--app-text);
   background: var(--floating-control-fill-strong);
-  box-shadow: inset 3px 0 0 var(--app-accent);
 }
 .section-select,
 .page-select {
@@ -977,7 +975,6 @@
 }
 .page-shortcuts__list li.is-active {
   background: var(--floating-control-fill-strong);
-  box-shadow: inset 3px 0 0 var(--app-accent);
 }
 .page-shortcuts__item {
   display: flex;

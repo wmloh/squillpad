@@ -68,7 +68,9 @@ export function reconcileRecord(
   source: Record<string, unknown>,
   work?: Record<string, number>,
 ): void {
-  reconcileFields(target, source, work, true);
+  const fields =
+    source.kind === "board" ? { ...source, cards: sharedBoardCards(source.cards) } : source;
+  reconcileFields(target, fields, work, true);
 }
 
 export function reconcileMap(
@@ -162,6 +164,44 @@ function sharedPointsFrom(
   return packed;
 }
 
+const COMMENT_KEY_PREFIX = "comment:";
+
+/** Store each comment directly on its card map so concurrent first posts have separate keys. */
+export function sharedBoardCards(value: unknown): unknown {
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([id, card]) => {
+      if (!isPlainObject(card) || !isPlainObject(card.comments)) return [id, card];
+      const { comments, ...fields } = card;
+      for (const [commentId, comment] of Object.entries(comments)) {
+        fields[COMMENT_KEY_PREFIX + commentId] = comment;
+      }
+      return [id, fields];
+    }),
+  );
+}
+
+function canonicalBoardCards(cards: JsonValue): JsonValue {
+  if (!isPlainObject(cards)) return cards;
+  const result = Object.create(null) as Record<string, JsonValue>;
+  for (const [id, card] of Object.entries<JsonValue>(cards)) {
+    if (!isPlainObject(card)) {
+      result[id] = card;
+      continue;
+    }
+    let fields: Record<string, JsonValue> | undefined;
+    const comments = Object.create(null) as Record<string, JsonValue>;
+    for (const [key, comment] of Object.entries<JsonValue>(card)) {
+      if (!key.startsWith(COMMENT_KEY_PREFIX)) continue;
+      fields ??= { ...card };
+      comments[key.slice(COMMENT_KEY_PREFIX.length)] = comment;
+      delete fields[key];
+    }
+    result[id] = fields === undefined ? card : { ...fields, comments };
+  }
+  return result;
+}
+
 /** Projects one shared canvas record, decoding packed ink points. */
 export function recordFromShared(value: Y.Map<unknown>): JsonValue {
   const record: Record<string, JsonValue> = {};
@@ -173,6 +213,9 @@ export function recordFromShared(value: Y.Map<unknown>): JsonValue {
     } else {
       record[key] = fromShared(item);
     }
+  }
+  if (record.kind === "board" && record.cards !== undefined) {
+    record.cards = canonicalBoardCards(record.cards);
   }
   return record;
 }

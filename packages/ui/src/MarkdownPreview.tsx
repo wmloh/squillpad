@@ -21,6 +21,7 @@ export interface MarkdownPreviewProps {
   readonly searchMatchOffset?: number;
   readonly searchQuery?: string;
   readonly source: string;
+  readonly profileMentions?: boolean;
 }
 
 export const MarkdownPreview = memo(function MarkdownPreview({
@@ -29,6 +30,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
   searchMatchOffset = 0,
   searchQuery = "",
   source,
+  profileMentions = false,
 }: MarkdownPreviewProps) {
   const searchPlugin =
     searchQuery.trim().length === 0
@@ -41,11 +43,11 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       ) : (
         <ReactMarkdown
           remarkPlugins={MARKDOWN_PREVIEW_REMARK_PLUGINS}
-          rehypePlugins={
-            searchPlugin === undefined
-              ? MARKDOWN_PREVIEW_REHYPE_PLUGINS
-              : [...MARKDOWN_PREVIEW_REHYPE_PLUGINS, searchPlugin]
-          }
+          rehypePlugins={[
+            ...MARKDOWN_PREVIEW_REHYPE_PLUGINS,
+            ...(profileMentions ? [rehypeProfileMentions] : []),
+            ...(searchPlugin === undefined ? [] : [searchPlugin]),
+          ]}
           skipHtml
           components={{ a: SafeMarkdownLink }}
         >
@@ -72,6 +74,36 @@ export function renderMarkdownPreviewHtml(source: string): string | undefined {
   } finally {
     root.unmount();
   }
+}
+
+/** Converts the stored @{} token to inline text, outside code, math, and links. */
+function rehypeProfileMentions() {
+  const visit = (node: MarkdownAstNode): void => {
+    if (["a", "code", "pre", "math"].includes(node.tagName ?? "")) return;
+    if (node.children === undefined) return;
+    node.children = node.children.flatMap((child): MarkdownAstNode[] => {
+      if (child.type !== "text" || child.value === undefined) {
+        visit(child);
+        return [child];
+      }
+      const parts: MarkdownAstNode[] = [];
+      let offset = 0;
+      for (const match of child.value.matchAll(/@\{([a-z0-9][a-z0-9._-]{2,31})\}/giu)) {
+        parts.push({ type: "text", value: child.value.slice(offset, match.index) });
+        parts.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["kanban-profile-mention"] },
+          children: [{ type: "text", value: `@${match[1]}` }],
+        });
+        offset = match.index + match[0].length;
+      }
+      return offset === 0
+        ? [child]
+        : [...parts, { type: "text", value: child.value.slice(offset) }];
+    });
+  };
+  return visit;
 }
 
 function createMarkdownSearchPlugin(

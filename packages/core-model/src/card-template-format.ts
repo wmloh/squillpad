@@ -1,4 +1,8 @@
-import type { BoardCardPriority } from "./canonical-format.js";
+import {
+  boardEffortScore,
+  boardPriorityScore,
+  type BoardCardPriority,
+} from "./canonical-format.js";
 import { isHexColor } from "./value-normalization.js";
 
 /*
@@ -180,7 +184,7 @@ const FIELD_SUBJECT_KINDS: Readonly<Record<CardFieldType, CardRuleSubjectKind>> 
   number: "number",
 };
 
-const PRIORITIES: readonly string[] = ["low", "medium", "high"];
+const PRIORITIES: readonly string[] = ["1", "2", "3", "4", "5"];
 const STABLE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -408,9 +412,9 @@ function isBuiltinEntry(field: CardBuiltinField, entry: Record<string, unknown>)
         hasOnlyKeys(entry, ["requirement", "default"]) &&
         (entry.default === undefined ||
           (typeof entry.default === "number" &&
-            Number.isFinite(entry.default) &&
-            entry.default >= 0 &&
-            entry.default <= 9999))
+            Number.isInteger(entry.default) &&
+            entry.default >= 1 &&
+            entry.default <= 5))
       );
     case "color":
       return (
@@ -456,6 +460,47 @@ export function isCardRuleCondition(
     case "presence":
       return false;
   }
+}
+
+/** Reads current and legacy project templates through the same validation boundary. */
+export function parseCardTemplate(value: unknown): CardTemplate | undefined {
+  if (isCardTemplate(value)) return value;
+  if (!isRecord(value) || !isRecord(value.builtins) || !Array.isArray(value.rules))
+    return undefined;
+  const builtins = { ...value.builtins };
+  if (isRecord(builtins.priority)) {
+    const priority = builtins.priority;
+    builtins.priority = {
+      ...priority,
+      ...(priority.default === undefined
+        ? {}
+        : {
+            default: boardPriorityScore(priority.default) ?? priority.default,
+          }),
+      ...(Array.isArray(priority.allowed)
+        ? {
+            allowed: priority.allowed.map((item: unknown) => boardPriorityScore(item) ?? item),
+          }
+        : {}),
+    };
+  }
+  if (isRecord(builtins.estimate) && builtins.estimate.default !== undefined) {
+    builtins.estimate = {
+      ...builtins.estimate,
+      default: boardEffortScore(builtins.estimate.default) ?? builtins.estimate.default,
+    };
+  }
+  const condition = (item: unknown) =>
+    isRecord(item) && item.subject === "priority" && item.value !== undefined
+      ? { ...item, value: boardPriorityScore(item.value) ?? item.value }
+      : item;
+  const rules = value.rules.map((rule: unknown) =>
+    isRecord(rule) && Array.isArray(rule.conditions)
+      ? { ...rule, conditions: rule.conditions.map(condition), deny: condition(rule.deny) }
+      : rule,
+  );
+  const migrated = { ...value, builtins, rules };
+  return isCardTemplate(migrated) ? migrated : undefined;
 }
 
 export function isCardTemplate(value: unknown): value is CardTemplate {

@@ -1,4 +1,5 @@
 import {
+  BOARD_CARD_PRIORITIES,
   boardAssignees,
   boardFilterFields,
   isBoardFilterActive,
@@ -85,7 +86,7 @@ export function KanbanBoardFilter({
             id={`${id}-text`}
             type="search"
             className="kanban-input"
-            placeholder="Title, notes, checklist…"
+            placeholder="Title, description, subtasks…"
             value={filter.text}
             onChange={(event) => onChange({ ...filter, text: event.currentTarget.value })}
           />
@@ -140,6 +141,32 @@ export function KanbanBoardFilter({
               ...DUE_WINDOWS.map(([value, name]) => ({ value, label: name })),
             ]}
             onChange={(value) => set("due", value || undefined)}
+          />
+        </label>
+        <label className="kanban-filter__field" htmlFor={`${id}-priority`}>
+          <span>Priority</span>
+          <Dropdown
+            id={`${id}-priority`}
+            className="kanban-dropdown"
+            value={filter.priority ?? ""}
+            options={[
+              { value: "", label: "Any priority" },
+              ...BOARD_CARD_PRIORITIES.map((value) => ({ value, label: value })),
+            ]}
+            onChange={(value) => set("priority", value || undefined)}
+          />
+        </label>
+        <label className="kanban-filter__field" htmlFor={`${id}-effort`}>
+          <span>Effort</span>
+          <Dropdown
+            id={`${id}-effort`}
+            className="kanban-dropdown"
+            value={filter.effort === undefined ? "" : String(filter.effort)}
+            options={[
+              { value: "", label: "Any effort" },
+              ...BOARD_CARD_PRIORITIES.map((value) => ({ value, label: value })),
+            ]}
+            onChange={(value) => set("effort", value === "" ? undefined : Number(value))}
           />
         </label>
         {fields.length > 0 && (

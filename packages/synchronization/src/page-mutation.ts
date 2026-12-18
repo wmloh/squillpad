@@ -18,6 +18,7 @@ import {
   objects,
   reconcileMap,
   reconcileRecord,
+  sharedBoardCards,
   recordFromShared,
   setMarkdownText,
   sharedPoints,
@@ -298,7 +299,14 @@ export function applyRecordOperations(
           if (shared.has(key)) shared.delete(key);
           changed = true;
         } else if (!equalJson(base[key], fields[key])) {
-          writeField(shared, key, fields[key], work);
+          writeField(
+            shared,
+            key,
+            key === "cards" && record.kind === "board"
+              ? sharedBoardCards(fields[key])
+              : fields[key],
+            work,
+          );
           changed = true;
         }
       }

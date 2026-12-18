@@ -89,6 +89,7 @@ import {
   type ShapeCanvasRecord,
   type ShapeStyle,
   type TableShapeRecord,
+  localIsoDate,
 } from "@squillpad/core-model";
 
 import {
@@ -108,7 +109,7 @@ import { CanvasTwoFingerTap } from "./canvas-two-finger-tap";
 import { keyboardPanDelta, useCanvasCamera } from "./useCanvasCamera";
 import { selectCanvasElement, selectCanvasLasso } from "./canvas-selection-gesture";
 import { randomId } from "./random-id";
-import { KanbanBoardContext } from "./KanbanCardDetails";
+import { KanbanBoardContext, KanbanCardDetails } from "./KanbanCardDetails";
 import type { CanvasExportRegionMode } from "./CanvasFileMenu";
 import { captureSelection, createCanvasClipboardCommands } from "./canvas-clipboard-commands";
 import { applyClipboardBatch, prepareClipboardBatch } from "./canvas-clipboard";
@@ -781,6 +782,12 @@ function SpatialCanvasImpl(
   const [textGroupDropTargetId, setTextGroupDropTargetId] = useState<string>();
   /** A lone Markdown block dragged over a board column becomes a card on release. */
   const [boardBlockDrop, setBoardBlockDrop] = useState<BoardBlockDrop>();
+  const [cardSelection, setCardSelection] = useState<{
+    readonly boardId: string;
+    readonly cardId: string;
+    readonly pageId: string | undefined;
+    readonly trigger: HTMLElement;
+  }>();
   const [revealedCard, setRevealedCard] = useState<{
     readonly boardId: string;
     readonly cardId: string;
@@ -2208,7 +2215,26 @@ function SpatialCanvasImpl(
     setSelectedIds(new Set([id]));
   };
 
+  const closeLayers = () => {
+    stopInkPlayback();
+    setLayersPinned(false);
+  };
+
+  const showLayers = () => {
+    setCardSelection(undefined);
+    setLayersPinned(true);
+  };
+
   const boardCanvas: KanbanCanvasServices = {
+    selectedCard: cardSelection?.pageId === pageId ? cardSelection : undefined,
+    ...(presentationOnly
+      ? {}
+      : {
+          onSelectCard: (boardId: string, cardId: string, trigger: HTMLElement) => {
+            if (layersOpen) closeLayers();
+            setCardSelection({ boardId, cardId, pageId, trigger });
+          },
+        }),
     blockDrop: boardBlockDrop,
     revealedCard,
     moveCardToNote,
@@ -4648,6 +4674,15 @@ function SpatialCanvasImpl(
       onClose={closeRadialMenu}
     />
   );
+  const inspectedBoard =
+    cardSelection?.pageId === pageId
+      ? displayElements.find((element) => element.id === cardSelection?.boardId)
+      : undefined;
+  const inspectedCard =
+    inspectedBoard?.kind === "board" && cardSelection !== undefined
+      ? inspectedBoard.cards[cardSelection.cardId]
+      : undefined;
+
   return (
     <div className="spatial-canvas-frame">
       <input
@@ -4687,14 +4722,11 @@ function SpatialCanvasImpl(
           hasGroupedSelection={hasGroupedSelection}
           editableSelectedCount={editableSelectedIds.size}
           layersOpen={layersOpen}
-          layersToggleDisabled={recording.layerId !== undefined}
+          layersToggleDisabled={layersOpen && recording.layerId !== undefined}
           onInsertBoard={() => insertBoard()}
           onInsertTemplate={templates === undefined ? undefined : () => requestTemplateInsert()}
           onSaveSelectionAsTemplate={templates === undefined ? undefined : saveSelectionAsTemplate}
-          onLayers={() => {
-            if (layersOpen) stopInkPlayback();
-            setLayersPinned(!layersOpen);
-          }}
+          onLayers={layersOpen ? closeLayers : showLayers}
           canUnlock={selectedElements.some(
             (element) => !view.layerOf(element).locked && isLockedElement(element),
           )}
@@ -5079,10 +5111,7 @@ function SpatialCanvasImpl(
               dropTarget={layerDropTarget}
               onActivate={activate}
               onSelect={selectReplayLayer}
-              onClose={() => {
-                stopInkPlayback();
-                setLayersPinned(false);
-              }}
+              onClose={closeLayers}
               onChange={commitLayers}
               onDuplicate={(id) => void duplicateLayer(id)}
               onMove={(id) => moveToLayer(editableSelectedIds, id)}
@@ -5106,7 +5135,7 @@ function SpatialCanvasImpl(
               layers={layers}
               active={activeLayer}
               onActivate={selectReplayLayer}
-              onShowPanel={() => setLayersPinned(true)}
+              onShowPanel={showLayers}
             />
           )}
           {notice && (
@@ -5190,6 +5219,34 @@ function SpatialCanvasImpl(
             />
           )}
         </div>
+        {!presentationOnly &&
+          inspectedBoard?.kind === "board" &&
+          inspectedCard !== undefined &&
+          cardSelection !== undefined && (
+            <KanbanCardDetails
+              key={`${inspectedBoard.id}/${cardSelection.cardId}`}
+              board={inspectedBoard}
+              cardId={cardSelection.cardId}
+              card={inspectedCard}
+              editable={!readOnly && !isLockedElement(inspectedBoard) && tool === "select"}
+              notes={markdownSources[cardSelection.cardId] ?? ""}
+              today={localIsoDate()}
+              createId={randomId}
+              onUpdate={(update) => updateBoard(inspectedBoard.id, update)}
+              onNotesChange={(source) => {
+                if (!readOnly && !isLockedElement(inspectedBoard) && tool === "select") {
+                  onMarkdownSourceChange?.(cardSelection.cardId, source);
+                }
+              }}
+              onClose={() => {
+                setCardSelection(undefined);
+                const target = cardSelection.trigger.isConnected
+                  ? cardSelection.trigger
+                  : surfaceRef.current;
+                target?.focus({ preventScroll: true });
+              }}
+            />
+          )}
       </div>
     </div>
   );
@@ -5246,7 +5303,7 @@ function isWheelEditorTarget(target: EventTarget | null): boolean {
   return (
     target.closest(".kanban-board") === null ||
     target.closest(
-      "input, textarea, select, .kanban-menu__content, .kanban-details__panel, .kanban-link-chooser",
+      "input, textarea, select, .kanban-menu__content, .kanban-card-pane, .kanban-link-chooser",
     ) !== null
   );
 }

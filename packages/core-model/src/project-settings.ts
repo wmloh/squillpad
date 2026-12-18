@@ -1,5 +1,5 @@
 import { serializeCanonicalJson, type NotebookSettings } from "./canonical-format.js";
-import { CARD_TEMPLATE_MAX, isCardTemplate, type CardTemplate } from "./card-template-format.js";
+import { CARD_TEMPLATE_MAX, parseCardTemplate, type CardTemplate } from "./card-template-format.js";
 import { readCardTemplates, sortCardTemplates, withCardTemplates } from "./card-templates.js";
 import {
   isMarkdownTemplateList,
@@ -255,8 +255,9 @@ function isCardTemplateList(value: unknown): value is readonly CardTemplate[] {
   if (!Array.isArray(value) || value.length > CARD_TEMPLATE_MAX) return false;
   const ids = new Set<string>();
   const names = new Set<string>();
-  for (const template of value) {
-    if (!isCardTemplate(template)) return false;
+  for (const entry of value) {
+    const template = parseCardTemplate(entry);
+    if (template === undefined) return false;
     const name = template.name.trim().toLowerCase();
     if (ids.has(template.id) || names.has(name)) return false;
     ids.add(template.id);
@@ -277,7 +278,8 @@ export function mergeCardTemplates(
   if (!isCardTemplateList(imported)) throw new Error("Imported card templates are invalid");
   const templates = [...current];
   const claimed = new Set<string>();
-  for (const template of imported) {
+  for (const entry of imported) {
+    const template = parseCardTemplate(entry)!;
     const name = template.name.trim().toLowerCase();
     const nameIndex = templates.findIndex((item) => item.name.trim().toLowerCase() === name);
     const idIndex = templates.findIndex((item) => item.id === template.id);

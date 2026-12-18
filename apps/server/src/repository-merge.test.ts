@@ -261,12 +261,7 @@ describe("canonical repository merge", () => {
       [
         CANVAS_PATH,
         canvas(
-          setBoardCardDetail(
-            setBoardCardDetail(base, card, "priority", "high"),
-            card,
-            "notes",
-            true,
-          ),
+          setBoardCardDetail(setBoardCardDetail(base, card, "priority", "5"), card, "notes", true),
         ),
       ],
       [notePath, Buffer.from("Remote notes\n")],
@@ -276,7 +271,7 @@ describe("canonical repository merge", () => {
     expect(result.conflicts).toEqual([]);
     const merged = result.files.get(CANVAS_PATH)!.toString();
     expect(merged).toContain('"due":"2026-12-20"');
-    expect(merged).toContain('"priority":"high"');
+    expect(merged).toContain('"priority":"5"');
     expect(merged).toContain('"notes":true');
     expect(result.files.get(notePath)?.toString()).toBe("Remote notes\n");
   });

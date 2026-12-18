@@ -4,6 +4,7 @@ import {
   type BoardCanvasRecord,
   type BoardCard,
   type BoardCardPriority,
+  type BoardChecklistItem,
   type CanonicalMetadata,
   type JsonValue,
 } from "./canonical-format.js";
@@ -15,6 +16,7 @@ import {
   isCardFieldValueShape,
   isCardRuleCondition,
   isCardTemplate,
+  parseCardTemplate,
   type CardBuiltinField,
   type CardBuiltinRequirement,
   type CardFieldValue,
@@ -23,26 +25,25 @@ import {
   type CardTemplateField,
   type CardTemplateSnapshot,
 } from "./card-template-format.js";
-import { addBoardCard, addBoardChecklistItem, addBoardLabel } from "./kanban-board.js";
+import {
+  addBoardCard,
+  addBoardChecklistItem,
+  addBoardLabel,
+  updateBoardChecklistItem,
+} from "./kanban-board.js";
 import { substituteTemplateText } from "./templates.js";
 
 export const CARD_TEMPLATES_METADATA_KEY = "squillpad:card-templates";
-
-const PRIORITY_NAMES: Readonly<Record<BoardCardPriority, string>> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-};
 
 export const CARD_BUILTIN_NAMES: Readonly<Record<CardBuiltinField, string>> = {
   due: "Due date",
   priority: "Priority",
   labels: "Labels",
   assignee: "Assignee",
-  checklist: "Checklist",
-  estimate: "Estimate",
+  checklist: "Subtasks",
+  estimate: "Effort",
   color: "Accent color",
-  notes: "Notes",
+  notes: "Description",
 };
 
 const DEFAULT_LABEL_COLOR = "#6b7280";
@@ -53,7 +54,7 @@ export function readCardTemplates(metadata: CanonicalMetadata): readonly CardTem
   if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
   const templates = (value as { readonly templates?: unknown }).templates;
   if (!Array.isArray(templates)) return [];
-  return sortCardTemplates(templates.filter(isCardTemplate));
+  return sortCardTemplates(templates.flatMap((value) => parseCardTemplate(value) ?? []));
 }
 
 export function sortCardTemplates(templates: readonly CardTemplate[]): readonly CardTemplate[] {
@@ -279,8 +280,6 @@ export function describeCardCondition(
   const field = fields.find((item) => item.id === fieldId);
   if (field?.options !== undefined) {
     value = field.options.find((option) => option.id === condition.value)?.name ?? "Removed option";
-  } else if (condition.subject === "priority") {
-    value = PRIORITY_NAMES[condition.value as BoardCardPriority] ?? value;
   }
   return `${subject} ${operator} ${value}`;
 }
@@ -329,7 +328,7 @@ export function cardTemplateViolations(
   ) {
     violations.push({
       key: "option:priority",
-      message: `${PRIORITY_NAMES[card.priority]} priority is not allowed`,
+      message: `Priority ${card.priority} is not allowed`,
     });
   }
   if (labels?.restrict === true) {
@@ -499,7 +498,7 @@ export interface CardTemplateValues {
   readonly priority?: BoardCardPriority;
   readonly labels?: readonly string[];
   readonly assignee?: string;
-  readonly checklist?: readonly { readonly text: string; readonly done: boolean }[];
+  readonly checklist?: readonly Omit<BoardChecklistItem, "order">[];
   readonly estimate?: number;
   readonly color?: string;
   readonly fields?: Readonly<Record<string, CardFieldValue>>;
@@ -512,12 +511,13 @@ export interface CardTemplateValues {
 export function applyCardTemplateValues(
   board: BoardCanvasRecord,
   cardId: string,
-  templateId: string,
+  templateId: string | undefined,
   values: CardTemplateValues,
   template: CardTemplate | undefined,
   createId: () => string,
 ): BoardCanvasRecord {
-  const definitions = template?.fields ?? board.cardTemplates?.[templateId]?.fields;
+  const definitions =
+    templateId === undefined ? [] : (template?.fields ?? board.cardTemplates?.[templateId]?.fields);
   if (board.cards[cardId] === undefined || definitions === undefined) return board;
   let next = template === undefined ? board : withBoardTemplateSnapshot(board, template);
   const labels = ensureBoardLabels(next, values.labels ?? [], template, createId);
@@ -532,7 +532,7 @@ export function applyCardTemplateValues(
   const assignee = values.assignee?.trim();
   const updated: BoardCard = {
     ...card,
-    template: templateId,
+    ...(templateId === undefined ? {} : { template: templateId }),
     ...(values.due === undefined ? {} : { due: values.due }),
     ...(values.priority === undefined ? {} : { priority: values.priority }),
     ...(labels.ids.length === 0
@@ -547,19 +547,8 @@ export function applyCardTemplateValues(
   for (const item of values.checklist ?? []) {
     const itemId = createId();
     next = addBoardChecklistItem(next, cardId, itemId, item.text);
-    if (item.done && next.cards[cardId]?.checklist?.[itemId] !== undefined) {
-      const checklist = next.cards[cardId].checklist;
-      next = {
-        ...next,
-        cards: {
-          ...next.cards,
-          [cardId]: {
-            ...next.cards[cardId],
-            checklist: { ...checklist, [itemId]: { ...checklist[itemId]!, done: true } },
-          },
-        },
-      };
-    }
+    const { text: _text, ...details } = item;
+    next = updateBoardChecklistItem(next, cardId, itemId, details);
   }
   return next;
 }

@@ -1,14 +1,8 @@
-import type { BoardCardPriority, CardFieldValue, CardTemplateField } from "@squillpad/core-model";
+import type { CardFieldValue, CardTemplateField } from "@squillpad/core-model";
 import { BOARD_COLOR_PALETTE } from "@squillpad/ui";
 import { useEffect, useState, type CSSProperties } from "react";
 
 import { Dropdown } from "./Dropdown";
-
-export const PRIORITY_NAMES: Readonly<Record<BoardCardPriority, string>> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-};
 
 /** A row of palette colors; choosing the current color again clears it when `clearable`. */
 export function ColorSwatches({

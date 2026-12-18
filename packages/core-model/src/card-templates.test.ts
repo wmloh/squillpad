@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { validateCanvasRecord, type BoardCanvasRecord } from "./canonical-format.js";
-import { isCardTemplate, type CardTemplate } from "./card-template-format.js";
+import { isCardTemplate, parseCardTemplate, type CardTemplate } from "./card-template-format.js";
 import {
   addBoardCardFromTemplate,
   type CardTemplateDraft,
@@ -47,7 +47,7 @@ const BUG: CardTemplate = {
   title: "Bug {{date}}: ",
   builtins: {
     due: { requirement: "optional", offsetDays: 7 },
-    priority: { requirement: "required", default: "medium", allowed: ["medium", "high"] },
+    priority: { requirement: "required", default: "3", allowed: ["3", "5"] },
     labels: {
       requirement: "optional",
       options: [{ name: "Bug", color: "#d94848" }],
@@ -116,6 +116,30 @@ function createBug(fields: CardTemplateDraft["fields"]) {
 }
 
 describe("card template validation and storage", () => {
+  it("migrates legacy priority choices, rule values and effort defaults", () => {
+    const legacy = {
+      ...BUG,
+      builtins: {
+        ...BUG.builtins,
+        priority: { requirement: "required", default: "medium", allowed: ["medium", "high"] },
+        estimate: { requirement: "optional", default: 2.5 },
+      },
+      rules: [
+        {
+          ...BUG.rules[0]!,
+          conditions: [{ subject: "priority", operator: "is", value: "high" }],
+        },
+      ],
+    };
+    expect(parseCardTemplate(legacy)).toMatchObject({
+      builtins: {
+        priority: { default: "3", allowed: ["3", "5"] },
+        estimate: { default: 3 },
+      },
+      rules: [{ conditions: [{ subject: "priority", value: "5" }] }],
+    });
+  });
+
   it("accepts a complete template and rejects rules naming unknown fields or options", () => {
     expect(isCardTemplate(BUG)).toBe(true);
     const unknownField = {
@@ -158,7 +182,7 @@ describe("cards from templates", () => {
     expect(card).toMatchObject({
       title: "Crash on launch",
       template: BUG.id,
-      priority: "medium",
+      priority: "3",
       due: "2026-03-17",
       fields: { [SEVERITY]: S2 },
     });
@@ -182,20 +206,20 @@ describe("cards from templates", () => {
     const ruleBreaking = {
       ...draft,
       title: "Crash",
-      priority: "low" as const,
+      priority: "1" as const,
       assignee: "Zed",
       fields: { [SEVERITY]: S1, [PLATFORMS]: [IOS], [POINTS]: 20 },
     };
     expect(
       cardTemplateDraftViolations(board, columnId, BUG, ruleBreaking).map((v) => v.message),
     ).toEqual([
-      "Low priority is not allowed",
+      "Priority 1 is not allowed",
       "Zed is not an allowed assignee",
       "Points must be from 1 to 13",
     ]);
     const unassigned = {
       ...ruleBreaking,
-      priority: "high" as const,
+      priority: "5" as const,
       fields: { [SEVERITY]: S1, [PLATFORMS]: [IOS, WEB] },
     };
     const { assignee: _removed, ...withoutAssignee } = unassigned;
@@ -212,10 +236,8 @@ describe("cards from templates", () => {
     // The card already breaks the rule, so unrelated edits still go through.
     const dated = setBoardCardDetail(board, cardId, "due", "2026-04-01");
     expect(cardTemplateEditBlock([BUG], board, dated, cardId)).toBeUndefined();
-    const lowered = setBoardCardDetail(board, cardId, "priority", "low");
-    expect(cardTemplateEditBlock([BUG], board, lowered, cardId)).toBe(
-      "Low priority is not allowed",
-    );
+    const lowered = setBoardCardDetail(board, cardId, "priority", "1");
+    expect(cardTemplateEditBlock([BUG], board, lowered, cardId)).toBe("Priority 1 is not allowed");
     const cleared = setBoardCardDetail(board, cardId, "priority", undefined);
     expect(cardTemplateEditBlock([BUG], board, cleared, cardId)).toBe("Priority is required");
     // Without the live template nothing is enforced.
@@ -258,7 +280,7 @@ describe("cards from templates", () => {
     const card = restored.cards[cardId]!;
     expect(card).toMatchObject({
       template: BUG.id,
-      priority: "medium",
+      priority: "3",
       fields: { [SEVERITY]: S2, [POINTS]: 3 },
       notes: true,
     });

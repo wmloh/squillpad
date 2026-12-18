@@ -54,12 +54,7 @@ import {
 
 import { dismissAnimatedMenuFromInteraction } from "./animated-menu";
 import { KanbanBoardFilter } from "./KanbanBoardFilter";
-import {
-  KanbanBoardContext,
-  KanbanCardChips,
-  KanbanCardDetails,
-  openKanbanCardDetails,
-} from "./KanbanCardDetails";
+import { KanbanBoardContext, KanbanCardChips } from "./KanbanCardDetails";
 import { KanbanMenu } from "./KanbanMenu";
 import { usePageLinks, type PageLinkServices } from "./page-links";
 
@@ -81,6 +76,8 @@ export interface KanbanCanvasServices {
   /** A Markdown block being dragged over a board column, shown as a drop indicator. */
   readonly blockDrop?: BoardBlockDrop | undefined;
   /** A card to highlight briefly after jumping to it. */
+  readonly selectedCard?: { readonly boardId: string; readonly cardId: string } | undefined;
+  readonly onSelectCard?: (boardId: string, cardId: string, trigger: HTMLElement) => void;
   readonly revealedCard?: { readonly boardId: string; readonly cardId: string } | undefined;
   /**
    * Replaces a card dropped outside its board with a Markdown note at the pointer, keeping the
@@ -158,6 +155,8 @@ export function KanbanBoard(props: KanbanBoardProps) {
   const [stable] = useState(() => ({
     onUpdate: (update: BoardUpdate) => latest.current.onUpdate(update),
     createId: () => latest.current.createId(),
+    selectCard: (cardId: string, trigger: HTMLElement) =>
+      latest.current.canvas?.onSelectCard?.(latest.current.board.id, cardId, trigger),
     onNoteChange: (cardId: string, source: string) => latest.current.onNoteChange?.(cardId, source),
     moveCardToNote: ((...args) => latest.current.canvas?.moveCardToNote?.(...args)) as NonNullable<
       KanbanCanvasServices["moveCardToNote"]
@@ -179,6 +178,10 @@ export function KanbanBoard(props: KanbanBoardProps) {
       revealedCardId={
         canvas?.revealedCard?.boardId === board.id ? canvas.revealedCard.cardId : undefined
       }
+      selectedCardId={
+        canvas?.selectedCard?.boardId === board.id ? canvas.selectedCard.cardId : undefined
+      }
+      selectCard={canvas?.onSelectCard === undefined ? undefined : stable.selectCard}
       onUpdate={stable.onUpdate}
       createId={stable.createId}
       onNoteChange={props.onNoteChange === undefined ? undefined : stable.onNoteChange}
@@ -196,6 +199,8 @@ interface KanbanBoardViewProps {
   readonly noteSources: Readonly<Record<string, string>>;
   readonly blockPoint: { readonly x: number; readonly y: number } | undefined;
   readonly revealedCardId: string | undefined;
+  readonly selectedCardId: string | undefined;
+  readonly selectCard: ((cardId: string, trigger: HTMLElement) => void) | undefined;
   readonly onUpdate: (update: BoardUpdate) => void;
   readonly createId: () => string;
   readonly onNoteChange: ((cardId: string, source: string) => void) | undefined;
@@ -214,6 +219,8 @@ const KanbanBoardView = memo(function KanbanBoardView({
   onNoteChange,
   blockPoint: externalBlockPoint,
   revealedCardId,
+  selectedCardId,
+  selectCard,
   moveCardToNote,
   dropTextOnBoard,
 }: KanbanBoardViewProps) {
@@ -296,7 +303,10 @@ const KanbanBoardView = memo(function KanbanBoardView({
 
   const startCardDrag = (event: ReactPointerEvent<HTMLElement>, cardId: string) => {
     if (!interactive || event.button !== 0 || !event.isPrimary) return;
-    if (event.target instanceof Element && event.target.closest("button, details, input, textarea"))
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, a, details, input, textarea")
+    )
       return;
     event.stopPropagation();
     // Keeps the press from starting a text selection; focus moves to the card instead.
@@ -343,7 +353,11 @@ const KanbanBoardView = memo(function KanbanBoardView({
     if (current === undefined || current.pointerId !== event.pointerId) return;
     event.stopPropagation();
     setDrag(undefined);
-    if (cancel || !current.active) return;
+    if (cancel) return;
+    if (!current.active) {
+      selectCard?.(current.cardId, event.currentTarget);
+      return;
+    }
     const point = boardPoint(event.clientX, event.clientY);
     if (outsideBoard(point)) {
       const source = boardCardMarkdown(
@@ -386,8 +400,15 @@ const KanbanBoardView = memo(function KanbanBoardView({
   };
 
   const cardKeyDown = (event: ReactKeyboardEvent<HTMLElement>, cardId: string) => {
-    if (!interactive || event.target !== event.currentTarget) return;
-    if (event.key === "Enter" || event.key === "F2") {
+    if (event.target !== event.currentTarget) return;
+    if ((interactive || navigable) && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      selectCard?.(cardId, event.currentTarget);
+      return;
+    }
+    if (!interactive) return;
+    if (event.key === "F2") {
       event.preventDefault();
       setEditing({ kind: "card", id: cardId });
     } else if (event.key === "Delete" || event.key === "Backspace") {
@@ -743,12 +764,21 @@ const KanbanBoardView = memo(function KanbanBoardView({
           return (
             <article
               key={card.id}
-              className={`kanban-card${stateClass}${dragging ? " is-dragging" : ""}${dragging && drag.outside ? " is-leaving" : ""}${isEditing ? " is-editing" : ""}`}
+              className={`kanban-card${stateClass}${selectedCardId === card.id ? " is-details-selected" : ""}${dragging ? " is-dragging" : ""}${dragging && drag.outside ? " is-leaving" : ""}${isEditing ? " is-editing" : ""}`}
               data-board-card-id={card.id}
               style={style}
               aria-label={`Card ${card.card.title || "Untitled"}`}
-              tabIndex={interactive ? 0 : undefined}
+              tabIndex={interactive || navigable ? 0 : undefined}
               {...(interactive ? { "data-canvas-editor": "active" } : {})}
+              onClick={(event) => {
+                if (
+                  interactive ||
+                  !navigable ||
+                  (event.target instanceof Element && event.target.closest("button, a, details"))
+                )
+                  return;
+                selectCard?.(card.id, event.currentTarget);
+              }}
               onPointerDown={(event) => startCardDrag(event, card.id)}
               onPointerMove={moveCardDrag}
               onPointerUp={(event) => endCardDrag(event)}
@@ -814,22 +844,21 @@ const KanbanBoardView = memo(function KanbanBoardView({
                   }
                 />
               )}
-              {(interactive || navigable) && !isEditing && (
-                <KanbanCardDetails
-                  board={board}
-                  cardId={card.id}
-                  card={card.card}
-                  editable={interactive}
-                  notes={noteSources[card.id] ?? ""}
-                  today={today}
-                  onUpdate={onUpdate}
-                  onNotesChange={
-                    onNoteChange === undefined
-                      ? undefined
-                      : (source) => onNoteChange(card.id, source)
-                  }
-                  createId={createId}
-                />
+              {(interactive || navigable) && selectCard !== undefined && !isEditing && (
+                <button
+                  type="button"
+                  className="kanban-button kanban-details__trigger"
+                  aria-label={`Card details: ${card.card.title || "Untitled"}`}
+                  aria-expanded={selectedCardId === card.id}
+                  title="Card details"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={(event) => selectCard(card.id, event.currentTarget)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5" />
+                  </svg>
+                </button>
               )}
               {interactive && !isEditing && (
                 <KanbanMenu label={`Card actions: ${card.card.title || "Untitled"}`}>
@@ -838,7 +867,12 @@ const KanbanBoardView = memo(function KanbanBoardView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => openKanbanCardDetails(rootRef.current, card.id)}
+                    onClick={(event) => {
+                      const trigger = event.currentTarget
+                        .closest("article")
+                        ?.querySelector<HTMLElement>(".kanban-details__trigger");
+                      if (trigger !== null && trigger !== undefined) selectCard?.(card.id, trigger);
+                    }}
                   >
                     Edit details…
                   </button>

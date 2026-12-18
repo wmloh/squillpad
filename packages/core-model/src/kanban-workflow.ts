@@ -1,10 +1,12 @@
 import {
   BOARD_ASSIGNEE_MAX,
   BOARD_CARD_MAX,
-  BOARD_CARD_PRIORITIES,
-  BOARD_ESTIMATE_MAX,
+  boardPriorityScore,
+  boardEffortScore,
   BOARD_TEXT_MAX,
   isBoardDate,
+  isBoardCardComment,
+  type BoardCardComment,
   type BoardCanvasRecord,
   type BoardCard,
   type BoardCardPriority,
@@ -26,6 +28,7 @@ import {
   boardDueState,
   formatBoardDate,
   moveBoardCard,
+  setBoardCardLink,
   orderedBoardChecklist,
   orderedBoardColumns,
   orderedBoardLabels,
@@ -49,6 +52,8 @@ export interface BoardFilter {
   /** An assignee name compared without case, or null for cards without an assignee. */
   readonly assignee?: string | null;
   readonly due?: BoardDueWindow;
+  readonly priority?: BoardCardPriority;
+  readonly effort?: number;
   /** A choice of a custom field: cards whose field has this option. */
   readonly field?: {
     readonly templateId: string;
@@ -65,6 +70,8 @@ export function isBoardFilterActive(filter: BoardFilter): boolean {
     filter.labelId !== undefined ||
     filter.assignee !== undefined ||
     filter.due !== undefined ||
+    filter.priority !== undefined ||
+    filter.effort !== undefined ||
     filter.field !== undefined
   );
 }
@@ -119,6 +126,8 @@ export function boardFilterMatches(
   return new Set(
     ids.filter((id) => {
       const card = board.cards[id]!;
+      if (filter.priority !== undefined && card.priority !== filter.priority) return false;
+      if (filter.effort !== undefined && card.estimate !== filter.effort) return false;
       if (filter.labelId !== undefined && card.labels?.[filter.labelId] !== true) return false;
       if (filter.assignee !== undefined) {
         const name = card.assignee?.trim().toLocaleLowerCase("en") ?? "";
@@ -167,12 +176,6 @@ function matchesDueWindow(
   return days < BOARD_DUE_WEEK_DAYS;
 }
 
-const PRIORITY_NAMES: Readonly<Record<BoardCardPriority, string>> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-};
-
 /**
  * Markdown for a card taken off its board: a task line, ticked in the Done column, then a line of
  * filled details, the card's notes and its checklist as task items.
@@ -191,14 +194,14 @@ export function boardCardMarkdown(
   const parts = [`- [${done ? "x" : " "}] ${title}`];
   const details: string[] = [];
   if (card.due !== undefined) details.push(`Due ${formatBoardDate(card.due, true)}`);
-  if (card.priority !== undefined) details.push(`${PRIORITY_NAMES[card.priority]} priority`);
+  if (card.priority !== undefined) details.push(`Priority ${card.priority}/5`);
   const assignee = card.assignee?.trim();
   if (assignee !== undefined && assignee.length > 0) details.push(`Assigned to ${assignee}`);
   const labels = orderedBoardLabels(board)
     .filter(([id]) => card.labels?.[id] === true)
     .map(([, label]) => label.name || "Label");
   if (labels.length > 0) details.push(`Labels: ${labels.join(", ")}`);
-  if (card.estimate !== undefined) details.push(`Estimate ${card.estimate}`);
+  if (card.estimate !== undefined) details.push(`Effort ${card.estimate}/5`);
   for (const { field, text } of boardCardFieldValues(board, card)) {
     details.push(`${field.name}: ${text}`.replace(/\s+/gu, " ").trim());
   }
@@ -206,14 +209,20 @@ export function boardCardMarkdown(
   if (target !== undefined) details.push(`[[${target}]]`);
   if (details.length > 0) parts.push(details.join(" · "));
   if (card.notes === true && notes.trim().length > 0) parts.push(notes.trim());
-  const checklist = orderedBoardChecklist(card).map(
+  const subtasks = orderedBoardChecklist(card);
+  const checklist = subtasks.map(
     ([, item]) => `- [${item.done ? "x" : " "}] ${item.text.replace(/\s+/gu, " ").trim()}`,
   );
   if (checklist.length > 0) parts.push(checklist.join("\n"));
-  if (card.template !== undefined) {
-    parts.push(
-      cardTemplateComment(board, card, details.length > 0, checklist.length > 0, card.template),
-    );
+  const comments = Object.values(card.comments ?? {});
+  if (
+    card.template !== undefined ||
+    card.priority !== undefined ||
+    card.estimate !== undefined ||
+    comments.length > 0 ||
+    subtasks.some(([, item]) => item.priority !== undefined || item.effort !== undefined)
+  ) {
+    parts.push(cardMetadataComment(board, card, details.length > 0, checklist.length > 0));
   }
   return parts.join("\n\n");
 }
@@ -221,16 +230,15 @@ export function boardCardMarkdown(
 const CARD_COMMENT_PATTERN = /\n*<!--\s*squillpad-card\s+(\{[\s\S]*?\})\s*-->\s*$/u;
 
 /**
- * A hidden comment holding a templated card's template and values, so the card can be restored
+ * A hidden comment holding structured details, so the card can be restored
  * when its Markdown is dropped back on a board. `d` and `c` record whether a details line and a
  * checklist precede it, so they are not read back as notes.
  */
-function cardTemplateComment(
+function cardMetadataComment(
   board: BoardCanvasRecord,
   card: BoardCard,
   details: boolean,
   checklist: boolean,
-  templateId: string,
 ): string {
   const labels = Object.keys(card.labels ?? {}).flatMap((id) => {
     const label = board.labels?.[id];
@@ -243,10 +251,7 @@ function cardTemplateComment(
     ...(card.assignee === undefined ? {} : { assignee: card.assignee }),
     ...(checklist
       ? {
-          checklist: orderedBoardChecklist(card).map(([, item]) => ({
-            text: item.text,
-            done: item.done,
-          })),
+          checklist: orderedBoardChecklist(card).map(([, { order: _order, ...item }]) => item),
         }
       : {}),
     ...(card.estimate === undefined ? {} : { estimate: card.estimate }),
@@ -254,7 +259,9 @@ function cardTemplateComment(
     ...(card.fields === undefined ? {} : { fields: card.fields }),
   };
   const data = {
-    t: templateId,
+    ...(card.template === undefined ? {} : { t: card.template }),
+    ...(card.pageId === undefined ? {} : { pageId: card.pageId }),
+    ...(card.comments === undefined ? {} : { comments: card.comments }),
     ...(details ? { d: 1 } : {}),
     ...(checklist ? { c: 1 } : {}),
     v: values,
@@ -264,9 +271,11 @@ function cardTemplateComment(
 }
 
 /** Reads a card comment back, keeping only values of the right shape. */
-function parseCardTemplateComment(json: string):
+function parseCardMetadataComment(json: string):
   | {
-      readonly template: string;
+      readonly template?: string;
+      readonly pageId?: string;
+      readonly comments?: Readonly<Record<string, BoardCardComment>>;
       readonly details: boolean;
       readonly checklist: boolean;
       readonly values: CardTemplateValues;
@@ -279,8 +288,9 @@ function parseCardTemplateComment(json: string):
     return undefined;
   }
   if (typeof data !== "object" || data === null) return undefined;
-  const { t, d, c, v } = data as Record<string, unknown>;
-  if (!isCardStableId(t) || typeof v !== "object" || v === null) return undefined;
+  const { t, d, c, v, comments, pageId } = data as Record<string, unknown>;
+  if ((t !== undefined && !isCardStableId(t)) || typeof v !== "object" || v === null)
+    return undefined;
   const raw = v as Record<string, unknown>;
   const fields =
     typeof raw.fields === "object" && raw.fields !== null && !Array.isArray(raw.fields)
@@ -294,17 +304,26 @@ function parseCardTemplateComment(json: string):
   const checklist = Array.isArray(raw.checklist)
     ? raw.checklist.flatMap((item: unknown) => {
         if (typeof item !== "object" || item === null) return [];
-        const { text, done } = item as Record<string, unknown>;
+        const { text, done, priority, effort } = item as Record<string, unknown>;
+        const validPriority = boardPriorityScore(priority);
+        const validEffort = boardEffortScore(effort);
         return typeof text === "string" && text.length <= BOARD_TEXT_MAX
-          ? [{ text, done: done === true }]
+          ? [
+              {
+                text,
+                done: done === true,
+                ...(validPriority === undefined ? {} : { priority: validPriority }),
+                ...(validEffort === undefined ? {} : { effort: validEffort }),
+              },
+            ]
           : [];
       })
     : undefined;
+  const priority = boardPriorityScore(raw.priority);
+  const estimate = boardEffortScore(raw.estimate);
   const values: CardTemplateValues = {
     ...(isBoardDate(raw.due) ? { due: raw.due } : {}),
-    ...(BOARD_CARD_PRIORITIES.includes(raw.priority as BoardCardPriority)
-      ? { priority: raw.priority as BoardCardPriority }
-      : {}),
+    ...(priority === undefined ? {} : { priority }),
     ...(Array.isArray(raw.labels)
       ? { labels: raw.labels.filter((name): name is string => typeof name === "string") }
       : {}),
@@ -312,26 +331,39 @@ function parseCardTemplateComment(json: string):
       ? { assignee: raw.assignee }
       : {}),
     ...(checklist === undefined ? {} : { checklist }),
-    ...(typeof raw.estimate === "number" &&
-    Number.isFinite(raw.estimate) &&
-    raw.estimate >= 0 &&
-    raw.estimate <= BOARD_ESTIMATE_MAX
-      ? { estimate: raw.estimate }
-      : {}),
+    ...(estimate === undefined ? {} : { estimate }),
     ...(typeof raw.color === "string" && /^#[0-9a-f]{6}$/iu.test(raw.color)
       ? { color: raw.color.toLowerCase() }
       : {}),
     ...(fields === undefined ? {} : { fields }),
   };
-  return { template: t, details: d === 1, checklist: c === 1, values };
+  const validComments =
+    typeof comments === "object" && comments !== null
+      ? Object.fromEntries(
+          Object.entries(comments).flatMap(([id, comment]) =>
+            isCardStableId(id) && isBoardCardComment(comment) ? [[id, comment]] : [],
+          ),
+        )
+      : {};
+  return {
+    ...(t === undefined ? {} : { template: t }),
+    ...(isCardStableId(pageId) ? { pageId } : {}),
+    ...(Object.keys(validComments).length === 0 ? {} : { comments: validComments }),
+    details: d === 1,
+    checklist: c === 1,
+    values,
+  };
 }
 
 /** A card to create from dropped Markdown; `notes` becomes the card's Markdown notes. */
 export interface BoardCardDraft {
   readonly title: string;
   readonly notes?: string;
+  readonly pageId?: string;
   /** The template and values of a templated card dragged off a board and dropped back. */
   readonly templated?: { readonly template: string; readonly values: CardTemplateValues };
+  readonly values?: CardTemplateValues;
+  readonly comments?: Readonly<Record<string, BoardCardComment>>;
 }
 
 /**
@@ -341,7 +373,7 @@ export interface BoardCardDraft {
 export function boardCardFromMarkdown(source: string): BoardCardDraft | undefined {
   const normalized = source.replace(/\r\n?/gu, "\n");
   const comment = CARD_COMMENT_PATTERN.exec(normalized);
-  const parsed = comment === null ? undefined : parseCardTemplateComment(comment[1]!);
+  const parsed = comment === null ? undefined : parseCardMetadataComment(comment[1]!);
   if (comment !== null && parsed !== undefined) {
     const draft = plainCardFromMarkdown(normalized.slice(0, comment.index));
     if (draft === undefined) return undefined;
@@ -352,7 +384,11 @@ export function boardCardFromMarkdown(source: string): BoardCardDraft | undefine
     return {
       title: draft.title,
       ...(notes.length > 0 ? { notes } : {}),
-      templated: { template: parsed.template, values: parsed.values },
+      ...(parsed.pageId === undefined ? {} : { pageId: parsed.pageId }),
+      ...(parsed.template === undefined
+        ? { values: parsed.values }
+        : { templated: { template: parsed.template, values: parsed.values } }),
+      ...(parsed.comments === undefined ? {} : { comments: parsed.comments }),
     };
   }
   return plainCardFromMarkdown(normalized);
@@ -378,6 +414,11 @@ function plainCardFromMarkdown(source: string): BoardCardDraft | undefined {
 
 /** Cards from dropped text: one per open task line, or else one card from the whole text. */
 export function boardCardsFromText(text: string): readonly BoardCardDraft[] {
+  if (CARD_COMMENT_PATTERN.test(text)) {
+    const card = boardCardFromMarkdown(text);
+    if (card !== undefined && (card.templated !== undefined || card.values !== undefined))
+      return [card];
+  }
   const tasks = findOpenTasks(text);
   if (tasks.length > 0) {
     return tasks
@@ -410,19 +451,30 @@ export function insertBoardCardDrafts(
     const added = addBoardCard(next, columnId, id, draft.title);
     if (added === next) continue;
     next = moveBoardCard(added, id, columnId, position);
-    if (draft.templated !== undefined && createId !== undefined) {
-      const template = templates.find((item) => item.id === draft.templated!.template);
+    if (draft.pageId !== undefined) next = setBoardCardLink(next, id, draft.pageId);
+    const values = draft.templated?.values ?? draft.values;
+    if (values !== undefined && createId !== undefined) {
+      const templateId = draft.templated?.template;
+      const template = templates.find((item) => item.id === templateId);
+      const available =
+        template !== undefined ||
+        (templateId !== undefined && next.cardTemplates?.[templateId] !== undefined);
       next = applyCardTemplateValues(
         next,
         id,
-        draft.templated.template,
-        draft.templated.values,
+        available ? templateId : undefined,
+        values,
         template,
         createId,
       );
     }
-    if (draft.notes !== undefined) {
-      next = { ...next, cards: { ...next.cards, [id]: { ...next.cards[id]!, notes: true } } };
+    if (draft.notes !== undefined || draft.comments !== undefined) {
+      const card = {
+        ...next.cards[id]!,
+        ...(draft.notes === undefined ? {} : { notes: true as const }),
+        ...(draft.comments === undefined ? {} : { comments: draft.comments }),
+      };
+      next = { ...next, cards: { ...next.cards, [id]: card } };
     }
     position += 1;
   }

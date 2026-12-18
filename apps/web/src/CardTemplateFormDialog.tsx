@@ -14,13 +14,7 @@ import {
 import type { KanbanCardTemplateRequest, KanbanCardTemplateResult } from "@squillpad/ui";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import {
-  ColorSwatches,
-  FieldValueInput,
-  NumberInput,
-  PRIORITY_NAMES,
-  ToggleChoices,
-} from "./CardTemplateControls";
+import { ColorSwatches, FieldValueInput, ToggleChoices } from "./CardTemplateControls";
 import { Dropdown } from "./Dropdown";
 import { useModalDialog } from "./useModalDialog";
 
@@ -166,7 +160,7 @@ export function CardTemplateFormDialog({
               value={draft.priority ?? ""}
               options={[
                 { value: "", label: "None" },
-                ...allowedPriorities.map((item) => ({ value: item, label: PRIORITY_NAMES[item] })),
+                ...allowedPriorities.map((item) => ({ value: item, label: item })),
               ]}
               onChange={(value) => set("priority", value || undefined)}
             />,
@@ -223,18 +217,20 @@ export function CardTemplateFormDialog({
           )}
           {row(
             "estimate",
-            "Estimate",
-            <NumberInput
+            "Effort",
+            <Dropdown
               id={`${titleId}-estimate`}
-              value={draft.estimate}
-              min={0}
-              max={9999}
-              onChange={(value) => set("estimate", value)}
+              value={String(draft.estimate ?? "")}
+              options={[
+                { value: "", label: "None" },
+                ...BOARD_CARD_PRIORITIES.map((value) => ({ value, label: value })),
+              ]}
+              onChange={(value) => set("estimate", value === "" ? undefined : Number(value))}
             />,
           )}
           {row(
             "checklist",
-            "Checklist",
+            "Subtasks",
             <textarea
               id={`${titleId}-checklist`}
               rows={3}
@@ -255,7 +251,7 @@ export function CardTemplateFormDialog({
           )}
           {row(
             "notes",
-            "Notes",
+            "Description",
             <textarea
               id={`${titleId}-notes`}
               rows={4}
