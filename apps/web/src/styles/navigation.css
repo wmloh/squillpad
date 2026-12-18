@@ -527,8 +527,10 @@
   --context-menu-origin-y: 0px;
   position: fixed;
   z-index: 80;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   width: min(15.5rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 16px);
   gap: var(--ui-space-1);
   padding: var(--ui-space-4);
   overflow: visible;
@@ -544,8 +546,19 @@
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
 }
-.hierarchy-context-menu__move-page {
-  position: relative;
+.hierarchy-context-menu__body {
+  display: grid;
+  min-height: 0;
+  gap: var(--ui-space-1);
+  /* Room for focus outlines that the scroll clip would otherwise cut off. */
+  margin: calc(-1 * var(--ui-space-2));
+  padding: var(--ui-space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.hierarchy-context-menu__body::-webkit-scrollbar {
+  display: none;
 }
 .hierarchy-context-menu__move-page-submenu {
   --page-move-menu-origin-x: 0px;
@@ -553,7 +566,7 @@
   position: absolute;
   z-index: 1;
   top: var(--page-move-menu-top, 0px);
-  left: calc(100% + 0.35rem);
+  left: var(--page-move-menu-left, calc(100% + 0.35rem));
   display: grid;
   width: min(15.5rem, calc(100vw - 1rem));
   max-height: calc(100dvh - 1rem);
@@ -568,10 +581,6 @@
   backdrop-filter: var(--app-frosted-backdrop);
   transform-origin: var(--page-move-menu-origin-x) var(--page-move-menu-origin-y);
   will-change: opacity, transform;
-}
-.hierarchy-context-menu__move-page-submenu[data-page-move-menu-side="left"] {
-  right: calc(100% + 0.35rem);
-  left: auto;
 }
 .hierarchy-context-menu__move-page-submenu[data-page-move-menu-phase="opening"] {
   pointer-events: none;
@@ -607,6 +616,7 @@
 }
 .hierarchy-context-menu__heading {
   display: grid;
+  flex: none;
   gap: var(--ui-space-1);
   padding: var(--ui-space-4) var(--ui-space-7) var(--ui-space-5);
 }

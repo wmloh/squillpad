@@ -779,9 +779,10 @@ export function CanvasToolbar({
         </button>
       </div>
       {fullscreen && (
-        <label className="radial-toolbar-toggle canvas-minimap-toggle">
+        <label className="canvas-toolbar-toggle canvas-minimap-toggle">
           <span>Minimap</span>
           <input
+            className="toggle-switch__input"
             type="checkbox"
             checked={preferences.minimapEnabled === true}
             aria-label="Show canvas minimap"
@@ -792,8 +793,8 @@ export function CanvasToolbar({
               }))
             }
           />
-          <span className="radial-toolbar-toggle__track" aria-hidden="true">
-            <span className="radial-toolbar-toggle__thumb" />
+          <span className="toggle-switch__track" aria-hidden="true">
+            <span className="toggle-switch__thumb" />
           </span>
         </label>
       )}
@@ -1380,19 +1381,20 @@ function ToolbarToggle({
   readonly onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="radial-toolbar-toggle">
+    <label className="canvas-toolbar-toggle">
       <span>
         <strong>{label}</strong>
       </span>
       <input
+        className="toggle-switch__input"
         type="checkbox"
         checked={checked}
         disabled={disabled}
         aria-label={ariaLabel}
         onChange={(event) => onChange(event.target.checked)}
       />
-      <span className="radial-toolbar-toggle__track" aria-hidden="true">
-        <span className="radial-toolbar-toggle__thumb" />
+      <span className="toggle-switch__track" aria-hidden="true">
+        <span className="toggle-switch__thumb" />
       </span>
     </label>
   );

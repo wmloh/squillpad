@@ -358,8 +358,9 @@ export function TableSettingsPanel({
         )}
         <div className="table-settings-panel__row">
           <span className="table-settings-panel__label">Fill</span>
-          <label className="radial-toolbar-toggle table-settings-panel__switch">
+          <label className="toggle-switch table-settings-panel__switch">
             <input
+              className="toggle-switch__input"
               type="checkbox"
               checked={shown.settings.fillColor !== null}
               disabled={disabled}
@@ -368,8 +369,8 @@ export function TableSettingsPanel({
                 onChange({ fillColor: event.target.checked ? shown.settings.strokeColor : null })
               }
             />
-            <span className="radial-toolbar-toggle__track" aria-hidden="true">
-              <span className="radial-toolbar-toggle__thumb" />
+            <span className="toggle-switch__track" aria-hidden="true">
+              <span className="toggle-switch__thumb" />
             </span>
           </label>
         </div>

@@ -78,6 +78,7 @@ type PageMoveMenuPhase = "closed" | "opening" | "open" | "closing";
 
 interface PageMoveMenuPosition {
   readonly side: "left" | "right";
+  readonly left: number;
   readonly top: number;
   readonly originX: number;
   readonly originY: number;
@@ -368,15 +369,17 @@ export function AppNavigation({
     const current = contextMenuStateRef.current;
     const menu = contextMenuElementRef.current;
     if (current === undefined || menu === null) return;
-    const rect = menu.getBoundingClientRect();
+    // Layout size, not the bounding box: the opening animation scales the menu down.
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
     const margin = 8;
     const left = Math.min(
       Math.max(margin, current.anchorX),
-      Math.max(margin, window.innerWidth - rect.width - margin),
+      Math.max(margin, window.innerWidth - width - margin),
     );
     const top = Math.min(
       Math.max(margin, current.anchorY),
-      Math.max(margin, window.innerHeight - rect.height - margin),
+      Math.max(margin, window.innerHeight - height - margin),
     );
     const originX = current.anchorX - left;
     const originY = current.anchorY - top;
@@ -1726,6 +1729,7 @@ const NavigationContextMenu = (props: {
     onDelete,
     onMovePage,
   } = props;
+  const menuBodyRef = useRef<HTMLDivElement>(null);
   const moveMenuContainerRef = useRef<HTMLDivElement>(null);
   const moveMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const moveMenuElementRef = useRef<HTMLDivElement>(null);
@@ -1748,6 +1752,7 @@ const NavigationContextMenu = (props: {
   const moveMenuPhaseRef = useRef<PageMoveMenuPhase>("closed");
   const [moveMenuPosition, setMoveMenuPosition] = useState<PageMoveMenuPosition>({
     side: "right",
+    left: 0,
     top: 0,
     originX: 0,
     originY: 0,
@@ -1836,10 +1841,13 @@ const NavigationContextMenu = (props: {
     const container = moveMenuContainerRef.current;
     const trigger = moveMenuTriggerRef.current;
     const menu = moveMenuElementRef.current;
-    if (container === null || trigger === null || menu === null) return;
+    // The submenu is placed against the whole menu so the scrolling menu body cannot clip it.
+    const root = menu?.offsetParent ?? null;
+    if (container === null || trigger === null || menu === null || root === null) return;
     const containerBounds = container.getBoundingClientRect();
     const triggerBounds = trigger.getBoundingClientRect();
-    const menuBounds = menu.getBoundingClientRect();
+    const rootBounds = root.getBoundingClientRect();
+    const menuBounds = { width: menu.offsetWidth, height: menu.offsetHeight };
     const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
     const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
     const margin = 8;
@@ -1853,12 +1861,14 @@ const NavigationContextMenu = (props: {
     const visibleTop = clamp(containerBounds.top, margin, Math.max(margin, maximumTop));
     const next: PageMoveMenuPosition = {
       side,
-      top: visibleTop - containerBounds.top,
+      left: menuLeft - rootBounds.left - root.clientLeft,
+      top: visibleTop - rootBounds.top - root.clientTop,
       originX: triggerBounds.left + triggerBounds.width / 2 - menuLeft,
       originY: triggerBounds.top + triggerBounds.height / 2 - visibleTop,
     };
     setMoveMenuPosition((current) =>
       current.side === next.side &&
+      Math.abs(current.left - next.left) < 0.5 &&
       Math.abs(current.top - next.top) < 0.5 &&
       Math.abs(current.originX - next.originX) < 0.5 &&
       Math.abs(current.originY - next.originY) < 0.5
@@ -1875,6 +1885,7 @@ const NavigationContextMenu = (props: {
     moveMenuPosition.originX,
     moveMenuPosition.originY,
     moveMenuPosition.side,
+    moveMenuPosition.left,
     moveMenuPosition.top,
     sections,
     style.left,
@@ -1886,11 +1897,14 @@ const NavigationContextMenu = (props: {
   useEffect(() => {
     if (moveMenuPhase === "closed") return;
     const handleResize = () => measureMoveMenu();
+    const body = menuBodyRef.current;
     window.addEventListener("resize", handleResize);
     window.visualViewport?.addEventListener("resize", handleResize);
+    body?.addEventListener("scroll", handleResize, { passive: true });
     return () => {
       window.removeEventListener("resize", handleResize);
       window.visualViewport?.removeEventListener("resize", handleResize);
+      body?.removeEventListener("scroll", handleResize);
     };
   }, [measureMoveMenu, moveMenuPhase]);
 
@@ -1906,6 +1920,7 @@ const NavigationContextMenu = (props: {
   );
 
   const moveMenuStyle = {
+    "--page-move-menu-left": `${moveMenuPosition.left}px`,
     "--page-move-menu-top": `${moveMenuPosition.top}px`,
     "--page-move-menu-origin-x": `${moveMenuPosition.originX}px`,
     "--page-move-menu-origin-y": `${moveMenuPosition.originY}px`,
@@ -1926,212 +1941,214 @@ const NavigationContextMenu = (props: {
         <span>{target.kind === "section" ? "Section" : "Page"}</span>
         <strong>{target.title}</strong>
       </div>
-      {view === "icon" ? (
-        <NotebookIconPicker
-          icon={icon}
-          disabled={mutationDisabled}
-          onChoose={onIconChange}
-          onBack={() => {
-            returnToIconTriggerRef.current = true;
-            setView("actions");
-          }}
-        />
-      ) : (
-        <>
-          <button
-            ref={iconTriggerRef}
-            type="button"
-            role="menuitem"
-            aria-haspopup="true"
-            className="hierarchy-context-menu__icon-trigger"
+      <div ref={menuBodyRef} className="hierarchy-context-menu__body">
+        {view === "icon" ? (
+          <NotebookIconPicker
+            icon={icon}
             disabled={mutationDisabled}
-            onClick={() => setView("icon")}
-          >
-            {icon === undefined ? (
-              <NavigationIcon name="icon" />
-            ) : (
-              <NotebookIconGlyph icon={icon} className="navigation-icon" />
-            )}
-            {icon === undefined ? "Choose icon" : `Icon: ${notebookIconLabel(icon)}`}
-            <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
-              ›
-            </span>
-          </button>
-          {target.kind === "section" && (
-            <div className="hierarchy-context-menu__color-control">
-              <div className="hierarchy-context-menu__color-heading">
-                <label htmlFor={`section-color-${target.sectionId}`}>Section color</label>
-                <span>{sectionColor ?? "Theme"}</span>
-              </div>
-              <input
-                id={`section-color-${target.sectionId}`}
-                type="color"
-                aria-label="Section color"
-                title="Choose section color"
-                value={sectionColor ?? SECTION_COLOR_PICKER_FALLBACK}
-                disabled={mutationDisabled}
-                onChange={(event) => onSectionColorChange(event.currentTarget.value)}
-              />
-              <button
-                type="button"
-                role="menuitem"
-                disabled={mutationDisabled || sectionColor === undefined}
-                onClick={() => onSectionColorChange(undefined)}
-              >
-                <NavigationIcon name="reset" /> Use theme color
-              </button>
-            </div>
-          )}
-          {target.kind === "page" && (
-            <div
-              ref={moveMenuContainerRef}
-              className="hierarchy-context-menu__move-page"
-              onPointerEnter={cancelMoveMenuClose}
-              onPointerLeave={scheduleMoveMenuClose}
-              onBlur={(event) => {
-                if (
-                  event.relatedTarget instanceof Node &&
-                  moveMenuContainerRef.current?.contains(event.relatedTarget)
-                ) {
-                  return;
-                }
-                scheduleMoveMenuClose();
-              }}
+            onChoose={onIconChange}
+            onBack={() => {
+              returnToIconTriggerRef.current = true;
+              setView("actions");
+            }}
+          />
+        ) : (
+          <>
+            <button
+              ref={iconTriggerRef}
+              type="button"
+              role="menuitem"
+              aria-haspopup="true"
+              className="hierarchy-context-menu__icon-trigger"
+              disabled={mutationDisabled}
+              onClick={() => setView("icon")}
             >
-              <button
-                ref={moveMenuTriggerRef}
-                type="button"
-                role="menuitem"
-                aria-label="Move page to section"
-                aria-haspopup="menu"
-                aria-expanded={moveMenuPhase === "opening" || moveMenuPhase === "open"}
-                aria-controls={`page-move-menu-${target.pageId}`}
-                disabled={!canMovePage}
-                onPointerEnter={() => openMoveMenu()}
-                onFocus={() => openMoveMenu()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openMoveMenu();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowRight") return;
-                  event.preventDefault();
-                  openMoveMenu(true);
+              {icon === undefined ? (
+                <NavigationIcon name="icon" />
+              ) : (
+                <NotebookIconGlyph icon={icon} className="navigation-icon" />
+              )}
+              {icon === undefined ? "Choose icon" : `Icon: ${notebookIconLabel(icon)}`}
+              <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
+                ›
+              </span>
+            </button>
+            {target.kind === "section" && (
+              <div className="hierarchy-context-menu__color-control">
+                <div className="hierarchy-context-menu__color-heading">
+                  <label htmlFor={`section-color-${target.sectionId}`}>Section color</label>
+                  <span>{sectionColor ?? "Theme"}</span>
+                </div>
+                <input
+                  id={`section-color-${target.sectionId}`}
+                  type="color"
+                  aria-label="Section color"
+                  title="Choose section color"
+                  value={sectionColor ?? SECTION_COLOR_PICKER_FALLBACK}
+                  disabled={mutationDisabled}
+                  onChange={(event) => onSectionColorChange(event.currentTarget.value)}
+                />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={mutationDisabled || sectionColor === undefined}
+                  onClick={() => onSectionColorChange(undefined)}
+                >
+                  <NavigationIcon name="reset" /> Use theme color
+                </button>
+              </div>
+            )}
+            {target.kind === "page" && (
+              <div
+                ref={moveMenuContainerRef}
+                className="hierarchy-context-menu__move-page"
+                onPointerEnter={cancelMoveMenuClose}
+                onPointerLeave={scheduleMoveMenuClose}
+                onBlur={(event) => {
+                  if (
+                    event.relatedTarget instanceof Node &&
+                    moveMenuContainerRef.current?.contains(event.relatedTarget)
+                  ) {
+                    return;
+                  }
+                  scheduleMoveMenuClose();
                 }}
               >
-                <NavigationIcon name="move" />
-                Move page to section
-                <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
-                  ›
-                </span>
-              </button>
-              {moveMenuPhase !== "closed" && (
-                <div
-                  ref={moveMenuElementRef}
-                  id={`page-move-menu-${target.pageId}`}
-                  className="hierarchy-context-menu__move-page-submenu"
-                  data-page-move-menu-phase={moveMenuPhase}
-                  data-page-move-menu-side={moveMenuPosition.side}
-                  role="menu"
+                <button
+                  ref={moveMenuTriggerRef}
+                  type="button"
+                  role="menuitem"
                   aria-label="Move page to section"
-                  style={moveMenuStyle}
-                  onPointerEnter={cancelMoveMenuClose}
-                  onPointerLeave={scheduleMoveMenuClose}
+                  aria-haspopup="menu"
+                  aria-expanded={moveMenuPhase === "opening" || moveMenuPhase === "open"}
+                  aria-controls={`page-move-menu-${target.pageId}`}
+                  disabled={!canMovePage}
+                  onPointerEnter={() => openMoveMenu()}
+                  onFocus={() => openMoveMenu()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openMoveMenu();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    openMoveMenu(true);
+                  }}
                 >
-                  {moveTargets.map((section) => (
-                    <button
-                      key={section.manifest.id}
-                      type="button"
-                      role="menuitem"
-                      data-section-id={section.manifest.id}
-                      disabled={mutationDisabled}
-                      onClick={() => onMovePage(section.manifest.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === "ArrowLeft" || event.key === "Escape") {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          closeMoveMenu(true);
-                        }
-                      }}
-                    >
-                      <NavigationIcon name="right" />
-                      {section.manifest.title}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            disabled={mutationDisabled || target.index <= 0}
-            onClick={() => onMove(-1)}
-          >
-            <NavigationIcon name="up" /> Move {itemLabel} up
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={mutationDisabled || target.index >= itemCount - 1}
-            onClick={() => onMove(1)}
-          >
-            <NavigationIcon name="down" /> Move {itemLabel} down
-          </button>
-          <button type="button" role="menuitem" disabled={creationDisabled} onClick={onAdd}>
-            <NavigationIcon name="add" /> Add {itemLabel} below
-          </button>
-          <button type="button" role="menuitem" onClick={onCopy}>
-            <NavigationIcon name="copy" /> Copy {itemLabel}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={creationDisabled || !canPaste}
-            onClick={onPaste}
-          >
-            <NavigationIcon name="paste" /> Paste {itemLabel} below
-          </button>
-          <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onDuplicate}>
-            <NavigationIcon name="copy" /> Duplicate {itemLabel}
-          </button>
-          {target.kind === "page" && (
+                  <NavigationIcon name="move" />
+                  Move page to section
+                  <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+                {moveMenuPhase !== "closed" && (
+                  <div
+                    ref={moveMenuElementRef}
+                    id={`page-move-menu-${target.pageId}`}
+                    className="hierarchy-context-menu__move-page-submenu"
+                    data-page-move-menu-phase={moveMenuPhase}
+                    data-page-move-menu-side={moveMenuPosition.side}
+                    role="menu"
+                    aria-label="Move page to section"
+                    style={moveMenuStyle}
+                    onPointerEnter={cancelMoveMenuClose}
+                    onPointerLeave={scheduleMoveMenuClose}
+                  >
+                    {moveTargets.map((section) => (
+                      <button
+                        key={section.manifest.id}
+                        type="button"
+                        role="menuitem"
+                        data-section-id={section.manifest.id}
+                        disabled={mutationDisabled}
+                        onClick={() => onMovePage(section.manifest.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === "ArrowLeft" || event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeMoveMenu(true);
+                          }
+                        }}
+                      >
+                        <NavigationIcon name="right" />
+                        {section.manifest.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
               role="menuitem"
-              disabled={favoriteDisabled}
-              onClick={onFavoriteChange}
+              disabled={mutationDisabled || target.index <= 0}
+              onClick={() => onMove(-1)}
             >
-              <NavigationIcon name={favorite ? "unfavorite" : "favorite"} />{" "}
-              {favorite ? "Remove from favorites" : "Add to favorites"}
+              <NavigationIcon name="up" /> Move {itemLabel} up
             </button>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            disabled={mutationDisabled}
-            title={
-              sectionArchived && !archived
-                ? "This page stays hidden while its section is archived"
-                : undefined
-            }
-            onClick={() => onArchivedChange(!archived)}
-          >
-            <NavigationIcon name={archived ? "unarchive" : "archive"} />{" "}
-            {archived ? "Unarchive" : "Archive"} {itemLabel}
-          </button>
-          <div className="hierarchy-context-menu__separator" role="separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className="hierarchy-context-menu__delete"
-            disabled={mutationDisabled}
-            onClick={onDelete}
-          >
-            <NavigationIcon name="delete" /> Delete {itemLabel}
-          </button>
-        </>
-      )}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={mutationDisabled || target.index >= itemCount - 1}
+              onClick={() => onMove(1)}
+            >
+              <NavigationIcon name="down" /> Move {itemLabel} down
+            </button>
+            <button type="button" role="menuitem" disabled={creationDisabled} onClick={onAdd}>
+              <NavigationIcon name="add" /> Add {itemLabel} below
+            </button>
+            <button type="button" role="menuitem" onClick={onCopy}>
+              <NavigationIcon name="copy" /> Copy {itemLabel}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={creationDisabled || !canPaste}
+              onClick={onPaste}
+            >
+              <NavigationIcon name="paste" /> Paste {itemLabel} below
+            </button>
+            <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onDuplicate}>
+              <NavigationIcon name="copy" /> Duplicate {itemLabel}
+            </button>
+            {target.kind === "page" && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={favoriteDisabled}
+                onClick={onFavoriteChange}
+              >
+                <NavigationIcon name={favorite ? "unfavorite" : "favorite"} />{" "}
+                {favorite ? "Remove from favorites" : "Add to favorites"}
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={mutationDisabled}
+              title={
+                sectionArchived && !archived
+                  ? "This page stays hidden while its section is archived"
+                  : undefined
+              }
+              onClick={() => onArchivedChange(!archived)}
+            >
+              <NavigationIcon name={archived ? "unarchive" : "archive"} />{" "}
+              {archived ? "Unarchive" : "Archive"} {itemLabel}
+            </button>
+            <div className="hierarchy-context-menu__separator" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className="hierarchy-context-menu__delete"
+              disabled={mutationDisabled}
+              onClick={onDelete}
+            >
+              <NavigationIcon name="delete" /> Delete {itemLabel}
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 };

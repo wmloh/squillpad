@@ -210,3 +210,27 @@ test("archives and unarchives pages and sections through the Archived filter at 
     true,
   );
 });
+
+test("keeps a page menu opened near the bottom of a long page list on screen at FHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openNavigation(page);
+  const pages = page.locator(".page-list > li[data-reorder-id]");
+  for (let index = 0; index < 30; index += 1) {
+    const count = await pages.count();
+    await page.getByRole("button", { name: "New page", exact: true }).click();
+    await expect(pages).toHaveCount(count + 1);
+  }
+  const last = pages.last();
+  await last.scrollIntoViewIfNeeded();
+  // The menu must be placed by its full size, not its scaled-down opening-animation size.
+  const menu = await openMenu(page, last);
+  const bounds = await menu.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(1080 - 8 + 0.5);
+  await expect(menu.getByRole("menuitem", { name: "Delete page", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+});

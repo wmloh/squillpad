@@ -95,7 +95,7 @@
   background: var(--app-surface);
 }
 [data-theme="dark"] .canvas-toolbar button:not(:disabled):hover,
-[data-theme="dark"] .canvas-toolbar .radial-toolbar-toggle:has(input:not(:disabled)):hover,
+[data-theme="dark"] .canvas-toolbar .canvas-toolbar-toggle:has(input:not(:disabled)):hover,
 [data-theme="dark"] .canvas-export-menu > summary:hover,
 [data-theme="dark"] .canvas-export-menu[open] > summary,
 [data-theme="dark"] .canvas-tool-menu > summary:hover,
