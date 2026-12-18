@@ -63,6 +63,36 @@ vi.mock("@squillpad/synchronization", async (importOriginal) => ({
   PageSyncClient: TestClient,
 }));
 
+const { storedPages, forgottenPages } = vi.hoisted(() => ({
+  storedPages: new Map<string, unknown>(),
+  forgottenPages: [] as string[],
+}));
+
+// Browser disk storage, kept in memory for these tests.
+vi.mock("./page-content-cache", () => ({
+  PageContentCache: class {
+    readPage(pageId: string) {
+      return Promise.resolve(storedPages.get(pageId));
+    }
+    writePage(pageId: string, page: unknown) {
+      storedPages.set(pageId, page);
+      return Promise.resolve();
+    }
+    forgetPages(pageIds: Iterable<string>) {
+      for (const pageId of pageIds) {
+        storedPages.delete(pageId);
+        forgottenPages.push(pageId);
+      }
+      return Promise.resolve();
+    }
+    retainOnly() {
+      return Promise.resolve();
+    }
+  },
+  setActivePageContentCache: () => undefined,
+  clearNotebookPageContent: () => Promise.resolve(),
+}));
+
 const sectionId = "123e4567-e89b-42d3-a456-426614174000";
 const firstId = "223e4567-e89b-42d3-a456-426614174001";
 const secondId = "323e4567-e89b-42d3-a456-426614174002";
@@ -279,6 +309,99 @@ it("writes described canvas changes by ID and replaces the page when the documen
     });
     expect(fallback).toHaveBeenCalledTimes(1);
     expect(materializePageDocument(shared).canvas).toEqual([moved]);
+  } finally {
+    await update(() => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reads only viewed pages, uses stored copies without the host and releases unviewed pages", async () => {
+  clients.clear();
+  storedPages.clear();
+  forgottenPages.length = 0;
+  const thirdId = "623e4567-e89b-42d3-a456-426614174005";
+  const pages = [...manifests, { ...manifests[0]!, id: thirdId, title: thirdId }];
+  const threePages: NotebookHierarchy = {
+    ...hierarchy,
+    sections: [
+      {
+        manifest: { ...hierarchy.sections[0]!.manifest, pageIds: pages.map(({ id }) => id) },
+        pages,
+      },
+    ],
+  };
+  const requested: string[] = [];
+  let online = true;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const manifest = pages.find(({ id }) => typeof input === "string" && input.endsWith(id))!;
+    requested.push(manifest.id);
+    if (!online) throw new TypeError("Failed to fetch");
+    return Response.json({ manifest, canvas: [block], markdown: {} } satisfies PageData);
+  });
+  let live!: ReturnType<typeof useLivePages>;
+  function Harness({ pageId, notebook }: { pageId: string; notebook: NotebookHierarchy }) {
+    live = useLivePages({
+      hierarchy: notebook,
+      selection: { sectionId, pageId },
+      synchronizationGeneration: "fixture",
+      cachePrincipal: "guest",
+      pictureInPictures: [],
+      clientReadOnly: true,
+      clientReadOnlyRef: useRef(true),
+      clientHostingStoppedRef: useRef(false),
+      hostSessionRef: useRef(false),
+      handleRemoteHostStopped: noop,
+      handleRemoteHostDisconnected: noop,
+      handleRemoteHostReconnected: noop,
+      setError: noop,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const show = (pageId: string, notebook = threePages) =>
+    update(() => root.render(<Harness pageId={pageId} notebook={notebook} />));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await show(firstId);
+    expect(requested).toEqual([firstId]);
+    expect(Object.keys(live.pages)).toEqual([firstId]);
+    expect(live.readyPageIds.has(firstId)).toBe(true);
+
+    await show(secondId);
+    expect(requested).toEqual([firstId, secondId]);
+    expect(Object.keys(live.pages)).toEqual([secondId]);
+    expect([...storedPages.keys()]).toEqual([firstId, secondId]);
+
+    online = false;
+    await show(firstId);
+    expect(Object.keys(live.pages)).toEqual([firstId]);
+    expect(live.pages[firstId]?.canvas).toEqual([block]);
+    expect(live.readyPageIds.has(firstId)).toBe(true);
+
+    // Never opened in this browser, so it waits for the host.
+    await show(thirdId);
+    expect(live.unavailablePageIds.has(thirdId)).toBe(true);
+    expect(live.pages[thirdId]).toBeUndefined();
+    online = true;
+    await update(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(live.unavailablePageIds.has(thirdId)).toBe(false);
+    expect(live.readyPageIds.has(thirdId)).toBe(true);
+
+    await show(thirdId, {
+      ...threePages,
+      sections: [
+        {
+          manifest: { ...threePages.sections[0]!.manifest, pageIds: [firstId, thirdId] },
+          pages: pages.filter(({ id }) => id !== secondId),
+        },
+      ],
+    });
+    expect(forgottenPages).toEqual([secondId]);
+    expect([...storedPages.keys()]).toEqual([firstId, thirdId]);
+    expect(clients.size).toBe(0);
   } finally {
     await update(() => root.unmount());
     vi.restoreAllMocks();

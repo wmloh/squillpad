@@ -42,6 +42,8 @@ export interface PageWorkspaceProps {
   readonly pictureInPictures: readonly PictureInPictureView[];
   readonly session: CanvasSession;
   readonly pageReady: boolean;
+  /** The page is not stored in this browser and the host cannot be reached. */
+  readonly pageUnavailable?: boolean;
   readonly mutationDisabled: boolean;
   readonly busy: boolean;
   readonly clientReadOnly: boolean;
@@ -116,6 +118,7 @@ export function PageWorkspace({
   pictureInPictures,
   session,
   pageReady,
+  pageUnavailable = false,
   mutationDisabled,
   busy,
   clientReadOnly,
@@ -243,7 +246,11 @@ export function PageWorkspace({
           </div>
           {selectedPageData === undefined || !pageReady ? (
             <div className="canvas-placeholder">
-              <p>Preparing synchronized page…</p>
+              <p>
+                {pageUnavailable
+                  ? "This page has not been opened in this browser, so it is unavailable until the host can be reached."
+                  : "Preparing synchronized page…"}
+              </p>
             </div>
           ) : (
             <SpatialCanvas

@@ -1,5 +1,6 @@
 import type { RestorableImageAsset } from "@squillpad/ui";
 import { accessHeaders } from "./host-access";
+import { activePageContentCache } from "./page-content-cache";
 
 const imageAssetCache = new Map<string, Promise<Blob>>();
 
@@ -16,10 +17,21 @@ export function fetchImageAsset(sectionId: string, pageId: string, asset: string
   const path = `/api/pages/${sectionId}/${pageId}/assets/${filename}`;
   const cached = imageAssetCache.get(path);
   if (cached !== undefined) return cached;
-  const pending = fetch(path, { headers: accessHeaders() }).then(async (response) => {
-    if (!response.ok) throw new Error(`Could not load image asset (${response.status})`);
-    return response.blob();
-  });
+  const cache = activePageContentCache();
+  const pending = fetch(path, { headers: accessHeaders() }).then(
+    async (response) => {
+      if (!response.ok) throw new Error(`Could not load image asset (${response.status})`);
+      const blob = await response.blob();
+      void cache?.writeAsset(pageId, asset, blob);
+      return blob;
+    },
+    // Without the host, show the bytes stored when this page was last viewed, if any.
+    async (reason: unknown) => {
+      const stored = await cache?.readAsset(pageId, asset);
+      if (stored === undefined) throw reason;
+      return stored;
+    },
+  );
   imageAssetCache.set(path, pending);
   void pending.catch(() => {
     if (imageAssetCache.get(path) === pending) imageAssetCache.delete(path);
@@ -47,6 +59,7 @@ export async function uploadImageAsset(
     );
   }
   imageAssetCache.set(`/api/pages/${sectionId}/${pageId}/${result.asset}`, Promise.resolve(blob));
+  void activePageContentCache()?.writeAsset(pageId, result.asset, blob);
   return result.asset;
 }
 

@@ -25,10 +25,32 @@ import { errorMessage, requestJson, withRepositoryOperationRetry } from "./host-
 import { LatestValuePublisher } from "./latest-value-publisher";
 import { LivePageRetention } from "./live-page-retention";
 import { forgetPageImageAssets } from "./page-assets";
+import {
+  clearNotebookPageContent,
+  PageContentCache,
+  setActivePageContentCache,
+} from "./page-content-cache";
 
 const LIVE_PREVIEW_INTERVAL_MS = 1_000 / 30;
 /** Delay after navigation before inactive live pages are considered for release. */
 const LIVE_PAGE_RELEASE_DELAY_MS = 250;
+
+/** Where a resident page projection came from: the host, or this browser's stored copy. */
+type PageSource = "host" | "offline";
+
+interface LoadedPage {
+  readonly page: PageData;
+  readonly source: PageSource;
+}
+
+/** The host is unreachable and this browser has no stored copy of the page. */
+class PageUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("This page is unavailable until the host can be reached.", options);
+    this.name = "PageUnavailableError";
+  }
+}
+
 function withoutKeys<Value>(
   record: Readonly<Record<string, Value>>,
   keys: ReadonlySet<string>,
@@ -40,6 +62,8 @@ interface LivePageOptions {
   readonly hierarchy: NotebookHierarchy | undefined;
   readonly selection: Selection;
   readonly synchronizationGeneration: string | undefined;
+  /** The profile or access role stored page copies belong to; undefined while unknown. */
+  readonly cachePrincipal?: string | undefined;
   readonly persistenceRevision?: number | undefined;
   readonly pictureInPictures: readonly PictureInPictureView[];
   readonly clientReadOnly: boolean;
@@ -57,6 +81,7 @@ export function useLivePages({
   hierarchy,
   selection,
   synchronizationGeneration,
+  cachePrincipal,
   persistenceRevision,
   pictureInPictures,
   clientReadOnly,
@@ -82,6 +107,10 @@ export function useLivePages({
   >({});
   const [savingPage, setSavingPage] = useState<{ readonly id: string }>();
   const [readyPageIds, setReadyPageIds] = useState<ReadonlySet<string>>(new Set());
+  /** Selected or referenced pages that could be read neither from the host nor this browser. */
+  const [unavailablePageIds, setUnavailablePageIds] = useState<ReadonlySet<string>>(new Set());
+  /** Counts network recoveries so unavailable pages are requested again. */
+  const [onlineRevision, setOnlineRevision] = useState(0);
   const [laserPointersByPage, setLaserPointersByPage] = useState<
     Readonly<Record<string, readonly LaserPointer[]>>
   >({});
@@ -92,7 +121,9 @@ export function useLivePages({
   const knownPageIdsRef = useRef<ReadonlySet<string>>(new Set());
   const selectionRef = useRef(selection);
   const pagesRef = useRef<Readonly<Record<string, PageData>>>({});
-  const pageFetchesRef = useRef(new Map<string, Promise<PageData>>());
+  const pageFetchesRef = useRef(new Map<string, Promise<LoadedPage>>());
+  const pageSourcesRef = useRef(new Map<string, PageSource>());
+  const contentCacheRef = useRef<PageContentCache | undefined>(undefined);
   const livePagesRef = useRef(new Map<string, LivePage>());
   const livePageRetentionRef = useRef(new LivePageRetention());
   /** Pages with an in-flight operation that needs their live connection, by count. */
@@ -164,6 +195,7 @@ export function useLivePages({
         pendingSynchronizedMarkdownRef.current.delete(pageId);
         pageEditVersionsRef.current.delete(pageId);
         pageFetchesRef.current.delete(pageId);
+        pageSourcesRef.current.delete(pageId);
         const livePage = livePagesRef.current.get(pageId);
         livePagesRef.current.delete(pageId);
         livePageRetentionRef.current.forget(pageId);
@@ -173,9 +205,15 @@ export function useLivePages({
       if (laserPageRef.current !== undefined && deleted.has(laserPageRef.current)) {
         laserPageRef.current = undefined;
       }
+      void contentCacheRef.current?.forgetPages(deleted);
       pagesRef.current = withoutKeys(pagesRef.current, deleted);
       setPages(pagesRef.current);
       setReadyPageIds((current) => new Set([...current].filter((id) => !deleted.has(id))));
+      setUnavailablePageIds((current) =>
+        [...current].some((id) => deleted.has(id))
+          ? new Set([...current].filter((id) => !deleted.has(id)))
+          : current,
+      );
       setSyncStatuses((current) => withoutKeys(current, deleted));
       setSaveProgressByPage((current) => withoutKeys(current, deleted));
       setLaserPointersByPage((current) => withoutKeys(current, deleted));
@@ -185,12 +223,58 @@ export function useLivePages({
     }
   }, [hierarchy]);
 
-  const loadCachedPage = useCallback((sectionId: string, pageId: string): Promise<PageData> => {
-    const cached = pagesRef.current[pageId];
-    if (cached !== undefined) return Promise.resolve(cached);
+  const projectId = hierarchy?.notebook.projectId;
+  useEffect(() => {
+    if (
+      projectId === undefined ||
+      synchronizationGeneration === undefined ||
+      cachePrincipal === undefined
+    )
+      return;
+    const cache = new PageContentCache({
+      projectId,
+      generation: synchronizationGeneration,
+      principal: cachePrincipal,
+    });
+    contentCacheRef.current = cache;
+    setActivePageContentCache(cache);
+    // Copies from a replaced notebook, another profile or since-deleted pages are obsolete.
+    void cache.retainOnly(knownPageIdsRef.current);
+    return () => {
+      if (contentCacheRef.current !== cache) return;
+      contentCacheRef.current = undefined;
+      setActivePageContentCache(undefined);
+    };
+  }, [cachePrincipal, projectId, synchronizationGeneration]);
+
+  useEffect(() => {
+    const recovered = () => setOnlineRevision((revision) => revision + 1);
+    window.addEventListener("online", recovered);
+    return () => window.removeEventListener("online", recovered);
+  }, []);
+
+  /**
+   * Reads one page from the host, storing a copy for offline viewing. Without a network
+   * connection the stored copy is used instead. Concurrent requests for a page share one read.
+   */
+  const loadPage = useCallback((sectionId: string, pageId: string): Promise<LoadedPage> => {
     const pending = pageFetchesRef.current.get(pageId);
     if (pending !== undefined) return pending;
-    const request = fetchPage(sectionId, pageId);
+    const cache = contentCacheRef.current;
+    const request = fetchPage(sectionId, pageId).then(
+      (page): LoadedPage => {
+        void cache?.writePage(pageId, page);
+        return { page, source: "host" };
+      },
+      async (reason: unknown): Promise<LoadedPage> => {
+        // Fetch rejects with a TypeError only when the host cannot be reached; a refusal such as
+        // a deleted page or revoked access must not be masked by an older copy.
+        if (!(reason instanceof TypeError)) throw reason;
+        const stored = await cache?.readPage(pageId);
+        if (stored === undefined) throw new PageUnavailableError({ cause: reason });
+        return { page: stored, source: "offline" };
+      },
+    );
     pageFetchesRef.current.set(pageId, request);
     const clear = () => {
       if (pageFetchesRef.current.get(pageId) === request) pageFetchesRef.current.delete(pageId);
@@ -198,33 +282,114 @@ export function useLivePages({
     void request.then(clear, clear);
     return request;
   }, []);
+
+  /** Pages whose projection a view needs: the selected page and reference views. */
+  const viewedPageIds = useCallback((): Set<string> => {
+    const viewed = new Set<string>(pictureInPicturesRef.current.map((view) => view.pageId));
+    const selected = selectionRef.current.pageId;
+    if (selected !== undefined) viewed.add(selected);
+    return viewed;
+  }, []);
+
+  const admitPage = useCallback((pageId: string, { page, source }: LoadedPage) => {
+    pagesRef.current = { ...pagesRef.current, [pageId]: page };
+    pageSourcesRef.current.set(pageId, source);
+    setPages(pagesRef.current);
+    setUnavailablePageIds((current) => {
+      if (!current.has(pageId)) return current;
+      const next = new Set(current);
+      next.delete(pageId);
+      return next;
+    });
+  }, []);
+
+  const markPageUnavailable = useCallback((pageId: string) => {
+    setUnavailablePageIds((current) =>
+      current.has(pageId) ? current : new Set(current).add(pageId),
+    );
+  }, []);
+
+  /**
+   * Drops projections no view or live page needs. Their content stays in browser storage, and
+   * a page is read again when it is next opened.
+   */
+  const evictInactiveProjections = useCallback(() => {
+    const retained = viewedPageIds();
+    for (const pageId of livePagesRef.current.keys()) retained.add(pageId);
+    for (const pageId of pendingMarkdownRef.current.keys()) retained.add(pageId);
+    const evicted = new Set(Object.keys(pagesRef.current).filter((id) => !retained.has(id)));
+    if (evicted.size === 0) return;
+    for (const pageId of evicted) {
+      pageSourcesRef.current.delete(pageId);
+      forgetPageImageAssets(pageId);
+    }
+    pagesRef.current = withoutKeys(pagesRef.current, evicted);
+    setPages(pagesRef.current);
+    setReadyPageIds((current) =>
+      [...current].some((id) => evicted.has(id))
+        ? new Set([...current].filter((id) => !evicted.has(id)))
+        : current,
+    );
+  }, [viewedPageIds]);
+
+  // Read-only views and reference views read page content without a live connection.
   useEffect(() => {
     if (hierarchy === undefined) return;
     let cancelled = false;
-    for (const section of hierarchy.sections) {
-      for (const page of section.pages) {
-        if (pagesRef.current[page.id] !== undefined) continue;
-        void loadCachedPage(section.manifest.id, page.id)
-          .then((next) => {
-            if (
-              cancelled ||
-              !knownPageIdsRef.current.has(page.id) ||
-              pagesRef.current[page.id] !== undefined
-            )
-              return;
-            pagesRef.current = { ...pagesRef.current, [page.id]: next };
-            setPages(pagesRef.current);
-            if (clientReadOnlyRef.current) {
-              setReadyPageIds((current) => new Set(current).add(page.id));
-            }
-          })
-          .catch(() => undefined);
+    const targets = pictureInPictures.map(({ sectionId, pageId }) => ({ sectionId, pageId }));
+    if (selection.sectionId !== undefined && selection.pageId !== undefined)
+      targets.push({ sectionId: selection.sectionId, pageId: selection.pageId });
+    for (const { sectionId, pageId } of targets) {
+      if (pagesRef.current[pageId] !== undefined) {
+        if (clientReadOnlyRef.current)
+          setReadyPageIds((current) =>
+            current.has(pageId) ? current : new Set(current).add(pageId),
+          );
+        continue;
       }
+      // An editable selected page loads through its live connection.
+      if (!clientReadOnlyRef.current && pageId === selection.pageId) continue;
+      void loadPage(sectionId, pageId).then(
+        (loaded) => {
+          if (
+            cancelled ||
+            !knownPageIdsRef.current.has(pageId) ||
+            pagesRef.current[pageId] !== undefined ||
+            !viewedPageIds().has(pageId)
+          )
+            return;
+          admitPage(pageId, loaded);
+          if (clientReadOnlyRef.current) setReadyPageIds((current) => new Set(current).add(pageId));
+        },
+        (reason: unknown) => {
+          if (cancelled || !knownPageIdsRef.current.has(pageId)) return;
+          if (reason instanceof PageUnavailableError) markPageUnavailable(pageId);
+          else setError(errorMessage(reason));
+        },
+      );
     }
     return () => {
       cancelled = true;
     };
-  }, [clientReadOnlyRef, hierarchy, loadCachedPage]);
+  }, [
+    admitPage,
+    clientReadOnly,
+    clientReadOnlyRef,
+    hierarchy,
+    loadPage,
+    markPageUnavailable,
+    onlineRevision,
+    persistenceRevision,
+    pictureInPictures,
+    selection.pageId,
+    selection.sectionId,
+    setError,
+    viewedPageIds,
+  ]);
+
+  useEffect(() => {
+    evictInactiveProjections();
+  }, [evictInactiveProjections, pictureInPictures, selection.pageId]);
 
   const markPageDirty = useCallback((pageId: string) => {
     const projectId = hierarchyRef.current?.notebook.projectId;
@@ -263,15 +428,26 @@ export function useLivePages({
     if (sectionId === undefined || pageId === undefined || livePagesRef.current.has(pageId)) return;
     if (clientReadOnlyRef.current) return;
     let cancelled = false;
-    void loadCachedPage(sectionId, pageId)
-      .then((page) => {
+    const resident = pagesRef.current[pageId];
+    // A copy read while the host was unreachable is replaced by current host content if possible.
+    const loading =
+      resident !== undefined && pageSourcesRef.current.get(pageId) === "host"
+        ? Promise.resolve<LoadedPage>({ page: resident, source: "host" })
+        : loadPage(sectionId, pageId);
+    void loading
+      .then((loaded) => {
         if (cancelled || !knownPageIdsRef.current.has(pageId) || livePagesRef.current.has(pageId))
           return;
-        if (pagesRef.current[pageId] === undefined) {
-          pagesRef.current = { ...pagesRef.current, [pageId]: page };
-          setPages(pagesRef.current);
-        }
+        const { page } = loaded;
+        if (pagesRef.current[pageId] !== page) admitPage(pageId, loaded);
         if (clientReadOnlyRef.current) return;
+        // A page shown read-only becomes editable only once its live document is ready.
+        setReadyPageIds((current) => {
+          if (!current.has(pageId)) return current;
+          const next = new Set(current);
+          next.delete(pageId);
+          return next;
+        });
         const document = createPageDocument();
         const recordPageEdit = () => markPageDirty(pageId);
         document.on("update", recordPageEdit);
@@ -316,8 +492,10 @@ export function useLivePages({
         });
         const disposeStatusObserver = client.subscribe((status) => {
           setSyncStatuses((current) => ({ ...current, [pageId]: status }));
-          if (status === "project-reloaded" || status === "session-revoked")
-            window.location.reload();
+          if (status === "project-reloaded") window.location.reload();
+          // Revoked access also removes this browser's stored copies of the notebook.
+          if (status === "session-revoked")
+            void clearNotebookPageContent(projectId).finally(() => window.location.reload());
           if (status === "host-stopped" || status === "host-disconnected") {
             if (!hostSessionRef.current) {
               setReadyPageIds((current) => new Set([...current, ...Object.keys(pagesRef.current)]));
@@ -356,12 +534,15 @@ export function useLivePages({
         });
       })
       .catch((reason: unknown) => {
-        if (!cancelled && knownPageIdsRef.current.has(pageId)) setError(errorMessage(reason));
+        if (cancelled || !knownPageIdsRef.current.has(pageId)) return;
+        if (reason instanceof PageUnavailableError) markPageUnavailable(pageId);
+        else setError(errorMessage(reason));
       });
     return () => {
       cancelled = true;
     };
   }, [
+    admitPage,
     // Reconnecting after a host interruption opens a page selected while it was read-only.
     clientReadOnly,
     clientReadOnlyRef,
@@ -373,8 +554,10 @@ export function useLivePages({
     handleRemoteHostStopped,
     hierarchy,
     livePageReleases,
-    loadCachedPage,
+    loadPage,
     markPageDirty,
+    markPageUnavailable,
+    onlineRevision,
     selection.pageId,
     selection.sectionId,
     synchronizationGeneration,
@@ -496,6 +679,10 @@ export function useLivePages({
       geometryPublisherRef.current?.cancel(pageId);
       disposeLivePage(livePage);
       forgetPageImageAssets(pageId);
+      // Keep the latest content for offline viewing before dropping it from memory.
+      const projection = pagesRef.current[pageId];
+      if (projection !== undefined) void contentCacheRef.current?.writePage(pageId, projection);
+      evictInactiveProjections();
       const released = new Set([pageId]);
       setReadyPageIds((current) =>
         current.has(pageId) ? new Set([...current].filter((id) => id !== pageId)) : current,
@@ -505,7 +692,7 @@ export function useLivePages({
       setGeometryPreviewsByPage((current) => withoutKeys(current, released));
       setLivePageReleases((count) => count + 1);
     },
-    [releasableLivePageIds],
+    [evictInactiveProjections, releasableLivePageIds],
   );
 
   const releaseInactiveLivePages = useCallback(() => {
@@ -574,6 +761,7 @@ export function useLivePages({
       geometryPublisherRef.current?.destroy();
       livePagesRef.current.clear();
       pageFetchesRef.current.clear();
+      pageSourcesRef.current.clear();
       pendingMarkdownRef.current.clear();
       pendingSynchronizedMarkdownRef.current.clear();
       pageEditVersionsRef.current.clear();
@@ -784,6 +972,7 @@ export function useLivePages({
   return {
     pages,
     readyPageIds,
+    unavailablePageIds,
     syncStatuses,
     saveStatuses,
     saveProgressByPage,

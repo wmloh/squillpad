@@ -60,6 +60,7 @@ import {
   withRepositoryOperationRetry,
 } from "./host-api";
 import { fetchImageAsset, uploadImageAsset, restoreImageAssets } from "./page-assets";
+import { clearNotebookPageContent } from "./page-content-cache";
 import { pageStatusKey, useLivePages } from "./useLivePages";
 import { useProjectEvents } from "./useProjectEvents";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
@@ -428,53 +429,6 @@ export function App() {
     clientReadOnlyRef.current = clientHostingStoppedRef.current;
   }, []);
   const {
-    pages,
-    readyPageIds,
-    syncStatuses,
-    saveStatuses,
-    saveProgressByPage,
-    savingPageId,
-    saveCurrentPage,
-    updatePage,
-    updateMarkdown,
-    updateLaserPointers,
-    updateGeometryPreview,
-    receiveLiveEdits,
-    laserPointersByPage,
-    geometryPreviewsByPage,
-  } = useLivePages({
-    hierarchy,
-    selection,
-    synchronizationGeneration,
-    persistenceRevision: eventRevisions.persistence,
-    pictureInPictures,
-    clientReadOnly,
-    clientReadOnlyRef,
-    clientHostingStoppedRef,
-    hostSessionRef,
-    handleRemoteHostStopped,
-    handleRemoteHostDisconnected,
-    handleRemoteHostReconnected,
-    setError,
-  });
-  const unacknowledgedPageIds = Object.keys(saveProgressByPage).filter((pageId) =>
-    hasUnacknowledgedEdits(saveProgressByPage[pageId]),
-  );
-  const hasUnacknowledgedPages = unacknowledgedPageIds.length > 0;
-  const browserOnlyChanges = unacknowledgedPageIds.some(
-    (pageId) => syncStatuses[pageId] !== "synchronized",
-  );
-  // Leaving now would strand edits the host has not confirmed in this browser's storage.
-  useEffect(() => {
-    if (!hasUnacknowledgedPages) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasUnacknowledgedPages]);
-  const {
     applicationPreferences,
     setApplicationPreferences,
     authenticatedUsername,
@@ -503,6 +457,61 @@ export function App() {
     profileHomeBoardPins,
     saveProfileHomeBoardPins,
   } = useProfilePreferences({ clientReadOnly, clientReadOnlyRef, setBusy, setError });
+  const {
+    pages,
+    readyPageIds,
+    unavailablePageIds,
+    syncStatuses,
+    saveStatuses,
+    saveProgressByPage,
+    savingPageId,
+    saveCurrentPage,
+    updatePage,
+    updateMarkdown,
+    updateLaserPointers,
+    updateGeometryPreview,
+    receiveLiveEdits,
+    laserPointersByPage,
+    geometryPreviewsByPage,
+  } = useLivePages({
+    hierarchy,
+    selection,
+    synchronizationGeneration,
+    // The session is known before the hierarchy, which the page content cache also waits for.
+    cachePrincipal:
+      authenticatedUsername !== undefined
+        ? `profile:${authenticatedUsername}`
+        : hostSession
+          ? "host"
+          : "guest",
+    persistenceRevision: eventRevisions.persistence,
+    pictureInPictures,
+    clientReadOnly,
+    clientReadOnlyRef,
+    clientHostingStoppedRef,
+    hostSessionRef,
+    handleRemoteHostStopped,
+    handleRemoteHostDisconnected,
+    handleRemoteHostReconnected,
+    setError,
+  });
+  const unacknowledgedPageIds = Object.keys(saveProgressByPage).filter((pageId) =>
+    hasUnacknowledgedEdits(saveProgressByPage[pageId]),
+  );
+  const hasUnacknowledgedPages = unacknowledgedPageIds.length > 0;
+  const browserOnlyChanges = unacknowledgedPageIds.some(
+    (pageId) => syncStatuses[pageId] !== "synchronized",
+  );
+  // Leaving now would strand edits the host has not confirmed in this browser's storage.
+  useEffect(() => {
+    if (!hasUnacknowledgedPages) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnacknowledgedPages]);
   const pageShortcuts = usePageShortcuts({
     hierarchy,
     selectedPageId: selectedPage?.id,
@@ -1221,6 +1230,7 @@ export function App() {
   const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
   const logout = async () => {
     invalidateProfileSession();
+    if (hierarchy !== undefined) await clearNotebookPageContent(hierarchy.notebook.projectId);
     await fetch("/api/auth/logout", { method: "POST", headers: accessHeaders() }).catch(
       () => undefined,
     );
@@ -1543,6 +1553,11 @@ export function App() {
                   pictureInPictures={pictureInPictures}
                   session={canvasSessionRef.current}
                   pageReady={selectedPage !== undefined && readyPageIds.has(selectedPage.id)}
+                  pageUnavailable={
+                    selectedPage !== undefined &&
+                    selectedPageData === undefined &&
+                    unavailablePageIds.has(selectedPage.id)
+                  }
                   mutationDisabled={mutationDisabled}
                   busy={busy}
                   clientReadOnly={clientReadOnly}
