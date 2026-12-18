@@ -33,12 +33,21 @@ describe("drawing preferences", () => {
     expect(DEFAULT_DRAWING_PREFERENCES.highlighter.color).toBe(INK_PALETTE[0]);
   });
 
-  it("hides the fullscreen minimap until it is switched on", () => {
+  it("keeps the minimap and left-handed mode off until they are switched on", () => {
     expect(DEFAULT_DRAWING_PREFERENCES.minimapEnabled).toBe(false);
+    expect(DEFAULT_DRAWING_PREFERENCES.leftHandedMode).toBe(false);
     const load = (stored: object) =>
-      loadDrawingPreferences({ getItem: () => JSON.stringify(stored) }).minimapEnabled;
-    expect(load({ ...DEFAULT_DRAWING_PREFERENCES, minimapEnabled: true })).toBe(true);
-    expect(load({ radialToolbarEnabled: false })).toBe(false);
+      loadDrawingPreferences({ getItem: () => JSON.stringify(stored) });
+    const switchedOn = load({
+      ...DEFAULT_DRAWING_PREFERENCES,
+      minimapEnabled: true,
+      leftHandedMode: true,
+    });
+    expect(switchedOn.minimapEnabled).toBe(true);
+    expect(switchedOn.leftHandedMode).toBe(true);
+    const older = load({ radialToolbarEnabled: false });
+    expect(older.minimapEnabled).toBe(false);
+    expect(older.leftHandedMode).toBe(false);
   });
 
   it("enables the fullscreen radial toolbar by default", () => {

@@ -386,10 +386,10 @@
 .canvas-touch-override {
   position: absolute;
   z-index: 1000;
-  right: 1rem;
-  bottom: 1rem;
-  width: 6.5rem;
-  height: 6.5rem;
+  bottom: var(--canvas-control-margin, 0.75rem);
+  left: var(--canvas-control-margin, 0.75rem);
+  width: var(--canvas-touch-release-size, 6.5rem);
+  height: var(--canvas-touch-release-size, 6.5rem);
   padding: 0;
   border: 1px solid currentColor;
   border-radius: 50%;
@@ -413,6 +413,10 @@
     opacity var(--ui-motion-feedback) ease,
     transform var(--ui-motion-feedback) ease,
     box-shadow var(--ui-motion-feedback) ease;
+}
+[data-control-side="right"] .canvas-touch-override {
+  right: var(--canvas-control-margin, 0.75rem);
+  left: auto;
 }
 .canvas-touch-override.is-held,
 .canvas-touch-override:active {

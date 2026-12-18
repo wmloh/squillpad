@@ -35,6 +35,7 @@ export function ActiveLayerPicker({ layers, active, onActivate, onShowPanel }: P
     <div
       ref={root}
       className="active-layer-picker"
+      data-open={open || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && open) {
           event.preventDefault();

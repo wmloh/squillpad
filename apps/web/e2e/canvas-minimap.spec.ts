@@ -45,7 +45,7 @@ test("toggles the fullscreen minimap and navigates by click and drag at QHD", as
   await expect(minimap).toHaveCount(0);
 
   // The switch follows the history group, the radial toolbar switch lives in Settings, and the
-  // map shows bottom-right.
+  // map shows bottom-left.
   await expect(
     page.locator(".canvas-toolbar.is-fullscreen > .canvas-history-group + .canvas-minimap-toggle"),
   ).toBeVisible();
@@ -56,7 +56,7 @@ test("toggles the fullscreen minimap and navigates by click and drag at QHD", as
   const map = await minimap.boundingBox();
   const surface = await canvas.boundingBox();
   if (map === null || surface === null) throw new Error("Minimap bounds are unavailable");
-  expect(surface.x + surface.width - (map.x + map.width)).toBeLessThan(24);
+  expect(map.x - surface.x).toBeLessThan(24);
   expect(surface.y + surface.height - (map.y + map.height)).toBeLessThan(24);
 
   // A click centers the view there without drawing, even with the Rectangle tool active. The
@@ -99,4 +99,59 @@ test("toggles the fullscreen minimap and navigates by click and drag at QHD", as
   await expect(minimap).toBeVisible();
   await toggle.uncheck();
   await expect(minimap).toHaveCount(0);
+});
+
+test("stacks the layers panel, minimap and bottom row on the right in left-handed mode at UWQHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  const panel = page.getByLabel("Page layers");
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await panel.getByRole("button", { name: "New layer", exact: true }).click();
+  await panel.getByLabel("Layer name").press("Enter");
+  await panel.getByRole("button", { name: "Close layers" }).click();
+
+  const settings = page.locator(".section-settings > summary");
+  await settings.click();
+  for (const name of ["Touch input lock", "Left-handed mode"]) {
+    const setting = page.getByRole("checkbox", { name, exact: true });
+    await setting.press("Space");
+    await expect(setting).toBeChecked();
+  }
+  await settings.click();
+  await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
+  await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Show canvas minimap", exact: true }).check();
+  const minimap = page.getByRole("group", { name: "Canvas minimap", exact: true });
+  await expect(minimap).toHaveClass(/\bis-open\b/u);
+  await settleFrames(page);
+
+  const bounds = async (locator: ReturnType<Page["locator"]>) => {
+    const box = await locator.boundingBox();
+    if (box === null) throw new Error("Control bounds are unavailable");
+    return box;
+  };
+  const surface = await bounds(canvas);
+  const release = await bounds(
+    page.getByRole("button", { name: "Hold to enable canvas touch interactions" }),
+  );
+  const picker = await bounds(page.getByRole("button", { name: /Drawing on/ }));
+  const map = await bounds(minimap);
+  const right = surface.x + surface.width;
+  // The release takes the bottom-right corner with the picker beside it on the left, bottoms level.
+  expect(right - (release.x + release.width)).toBeLessThan(24);
+  expect(surface.y + surface.height - (release.y + release.height)).toBeLessThan(24);
+  expect(picker.x + picker.width).toBeLessThanOrEqual(release.x);
+  expect(Math.abs(picker.y + picker.height - (release.y + release.height))).toBeLessThan(2);
+  // The minimap sits above that row, and the panel on its default side stays above the minimap.
+  expect(right - (map.x + map.width)).toBeLessThan(24);
+  expect(map.y + map.height).toBeLessThanOrEqual(release.y);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await expect(panel).toHaveAttribute("data-phase", "open");
+  await expect(panel).toHaveAttribute("data-dock", "right");
+  const open = await bounds(panel);
+  expect(right - (open.x + open.width)).toBeLessThan(24);
+  expect(open.y + open.height).toBeLessThanOrEqual(map.y);
 });

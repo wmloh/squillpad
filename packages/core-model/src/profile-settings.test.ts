@@ -99,6 +99,12 @@ describe("profile settings format", () => {
         settings.drawing.minimapEnabled = "yes";
       }),
     },
+    {
+      name: "a non-boolean left-handed mode",
+      settings: settingsWith((settings) => {
+        settings.drawing.leftHandedMode = 1;
+      }),
+    },
   ])("rejects $name", ({ settings }) => {
     expect(isProfileSettings(settings)).toBe(false);
   });
@@ -120,11 +126,12 @@ describe("profile settings format", () => {
     expect(isProfileSettings(settings)).toBe(true);
   });
 
-  it("accepts a saved minimap switch", () => {
+  it("accepts saved minimap and left-handed mode switches", () => {
     expect(
       isProfileSettings(
         settingsWith((settings) => {
           settings.drawing.minimapEnabled = true;
+          settings.drawing.leftHandedMode = true;
         }),
       ),
     ).toBe(true);

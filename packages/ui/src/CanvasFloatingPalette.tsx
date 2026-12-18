@@ -121,13 +121,22 @@ export function CanvasFloatingPalette({
     );
   }, [phase]);
 
-  // Keep a remembered position on screen as the viewport resizes or the palette grows.
+  // Keep a remembered position on screen as the viewport resizes or the palette grows. Without
+  // one, publish the height so the stylesheet keeps the default place beside the layers panel on
+  // screen.
   const savedPosition = layout.position;
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const parent = panel?.offsetParent;
     if (phase === "closed" || panel === null || !(parent instanceof HTMLElement)) return;
-    if (savedPosition === undefined) return;
+    if (savedPosition === undefined) {
+      const publish = () =>
+        panel.style.setProperty("--floating-palette-height", `${panel.offsetHeight}px`);
+      publish();
+      const observer = new ResizeObserver(publish);
+      observer.observe(panel);
+      return () => observer.disconnect();
+    }
     const reclamp = () => {
       if (dragRef.current !== undefined) return;
       const next = clampFloatingPalettePosition(

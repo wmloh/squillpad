@@ -104,6 +104,11 @@ export interface ProfileDrawingPreferences {
   readonly radialToolbarEnabled: boolean;
   /** Shows the fullscreen canvas minimap; optional while reading settings written before it. */
   readonly minimapEnabled?: boolean;
+  /**
+   * Moves the canvas layers panel default, minimap, touch release and layer picker to the right;
+   * optional while reading settings written before it.
+   */
+  readonly leftHandedMode?: boolean;
   readonly eraserMode: ProfileEraserMode;
   readonly eraserWidth: number;
   readonly shape: ShapeStyle;
@@ -480,7 +485,7 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
     ],
     path,
     issues,
-    ["minimapEnabled", "table"],
+    ["leftHandedMode", "minimapEnabled", "table"],
   );
   if (!isDrawingTool(value.lastTool)) {
     issues.push({ path: `${path}.lastTool`, message: "must be a supported drawing tool" });
@@ -495,6 +500,9 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
   }
   if (value.minimapEnabled !== undefined && typeof value.minimapEnabled !== "boolean") {
     issues.push({ path: `${path}.minimapEnabled`, message: "must be a boolean" });
+  }
+  if (value.leftHandedMode !== undefined && typeof value.leftHandedMode !== "boolean") {
+    issues.push({ path: `${path}.leftHandedMode`, message: "must be a boolean" });
   }
   if (value.eraserMode !== "stroke" && value.eraserMode !== "segment") {
     issues.push({ path: `${path}.eraserMode`, message: "must be stroke or segment" });

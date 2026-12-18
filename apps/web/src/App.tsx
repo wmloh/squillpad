@@ -1487,6 +1487,10 @@ export function App() {
               radialToolbarEnabled: enabled,
             }));
           },
+          onLeftHandedModeChange: (enabled) => {
+            if (clientReadOnlyRef.current) return;
+            setDrawingPreferences((current) => ({ ...current, leftHandedMode: enabled }));
+          },
           onPalmRejectionChange: savePalmRejection,
           onCanvasToolbarHeightDraftChange: setCanvasToolbarHeightDraft,
           onCanvasToolbarHeightCommit: commitCanvasToolbarHeight,

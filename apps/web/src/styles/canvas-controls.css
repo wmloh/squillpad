@@ -7,6 +7,28 @@
   overflow: hidden;
   background: var(--canvas-background);
 }
+/*
+ * Bottom-up stack on the control side (left, or right in left-handed mode): the touch release and
+ * drawing layer picker share the bottom row, the minimap sits above it, and a layers panel docked
+ * on that side stays above both.
+ */
+.spatial-canvas-frame {
+  --canvas-control-margin: 0.75rem;
+  --canvas-control-gap: 0.75rem;
+  --canvas-touch-release-size: 6.5rem;
+  --canvas-layer-picker-height: 2rem;
+  --canvas-bottom-row: 0px;
+  --canvas-minimap-stack: 0px;
+}
+.spatial-canvas-frame[data-layer-picker] {
+  --canvas-bottom-row: calc(var(--canvas-layer-picker-height) + var(--canvas-control-gap));
+}
+.spatial-canvas-frame[data-touch-release] {
+  --canvas-bottom-row: calc(var(--canvas-touch-release-size) + var(--canvas-control-gap));
+}
+.spatial-canvas-frame[data-minimap] {
+  --canvas-minimap-stack: calc(10rem + var(--canvas-control-gap));
+}
 .canvas-viewport {
   position: relative;
   display: flex;
@@ -1221,6 +1243,27 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   touch-action: none;
   user-select: none;
 }
+/* Until moved, the palette sits beside the open layers panel on its side nearer the center. */
+[data-control-side="right"] .canvas-floating-palette:not(.has-custom-position) {
+  right: 0.75rem;
+  left: auto;
+}
+.canvas-screen-overlay[data-layers-panel-inner] .canvas-floating-palette:not(.has-custom-position) {
+  top: max(
+    0.5rem,
+    min(var(--layers-panel-box-top), calc(100% - var(--floating-palette-height, 0px) - 0.5rem))
+  );
+}
+.canvas-screen-overlay[data-layers-panel-inner="right"]
+  .canvas-floating-palette:not(.has-custom-position) {
+  right: auto;
+  left: calc(var(--layers-panel-box-end) + 0.75rem);
+}
+.canvas-screen-overlay[data-layers-panel-inner="left"]
+  .canvas-floating-palette:not(.has-custom-position) {
+  right: calc(var(--layers-panel-box-start) + 0.75rem);
+  left: auto;
+}
 .canvas-floating-palette.is-horizontal {
   flex-direction: row;
 }
@@ -1481,12 +1524,13 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   user-select: none;
   white-space: nowrap;
 }
-/* Fullscreen navigation map: a glass panel in the bottom-right corner at the 3:2 drawing aspect. */
+/* Fullscreen navigation map: a glass panel above the bottom row at the 3:2 drawing aspect. */
 .canvas-minimap {
+  --canvas-minimap-shift: -0.35rem;
   position: absolute;
   z-index: 3;
-  right: 0.75rem;
-  bottom: 0.75rem;
+  left: var(--canvas-control-margin);
+  bottom: calc(var(--canvas-control-margin) + var(--canvas-bottom-row));
   width: 15rem;
   max-width: calc(100% - 1.5rem);
   aspect-ratio: 3 / 2;
@@ -1502,6 +1546,12 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   user-select: none;
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
+  transform-origin: bottom left;
+}
+[data-control-side="right"] .canvas-minimap {
+  --canvas-minimap-shift: 0.35rem;
+  right: var(--canvas-control-margin);
+  left: auto;
   transform-origin: bottom right;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1526,7 +1576,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 @keyframes canvas-minimap-in {
   from {
     opacity: 0;
-    transform: translate(0.35rem, 0.35rem) scale(0.94);
+    transform: translate(var(--canvas-minimap-shift), 0.35rem) scale(0.94);
   }
   to {
     opacity: 1;
@@ -1540,7 +1590,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   }
   to {
     opacity: 0;
-    transform: translate(0.35rem, 0.35rem) scale(0.94);
+    transform: translate(var(--canvas-minimap-shift), 0.35rem) scale(0.94);
   }
 }
 .canvas-minimap__map {
@@ -1696,6 +1746,27 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .layers-panel[data-dock="left"] {
   right: auto;
   left: 0.75rem;
+}
+/*
+ * An edge-docked panel keeps its dropped height, moving up only to keep its header clear of the
+ * control-side stack, and shrinks to the space left so its list scrolls.
+ */
+.layers-panel:not(.has-custom-position) {
+  --layers-panel-reserve: var(--canvas-control-margin);
+  --layers-panel-placed-top: max(
+    0.5rem,
+    min(
+      var(--layers-panel-top, 0.75rem),
+      calc(100% - var(--layers-panel-reserve) - var(--layers-panel-min-height, 6rem))
+    )
+  );
+  top: var(--layers-panel-placed-top);
+  max-height: calc(100% - var(--layers-panel-reserve) - var(--layers-panel-placed-top));
+}
+.layers-panel[data-control-dock]:not(.has-custom-position) {
+  --layers-panel-reserve: calc(
+    var(--canvas-control-margin) + var(--canvas-bottom-row) + var(--canvas-minimap-stack)
+  );
 }
 .layers-panel.has-custom-position {
   right: auto;
@@ -1964,19 +2035,40 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   border-color: var(--app-border);
 }
 
+/* Beside the touch release, bottom edges level, or in the corner without it; faded until used. */
 .active-layer-picker {
   position: absolute;
   z-index: 24;
-  bottom: 0.75rem;
-  left: 0.75rem;
+  bottom: var(--canvas-control-margin);
+  left: var(--canvas-control-margin);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 0.3rem;
   max-width: calc(100% - 1.5rem);
+  opacity: 0.65;
   pointer-events: auto;
   font-size: var(--type-label-size);
   line-height: var(--type-label-leading);
+  transition: opacity var(--ui-motion-feedback) ease;
+}
+.active-layer-picker:is(:hover, :focus-within, [data-open]) {
+  opacity: 1;
+}
+[data-touch-release] .active-layer-picker {
+  left: calc(
+    var(--canvas-control-margin) + var(--canvas-touch-release-size) + var(--canvas-control-gap)
+  );
+}
+[data-control-side="right"] .active-layer-picker {
+  right: var(--canvas-control-margin);
+  left: auto;
+  align-items: flex-end;
+}
+[data-control-side="right"][data-touch-release] .active-layer-picker {
+  right: calc(
+    var(--canvas-control-margin) + var(--canvas-touch-release-size) + var(--canvas-control-gap)
+  );
 }
 .active-layer-picker button {
   display: flex;

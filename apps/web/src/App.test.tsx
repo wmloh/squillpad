@@ -275,6 +275,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     onEfficiencyModeChange: () => undefined,
     onPenDrawsTouchNavigatesChange: () => undefined,
     onRadialToolbarEnabledChange: () => undefined,
+    onLeftHandedModeChange: () => undefined,
     onPalmRejectionChange: () => undefined,
     onCanvasToolbarHeightDraftChange: () => undefined,
     onCanvasToolbarHeightCommit: () => undefined,

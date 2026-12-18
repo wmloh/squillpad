@@ -209,6 +209,7 @@ import {
   onLayer,
 } from "./canvas-layers";
 import { LayersPanel } from "./LayersPanel";
+import { canvasControlSide } from "./layers-panel-layout";
 import { ActiveLayerPicker } from "./ActiveLayerPicker";
 import { CanvasMinimap } from "./CanvasMinimap";
 import { cameraCenteredOn } from "./canvas-minimap";
@@ -4719,8 +4720,17 @@ function SpatialCanvasImpl(
       ? inspectedBoard.cards[cardSelection.cardId]
       : undefined;
 
+  const controlSide = canvasControlSide(preferences.leftHandedMode);
+  const minimapOpen = fullscreen && preferences.minimapEnabled === true;
+  const layerPickerShown = !presentationOnly && !layersOpen && layers.length > 1;
   return (
-    <div className="spatial-canvas-frame">
+    <div
+      className="spatial-canvas-frame"
+      data-control-side={controlSide}
+      data-minimap={(!presentationOnly && minimapOpen) || undefined}
+      data-touch-release={palmRejectionActive || undefined}
+      data-layer-picker={layerPickerShown || undefined}
+    >
       <input
         ref={markdownImportRef}
         className="visually-hidden"
@@ -5138,6 +5148,8 @@ function SpatialCanvasImpl(
           {!presentationOnly && (
             <LayersPanel
               open={layersOpen}
+              controlSide={controlSide}
+              controlStack={{ minimap: minimapOpen, touchRelease: palmRejectionActive }}
               layers={layers}
               active={activeLayer.id}
               readOnly={readOnly}
@@ -5166,7 +5178,7 @@ function SpatialCanvasImpl(
               }}
             />
           )}
-          {!presentationOnly && !layersOpen && layers.length > 1 && (
+          {layerPickerShown && (
             <ActiveLayerPicker
               layers={layers}
               active={activeLayer}
@@ -5247,7 +5259,7 @@ function SpatialCanvasImpl(
           )}
           {!presentationOnly && (
             <CanvasMinimap
-              open={fullscreen && preferences.minimapEnabled === true}
+              open={minimapOpen}
               elements={displayElements}
               camera={camera}
               viewportSize={viewportSize}

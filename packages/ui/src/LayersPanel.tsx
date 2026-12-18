@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -19,7 +20,9 @@ import { Dropdown } from "./Dropdown";
 import {
   dropLayersPanel,
   readLayersPanelLayout,
+  resolveLayersPanelDock,
   writeLayersPanelLayout,
+  type CanvasControlSide,
   type LayersPanelLayout,
 } from "./layers-panel-layout";
 import { prefersReducedMotion } from "./motion";
@@ -29,6 +32,10 @@ import { LockIcon, ToolIcon } from "./ToolIcon";
 
 interface Props {
   open: boolean;
+  /** The edge holding the minimap and touch release; the panel's default side. */
+  controlSide: CanvasControlSide;
+  /** The minimap and touch release shown on the control side, which an edge panel stays above. */
+  controlStack: { readonly minimap: boolean; readonly touchRelease: boolean };
   layers: readonly CanvasLayer[];
   active: string;
   readOnly: boolean;
@@ -99,6 +106,13 @@ const GRIP = (
     <circle cx="15" cy="18" r="1.2" />
   </ToolIcon>
 );
+/** Overlay properties describing the open panel's box, read by the default floating palette. */
+const PANEL_BOX_PROPERTIES = [
+  "--layers-panel-box-top",
+  "--layers-panel-box-end",
+  "--layers-panel-box-start",
+] as const;
+
 const LAYER_TABS = [
   ["layers", "Layers"],
   ["replay", "Ink replay"],
@@ -112,6 +126,8 @@ type LayerTab = (typeof LAYER_TABS)[number][0];
  */
 export function LayersPanel({
   open,
+  controlSide,
+  controlStack,
   layers,
   active,
   readOnly,
@@ -142,6 +158,7 @@ export function LayersPanel({
   );
   const [dragPosition, setDragPosition] = useState<{ left: number; top: number }>();
   const panelDrag = useRef<PanelDrag>(undefined);
+  const side = resolveLayersPanelDock(layout.dock, controlSide);
   const ordered = orderedLayers(layers);
   const shown = [...ordered].reverse();
   const activeLayer = layers.find((layer) => layer.id === active);
@@ -200,16 +217,23 @@ export function LayersPanel({
     };
   }, [open]);
 
-  // A panel docked on the right reserves its width so the table settings sit beside it, and a
-  // floating panel stays inside the canvas as the viewport resizes.
+  // A panel docked on the right reserves its width so the table settings sit beside it, a
+  // floating panel stays inside the canvas as the viewport resizes, and the open panel's box is
+  // published so the default floating palette sits beside it, on the side nearer the center.
   const floating = layout.dock === "float" ? layout.position : undefined;
+  const { minimap, touchRelease } = controlStack;
   useLayoutEffect(() => {
     const element = panel.current;
     const overlay = element?.parentElement;
     if (!element || !overlay) return;
+    const clear = () => {
+      overlay.style.removeProperty("--layers-panel-right-inset");
+      for (const name of PANEL_BOX_PROPERTIES) overlay.style.removeProperty(name);
+      delete overlay.dataset.layersPanelInner;
+    };
     const update = () => {
-      if (phase === "closed" || layout.dock !== "right")
-        overlay.style.removeProperty("--layers-panel-right-inset");
+      if (phase === "closed") return clear();
+      if (side !== "right") overlay.style.removeProperty("--layers-panel-right-inset");
       else overlay.style.setProperty("--layers-panel-right-inset", `${element.offsetWidth + 12}px`);
       if (floating !== undefined && panelDrag.current === undefined) {
         const next = clampTablePanelPosition(
@@ -220,17 +244,24 @@ export function LayersPanel({
         element.style.left = `${next.left}px`;
         element.style.top = `${next.top}px`;
       }
+      const left = element.offsetLeft;
+      const width = element.offsetWidth;
+      overlay.dataset.layersPanelInner =
+        left + width / 2 <= overlay.clientWidth / 2 ? "right" : "left";
+      overlay.style.setProperty("--layers-panel-box-top", `${element.offsetTop}px`);
+      overlay.style.setProperty("--layers-panel-box-end", `${left + width}px`);
+      overlay.style.setProperty("--layers-panel-box-start", `${overlay.clientWidth - left}px`);
     };
     update();
-    if (typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === "undefined") return clear;
     const observer = new ResizeObserver(update);
     observer.observe(element);
     observer.observe(overlay);
     return () => {
       observer.disconnect();
-      overlay.style.removeProperty("--layers-panel-right-inset");
+      clear();
     };
-  }, [phase, layout.dock, layout.collapsed, floating]);
+  }, [phase, side, layout.collapsed, layout.top, floating, dragPosition, minimap, touchRelease]);
 
   // An open options menu closes when the pointer goes down anywhere outside its layer.
   useEffect(() => {
@@ -429,6 +460,7 @@ export function LayersPanel({
   };
 
   const position = dragPosition ?? floating;
+  const edgeTop = position === undefined && side !== "float" ? layout.top : undefined;
   const grip = (
     <button
       type="button"
@@ -448,10 +480,17 @@ export function LayersPanel({
       inert={phase !== "open"}
       className={`layers-panel${position === undefined ? "" : " has-custom-position"}`}
       data-phase={phase}
-      data-dock={layout.dock}
+      data-dock={side}
+      data-control-dock={side === controlSide || undefined}
       data-collapsed={layout.collapsed}
       data-dragging={dragPosition !== undefined || undefined}
-      style={position === undefined ? undefined : { left: position.left, top: position.top }}
+      style={
+        position !== undefined
+          ? { left: position.left, top: position.top }
+          : edgeTop !== undefined
+            ? ({ "--layers-panel-top": `${edgeTop}px` } as CSSProperties)
+            : undefined
+      }
       onKeyDown={handleKeyDown}
       onAnimationEnd={(event) => {
         if (event.target === panel.current) setPhase(open ? "open" : "closed");
@@ -488,9 +527,9 @@ export function LayersPanel({
         >
           <ToolIcon>
             {layout.collapsed ? (
-              <path d={layout.dock === "left" ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
+              <path d={side === "left" ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
             ) : (
-              <path d={layout.dock === "left" ? "m15 6-6 6 6 6" : "m9 6 6 6-6 6"} />
+              <path d={side === "left" ? "m15 6-6 6 6 6" : "m9 6 6 6-6 6"} />
             )}
           </ToolIcon>
         </button>

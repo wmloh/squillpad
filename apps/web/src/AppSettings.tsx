@@ -68,6 +68,7 @@ export interface AppSettingsProps {
   readonly onEfficiencyModeChange: (enabled: boolean) => void;
   readonly onPenDrawsTouchNavigatesChange: (enabled: boolean) => void;
   readonly onRadialToolbarEnabledChange: (enabled: boolean) => void;
+  readonly onLeftHandedModeChange: (enabled: boolean) => void;
   readonly onPalmRejectionChange: (enabled: boolean) => void;
   readonly onCanvasToolbarHeightDraftChange: (value: string) => void;
   readonly onCanvasToolbarHeightCommit: () => void;
@@ -107,6 +108,7 @@ export function AppSettings({
   onEfficiencyModeChange,
   onPenDrawsTouchNavigatesChange,
   onRadialToolbarEnabledChange,
+  onLeftHandedModeChange,
   onPalmRejectionChange,
   onCanvasToolbarHeightDraftChange,
   onCanvasToolbarHeightCommit,
@@ -264,8 +266,16 @@ export function AppSettings({
               checked={palmRejection}
               disabled={clientReadOnly}
               label="Touch input lock"
-              title="Touch input is blocked on the fullscreen canvas to prevent accidental touches. Hold the patterned circle in the bottom-right corner to temporarily enable touch for panning or zooming."
+              title={`Touch input is blocked on the fullscreen canvas to prevent accidental touches. Hold the patterned circle in the bottom-${drawingPreferences.leftHandedMode === true ? "right" : "left"} corner to temporarily enable touch for panning or zooming.`}
               onChange={onPalmRejectionChange}
+            />
+            <ToggleSwitch
+              className="settings-toggle"
+              checked={drawingPreferences.leftHandedMode === true}
+              disabled={clientReadOnly}
+              label="Left-handed mode"
+              title="Moves the minimap, touch input lock release, drawing layer picker and the layers panel's default side to the right edge of the canvas."
+              onChange={onLeftHandedModeChange}
             />
           </SettingsGroup>
           {authenticatedUsername !== undefined && (

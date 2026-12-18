@@ -175,13 +175,17 @@ test("switches, fades, copies, merges and docks layers from the open panel", asy
   await page.mouse.up();
   await expect(panel.getByRole("region").first()).toHaveAccessibleName("Sketch");
 
-  // The panel docks left when dropped near the left edge and collapses to layer buttons.
+  // The panel starts on the left, docks right at the dropped height near the right edge, and
+  // collapses to layer buttons.
+  await expect(panel).toHaveAttribute("data-dock", "left");
   const handle = (await panel.getByRole("button", { name: "Move layers panel" }).boundingBox())!;
+  const panelTop = (await panel.boundingBox())!.y;
   await page.mouse.move(handle.x + 5, handle.y + 5);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + 10, handle.y + 40, { steps: 10 });
+  await page.mouse.move(bounds.x + bounds.width - 10, handle.y + 85, { steps: 10 });
   await page.mouse.up();
-  await expect(panel).toHaveAttribute("data-dock", "left");
+  await expect(panel).toHaveAttribute("data-dock", "right");
+  await expect.poll(async () => (await panel.boundingBox())!.y - panelTop).toBeCloseTo(80, -1);
   await panel.getByRole("button", { name: "Collapse layers panel" }).click();
   await expect(panel).toHaveAttribute("data-collapsed", "true");
   await panel.getByRole("button", { name: "Default", exact: true }).click();
@@ -191,15 +195,19 @@ test("switches, fades, copies, merges and docks layers from the open panel", asy
   );
   await panel.screenshot({ path: info.outputPath("collapsed.png") });
   await page.reload();
-  await expect(panel).toHaveAttribute("data-dock", "left");
+  await expect(panel).toHaveAttribute("data-dock", "right");
   await expect(panel).toHaveAttribute("data-collapsed", "true");
   await panel.getByRole("button", { name: "Expand layers panel" }).click();
 
   // With the panel closed, the picker names the drawing layer and switches it.
   await panel.getByRole("button", { name: "Close layers" }).click();
   const picker = page.getByRole("button", { name: /Drawing on/ });
+  const pickerRoot = page.locator(".active-layer-picker");
   await expect(picker).toContainText("Default");
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await expect(pickerRoot).toHaveCSS("opacity", "0.65");
   await picker.click();
+  await expect(pickerRoot).toHaveCSS("opacity", "1");
   await page.getByRole("option", { name: /Sketch/ }).click();
   await expect(picker).toContainText("Sketch");
   await picker.click();

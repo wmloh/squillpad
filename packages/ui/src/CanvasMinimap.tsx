@@ -40,7 +40,7 @@ interface MinimapDrag {
 }
 
 /**
- * A fullscreen navigation map in the bottom-right corner. It draws simplified element bounds and
+ * A fullscreen navigation map in the bottom corner on the control side. It draws simplified element bounds and
  * the visible viewport; clicking centers the camera there and dragging pans continuously.
  */
 export function CanvasMinimap({
