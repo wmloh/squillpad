@@ -6,7 +6,7 @@ apps/:
       useProjectEvents.ts: Authenticated project event connection, reconnect, and browser presence
       useLivePages.ts: Live page connections, edits, awareness, and save acknowledgements
       "{live-page-retention,page-assets}.ts": Live page retention and image asset access
-      "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, ordered refreshes, and routing
+      "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, event-driven ordered refreshes, and routing
       "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
@@ -17,7 +17,7 @@ apps/:
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
       TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules and archive
       "{NotebookHome,HomePinnedBoards}.tsx": Home dashboard with pinned board tabs and card filters, recent changes, shortcuts and create actions
-      "{useNotebookDashboard,useHomeBoardPins}.ts": Home activity, pinned board contents and personal pin preferences
+      "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
@@ -40,7 +40,7 @@ apps/:
     src/:
       main.ts: Node host entry point
       index.ts: Host service public exports
-      host-service.ts: Host and project lifecycle, LAN access, and scheduled personal task clearing
+      host-service.ts: Host and project lifecycle, LAN access, and personal task clearing deadlines
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups including templates, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
@@ -81,7 +81,7 @@ packages/:
       filesystem-storage.ts: Canonical file reads and atomic or journaled writes
       "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
       project-lifecycle.ts: Project creation, sessions, locking, and recovery
-      hierarchy.ts: Section and page filesystem operations, including pages from templates and recycle bin delete, restore and purge
+      hierarchy.ts: Cached hierarchy manifests and section and page operations, including templates and recycle bin
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
       "{profile-settings,diagnostics}.ts": Profile preferences and personal task persistence, and storage maintenance

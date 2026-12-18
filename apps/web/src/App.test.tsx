@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRef, type ReactNode } from "react";
 import { EditorView } from "@codemirror/view";
+import type { ProjectEvent } from "@squillpad/synchronization";
 
 import {
   CANONICAL_SCHEMA_VERSION,
@@ -399,6 +400,10 @@ describe("App session and chrome", () => {
       width: 30,
       height: 30,
     } as DOMRect);
+    Object.defineProperties(menu, {
+      offsetWidth: { value: 200 },
+      offsetHeight: { value: 300 },
+    });
     vi.spyOn(menu, "getBoundingClientRect").mockReturnValue({
       left: 10,
       top: -250,
@@ -568,7 +573,7 @@ describe("App notebook loading", () => {
     expect(container.textContent).toContain("still being updated from its repository");
   });
 
-  it("selects the section a command created and ignores an older poll delivered last", async () => {
+  it("selects the section a command created and ignores an older event refresh delivered last", async () => {
     const PEER_SECTION_ID = "323e4567-e89b-42d3-a456-426614174002";
     const CREATED_SECTION_ID = "423e4567-e89b-42d3-a456-426614174003";
     const empty = notebookHierarchy("Interleaved", []);
@@ -578,12 +583,24 @@ describe("App notebook loading", () => {
       [CREATED_SECTION_ID, "My section"],
     ]);
     let hierarchyRequests = 0;
-    let releaseOldPoll: (() => void) | undefined;
+    let releaseOldRefresh: (() => void) | undefined;
+    let deliverEvent: ((event: ProjectEvent) => void) | undefined;
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        onmessage?: (message: MessageEvent) => void;
+        constructor() {
+          deliverEvent = (event) =>
+            this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(event) }));
+        }
+        close() {}
+      },
+    );
     mockHostApi({
       "/api/hierarchy": async () => {
         hierarchyRequests += 1;
         if (hierarchyRequests === 2) {
-          await new Promise<void>((resolve) => (releaseOldPoll = resolve));
+          await new Promise<void>((resolve) => (releaseOldRefresh = resolve));
           return jsonResponse(empty);
         }
         return jsonResponse(hierarchyRequests === 1 ? empty : created);
@@ -594,8 +611,8 @@ describe("App notebook loading", () => {
     const sectionTitle = () =>
       container.querySelector<HTMLInputElement>('input[aria-label="Section title"]');
 
-    await advance(1_000);
-    expect(releaseOldPoll).toBeDefined();
+    await act(async () => deliverEvent?.({ revision: 1, initial: true, domains: ["hierarchy"] }));
+    expect(releaseOldRefresh).toBeDefined();
     await act(async () => {
       buttonWithText(container, "New section")?.click();
       await vi.advanceTimersByTimeAsync(1);
@@ -606,7 +623,7 @@ describe("App notebook loading", () => {
     expect(document.activeElement).toBe(sectionTitle());
 
     await act(async () => {
-      releaseOldPoll?.();
+      releaseOldRefresh?.();
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(sectionTitle()?.value).toBe("My section");

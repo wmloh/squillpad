@@ -29,8 +29,6 @@ import { forgetPageImageAssets } from "./page-assets";
 const LIVE_PREVIEW_INTERVAL_MS = 1_000 / 30;
 /** Delay after navigation before inactive live pages are considered for release. */
 const LIVE_PAGE_RELEASE_DELAY_MS = 250;
-/** Retry interval for inactive pages that were pinned by pending work at the last check. */
-const LIVE_PAGE_RELEASE_INTERVAL_MS = 10_000;
 function withoutKeys<Value>(
   record: Readonly<Record<string, Value>>,
   keys: ReadonlySet<string>,
@@ -42,6 +40,7 @@ interface LivePageOptions {
   readonly hierarchy: NotebookHierarchy | undefined;
   readonly selection: Selection;
   readonly synchronizationGeneration: string | undefined;
+  readonly persistenceRevision?: number | undefined;
   readonly pictureInPictures: readonly PictureInPictureView[];
   readonly clientReadOnly: boolean;
   readonly clientReadOnlyRef: RefObject<boolean>;
@@ -58,6 +57,7 @@ export function useLivePages({
   hierarchy,
   selection,
   synchronizationGeneration,
+  persistenceRevision,
   pictureInPictures,
   clientReadOnly,
   clientReadOnlyRef,
@@ -74,6 +74,7 @@ export function useLivePages({
   const [syncStatuses, setSyncStatuses] = useState<Readonly<Record<string, SynchronizationStatus>>>(
     {},
   );
+  const [saveReadRevision, setSaveReadRevision] = useState(0);
   const [saveStatuses, setSaveStatuses] = useState<Readonly<Record<string, SaveSnapshot>>>({});
   /** Save stage confirmations by page ID, kept after release so the last times stay visible. */
   const [saveProgressByPage, setSaveProgressByPage] = useState<
@@ -98,6 +99,7 @@ export function useLivePages({
   const livePageOperationsRef = useRef(new Map<string, number>());
   const livePageReleaseRef = useRef<Promise<void> | undefined>(undefined);
   const livePageReleaseTimerRef = useRef<number | undefined>(undefined);
+  const reconsiderReleaseRef = useRef<() => void>(() => undefined);
   const pictureInPicturesRef = useRef<readonly PictureInPictureView[]>([]);
   const pageEditVersionsRef = useRef(new Map<string, number>());
   const saveStatusEpochRef = useRef(0);
@@ -129,6 +131,7 @@ export function useLivePages({
             }
           }
           updateMarkdownSource(livePage.document, value.elementId, value.source);
+          reconsiderReleaseRef.current();
         }
       },
     );
@@ -228,6 +231,7 @@ export function useLivePages({
     if (projectId === undefined) return;
     const versions = pageEditVersionsRef.current;
     versions.set(pageId, (versions.get(pageId) ?? 0) + 1);
+    setSaveReadRevision((revision) => revision + 1);
     const key = pageStatusKey(projectId, pageId);
     setSaveStatuses((current) => {
       const previous = current[key];
@@ -377,16 +381,13 @@ export function useLivePages({
   ]);
 
   useEffect(() => {
-    const pageId = selection.pageId;
-    if (pageId === undefined) return;
     let cancelled = false;
-    let timer: number | undefined;
-    const refresh = async () => {
+    const retryTimers = new Set<number>();
+    const refresh = async (pageId: string, livePage: LivePage, attempt = 0) => {
       try {
-        const livePage = livePagesRef.current.get(pageId);
         const projectId = hierarchyRef.current?.notebook.projectId;
         if (
-          livePage?.client.status !== "synchronized" ||
+          livePage.client.status !== "synchronized" ||
           projectId === undefined ||
           savingPageRef.current?.id === pageId ||
           pendingSynchronizedMarkdownRef.current.has(pageId)
@@ -415,17 +416,29 @@ export function useLivePages({
           return { ...current, [key]: snapshot };
         });
       } catch {
-        // Network synchronization status remains available when this auxiliary request fails.
-      } finally {
-        if (!cancelled) timer = window.setTimeout(() => void refresh(), 500);
+        if (!cancelled && livePage.client.status === "synchronized" && attempt < 2) {
+          const retry = window.setTimeout(
+            () => {
+              retryTimers.delete(retry);
+              if (livePagesRef.current.get(pageId) === livePage)
+                void refresh(pageId, livePage, attempt + 1);
+            },
+            500 * (attempt + 1),
+          );
+          retryTimers.add(retry);
+        }
       }
     };
-    void refresh();
+    // Coalesce related dirty and materialization notifications, retaining ordered page requests.
+    const timer = window.setTimeout(() => {
+      for (const [pageId, livePage] of livePagesRef.current) void refresh(pageId, livePage);
+    }, 50);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      for (const retry of retryTimers) window.clearTimeout(retry);
     };
-  }, [selection.pageId]);
+  }, [persistenceRevision, saveReadRevision, savingPage, selection.pageId, syncStatuses]);
 
   /** Pages whose live connection must stay open: visible, saving, or holding unconfirmed edits. */
   const pinnedLivePageIds = useCallback((): Set<string> => {
@@ -502,7 +515,16 @@ export function useLivePages({
     })();
     livePageReleaseRef.current = release;
     void release.finally(() => {
-      if (livePageReleaseRef.current === release) livePageReleaseRef.current = undefined;
+      if (livePageReleaseRef.current === release) {
+        livePageReleaseRef.current = undefined;
+        // An unsuccessful receipt or newly unpinned page gets a bounded retry.
+        if (releasableLivePageIds().length > 0) {
+          livePageReleaseTimerRef.current ??= window.setTimeout(() => {
+            livePageReleaseTimerRef.current = undefined;
+            releaseInactiveLivePages();
+          }, 2_000);
+        }
+      }
     });
   }, [releasableLivePageIds, releaseLivePage]);
 
@@ -512,19 +534,31 @@ export function useLivePages({
     if (selection.pageId !== undefined) retention.touch(selection.pageId);
   }, [pictureInPictures, selection.pageId]);
 
-  useEffect(() => {
-    if (Object.values(syncStatuses).includes("waiting-for-slot")) releaseInactiveLivePages();
+  const reconsiderRelease = useCallback(() => {
+    if (releasableLivePageIds().length === 0) return;
     // Not reset by later navigation, so rapid page changes cannot postpone release indefinitely.
     livePageReleaseTimerRef.current ??= window.setTimeout(() => {
       livePageReleaseTimerRef.current = undefined;
       releaseInactiveLivePages();
     }, LIVE_PAGE_RELEASE_DELAY_MS);
-  }, [pictureInPictures, releaseInactiveLivePages, selection.pageId, syncStatuses]);
+  }, [releaseInactiveLivePages, releasableLivePageIds]);
+  reconsiderReleaseRef.current = reconsiderRelease;
 
   useEffect(() => {
-    const timer = window.setInterval(releaseInactiveLivePages, LIVE_PAGE_RELEASE_INTERVAL_MS);
+    if (Object.values(syncStatuses).includes("waiting-for-slot")) releaseInactiveLivePages();
+    reconsiderRelease();
+  }, [
+    pictureInPictures,
+    reconsiderRelease,
+    releaseInactiveLivePages,
+    savingPage,
+    saveProgressByPage,
+    selection.pageId,
+    syncStatuses,
+  ]);
+
+  useEffect(() => {
     return () => {
-      window.clearInterval(timer);
       window.clearTimeout(livePageReleaseTimerRef.current);
       livePageReleaseTimerRef.current = undefined;
     };
@@ -572,8 +606,10 @@ export function useLivePages({
         const remaining = Object.fromEntries(
           Object.entries(pending).filter(([id]) => !synchronized(id)),
         );
-        if (Object.keys(remaining).length === 0) pendingMarkdownRef.current.delete(pageId);
-        else pendingMarkdownRef.current.set(pageId, remaining);
+        if (Object.keys(remaining).length === 0) {
+          pendingMarkdownRef.current.delete(pageId);
+          reconsiderReleaseRef.current();
+        } else pendingMarkdownRef.current.set(pageId, remaining);
       };
       if (change !== undefined) {
         const operations = recordOperations(change, (id) => current.markdown[id] ?? "");
@@ -645,6 +681,7 @@ export function useLivePages({
       if (pointers.length === 0) {
         client?.setPresenceField("laser", undefined);
         laserPageRef.current = undefined;
+        reconsiderReleaseRef.current();
         return;
       }
       client?.setPresenceField("laser", pointers);
@@ -737,6 +774,7 @@ export function useLivePages({
           const count = (operations.get(pageId) ?? 1) - 1;
           if (count > 0) operations.set(pageId, count);
           else operations.delete(pageId);
+          reconsiderReleaseRef.current();
         }
       }),
     );

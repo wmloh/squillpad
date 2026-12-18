@@ -47,6 +47,22 @@ export class PageActivityIndex {
     });
   }
 
+  /** Re-estimates activity for externally changed files without losing newer known editor activity. */
+  recordExternalChanges(pages: ReadonlyMap<string, string>): void {
+    if (pages.size === 0) return;
+    this.#update(async (entries) => {
+      for (const [pageId, sectionId] of pages) {
+        const modified = await this.#fileTime(sectionId, pageId);
+        if (modified === undefined) continue;
+        const previous = entries.get(pageId);
+        if (previous !== undefined && Date.parse(previous.modifiedAt) >= modified.getTime())
+          continue;
+        entries.set(pageId, { modifiedAt: modified.toISOString(), editor: null });
+        this.#revision += 1;
+      }
+    });
+  }
+
   /** Forgets recorded entries, for example after a snapshot replaced the canonical files. */
   reset(): void {
     this.#entries = new Map();
@@ -57,6 +73,7 @@ export class PageActivityIndex {
 
   /** Returns activity for every page in `hierarchy`, newest first, estimating unknown pages. */
   async list(hierarchy: NotebookHierarchy): Promise<readonly PageActivity[]> {
+    await this.settled();
     const entries = await this.#load();
     let estimated = false;
     const result: PageActivity[] = [];
@@ -96,11 +113,11 @@ export class PageActivityIndex {
   }
 
   /** Applies a change after earlier ones and stores the resulting index; writes are best effort. */
-  #update(change: (entries: Map<string, ActivityEntry>) => void): void {
+  #update(change: (entries: Map<string, ActivityEntry>) => void | Promise<void>): void {
     this.#writes = this.#writes
       .then(async () => {
         const entries = await this.#load();
-        change(entries);
+        await change(entries);
         const document = { version: INDEX_VERSION, pages: Object.fromEntries(entries) };
         const bytes = new TextEncoder().encode(`${JSON.stringify(document)}\n`);
         await writeRuntimeFile(this.#projectRoot, INDEX_FILE, bytes);
@@ -111,7 +128,11 @@ export class PageActivityIndex {
   /** The newest modification time among a page's canonical files. */
   async #fileTime(sectionId: string, pageId: string): Promise<Date | undefined> {
     const directory = join(this.#projectRoot, "sections", sectionId, "pages", pageId);
-    const paths = [join(directory, "page.json"), join(directory, "canvas.jsonl")];
+    const paths = [
+      join(directory, "page.json"),
+      join(directory, "canvas.jsonl"),
+      join(directory, "markdown"),
+    ];
     try {
       const markdown = join(directory, "markdown");
       for (const name of await readdir(markdown)) paths.push(join(markdown, name));
@@ -122,7 +143,9 @@ export class PageActivityIndex {
     for (const path of paths) {
       try {
         const status = await lstat(path);
-        if (status.isFile()) newest = Math.max(newest ?? 0, status.mtimeMs);
+        if (status.isFile() || (path === join(directory, "markdown") && status.isDirectory())) {
+          newest = Math.max(newest ?? 0, status.mtimeMs);
+        }
       } catch {
         // Missing files do not contribute a time.
       }

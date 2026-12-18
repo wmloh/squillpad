@@ -132,8 +132,8 @@ export function createHostServer(options: HostServerOptions = {}): Server {
       });
   });
   const { projectEvents, authentication } = options;
-  const projectEventsAttached = projectEvents !== undefined && authentication !== undefined;
-  if (projectEvents !== undefined && authentication !== undefined) {
+  const projectEventsAttached = projectEvents !== undefined;
+  if (projectEvents !== undefined) {
     projectEvents.attach(server, guard, authentication);
   }
   options.synchronization?.attach(server, guard, options.authentication, projectEventsAttached);

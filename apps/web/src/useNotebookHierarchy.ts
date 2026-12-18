@@ -32,6 +32,7 @@ export function useNotebookHierarchy({
   markdownEditingRef,
   clientReadOnlyRef,
   busy,
+  refreshRevision,
   setError,
   setBusy,
 }: {
@@ -40,6 +41,7 @@ export function useNotebookHierarchy({
   readonly clientReadOnlyRef: RefObject<boolean>;
   readonly setError: (error: string | undefined) => void;
   readonly busy: boolean;
+  readonly refreshRevision?: number | undefined;
   readonly setBusy: (busy: boolean) => void;
 }) {
   const [hierarchy, setHierarchy] = useState<NotebookHierarchy>();
@@ -69,10 +71,11 @@ export function useNotebookHierarchy({
   const applyHierarchy = useCallback(
     (result: NotebookHierarchy) => {
       const next = { notebook: result.notebook, sections: result.sections };
+      setError(undefined);
+      if (JSON.stringify(hierarchyRef.current) === JSON.stringify(next)) return;
       hierarchyRef.current = next;
       setHierarchy(next);
       setSelectionState((current) => resolveSelection(next, current));
-      setError(undefined);
     },
     [setError],
   );
@@ -102,7 +105,7 @@ export function useNotebookHierarchy({
   }, [selection]);
 
   useEffect(() => {
-    if (!hasHierarchy) return;
+    if (!hasHierarchy || busy || refreshRevision === undefined) return;
     let cancelled = false;
     const refresh = async () => {
       try {
@@ -116,12 +119,11 @@ export function useNotebookHierarchy({
         // A hierarchy refresh failure must not interrupt local notebook editing.
       }
     };
-    const timer = window.setInterval(() => void refresh(), 1_000);
+    void refresh();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
     };
-  }, [applyHierarchy, hasHierarchy]);
+  }, [applyHierarchy, busy, hasHierarchy, refreshRevision]);
 
   useEffect(() => {
     const navigate = () => {

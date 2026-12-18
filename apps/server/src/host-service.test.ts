@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import {
   applyTodoCommand,
   DEFAULT_PROFILE_SETTINGS,
@@ -87,6 +87,55 @@ it("archives overdue personal tasks on host startup without opening To-Do", asyn
       { kind: "done", at },
       { kind: "cleared", reason: "scheduled" },
     ]);
+});
+
+it("reschedules Todo clearing after a task changes and catches a missed calendar boundary", async () => {
+  const { root, session } = await disposableProject();
+  await session.close();
+  const service = await startService({ projectPath: root });
+  const groupId = "00000000-0000-4000-8000-000000000001";
+  const id = "00000000-0000-4000-8000-000000000002";
+  const file = join(root, "profiles", "alice.json");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-18T11:59:59.750Z"));
+  try {
+    const cookie = await registerProfile(service.origin, service.accessToken!, "alice");
+    const command = async (taskCommand: unknown) => {
+      expect(
+        (
+          await postJson(
+            `${service.origin}/api/profile/todo`,
+            {
+              expectedUsername: "alice",
+              command: taskCommand,
+            },
+            { cookie },
+          )
+        ).status,
+      ).toBe(200);
+    };
+    await command({ action: "create-group", id: groupId, name: "Personal" });
+    await command({
+      action: "schedule",
+      groupId,
+      schedule: { frequency: "daily", day: 0, time: "12:00", timezone: "UTC" },
+    });
+    await command({ action: "create-task", groupId, id, title: "Due", description: "" });
+    await command({ action: "status", groupId, id, status: "done" });
+    const history = async () => {
+      const record = JSON.parse(await readFile(file, "utf8")) as ProfileSettingsRecord;
+      return record.settings.todo?.groups[groupId]?.tasks[id]?.history;
+    };
+    expect(await history()).toMatchObject([{ kind: "done" }]);
+    // The timer checks wall time again when it wakes, including a jump past the boundary.
+    vi.setSystemTime(new Date("2026-12-18T12:20:00.000Z"));
+    await expect
+      .poll(history)
+      .toMatchObject([{ kind: "done" }, { kind: "cleared", reason: "scheduled" }]);
+  } finally {
+    await service.close();
+    vi.useRealTimers();
+  }
 });
 
 it("opens declined migrations with saved content, no editing, and no live rooms", async () => {
@@ -424,13 +473,25 @@ it("delivers project revisions and tracks authenticated LAN browsers independent
     sections: [{ pages: [{ id: pageId, title: "Renamed" }] }],
   });
 
+  const activityUrl = `${service.origin}/api/hierarchy/activity`;
+  expect(await (await fetch(activityUrl, { headers })).json()).toMatchObject({
+    pages: [{ pageId }],
+  });
   const externalStart = first.events.length;
   const pagePath = join(root, "sections", sectionId, "pages", pageId, "page.json");
   const manifest = JSON.parse(await readFile(pagePath, "utf8")) as Record<string, unknown>;
   await writeFile(pagePath, JSON.stringify({ ...manifest, title: "External" }));
+  const modifiedAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 5_000);
+  await utimes(pagePath, modifiedAt, modifiedAt);
   await eventually(() =>
     first.events.slice(externalStart).some((event) => event.domains.includes("hierarchy")),
   );
+  await expect
+    .poll(async () => (await fetch(`${service.origin}/api/hierarchy`, { headers })).json())
+    .toMatchObject({ sections: [{ pages: [{ id: pageId, title: "External" }] }] });
+  await expect
+    .poll(async () => (await fetch(activityUrl, { headers })).json())
+    .toMatchObject({ pages: [{ pageId, modifiedAt: modifiedAt.toISOString(), editor: null }] });
 
   const otherStart = other.events.length;
   const todo = await postJson(

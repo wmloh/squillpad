@@ -467,7 +467,7 @@ function boundaryInstant(wall: number, formatter: Intl.DateTimeFormat): number {
   return Math.min(...candidates.filter((instant) => wallTime(instant, formatter) > wall));
 }
 
-function latestBoundary(now: number, schedule: TodoSchedule): number {
+function scheduleBoundary(now: number, schedule: TodoSchedule, next = false): number {
   const formatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: schedule.timezone,
     year: "numeric",
@@ -491,15 +491,35 @@ function latestBoundary(now: number, schedule: TodoSchedule): number {
     );
   if (schedule.frequency === "monthly") date.setUTCDate(monthlyDay());
   const current = boundaryInstant(date.valueOf(), formatter);
-  if (current <= now) return current;
+  if (next ? current > now : current <= now) return current;
+  const direction = next ? 1 : -1;
   if (schedule.frequency === "monthly") {
     date.setUTCDate(1);
-    date.setUTCMonth(date.getUTCMonth() - 1);
+    date.setUTCMonth(date.getUTCMonth() + direction);
     date.setUTCDate(monthlyDay());
   } else {
-    date.setUTCDate(date.getUTCDate() - (schedule.frequency === "weekly" ? 7 : 1));
+    date.setUTCDate(date.getUTCDate() + direction * (schedule.frequency === "weekly" ? 7 : 1));
   }
   return boundaryInstant(date.valueOf(), formatter);
+}
+
+/** Earliest applicable clearing deadline, or now if a boundary was missed. */
+export function nextScheduledTodoClear(data: TodoData, now: number): number | undefined {
+  let next = Infinity;
+  for (const group of Object.values(data.groups)) {
+    const schedule = group.schedule;
+    if (schedule === undefined) continue;
+    let firstDone = Infinity;
+    for (const task of Object.values(group.tasks)) {
+      if (todoStatus(task) === "done")
+        firstDone = Math.min(firstDone, Date.parse(task.history.at(-1)!.at));
+    }
+    if (!Number.isFinite(firstDone)) continue;
+    const earliest = Math.max(Date.parse(schedule.configuredAt), firstDone);
+    if (scheduleBoundary(now, schedule) > earliest) return now;
+    next = Math.min(next, scheduleBoundary(Math.max(now, earliest), schedule, true));
+  }
+  return Number.isFinite(next) ? next : undefined;
 }
 
 /** Archives tasks completed before the latest elapsed boundary, including missed host uptime. */
@@ -510,7 +530,7 @@ export function clearScheduledTodo(data: TodoData, at: string): TodoData {
     const schedule = group.schedule;
     if (!schedule || !Object.values(group.tasks).some((task) => todoStatus(task) === "done"))
       continue;
-    const boundary = latestBoundary(Date.parse(at), schedule);
+    const boundary = scheduleBoundary(Date.parse(at), schedule);
     if (boundary <= Date.parse(schedule.configuredAt)) continue;
     const next = clearGroup(
       group,

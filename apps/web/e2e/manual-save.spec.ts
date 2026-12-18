@@ -41,14 +41,13 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
   let holdStatus = false;
   let activeRoute: WebSocketRoute | undefined;
   let routeWithStatus: WebSocketRoute | undefined;
-  let statusReplies = 0;
-  // Every held status reply is kept: background status requests (the page poller, host
-  // confirmations) are held alongside the first, and dropping any of them stalls its requester.
+  // Hold event-driven status replies alongside the ordered edit confirmations.
   const heldStatus: (() => void)[] = [];
   const queued: (Buffer | string)[] = [];
   let sendQueued: (() => void) | undefined;
   await page.routeWebSocket("**/sync/**", (socket) => {
     const server = socket.connectToServer();
+    if (new URL(socket.url()).pathname === "/sync/project-events") return;
     const statusRequests = new Set<number>();
     activeRoute = socket;
     sendQueued = () => {
@@ -63,7 +62,6 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
     server.onMessage((frame) => {
       const reply = persistenceFrame<PagePersistenceResponse>(frame);
       if (reply !== undefined && statusRequests.delete(reply.id)) {
-        statusReplies += 1;
         routeWithStatus = socket;
         if (holdStatus) {
           heldStatus.push(() => socket.send(frame));
@@ -97,6 +95,7 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
   await expect(saved).toBeDisabled();
 
   holdStatus = true;
+  await setAutosave(0);
   await expect.poll(() => heldStatus.length).toBeGreaterThan(0);
   holdDelivery = true;
   const { x, y } = (await canvas.boundingBox())!;
@@ -154,10 +153,8 @@ test("manual save confirms the submitted Markdown with autosave off", async ({ b
       }
     }).observe(button, { attributes: true, attributeFilter: ["aria-label"] });
   });
-  const repliesBeforeRelease = statusReplies;
   holdStatus = false;
   for (const release of heldStatus.splice(0)) release();
-  await expect.poll(() => statusReplies).toBeGreaterThan(repliesBeforeRelease);
   await expect(saveNow).toBeEnabled();
   await expect(saveButton).not.toHaveAttribute("data-stale-saved-status", "true");
 

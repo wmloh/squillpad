@@ -211,6 +211,20 @@ test("shows only pinned boards, saves independent filters and reveals cards at F
   ]);
   await pinned(page).getByRole("tab", { name: "Operations" }).press("ArrowLeft");
   await expect(cardTitles(page)).toHaveText(["Planning urgent"]);
+  // A canonical edit to a pinned board refreshes the open Home without navigation.
+  const canonicalUrl = `/api/pages/${sectionId}/${alphaId}`;
+  const content = await (await page.request.get(canonicalUrl)).json();
+  expect(
+    await page.request.put(canonicalUrl, {
+      data: {
+        ...content,
+        canvas: content.canvas.map((record: { id: string }) =>
+          record.id === alpha.board.id ? { ...record, title: "Updated roadmap" } : record,
+        ),
+      },
+    }),
+  ).toBeOK();
+  await expect(pinned(page).getByRole("tab", { name: "Updated roadmap" })).toBeVisible();
   await page.reload();
   await expect(cardTitles(page)).toHaveText(["Planning urgent"]);
   await page.screenshot({ path: testInfo.outputPath("home-pinned-light.png") });

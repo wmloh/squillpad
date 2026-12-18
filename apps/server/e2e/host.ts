@@ -34,6 +34,7 @@ await mkdir(directory, { recursive: true });
 let root = await temporaryProjectRoot("phase6-");
 let session = await createE2eProject();
 let synchronization!: HostSynchronizationService;
+let localProjectEvents: ProjectEvents | undefined;
 let sharingEnabled = true;
 let saveGate:
   | { reached: boolean; release: () => void; fail: () => void; wait: Promise<void> }
@@ -52,6 +53,7 @@ const server = createServer((request, response) => {
       baselineSeed = undefined;
       baselineKnownIds.clear();
       for (const id of Object.keys(baselineWrites)) delete baselineWrites[id];
+      localProjectEvents?.close();
       await synchronization.close();
       await session.close();
       await secured.close();
@@ -139,6 +141,7 @@ const server = createServer((request, response) => {
     return;
   }
   void (async () => {
+    localProjectEvents?.close(false);
     await synchronization.close();
     await session.close();
     session = await openProject(root, { canvasRecordEncoding });
@@ -170,6 +173,7 @@ process.on("SIGTERM", () => {
   server.close();
   securedServer.close();
   lanServer?.close();
+  localProjectEvents?.close();
   void synchronization.close().then(() => session.close());
   void secured.close();
 });
@@ -199,10 +203,12 @@ async function createSecuredHost() {
     projectRoot: securedSession.projectRoot,
     onProjectChange: (domains) => projectEvents.invalidate(domains),
   });
+  const profileSettings = await ProfileSettingsStore.open(securedSession.projectRoot);
+  profileSettings.onChange((username, domain) => projectEvents.invalidate([domain], username));
   const securedAuthentication = await AuthenticationService.open(
     securedSession.projectRoot,
     testToken,
-    await ProfileSettingsStore.open(securedSession.projectRoot),
+    profileSettings,
     {
       projectId: notebook.projectId,
       passwordsRequired: readPasswordsRequired(notebook.settings.metadata),
@@ -253,18 +259,22 @@ async function createE2eHost() {
   };
   const notebook = await session.loadNotebook();
   const lanHostingAvailable = readLanHostingEnabled(notebook.settings.metadata);
+  const projectEvents = new ProjectEvents();
+  localProjectEvents = projectEvents;
   synchronization = new HostSynchronizationService({
     hierarchy,
     projectId: notebook.projectId,
     projectRoot: session.projectRoot,
     canvasRecordEncoding,
     sharingEnabled: lanHostingAvailable && sharingEnabled,
+    onProjectChange: (domains) => projectEvents.invalidate(domains),
     // Short enough for browser checks to observe idle room release.
     idleRoomReleaseMs: 1_000,
     autosaveIntervalSeconds:
       readAutosaveIntervalSeconds(notebook.settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   });
   const hostOptions = {
+    projectEvents,
     hierarchy,
     synchronization,
     ...projectMaintenanceOptions(session, hierarchy, synchronization),
@@ -279,8 +289,12 @@ async function createE2eHost() {
     setSharingEnabled: async (enabled) => {
       await synchronization.setSharingEnabled(enabled);
       sharingEnabled = enabled;
+      if (!enabled) projectEvents.disconnectRemote();
+      projectEvents.invalidate(["sharing"]);
     },
     onHierarchyMutation: (action, next) => {
+      projectEvents.invalidate(["hierarchy", "activity", "health", "persistence"]);
+      if (action === "update-lan-sharing-default") projectEvents.invalidate(["sharing"]);
       if (action !== "update-autosave-frequency") return;
       const interval = readAutosaveIntervalSeconds(next.notebook.settings.metadata);
       if (interval !== undefined) synchronization.setAutosaveIntervalSeconds(interval);

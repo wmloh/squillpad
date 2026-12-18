@@ -1,3 +1,4 @@
+import { PROJECT_EVENTS_PATH } from "@squillpad/synchronization";
 import { gotoStarterPage, expect, expectSaved, HOST, test, type Page } from "./support";
 
 interface SyncStatus {
@@ -16,7 +17,8 @@ async function hostStatus(page: Page): Promise<SyncStatus> {
 function trackSyncSockets(page: Page): () => number {
   const open = new Set<object>();
   page.on("websocket", (socket) => {
-    if (!new URL(socket.url()).pathname.startsWith("/sync")) return;
+    const path = new URL(socket.url()).pathname;
+    if (!path.startsWith("/sync/") || path === PROJECT_EVENTS_PATH) return;
     open.add(socket);
     socket.on("close", () => open.delete(socket));
   });

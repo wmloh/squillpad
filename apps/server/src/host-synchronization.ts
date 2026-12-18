@@ -621,6 +621,7 @@ export class HostSynchronizationService {
     if (this.#closed) throw new Error("Synchronization service is closed");
     await this.#rotateSynchronizationGeneration();
     this.#watcher.reset();
+    this.#options.hierarchy.invalidateCachedHierarchy();
 
     for (const room of await Promise.all(this.#rooms.values())) {
       this.#persistence.stopTimers(room);
@@ -637,6 +638,7 @@ export class HostSynchronizationService {
     this.#presence.clear();
     this.#pageStatuses.clear();
     this.#canonicalErrors.clear();
+    await this.pageActivity.settled();
     this.pageActivity.reset();
     this.#projectId = projectId;
     this.#hierarchyRevision += 1;
@@ -1227,6 +1229,12 @@ export class HostSynchronizationService {
       await this.#reconcileCanonicalChanges(scan.changed, scan.massChange);
       this.#watcher.accept(scan.current);
       if (scan.changed.length > 0) {
+        const affectedPages = new Map<string, string>();
+        for (const path of scan.changed) {
+          const identity = pageIdentityFromCanonicalPath(path, this.#options.projectRoot);
+          if (identity !== undefined) affectedPages.set(identity.pageId, identity.sectionId);
+        }
+        this.pageActivity.recordExternalChanges(affectedPages);
         const manifests = scan.changed.some((path) =>
           isManifestPath(canonicalRelativePath(path, this.#options.projectRoot)),
         );
@@ -1238,6 +1246,7 @@ export class HostSynchronizationService {
       }
     } catch (error) {
       this.#canonicalErrors.set("project", errorMessage(error));
+      this.#options.hierarchy.invalidateCachedHierarchy();
       this.#options.onProjectChange?.(["hierarchy", "health", "persistence"]);
       this.#logger.error("sync.external_rescan_failed", {
         error: errorMessage(error),
@@ -1264,6 +1273,7 @@ export class HostSynchronizationService {
     );
     let hierarchy;
     if (hierarchyChanges || massChange) {
+      this.#options.hierarchy.invalidateCachedHierarchy();
       try {
         hierarchy = await this.#options.hierarchy.load();
         this.#canonicalErrors.delete("project");

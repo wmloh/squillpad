@@ -49,7 +49,7 @@ export class ProjectEvents {
   attach(
     server: Server,
     guard: (request: IncomingMessage, websocket: boolean) => number | undefined,
-    authentication: AuthenticationService,
+    authentication?: AuthenticationService,
   ): void {
     server.on("upgrade", (request, socket, head) => {
       if (request.url !== PROJECT_EVENTS_PATH) return;
@@ -68,14 +68,15 @@ export class ProjectEvents {
       }
       this.#server.handleUpgrade(request, socket, head, (client) => {
         const local = isLoopbackAddress(request.socket.remoteAddress);
-        const host = authentication.isHostRequest(request, true);
-        const username = authentication.sessionUsername(request, true);
+        const host = authentication?.isHostRequest(request, true) ?? local;
+        const username = authentication?.sessionUsername(request, true);
         const ipAddress = (request.socket.remoteAddress ?? "unknown").replace(/^::ffff:/, "");
-        const unsubscribe = authentication.onSessionsRevoked(() => {
-          if (!authentication.acceptsRequest(request, true)) {
-            this.#disconnect(client, SESSION_REVOKED_CLOSE_REASON);
-          }
-        });
+        const unsubscribe =
+          authentication?.onSessionsRevoked(() => {
+            if (!authentication.acceptsRequest(request, true)) {
+              this.#disconnect(client, SESSION_REVOKED_CLOSE_REASON);
+            }
+          }) ?? (() => undefined);
         const subscription: Subscription = {
           socket: client,
           local,
@@ -142,10 +143,10 @@ export class ProjectEvents {
     }
   }
 
-  close(): void {
+  close(notifyClients = true): void {
     this.#closed = true;
     for (const entry of this.#subscriptions.values()) {
-      this.#disconnect(entry.socket, HOST_STOPPED_CLOSE_REASON);
+      this.#disconnect(entry.socket, notifyClients ? HOST_STOPPED_CLOSE_REASON : undefined);
     }
     this.#server.close();
     const timer = setTimeout(() => {

@@ -73,11 +73,13 @@ describe("LanSharing", () => {
 
   it("lets only the host apply a bounded in-memory client limit", async () => {
     const requests: RequestInit[] = [];
+    let limit = 5;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
       requests.push(init ?? {});
+      if (init?.method === "POST") limit = 12;
       return jsonResponse({
         enabled: true,
-        clientLimit: init?.method === "POST" ? 12 : 5,
+        clientLimit: limit,
         clientSlotsUsed: 1,
         connections: [],
       });
@@ -92,8 +94,9 @@ describe("LanSharing", () => {
     const apply = container.querySelector<HTMLButtonElement>(".lan-sharing__limit-form button");
     expect(apply?.disabled).toBe(false);
     await act(async () => apply?.click());
-    expect(requests).toHaveLength(2);
-    expect(requests[1]?.body).toBe(JSON.stringify({ clientLimit: 12 }));
+    const mutations = requests.filter(({ method }) => method === "POST");
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]?.body).toBe(JSON.stringify({ clientLimit: 12 }));
     expect(input?.value).toBe("12");
   });
 

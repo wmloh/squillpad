@@ -38,9 +38,11 @@ export function LanSharing({
   detailsRef,
   host = false,
   onEnabledChange,
+  refreshRevision,
 }: {
   readonly detailsRef?: Ref<HTMLDetailsElement>;
   readonly host?: boolean;
+  readonly refreshRevision?: number | undefined;
   readonly onEnabledChange?: (enabled: boolean | undefined) => void;
 } = {}) {
   const [status, setStatus] = useState<SharingStatus>("pending");
@@ -55,6 +57,7 @@ export function LanSharing({
   const [copiedUrl, setCopiedUrl] = useState<string>();
   const clientLimitDraftDirtyRef = useRef(false);
   const copiedTimerRef = useRef<number>(undefined);
+  const refreshSequence = useRef(0);
   const unavailable = status === "unavailable";
 
   const applySharing = useCallback(
@@ -68,10 +71,15 @@ export function LanSharing({
         ? next.clientLimit
         : DEFAULT_CLIENT_LIMIT;
       const nextClientSlotsUsed = next.clientSlotsUsed ?? next.connectedClients ?? (host ? 1 : 0);
-      setConnections(next.connections ?? []);
+      setConnections((current) =>
+        JSON.stringify(current) === JSON.stringify(next.connections ?? [])
+          ? current
+          : (next.connections ?? []),
+      );
       setVisibleQrUrls((current) => {
         const availableUrls = new Set((next.connections ?? []).map(({ url }) => url));
-        return new Set([...current].filter((url) => availableUrls.has(url)));
+        const remaining = [...current].filter((url) => availableUrls.has(url));
+        return remaining.length === current.size ? current : new Set(remaining);
       });
       setDefaultEnabled(next.defaultEnabled ?? next.enabled);
       setConfiguredClientLimit(nextClientLimit);
@@ -85,12 +93,15 @@ export function LanSharing({
   );
 
   const refreshSharing = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     const response = await fetch("/api/sharing", {
       headers: accessHeaders(),
       cache: "no-store",
     });
+    if (sequence !== refreshSequence.current) return;
     if (!response.ok) throw new Error("Sharing status request failed");
-    applySharing((await response.json()) as Sharing);
+    const next = (await response.json()) as Sharing;
+    if (sequence === refreshSequence.current) applySharing(next);
   }, [applySharing]);
 
   useEffect(() => {
@@ -98,19 +109,18 @@ export function LanSharing({
       onEnabledChange?.(undefined);
       return;
     }
+    if (busy) return;
+    let cancelled = false;
     void refreshSharing().catch(() => {
-      setStatus("error");
+      if (cancelled) return;
+      setStatus((current) => (current === "pending" ? "error" : current));
       onEnabledChange?.(undefined);
     });
-  }, [host, onEnabledChange, refreshSharing]);
-
-  useEffect(() => {
-    if (!host || unavailable) return;
-    const timer = window.setInterval(() => {
-      void refreshSharing().catch(() => undefined);
-    }, 1_000);
-    return () => window.clearInterval(timer);
-  }, [host, refreshSharing, unavailable]);
+    return () => {
+      cancelled = true;
+      refreshSequence.current += 1;
+    };
+  }, [busy, host, onEnabledChange, refreshSharing, refreshRevision]);
 
   useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
 

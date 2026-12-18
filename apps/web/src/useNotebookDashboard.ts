@@ -9,8 +9,6 @@ import type {
 } from "./app-types";
 import { errorMessage, requestJson } from "./host-api";
 
-const DASHBOARD_REFRESH_MS = 5_000;
-
 export interface NotebookDashboardData {
   readonly activity: readonly PageActivityEntry[] | undefined;
   readonly boards: readonly NotebookPinnedBoard[] | undefined;
@@ -22,6 +20,7 @@ export function useNotebookDashboard(
   hierarchy: NotebookHierarchy | undefined,
   visible: boolean,
   pins: readonly HomeBoardPin[],
+  refreshRevision?: number,
 ): NotebookDashboardData {
   const [activity, setActivity] = useState<readonly PageActivityEntry[]>();
   const [boards, setBoards] = useState<readonly NotebookPinnedBoard[]>();
@@ -56,14 +55,13 @@ export function useNotebookDashboard(
   }, [projectId]);
 
   useEffect(() => {
-    if (!visible || hierarchy === undefined) return;
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), DASHBOARD_REFRESH_MS);
+    if (!visible || projectId === undefined) return;
+    const timer = window.setTimeout(() => void refresh(), 75);
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       requestRef.current += 1;
     };
-  }, [hierarchy, refresh, visible]);
+  }, [projectId, refresh, refreshRevision, visible]);
 
   return { activity, boards, error };
 }

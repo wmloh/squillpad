@@ -84,7 +84,9 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
   let synchronization: HostSynchronizationService | undefined;
   let projectEvents: ProjectEvents | undefined;
   let server: ReturnType<typeof createHostServer> | undefined;
-  let todoTimer: ReturnType<typeof setInterval> | undefined;
+  let todoTimer: ReturnType<typeof setTimeout> | undefined;
+  let rescheduleTodo: (() => void) | undefined;
+  let todoStopped = false;
   let todoPass: Promise<void> | undefined;
 
   try {
@@ -128,7 +130,10 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             passwordsRequired: readPasswordsRequired(notebook.settings.metadata),
           });
     projectEvents = authentication === undefined ? undefined : new ProjectEvents();
-    profileSettings?.onChange((username, domain) => projectEvents?.invalidate([domain], username));
+    profileSettings?.onChange((username, domain) => {
+      projectEvents?.invalidate([domain], username);
+      if (domain === "todo") rescheduleTodo?.();
+    });
     const hierarchy = session === undefined ? undefined : new ProjectHierarchyService(session);
     synchronization =
       readOnly || session === undefined || hierarchy === undefined || notebook === undefined
@@ -169,22 +174,21 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
               } finally {
                 // Publish after the repository operation releases its canonical/profile gates,
                 // including when canonical files were replaced but reloading them failed.
-                void repositorySynchronization
-                  ?.settled()
-                  .then(() =>
-                    projectEvents?.invalidate([
-                      "hierarchy",
-                      "sharing",
-                      "activity",
-                      "persistence",
-                      "health",
-                      "templates",
-                      "profiles",
-                      "profile",
-                      "todo",
-                      "repository",
-                    ]),
-                  );
+                void repositorySynchronization?.settled().then(() => {
+                  rescheduleTodo?.();
+                  projectEvents?.invalidate([
+                    "hierarchy",
+                    "sharing",
+                    "activity",
+                    "persistence",
+                    "health",
+                    "templates",
+                    "profiles",
+                    "profile",
+                    "todo",
+                    "repository",
+                  ]);
+                });
               }
             },
             beginExclusiveProfileOperation: async () =>
@@ -209,8 +213,9 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       closePromise = (async () => {
         let failure: unknown;
         try {
-          clearInterval(todoTimer);
-          projectEvents?.close();
+          todoStopped = true;
+          clearTimeout(todoTimer);
+          projectEvents?.close(notifyClients);
           await todoPass;
           await repositorySynchronization?.settled();
           await synchronization?.close({ notifyClients });
@@ -385,25 +390,43 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     }
 
     if (profileSettings !== undefined) {
-      const checkTodo = () => {
-        if (todoPass !== undefined) return;
-        todoPass = profileSettings!
-          .clearScheduledTodos()
-          .catch((error: unknown) => {
-            if (
-              !(error instanceof Error && error.message.includes("Repository snapshot operation"))
-            )
-              (options.logger ?? consoleLogger).warn("todo-scheduled-clear-failed", {
-                error: error instanceof Error ? error.message : String(error),
-              });
-          })
-          .finally(() => {
-            todoPass = undefined;
-          });
+      const settings = profileSettings;
+      rescheduleTodo = () => {
+        clearTimeout(todoTimer);
+        if (todoStopped || todoPass !== undefined) return;
+        const deadline = settings.nextScheduledTodoClear();
+        if (deadline === undefined) return;
+        const checkDeadline = () => {
+          if (todoStopped) return;
+          const remaining = deadline - Date.now();
+          if (remaining > 0) {
+            // Check only the clock while waiting, including after sleep or a clock adjustment.
+            todoTimer = setTimeout(checkDeadline, Math.min(remaining, 60_000));
+            todoTimer.unref();
+            return;
+          }
+          todoPass = settings.clearScheduledTodos().then(
+            () => {
+              todoPass = undefined;
+              rescheduleTodo?.();
+            },
+            (error: unknown) => {
+              todoPass = undefined;
+              if (todoStopped) return;
+              if (
+                !(error instanceof Error && error.message.includes("Repository snapshot operation"))
+              )
+                (options.logger ?? consoleLogger).warn("todo-scheduled-clear-failed", {
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              todoTimer = setTimeout(() => rescheduleTodo?.(), 5_000);
+              todoTimer.unref();
+            },
+          );
+        };
+        checkDeadline();
       };
-      checkTodo();
-      todoTimer = setInterval(checkTodo, 30_000);
-      todoTimer.unref();
+      rescheduleTodo();
     }
     const flush = async (): Promise<void> => {
       await repositorySynchronization?.settled();
@@ -427,7 +450,8 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     };
   } catch (error) {
     projectEvents?.close();
-    clearInterval(todoTimer);
+    todoStopped = true;
+    clearTimeout(todoTimer);
     await todoPass;
     await synchronization?.close().catch(() => undefined);
     if (server !== undefined) await closeServer(server).catch(() => undefined);

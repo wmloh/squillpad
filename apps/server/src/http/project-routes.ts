@@ -256,7 +256,11 @@ async function handleHierarchyRequest(
 
   try {
     if (request.method === "GET" && request.url === "/api/hierarchy") {
-      sendJson(response, 200, await hierarchy.load());
+      sendJson(
+        response,
+        200,
+        await (synchronization === undefined ? hierarchy.load() : hierarchy.loadCached()),
+      );
       return;
     }
     if (request.method === "GET" && request.url === "/api/hierarchy/trash") {
@@ -267,17 +271,11 @@ async function handleHierarchyRequest(
       return;
     }
     if (request.method === "GET" && request.url === "/api/hierarchy/activity") {
-      const current = await hierarchy.load();
-      sendJson(
-        response,
-        200,
-        synchronization === undefined
-          ? { revision: 0, pages: [] }
-          : {
-              revision: synchronization.pageActivity.revision,
-              pages: await synchronization.pageActivity.list(current),
-            },
-      );
+      const current = await (synchronization === undefined
+        ? hierarchy.load()
+        : hierarchy.loadCached());
+      const pages = (await synchronization?.pageActivity.list(current)) ?? [];
+      sendJson(response, 200, { revision: synchronization?.pageActivity.revision ?? 0, pages });
       return;
     }
     if (request.method === "GET" && request.url?.startsWith("/api/hierarchy/pinned-boards?")) {

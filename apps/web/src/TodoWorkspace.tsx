@@ -71,9 +71,11 @@ const taskOrder = (a: TodoTask, b: TodoTask) =>
 export function TodoWorkspace({
   username,
   disabled,
+  refreshRevision,
 }: {
   readonly username: string | undefined;
   readonly disabled: boolean;
+  readonly refreshRevision?: number | undefined;
 }) {
   const [data, setData] = useState<TodoData>();
   const [error, setError] = useState<string>();
@@ -85,6 +87,7 @@ export function TodoWorkspace({
   const active = useRef(false);
   const mutating = useRef(false);
   const generation = useRef(0);
+  const [mutationSettled, setMutationSettled] = useState(0);
   const history = useRef<{ undo: HistoryEntry[]; redo: HistoryEntry[] }>({ undo: [], redo: [] });
   useEffect(() => {
     history.current = { undo: [], redo: [] };
@@ -103,7 +106,9 @@ export function TodoWorkspace({
           { method: "GET" },
         );
         if (!disposed && ticket === generation.current && !mutating.current) {
-          setData(result.todo);
+          setData((current) =>
+            JSON.stringify(current) === JSON.stringify(result.todo) ? current : result.todo,
+          );
           setError(undefined);
         }
       } catch (reason) {
@@ -112,13 +117,12 @@ export function TodoWorkspace({
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 5_000);
+
     return () => {
       disposed = true;
       active.current = false;
-      window.clearInterval(timer);
     };
-  }, [username, disabled]);
+  }, [username, disabled, refreshRevision, mutationSettled]);
 
   const send = async (command: TodoCommand): Promise<TodoData | undefined> => {
     if (!username || disabled || mutating.current) return undefined;
@@ -139,7 +143,10 @@ export function TodoWorkspace({
       return undefined;
     } finally {
       mutating.current = false;
-      if (active.current) setSaving(false);
+      if (active.current) {
+        setSaving(false);
+        setMutationSettled((value) => value + 1);
+      }
     }
   };
 

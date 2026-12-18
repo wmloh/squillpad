@@ -9,7 +9,7 @@ export async function collectPinnedBoards(
   synchronization: HostSynchronizationService | undefined,
   pins: ReadonlySet<string>,
 ) {
-  const current = await hierarchy.load();
+  const current = await (synchronization === undefined ? hierarchy.load() : hierarchy.loadCached());
   const pageIds = new Set([...pins].map((pin) => pin.split(":")[0]!));
   const live = await synchronization?.loadedPageContent(pageIds);
   const boards: {

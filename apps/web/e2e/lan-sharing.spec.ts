@@ -1,3 +1,4 @@
+import { PAGE_PERSISTENCE_MESSAGE } from "@squillpad/synchronization";
 import { gotoStarterPage, expect, HOST, openNavigation, test } from "./support";
 
 test("configures the host-only client limit from the Sharing panel", async ({ page }) => {
@@ -76,4 +77,59 @@ test("applies the LAN hosting setting when the notebook host reopens", async ({ 
   expect(await page.request.post(`${HOST}/e2e/reopen`)).toBeOK();
   await page.reload();
   await expect(sharing).toHaveAccessibleName("LAN sharing on");
+});
+
+test("unchanged pages and Home do not poll and hierarchy and sharing update from events", async ({
+  page,
+}) => {
+  const reads: string[] = [];
+  let persistenceReads = 0;
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      request.method() === "GET" &&
+      [
+        "/api/hierarchy",
+        "/api/sharing",
+        "/api/hierarchy/activity",
+        "/api/hierarchy/pinned-boards",
+      ].includes(path)
+    )
+      reads.push(path);
+  });
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string" && payload[0] === PAGE_PERSISTENCE_MESSAGE) {
+        persistenceReads += 1;
+      }
+    });
+  });
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  const sharing = page.locator(".lan-sharing > summary");
+  await expect(sharing).toHaveAccessibleName("LAN sharing on");
+  await expect.poll(() => persistenceReads).toBeGreaterThan(0);
+  // Let the initial page and project handshakes settle before measuring quiet traffic.
+  await page.waitForTimeout(500);
+  reads.length = 0;
+  persistenceReads = 0;
+  await page.waitForTimeout(1_500);
+  expect(reads).toEqual([]);
+  expect(persistenceReads).toBe(0);
+  const [, , , , sectionId, , pageId] = new URL(page.url()).hash.split("/");
+  expect(
+    await page.request.post("/api/hierarchy/commands", {
+      data: { action: "rename-page", sectionId, pageId, title: "Event rename" },
+    }),
+  ).toBeOK();
+  await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Event rename");
+  expect(await page.request.post("/api/sharing", { data: { enabled: false } })).toBeOK();
+  await expect(sharing).toHaveAccessibleName("LAN sharing off");
+  await openNavigation(page);
+  await page.locator(".navigation-home__button").click();
+  await expect(page.getByRole("region", { name: "Recently changed" })).toBeVisible();
+  await page.waitForTimeout(500);
+  reads.length = 0;
+  await page.waitForTimeout(5_500);
+  expect(reads).toEqual([]);
 });

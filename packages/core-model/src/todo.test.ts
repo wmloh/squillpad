@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyTodoCommand,
   clearScheduledTodo,
+  nextScheduledTodoClear,
   EMPTY_TODO,
   isTodoData,
   todoArchiveBatches,
@@ -183,7 +184,16 @@ describe("personal task lifecycle", () => {
       { action: "status", groupId, id: second, status: "done" },
       "2026-02-28T01:00:00.000Z",
     );
+    expect(nextScheduledTodoClear(done, Date.parse("2026-01-30T23:00:00.000Z"))).toBe(
+      Date.parse("2026-01-31T00:00:00.000Z"),
+    );
+    expect(nextScheduledTodoClear(both, Date.parse("2026-03-01T00:00:00.000Z"))).toBe(
+      Date.parse("2026-03-01T00:00:00.000Z"),
+    );
     const cleared = clearScheduledTodo(both, "2026-03-01T00:00:00.000Z");
+    expect(nextScheduledTodoClear(cleared, Date.parse("2026-03-01T00:00:00.000Z"))).toBe(
+      Date.parse("2026-03-31T00:00:00.000Z"),
+    );
     expect(todoStatus(cleared.groups[groupId]!.tasks[id]!)).toBe("archived");
     expect(todoStatus(cleared.groups[groupId]!.tasks[second]!)).toBe("done");
     expect(clearScheduledTodo(cleared, "2026-03-01T00:01:00.000Z")).toBe(cleared);
@@ -203,6 +213,12 @@ describe("personal task lifecycle", () => {
       scheduled,
       { action: "status", groupId, id, status: "done" },
       "2026-11-01T05:15:00.000Z",
+    );
+    expect(
+      nextScheduledTodoClear(scheduled, Date.parse("2026-11-01T04:00:00.000Z")),
+    ).toBeUndefined();
+    expect(nextScheduledTodoClear(done, Date.parse("2026-11-01T05:29:00.000Z"))).toBe(
+      Date.parse("2026-11-01T05:30:00.000Z"),
     );
     const before = clearScheduledTodo(done, "2026-11-01T05:29:00.000Z");
     expect(todoStatus(before.groups[groupId]!.tasks[id]!)).toBe("done");

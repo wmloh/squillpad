@@ -25,7 +25,11 @@ import {
   type TrashedPageLinkTarget,
   type TrashItem,
 } from "@squillpad/core-model";
-import { hasUnacknowledgedEdits, type SynchronizationStatus } from "@squillpad/synchronization";
+import {
+  hasUnacknowledgedEdits,
+  type SynchronizationStatus,
+  type ProjectEventDomain,
+} from "@squillpad/synchronization";
 import {
   CanvasSession,
   KanbanBoardContext,
@@ -233,6 +237,9 @@ export function App() {
   const [exportRegionMode, setExportRegionMode] = useState<CanvasExportRegionMode>("content");
   const [canvasSelectionCount, setCanvasSelectionCount] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [eventRevisions, setEventRevisions] = useState<Partial<Record<ProjectEventDomain, number>>>(
+    {},
+  );
   const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion>();
   const [pendingPurge, setPendingPurge] = useState<PendingPurge>();
   // Bumped after recycle bin commands so an open bin reloads even when the hierarchy is unchanged.
@@ -306,6 +313,7 @@ export function App() {
     canvasRef,
     clientReadOnlyRef,
     markdownEditingRef,
+    refreshRevision: eventRevisions.hierarchy,
     busy,
     setBusy,
     setError,
@@ -438,6 +446,7 @@ export function App() {
     hierarchy,
     selection,
     synchronizationGeneration,
+    persistenceRevision: eventRevisions.persistence,
     pictureInPictures,
     clientReadOnly,
     clientReadOnlyRef,
@@ -515,6 +524,7 @@ export function App() {
     hierarchy,
     selectedPage === undefined && selection.todo !== true,
     homeBoards.pins,
+    eventRevisions.activity,
   );
   /** An element or board card to center once its page is ready. */
   const pendingElementRevealRef = useRef<{
@@ -803,12 +813,23 @@ export function App() {
   const { participants: projectPresence, currentMemberId: currentPresenceId } = useProjectEvents({
     projectId: hierarchy?.notebook.projectId,
     username: authenticatedUsername,
-    enabled:
-      (authenticatedUsername !== undefined || canvasMigrationReadOnly) &&
-      !loading &&
-      !authenticationRequired &&
-      !hostingStopped &&
-      !clientHostingStopped,
+    enabled: !loading && !authenticationRequired && !hostingStopped && !clientHostingStopped,
+    onEvent: ({ domains }) => {
+      const affected = domains.filter(
+        (domain) =>
+          domain === "hierarchy" ||
+          domain === "sharing" ||
+          (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
+          domain === "persistence" ||
+          (domain === "todo" && selection.todo === true),
+      );
+      if (affected.length === 0) return;
+      setEventRevisions((previous) => {
+        const next = { ...previous };
+        for (const domain of affected) next[domain] = (previous[domain] ?? 0) + 1;
+        return next;
+      });
+    },
     onHostStopped: handleRemoteHostStopped,
     onSessionCheck: () => {
       void requestJson<AuthenticationStatusResponse>("/api/auth/status", { method: "GET" })
@@ -1343,6 +1364,7 @@ export function App() {
         clientReadOnly={clientReadOnly}
         saveCurrentPage={saveCurrentPage}
         lanSharingRef={lanSharingRef}
+        sharingRevision={eventRevisions.sharing}
         onLanSharingEnabledChange={setLanSharingEnabled}
         notebookHealthRef={notebookHealthRef}
         notebookHealthAvailable={hierarchy !== undefined}
@@ -1493,6 +1515,7 @@ export function App() {
                   key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
                   username={authenticatedUsername}
                   disabled={clientReadOnly}
+                  refreshRevision={eventRevisions.todo}
                 />
               ) : selectedPage === undefined ? (
                 <NotebookHome

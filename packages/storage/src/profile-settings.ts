@@ -7,6 +7,7 @@ import {
   EMPTY_TODO,
   applyTodoCommand,
   clearScheduledTodo,
+  nextScheduledTodoClear,
   type TodoData,
   isProfileSettings,
   isProfileUsername,
@@ -184,6 +185,16 @@ export class ProfileSettingsStore {
       }
       return structuredClone(todo);
     });
+  }
+
+  nextScheduledTodoClear(now = Date.now()): number | undefined {
+    let deadline = Infinity;
+    for (const settings of this.#profiles.values()) {
+      if (settings.todo !== undefined) {
+        deadline = Math.min(deadline, nextScheduledTodoClear(settings.todo, now) ?? Infinity);
+      }
+    }
+    return Number.isFinite(deadline) ? deadline : undefined;
   }
 
   async clearScheduledTodos(): Promise<void> {

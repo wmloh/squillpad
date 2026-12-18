@@ -54,6 +54,7 @@ export interface AppChromeProps {
   readonly canvasMigrationReadOnly?: boolean;
   readonly saveCurrentPage: (pageId: string) => Promise<void> | void;
   readonly lanSharingRef: RefObject<HTMLDetailsElement | null>;
+  readonly sharingRevision?: number | undefined;
   readonly onLanSharingEnabledChange: (enabled: boolean | undefined) => void;
   readonly notebookHealthRef: RefObject<HTMLDetailsElement | null>;
   /** Shows the Health chip once a notebook is loaded. */
@@ -112,6 +113,7 @@ export function AppChrome({
   canvasMigrationReadOnly,
   saveCurrentPage,
   lanSharingRef,
+  sharingRevision,
   onLanSharingEnabledChange,
   notebookHealthRef,
   notebookHealthAvailable,
@@ -218,6 +220,7 @@ export function AppChrome({
               <LanSharing
                 detailsRef={lanSharingRef}
                 host
+                refreshRevision={sharingRevision}
                 onEnabledChange={onLanSharingEnabledChange}
               />
             )}

@@ -76,6 +76,7 @@ export type CreatedHierarchy = NotebookHierarchy & { readonly createdId: string 
 export class ProjectHierarchyService {
   readonly #session: ProjectSession;
   #pendingMutation: Promise<void> = Promise.resolve();
+  #cachedHierarchy: Promise<NotebookHierarchy> | undefined;
 
   /** Shared templates, whose changes join this service's serialized mutations. */
   readonly templates: ProjectTemplateService;
@@ -94,6 +95,27 @@ export class ProjectHierarchyService {
   async settled(): Promise<void> {
     await this.#pendingMutation;
     await this.#session.resolveInterruptedOperations();
+  }
+
+  /** Cached validated manifests for host reads; the canonical watcher invalidates external changes. */
+  async loadCached(): Promise<NotebookHierarchy> {
+    await this.settled();
+    return this.#readCachedHierarchy();
+  }
+
+  #readCachedHierarchy(): Promise<NotebookHierarchy> {
+    if (this.#cachedHierarchy === undefined) {
+      const loading = this.load();
+      this.#cachedHierarchy = loading;
+      void loading.catch(() => {
+        if (this.#cachedHierarchy === loading) this.invalidateCachedHierarchy();
+      });
+    }
+    return this.#cachedHierarchy;
+  }
+
+  invalidateCachedHierarchy(): void {
+    this.#cachedHierarchy = undefined;
   }
 
   async load(): Promise<NotebookHierarchy> {
@@ -963,16 +985,18 @@ export class ProjectHierarchyService {
 
   #mutate(operation: () => Promise<void>): Promise<NotebookHierarchy> {
     return this.#mutateContent(async () => {
+      this.invalidateCachedHierarchy();
       await operation();
-      return this.load();
+      return this.#readCachedHierarchy();
     });
   }
 
   /** Runs a mutation that allocates an item inside the serialized mutation and reports its ID. */
   #mutateCreating(operation: () => Promise<string>): Promise<CreatedHierarchy> {
     return this.#mutateContent(async () => {
+      this.invalidateCachedHierarchy();
       const createdId = await operation();
-      return { ...(await this.load()), createdId };
+      return { ...(await this.#readCachedHierarchy()), createdId };
     });
   }
 

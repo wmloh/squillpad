@@ -976,7 +976,8 @@ describe("project hierarchy", () => {
       starterPageTitle: "First page",
     });
     const hierarchy = new ProjectHierarchyService(session);
-    const initial = await hierarchy.load();
+    const initial = await hierarchy.loadCached();
+    expect(await hierarchy.loadCached()).toBe(initial);
     const firstSectionId = initial.sections[0]?.manifest.id as string;
     const firstPageId = initial.sections[0]?.pages[0]?.id as string;
 
@@ -992,6 +993,10 @@ describe("project hierarchy", () => {
     await hierarchy.movePage(secondSectionId, firstSectionId, secondPageId, 0);
     const result = await hierarchy.reorderPages(firstSectionId, [firstPageId, secondPageId]);
 
+    expect(await hierarchy.loadCached()).toBe(result);
+    hierarchy.invalidateCachedHierarchy();
+    expect(await hierarchy.loadCached()).toEqual(result);
+    expect(await hierarchy.loadCached()).not.toBe(result);
     expect(result.notebook).toMatchObject({
       projectId: initial.notebook.projectId,
       title: "Renamed project",

@@ -110,3 +110,42 @@ test("personal To-Do switches panes, archives, reopens and persists task history
     await context.close();
   }
 });
+
+test("refreshes same-profile tasks from events and stays quiet when unchanged", async ({
+  page,
+}) => {
+  const base = "http://127.0.0.1:4274";
+  const token = "e".repeat(43);
+  const response = await page.request.post(`${base}/api/auth/register`, {
+    headers: { authorization: `Bearer ${token}` },
+    data: { username: "todo-events", password: "test-password" },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto(`${base}/#access_token=${token}`);
+  await openNavigation(page);
+  await page.getByRole("button", { name: "To-Do", exact: true }).click();
+  await expect(page.getByText("Create a group to get started.")).toBeVisible();
+
+  const peer = await page.context().newPage();
+  try {
+    let reads = 0;
+    peer.on("request", (request) => {
+      if (request.method() === "GET" && new URL(request.url()).pathname === "/api/profile/todo") {
+        reads += 1;
+      }
+    });
+    await peer.goto(page.url());
+    await expect(peer.getByText("Create a group to get started.")).toBeVisible();
+    await expect.poll(() => reads).toBeGreaterThan(0);
+    await peer.waitForTimeout(500);
+    reads = 0;
+    await peer.waitForTimeout(5_500);
+    expect(reads).toBe(0);
+
+    await page.getByRole("textbox", { name: "New group name" }).fill("Shared profile");
+    await page.getByRole("button", { name: "Add group" }).click();
+    await expect(peer.getByRole("button", { name: "Shared profile" })).toBeVisible();
+  } finally {
+    await peer.close();
+  }
+});
