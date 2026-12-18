@@ -4,7 +4,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { CanvasRecordEncoding } from "@squillpad/core-model";
 import {
-  readCanonicalFile,
+  contentDigest,
+  observeCanonicalFile,
   serializePageContentFiles,
   validatePageContent,
   type CanonicalFileObservation,
@@ -19,9 +20,10 @@ const PAGE_FILE = new RegExp(
   `^sections/(${UUID})/pages/(${UUID})/(?:page\\.json|canvas\\.jsonl|markdown/${UUID}\\.md)$`,
 );
 
+/** A canonical file's presence, the SHA-256 of its exact bytes or its read error. */
 export interface CanonicalFileState {
   readonly exists: boolean;
-  readonly contents?: string;
+  readonly digest?: string;
   readonly readError?: string;
   readonly observation?: CanonicalFileObservation;
 }
@@ -150,10 +152,21 @@ export class CanonicalFileWatcher {
     return this.#files.get(path)?.observation;
   }
 
-  expectWrites(changes: readonly { readonly path: string; readonly after: string | undefined }[]) {
+  expectWrites(
+    changes: readonly {
+      readonly path: string;
+      readonly after: string | undefined;
+      readonly afterDigest?: string;
+    }[],
+  ) {
     const files: CanonicalFileMap = new Map();
-    for (const { path, after } of changes) {
-      files.set(path, after === undefined ? missingFileState() : presentFileState(after));
+    for (const { path, after, afterDigest } of changes) {
+      files.set(
+        path,
+        after === undefined
+          ? missingFileState()
+          : presentFileState(afterDigest ?? contentDigest(after)),
+      );
     }
     return this.#expectFiles(files);
   }
@@ -311,7 +324,7 @@ function expectedPageFiles(
     valid.data,
     encoding,
   )) {
-    files.set(path, presentFileState(contents));
+    files.set(path, presentFileState(contentDigest(contents)));
   }
   for (const objectId of Object.keys(previous.markdown)) {
     const path = `sections/${sectionId}/pages/${pageId}/markdown/${objectId}.md`;
@@ -342,14 +355,14 @@ async function scanCanonicalFiles(
           const known = pathWasInvalidated(relativePath, invalidated)
             ? undefined
             : previous?.get(relativePath);
-          const { contents, observation } = await readCanonicalFile(
+          const { digest, observation } = await observeCanonicalFile(
             absolutePath,
             known?.observation,
           );
           const state =
             observation !== undefined && observation === known?.observation
               ? known
-              : presentFileState(contents, observation);
+              : presentFileState(digest, observation);
           files.set(relativePath, state);
         } catch (error) {
           files.set(relativePath, { exists: true, readError: errorMessage(error) });
@@ -408,10 +421,10 @@ function changedCanonicalPaths(
 }
 
 function presentFileState(
-  contents: string,
+  digest: string,
   observation?: CanonicalFileObservation,
 ): CanonicalFileState {
-  return { exists: true, contents, ...(observation === undefined ? {} : { observation }) };
+  return { exists: true, digest, ...(observation === undefined ? {} : { observation }) };
 }
 
 function missingFileState(): CanonicalFileState {
@@ -421,7 +434,7 @@ function missingFileState(): CanonicalFileState {
 function sameFileState(left: CanonicalFileState, right: CanonicalFileState): boolean {
   return (
     left.exists === right.exists &&
-    left.contents === right.contents &&
+    left.digest === right.digest &&
     left.readError === right.readError
   );
 }

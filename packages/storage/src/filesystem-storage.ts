@@ -54,7 +54,7 @@ import {
   readUtf8,
   validated,
 } from "./canonical-documents.js";
-import { canonicalObservationMatches } from "./canonical-file-observation.js";
+import { canonicalObservationMatches, contentDigest } from "./canonical-file-observation.js";
 import {
   UUID_PATTERN,
   canvasPath,
@@ -73,6 +73,7 @@ import {
   prepareOperation,
   syncDirectory,
   writeDurable,
+  type FileDigest,
   type JournaledOperationKind,
   type OperationStepHook,
   type PlannedDirectoryMove,
@@ -103,7 +104,8 @@ export interface FileSystemProjectStorageOptions {
 }
 
 export interface CanvasMigrationPlan {
-  readonly changes: readonly PlannedFileChange[];
+  /** Each change keeps its prior bytes for the backup written before migration. */
+  readonly changes: readonly (PlannedFileChange & { readonly before: Uint8Array })[];
   readonly marker: PlannedFileChange;
 }
 
@@ -185,7 +187,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
         }
       }
     }
-    const changes: PlannedFileChange[] = [];
+    const changes: CanvasMigrationPlan["changes"][number][] = [];
     for (const path of paths) {
       const file = await this.#safeExistingPath(path);
       const before = await readFile(file);
@@ -220,7 +222,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
       for (const { path, before } of plan.changes) {
         const target = join(backup, path);
         await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-        await writeDurable(target, before!);
+        await writeDurable(target, before);
         for (let dir = dirname(target); dir !== backup; dir = dirname(dir)) directories.add(dir);
       }
       for (const directory of directories) await syncDirectory(directory);
@@ -695,33 +697,46 @@ export class FileSystemProjectStorage implements ProjectStorage {
       const path = canvasPath(sectionId, pageId);
       const canvasFile = await this.#safeWritePath(path);
       await this.#assertNoSymlinks(canvasFile);
-      const before = await this.#readOptionalFile(canvasFile, path, options);
-      const source = Buffer.isBuffer(before) ? decodeUtf8(before) : before;
-      const previousIds =
-        source === undefined
-          ? []
-          : source === options?.previousCanvas?.contents
-            ? options.previousCanvas.sourceIds
-            : markdownRecordIds(
-                validated(canvasFile, validateCanvasLines(parseJsonLines(source, canvasFile)))
-                  .canvas,
-              );
+      const previous = options?.previousCanvas;
+      let before = await this.#readOptionalFile(canvasFile, path, options);
+      let previousIds: readonly string[] = [];
+      if (
+        before !== undefined &&
+        previous !== undefined &&
+        fileDigest(before) === previous.digest
+      ) {
+        previousIds = previous.sourceIds;
+      } else if (before !== undefined) {
+        // A verified digest without a matching saved revision still needs the file's source IDs.
+        if (!Buffer.isBuffer(before)) before = await this.#readOptionalBytes(canvasFile);
+        if (before !== undefined) {
+          const source = decodeUtf8(before);
+          previousIds = markdownRecordIds(
+            validated(canvasFile, validateCanvasLines(parseJsonLines(source, canvasFile))).canvas,
+          );
+        }
+      }
       const sourceIds = Object.keys(content.markdown).sort();
       const retained = new Set(sourceIds);
-      const previous = options?.previousCanvas;
       const encoding = this.#options.canvasRecordEncoding ?? "legacy";
-      const contents =
+      const reused =
         previous?.encoding === encoding &&
         previous.canvas === content.canvas &&
-        previous.layers === content.layers
-          ? previous.contents
-          : serializeCanvasJsonLines(
-              content.canvas,
-              content.layers,
-              encoding,
-              options?.serializeRecord,
-            );
-      const changes: { readonly path: string; readonly contents: string | undefined }[] = [];
+        previous.layers === content.layers;
+      const contents = reused
+        ? previous.contents
+        : serializeCanvasJsonLines(
+            content.canvas,
+            content.layers,
+            encoding,
+            options?.serializeRecord,
+          );
+      const digest = reused ? previous.digest : contentDigest(contents);
+      const changes: {
+        readonly path: string;
+        readonly contents: string | undefined;
+        readonly digest?: string;
+      }[] = [];
       if (manifest !== undefined) {
         changes.push({
           path: pageManifestPath(sectionId, pageId),
@@ -734,7 +749,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
           contents: canonicalMarkdown(content.markdown[id]!),
         });
       }
-      changes.push({ path, contents });
+      changes.push({ path, contents, digest });
       // Retires the files of removed Markdown blocks and of removed cards or card notes.
       for (const objectId of previousIds) {
         if (!retained.has(objectId)) {
@@ -745,15 +760,27 @@ export class FileSystemProjectStorage implements ProjectStorage {
         canvas: { path, before },
         options,
       });
-      return { encoding, contents, sourceIds, canvas: content.canvas, layers: content.layers };
+      return {
+        encoding,
+        contents,
+        digest,
+        sourceIds,
+        canvas: content.canvas,
+        layers: content.layers,
+      };
     });
   }
 
-  async #readOptionalFile(filePath: string, path: string, options?: CanonicalPageSaveOptions) {
+  /** Reads a file's bytes, or only its digest when a still-valid observation provides one. */
+  async #readOptionalFile(
+    filePath: string,
+    path: string,
+    options?: CanonicalPageSaveOptions,
+  ): Promise<Buffer | FileDigest | undefined> {
     const observed = options?.observedFile(path);
     if (observed === undefined) return this.#readOptionalBytes(filePath);
     try {
-      if (await canonicalObservationMatches(filePath, observed)) return observed.contents;
+      if (await canonicalObservationMatches(filePath, observed)) return { sha256: observed.digest };
     } catch (error) {
       if (!isMissingFileError(error)) throw error;
       return undefined;
@@ -776,10 +803,14 @@ export class FileSystemProjectStorage implements ProjectStorage {
    */
   async #replaceFiles(
     operation: JournaledOperationKind,
-    changes: readonly { readonly path: string; readonly contents: string | undefined }[],
+    changes: readonly {
+      readonly path: string;
+      readonly contents: string | undefined;
+      readonly digest?: string;
+    }[],
     move?: PlannedDirectoryMove,
     page?: {
-      readonly canvas: { readonly path: string; readonly before: Buffer | string | undefined };
+      readonly canvas: { readonly path: string; readonly before: Buffer | FileDigest | undefined };
       readonly options: CanonicalPageSaveOptions | undefined;
     },
   ): Promise<void> {
@@ -791,14 +822,20 @@ export class FileSystemProjectStorage implements ProjectStorage {
         await this.#assertNoSymlinks(filePath);
         before = await this.#readOptionalFile(filePath, change.path, page?.options);
       }
-      const unchanged = Buffer.isBuffer(before)
-        ? change.contents !== undefined && before.equals(Buffer.from(change.contents, "utf8"))
-        : before === change.contents;
+      const afterDigest =
+        change.contents === undefined
+          ? undefined
+          : (change.digest ?? contentDigest(change.contents));
+      const unchanged =
+        before === undefined
+          ? change.contents === undefined
+          : afterDigest !== undefined && fileDigest(before) === afterDigest;
       if (!unchanged) {
         planned.push({
           path: change.path,
-          before: typeof before === "string" ? Buffer.from(before, "utf8") : before,
+          before,
           after: change.contents,
+          ...(afterDigest === undefined ? {} : { afterDigest }),
         });
       }
     }
@@ -816,7 +853,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
           if (
             current === undefined
               ? only.before !== undefined
-              : only.before === undefined || !current.equals(only.before)
+              : only.before === undefined || !matchesFile(only.before, current)
           ) {
             throw new CanonicalStorageError("Canonical file changed during save", filePath);
           }
@@ -1081,6 +1118,17 @@ function assertStableId(value: string, label: string): void {
 }
 
 /** Applies the shared page-content rules with storage's error type and file attribution. */
+/** The SHA-256 digest of prior bytes, or of a file whose observation is still valid. */
+function fileDigest(file: Buffer | Uint8Array | FileDigest): string {
+  return file instanceof Uint8Array ? contentDigest(file) : file.sha256;
+}
+
+function matchesFile(expected: Uint8Array | FileDigest, current: Buffer): boolean {
+  return expected instanceof Uint8Array
+    ? current.equals(expected)
+    : contentDigest(current) === expected.sha256;
+}
+
 function validatedPageContent(
   sectionId: string,
   pageId: string,

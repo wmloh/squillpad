@@ -13,10 +13,11 @@ import {
 import { canvasPath, markdownPath } from "./canonical-paths.js";
 import type { CanonicalFileObservation } from "./canonical-file-observation.js";
 
-/** Exact bytes and source IDs from the last successfully saved canvas. */
+/** Exact text, its SHA-256 digest and source IDs from the last successfully saved canvas. */
 export interface SavedCanvasRevision {
   readonly encoding: CanvasRecordEncoding;
   readonly contents: string;
+  readonly digest: string;
   readonly sourceIds: readonly string[];
   readonly canvas: StoredPageContent["canvas"];
   readonly layers: StoredPageContent["layers"];
@@ -31,6 +32,8 @@ export interface CanonicalPageSaveOptions {
     changes: readonly {
       readonly path: string;
       readonly after: string | undefined;
+      /** SHA-256 of `after`'s UTF-8 bytes, when already computed. */
+      readonly afterDigest?: string;
     }[],
   ) => void;
 }

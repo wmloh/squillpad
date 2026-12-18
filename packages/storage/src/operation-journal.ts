@@ -55,11 +55,20 @@ export interface OperationStep {
 
 export type OperationStepHook = (step: OperationStep) => void | Promise<void>;
 
-/** A replacement of one canonical text file; `after` undefined removes it. */
+/** The SHA-256 digest of a file's exact bytes, used when its prior bytes are not held. */
+export interface FileDigest {
+  readonly sha256: string;
+}
+
+/**
+ * A replacement of one canonical text file; `after` undefined removes it, and `before` undefined
+ * means the file is absent. `afterDigest` may carry a digest the planner already computed.
+ */
 export interface PlannedFileChange {
   readonly path: string;
-  readonly before: Uint8Array | undefined;
+  readonly before: Uint8Array | FileDigest | undefined;
   readonly after: string | undefined;
+  readonly afterDigest?: string;
 }
 
 /** A page or section directory moved between sections or the recycle bin before manifests change. */
@@ -146,8 +155,11 @@ export async function prepareOperation(
       entries.push({
         type: "file",
         path: change.path,
-        before: change.before === undefined ? null : hashBytes(change.before),
-        after: change.after === undefined ? null : hashBytes(Buffer.from(change.after, "utf8")),
+        before: change.before === undefined ? null : beforeHash(change.before),
+        after:
+          change.after === undefined
+            ? null
+            : (change.afterDigest ?? hashBytes(Buffer.from(change.after, "utf8"))),
         staged,
       });
     }
@@ -552,6 +564,10 @@ async function readOptional(filePath: string): Promise<Buffer | undefined> {
     if (isFileSystemError(error, "ENOENT")) return undefined;
     throw error;
   }
+}
+
+function beforeHash(before: Uint8Array | FileDigest): string {
+  return before instanceof Uint8Array ? hashBytes(before) : before.sha256;
 }
 
 function hashBytes(bytes: Uint8Array): string {

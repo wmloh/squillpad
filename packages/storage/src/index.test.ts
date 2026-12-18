@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { execFile as execFileCallback } from "node:child_process";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 
 import {
@@ -48,6 +48,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  canonicalMarkdown,
   CanonicalStorageError,
   cleanupOrphanImageAssets,
   cleanupRuntimeCache,
@@ -58,10 +59,14 @@ import {
   createProject,
   openProject,
   inspectProjectStorage,
-  readCanonicalFile,
+  contentDigest,
+  observeCanonicalFile,
+  type CanonicalFileObservation,
   type OperationStep,
+  type SavedCanvasRevision,
   type StoredPage,
 } from "./index.js";
+import { OBSERVATION_SETTLE_MS } from "./canonical-file-observation.js";
 import { RECOVERY_DIRECTORY, recoverInterruptedOperations } from "./operation-journal.js";
 import {
   removeTemporaryDirectories,
@@ -127,6 +132,9 @@ const page: StoredPage = {
 };
 
 afterEach(removeTemporaryDirectories);
+
+const settleObservations = () =>
+  new Promise((resolve) => setTimeout(resolve, OBSERVATION_SETTLE_MS + 20));
 
 describe("filesystem canonical persistence", () => {
   let projectRoot: string;
@@ -378,10 +386,90 @@ describe("filesystem canonical persistence", () => {
     const fixedTime = 1_700_000_000;
     await writeFile(path, "before");
     await utimes(path, fixedTime, fixedTime);
-    const before = await readCanonicalFile(path);
+    // A rewrite within the same coarse clock tick keeps the ctime, so a fresh file is not trusted.
+    const racy = await observeCanonicalFile(path);
     await writeFile(path, "edited");
     await utimes(path, fixedTime, fixedTime);
-    expect((await readCanonicalFile(path, before.observation)).contents).toBe("edited");
+    expect((await observeCanonicalFile(path, racy.observation)).digest).toBe(
+      contentDigest("edited"),
+    );
+    await settleObservations();
+    const before = await observeCanonicalFile(path);
+    expect(before.observation?.digest).toBe(contentDigest("edited"));
+    expect(Object.keys(before.observation ?? {}).sort()).toEqual(["digest", "stamp"]);
+    await writeFile(path, "before");
+    await utimes(path, fixedTime, fixedTime);
+    expect((await observeCanonicalFile(path, before.observation)).digest).toBe(
+      contentDigest("before"),
+    );
+  });
+
+  it("plans live saves from digest observations and distrusts stale ones", async () => {
+    await storage.saveNotebook(notebook);
+    await storage.saveSection(section);
+    await storage.savePage(SECTION_ID, page);
+    const pageDirectory = join(projectRoot, "sections", SECTION_ID, "pages", PAGE_ID);
+    const canvasFile = join(pageDirectory, "canvas.jsonl");
+    const markdownFile = join(pageDirectory, "markdown", `${MARKDOWN_ID}.md`);
+    const observations = new Map<string, CanonicalFileObservation>();
+    const observe = async () => {
+      await settleObservations();
+      for (const file of [canvasFile, markdownFile]) {
+        const { observation } = await observeCanonicalFile(file);
+        if (observation === undefined) return false;
+        observations.set(relative(projectRoot, file).split(sep).join("/"), observation);
+      }
+      return true;
+    };
+    // Coarse filesystem timestamps give no stable identity, so storage always reads the files.
+    if (!(await observe())) return;
+    const markdown = { [MARKDOWN_ID]: page.markdown[MARKDOWN_ID]! };
+    let planned: string[] = [];
+    const save = (shift: number, previousCanvas?: SavedCanvasRevision) =>
+      storage.saveLivePageContent(
+        SECTION_ID,
+        page.manifest,
+        { canvas: [markdownRecord, { ...shapeRecord, position: [shift, 0] }], markdown },
+        {
+          previousCanvas,
+          observedFile: (path) => observations.get(path),
+          onPlan: (changes) => {
+            planned = changes.map((change) => change.path);
+            expect(changes.every((change) => change.afterDigest !== undefined)).toBe(true);
+          },
+        },
+      );
+    const first = await save(1);
+    expect(planned).toEqual([`sections/${SECTION_ID}/pages/${PAGE_ID}/canvas.jsonl`]);
+    expect(first.digest).toBe(contentDigest(await readFile(canvasFile)));
+    await observe();
+    const second = await save(2, first);
+    expect(planned).toHaveLength(1);
+    expect(await storage.loadPage(SECTION_ID, PAGE_ID)).toMatchObject({
+      canvas: [{ ...shapeRecord, position: [2, 0] }, markdownRecord],
+    });
+
+    await observe();
+    await writeFile(markdownFile, "external");
+    await save(3, second);
+    expect(planned).toContain(`sections/${SECTION_ID}/pages/${PAGE_ID}/markdown/${MARKDOWN_ID}.md`);
+    expect(await readFile(markdownFile, "utf8")).toBe(canonicalMarkdown(markdown[MARKDOWN_ID]));
+
+    await observe();
+    const racing = new FileSystemProjectStorage(projectRoot, [], {
+      beforeAtomicWrite: async (path) => {
+        if (path.endsWith("canvas.jsonl")) await writeFile(canvasFile, "external\n");
+      },
+    });
+    await expect(
+      racing.saveLivePageContent(
+        SECTION_ID,
+        page.manifest,
+        { canvas: [markdownRecord, { ...shapeRecord, position: [4, 0] }], markdown },
+        { observedFile: (path) => observations.get(path), onPlan: () => undefined },
+      ),
+    ).rejects.toThrow("Canonical file changed during save");
+    expect(await readFile(canvasFile, "utf8")).toBe("external\n");
   });
 
   it("rejects an older manifest without rewriting its source file", async () => {
