@@ -70,4 +70,16 @@ describe("two-finger double tap", () => {
     cancelled.cancel(3);
     expect(cancelled.up(4, 300)).toBeUndefined();
   });
+
+  it("stays possible only while two still fingers are within the tap window", () => {
+    const gesture = new CanvasTwoFingerTap();
+    gesture.down(1, { x: 100, y: 100 }, 0);
+    expect(gesture.isTapPossible(10)).toBe(false);
+    gesture.down(2, { x: 180, y: 100 }, 20);
+    gesture.move(2, { x: 186, y: 103 });
+    expect(gesture.isTapPossible(200)).toBe(true);
+    expect(gesture.isTapPossible(301)).toBe(false);
+    gesture.move(1, { x: 89, y: 100 });
+    expect(gesture.isTapPossible(200)).toBe(false);
+  });
 });

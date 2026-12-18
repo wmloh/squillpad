@@ -35,11 +35,25 @@ export class CanvasNavigationGesture {
     this.drag = { id, point };
   }
 
-  move(id: number, point: Point, type: string, camera: Camera): Camera | undefined {
+  /**
+   * Returns the camera for this sample. With `holdPinch`, a pinch keeps the camera still and
+   * rebases on each sample, so it resumes from the last held position without a jump.
+   */
+  move(
+    id: number,
+    point: Point,
+    type: string,
+    camera: Camera,
+    holdPinch = false,
+  ): Camera | undefined {
     if (!this.pointers.has(id)) return;
     this.track(id, point, type);
     if (this.pinch !== undefined) {
       const touch = this.touchGeometry();
+      if (touch !== undefined && holdPinch) {
+        this.pinch = { camera, ...touch };
+        return;
+      }
       if (touch !== undefined) {
         const start = this.pinch;
         const zoomed = zoomCameraAt(

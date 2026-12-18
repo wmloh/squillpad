@@ -3186,11 +3186,13 @@ function SpatialCanvasImpl(
       updateLayerDropTarget(layerDropAt(event.clientX, event.clientY, elementDrag.ids));
       return;
     }
+    // Hold a pinch still while it may be a two-finger tap, so double-tap undo doesn't wobble.
     const nextCamera = navigationGesture.move(
       event.pointerId,
       point,
       event.pointerType,
       cameraRef.current,
+      event.pointerType === "touch" && twoFingerTap.isTapPossible(event.timeStamp),
     );
     if (nextCamera !== undefined) setCamera(nextCamera);
   };

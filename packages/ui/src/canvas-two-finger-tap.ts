@@ -2,7 +2,10 @@ import type { Point } from "./canvas-camera";
 
 /** The second finger must land this soon after the first for the touches to count as one tap. */
 export const TWO_FINGER_TAP_JOIN_MS = 150;
-/** Both fingers must lift within this time from the first touch. */
+/**
+ * Both fingers must lift within this time from the first touch. Until then, or until a finger
+ * passes the slop below, the canvas holds pinch navigation still.
+ */
 export const TWO_FINGER_TAP_MAX_MS = 300;
 /** The second tap must start within this time after the first tap ends. */
 export const TWO_FINGER_DOUBLE_TAP_GAP_MS = 300;
@@ -88,6 +91,16 @@ export class CanvasTwoFingerTap {
     }
     this.previous = { center, end: time };
     return;
+  }
+
+  /** Whether the two fingers now down can still become a tap, so navigation should hold still. */
+  isTapPossible(time: number): boolean {
+    return (
+      this.fingers.size === 2 &&
+      this.starts.length === 2 &&
+      !this.spoiled &&
+      time - this.firstTime <= TWO_FINGER_TAP_MAX_MS
+    );
   }
 
   cancel(id: number): void {

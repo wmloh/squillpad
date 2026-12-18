@@ -54,17 +54,17 @@ test("draws with touch in fullscreen when touch navigation is disabled", async (
 test.describe("two-finger double tap", () => {
   test.use({ hasTouch: true, isMobile: false, viewport: { width: 2560, height: 1440 } });
 
-  async function twoFingerTouch(page: Page, x: number, y: number, panBy = 0) {
+  async function twoFingerTouch(page: Page, x: number, y: number, panBy = 0, spreadBy = 0) {
     const client = await page.context().newCDPSession(page);
-    const points = (offset: number) => [
-      { id: 1, x: x - 40 + offset, y },
-      { id: 2, x: x + 40 + offset, y },
+    const points = (offset: number, spread = 0) => [
+      { id: 1, x: x - 40 + offset - spread, y },
+      { id: 2, x: x + 40 + offset + spread, y },
     ];
     await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(0) });
-    if (panBy !== 0) {
+    if (panBy !== 0 || spreadBy !== 0) {
       await client.send("Input.dispatchTouchEvent", {
         type: "touchMove",
-        touchPoints: points(panBy),
+        touchPoints: points(panBy, spreadBy),
       });
     }
     await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -100,17 +100,19 @@ test.describe("two-finger double tap", () => {
       }).observe(document.body, { childList: true, subtree: true });
       return seen;
     });
-    const center = { x: bounds.x + 900, y: bounds.y + 500 };
-    await twoFingerTouch(page, center.x, center.y);
-    await twoFingerTouch(page, center.x, center.y);
-    await expect(ink).toHaveCount(1);
-    expect(await ripples.evaluate((seen) => seen.count)).toBe(1);
-    await expect(page.locator(".canvas-undo-ripple")).toHaveCount(0);
-
-    // Two quick two-finger pans move the canvas but never count as taps.
     const transform = () =>
       page.locator(".canvas-world").evaluate((element) => getComputedStyle(element).transform);
     const before = await transform();
+    // Imperfect taps that spread and drift slightly undo without moving the view.
+    const center = { x: bounds.x + 900, y: bounds.y + 500 };
+    await twoFingerTouch(page, center.x, center.y, 3, 4);
+    await twoFingerTouch(page, center.x, center.y, -2, -5);
+    await expect(ink).toHaveCount(1);
+    expect(await ripples.evaluate((seen) => seen.count)).toBe(1);
+    await expect(page.locator(".canvas-undo-ripple")).toHaveCount(0);
+    expect(await transform()).toBe(before);
+
+    // Two quick two-finger pans move the canvas but never count as taps.
     await twoFingerTouch(page, center.x, center.y, 40);
     await twoFingerTouch(page, center.x, center.y, 40);
     await expect.poll(transform).not.toBe(before);

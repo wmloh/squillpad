@@ -35,4 +35,18 @@ describe("canvas navigation gestures", () => {
     gesture.reset();
     expect(gesture.end(2, true)).toBe(false);
   });
+
+  it("holds a pinch still and resumes from the last held position without a jump", () => {
+    const gesture = new CanvasNavigationGesture();
+    gesture.track(1, { x: 100, y: 100 }, "touch");
+    gesture.track(2, { x: 200, y: 100 }, "touch");
+    expect(gesture.startPinch(DEFAULT_CAMERA)).toBe(true);
+    expect(gesture.move(2, { x: 206, y: 100 }, "touch", DEFAULT_CAMERA, true)).toBeUndefined();
+    // Distance 106 -> 212 from the held position doubles the zoom; the held jitter is dropped.
+    expect(gesture.move(2, { x: 312, y: 100 }, "touch", DEFAULT_CAMERA)).toEqual({
+      x: -100,
+      y: -100,
+      zoom: 2,
+    });
+  });
 });
