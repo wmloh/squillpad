@@ -46,6 +46,7 @@ export interface AppSettingsProps {
   readonly laserPointerSettings: LaserPointerSettings;
   readonly keyboardPanSpeedMultiplier: number;
   readonly autosaveIntervalSeconds: AutosaveIntervalSeconds;
+  readonly efficiencyMode: boolean;
   readonly drawingPreferences: DrawingPreferences;
   readonly palmRejection: boolean;
   readonly canvasToolbarHeightDraft: string;
@@ -62,6 +63,7 @@ export interface AppSettingsProps {
   readonly onLaserPointerSettingsChange: (settings: LaserPointerSettings) => void;
   readonly onKeyboardPanSpeedMultiplierChange: (multiplier: number) => void;
   readonly onAutosaveIntervalChange: (seconds: AutosaveIntervalSeconds) => void;
+  readonly onEfficiencyModeChange: (enabled: boolean) => void;
   readonly onPenDrawsTouchNavigatesChange: (enabled: boolean) => void;
   readonly onRadialToolbarEnabledChange: (enabled: boolean) => void;
   readonly onPalmRejectionChange: (enabled: boolean) => void;
@@ -83,6 +85,7 @@ export function AppSettings({
   laserPointerSettings,
   keyboardPanSpeedMultiplier,
   autosaveIntervalSeconds,
+  efficiencyMode,
   drawingPreferences,
   palmRejection,
   canvasToolbarHeightDraft,
@@ -99,6 +102,7 @@ export function AppSettings({
   onLaserPointerSettingsChange,
   onKeyboardPanSpeedMultiplierChange,
   onAutosaveIntervalChange,
+  onEfficiencyModeChange,
   onPenDrawsTouchNavigatesChange,
   onRadialToolbarEnabledChange,
   onPalmRejectionChange,
@@ -379,6 +383,14 @@ export function AppSettings({
                 <small className="settings-fineprint" id="settings-autosave-note">
                   Used only while LAN sharing is off. With sharing on, changes save at once.
                 </small>
+                <ToggleSwitch
+                  className="settings-toggle"
+                  checked={efficiencyMode}
+                  disabled={busy || clientReadOnly}
+                  label="Efficiency mode"
+                  description="For every browser on this notebook: idle after one minute, fewer pages kept loaded, and hidden idle pages freed until shown."
+                  onChange={onEfficiencyModeChange}
+                />
                 <ToggleSwitch
                   className="settings-toggle"
                   checked={passwordsRequired}

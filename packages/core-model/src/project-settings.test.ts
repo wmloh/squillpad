@@ -15,6 +15,7 @@ import {
 } from "./project-preferences.js";
 import {
   createProjectSettingsExport,
+  isPortableProjectSettings,
   isProjectSettingsExport,
   mergeCardTemplates,
   mergeMarkdownColorStyleLibraries,
@@ -56,6 +57,7 @@ describe("project settings export", () => {
       markdownBoxAppearance: { opacity: 0.6, fontSize: 19 },
       laserPointerSettings: { decaySeconds: 2.5 },
       autosaveIntervalSeconds: 120,
+      efficiencyMode: false,
       passwordsRequired: true,
     });
     expect(exported).not.toHaveProperty("title");
@@ -111,6 +113,15 @@ describe("project settings export", () => {
     const passwordless = mergePortableProjectSettings(original, { passwordsRequired: false });
     const updated = mergePortableProjectSettings(passwordless, { defaultZoom: 2 });
     expect(createProjectSettingsExport(updated).settings.passwordsRequired).toBe(false);
+  });
+
+  it("defaults to normal mode and keeps Efficiency mode through older imports", () => {
+    const original = { defaultZoom: 1, metadata: {} };
+    expect(createProjectSettingsExport(original).settings.efficiencyMode).toBe(false);
+    const efficient = mergePortableProjectSettings(original, { efficiencyMode: true });
+    const updated = mergePortableProjectSettings(efficient, { defaultZoom: 2 });
+    expect(createProjectSettingsExport(updated).settings.efficiencyMode).toBe(true);
+    expect(isPortableProjectSettings({ efficiencyMode: "on" })).toBe(false);
   });
 
   it("merges styles by name then ID, with imported colors and default winning", () => {

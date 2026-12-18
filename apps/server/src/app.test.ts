@@ -15,6 +15,7 @@ import {
   SECTION_COLOR_METADATA_KEY,
   SYNCHRONIZED_INK_COLORS_METADATA_KEY,
   AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY,
+  EFFICIENCY_MODE_METADATA_KEY,
   LAN_SHARING_DEFAULT_METADATA_KEY,
   type MarkdownColors,
   type NotebookHealthReport,
@@ -95,6 +96,11 @@ const metadataCommands: readonly {
     name: "autosave frequency",
     command: () => ({ action: "update-autosave-frequency", intervalSeconds: 300 }),
     expected: () => notebookMetadata({ [AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY]: 300 }),
+  },
+  {
+    name: "Efficiency mode",
+    command: () => ({ action: "update-efficiency-mode", enabled: true }),
+    expected: () => notebookMetadata({ [EFFICIENCY_MODE_METADATA_KEY]: true }),
   },
   {
     name: "synchronized ink colors",
@@ -485,6 +491,11 @@ describe("host server", () => {
       postJson(
         `${base}/api/hierarchy/commands`,
         { action: "update-autosave-frequency", intervalSeconds: 0 },
+        profile,
+      ),
+      postJson(
+        `${base}/api/hierarchy/commands`,
+        { action: "update-efficiency-mode", enabled: true },
         profile,
       ),
       fetch(`${base}/api/repository-sync/status`, { headers: profile }),

@@ -408,3 +408,104 @@ it("reads only viewed pages, uses stored copies without the host and releases un
     vi.unstubAllGlobals();
   }
 });
+
+it("frees warm pages by mode and suspends only a clean selected page until it is shown", async () => {
+  vi.useFakeTimers();
+  clients.clear();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const manifest = manifests.find(({ id }) => typeof input === "string" && input.endsWith(id))!;
+    return Response.json({ manifest, canvas: [block], markdown: {} } satisfies PageData);
+  });
+  const suspended: string[] = [];
+  let live!: ReturnType<typeof useLivePages>;
+  function Harness({ pageId, warm, suspend }: { pageId: string; warm: number; suspend: boolean }) {
+    live = useLivePages({
+      hierarchy,
+      selection: { sectionId, pageId },
+      synchronizationGeneration: "fixture",
+      pictureInPictures: [],
+      warmLivePageLimit: warm,
+      suspendSelectedPage: suspend,
+      onSuspendSelectedPage: (id) => suspended.push(id),
+      clientReadOnly: false,
+      clientReadOnlyRef: useRef(false),
+      clientHostingStoppedRef: useRef(false),
+      hostSessionRef: useRef(true),
+      handleRemoteHostStopped: noop,
+      handleRemoteHostDisconnected: noop,
+      handleRemoteHostReconnected: noop,
+      setError: noop,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const show = (pageId: string, warm: number, suspend = false) =>
+    update(() => root.render(<Harness pageId={pageId} warm={warm} suspend={suspend} />));
+  // Effects flush when each act ends, so a status read and the release it allows take two rounds.
+  const settle = async () => {
+    for (let round = 0; round < 2; round += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+    }
+  };
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await show(firstId, 1);
+    await update(() => clients.get(firstId)![0]!.transition("synchronized"));
+    await show(secondId, 1);
+    const second = clients.get(secondId)![0]!;
+    await update(() => second.transition("synchronized"));
+    await settle();
+    // Normal mode while active keeps the previous page warm.
+    expect(clients.get(firstId)![0]!.destroy).not.toHaveBeenCalled();
+
+    // Idle or Efficiency mode keeps no warm page, while the selected page stays live.
+    await show(secondId, 0);
+    await settle();
+    expect(clients.get(firstId)![0]!.destroy).toHaveBeenCalledTimes(1);
+    expect(second.destroy).not.toHaveBeenCalled();
+
+    // Unsaved canonical changes keep a hidden page live rather than forcing a save.
+    second.readPersistence.mockResolvedValue({
+      ...second.snapshot,
+      dirty: true,
+    } as unknown as typeof second.snapshot);
+    const edit = (source: string) =>
+      update(() =>
+        live.updatePage(secondId, (page) => ({
+          ...page,
+          canvas: [block],
+          markdown: { [objectId]: source },
+        })),
+      );
+    await edit("unsaved");
+    await show(secondId, 0, true);
+    await settle();
+    expect(second.destroy).not.toHaveBeenCalled();
+    expect(suspended).toEqual([]);
+
+    second.readPersistence.mockResolvedValue(second.snapshot);
+    await edit("saved");
+    await settle();
+    expect(second.destroy).toHaveBeenCalledTimes(1);
+    expect(suspended).toEqual([secondId]);
+    expect(live.pages[secondId]).toBeUndefined();
+    expect(live.readyPageIds.has(secondId)).toBe(false);
+    expect(clients.get(secondId)).toHaveLength(1);
+
+    // Shown again: the page reconnects and becomes editable after synchronizing.
+    await show(secondId, 0);
+    await settle();
+    const restored = clients.get(secondId)![1]!;
+    expect(restored).toBeDefined();
+    await update(() => restored.transition("synchronized"));
+    expect(live.pages[secondId]).toBeDefined();
+    expect(live.readyPageIds.has(secondId)).toBe(true);
+  } finally {
+    await update(() => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

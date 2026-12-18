@@ -6,6 +6,7 @@ import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   readAutosaveIntervalSeconds,
   readCardTemplates,
+  readEfficiencyMode,
   readMarkdownTemplates,
   sortCardTemplates,
   sortMarkdownTemplates,
@@ -31,6 +32,7 @@ export function projectPreferences(
     laserPointerSettings: readLaserPointerSettings(metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
     autosaveIntervalSeconds:
       readAutosaveIntervalSeconds(metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
+    efficiencyMode: readEfficiencyMode(metadata),
     cardTemplates: readCardTemplates(metadata),
     markdownTemplates: readMarkdownTemplates(metadata),
   };
@@ -98,6 +100,12 @@ export function useProjectPreferences(
     void command({ action: "update-autosave-frequency", intervalSeconds: seconds });
   };
 
+  const updateEfficiencyMode = (enabled: boolean) => {
+    if (!hostSessionRef.current || clientReadOnlyRef.current) return;
+    patch("efficiencyMode", enabled);
+    void command({ action: "update-efficiency-mode", enabled });
+  };
+
   const saveCardTemplate = (template: CardTemplate) => {
     if (clientReadOnlyRef.current) return;
     patch(
@@ -150,5 +158,6 @@ export function useProjectPreferences(
     updateMarkdownColorStyles,
     updateLaserPointerSettings,
     updateAutosaveFrequency,
+    updateEfficiencyMode,
   };
 }

@@ -46,6 +46,7 @@ import {
   type CanvasTemplateServices,
   type MarkdownTemplateServices,
   type PictureInPictureCapture,
+  type CanvasView,
   type SpatialCanvasHandle,
 } from "@squillpad/ui";
 
@@ -62,6 +63,8 @@ import {
 import { fetchImageAsset, uploadImageAsset, restoreImageAssets } from "./page-assets";
 import { clearNotebookPageContent } from "./page-content-cache";
 import { pageStatusKey, useLivePages } from "./useLivePages";
+import { WARM_LIVE_PAGE_LIMIT } from "./live-page-retention";
+import { useBrowserActivity } from "./useBrowserActivity";
 import { useProjectEvents } from "./useProjectEvents";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
 import { usePageShortcuts } from "./usePageShortcuts";
@@ -458,6 +461,34 @@ export function App() {
     saveProfileHomeBoardPins,
   } = useProfilePreferences({ clientReadOnly, clientReadOnlyRef, setBusy, setError });
   const {
+    markdownBoxAppearance,
+    markdownColorStyles,
+    laserPointerSettings,
+    autosaveIntervalSeconds,
+    cardTemplates,
+    saveCardTemplate,
+    deleteCardTemplate,
+    markdownTemplates,
+    saveMarkdownTemplate,
+    deleteMarkdownTemplate,
+    updateMarkdownBoxAppearance,
+    updateMarkdownColorStyles,
+    updateLaserPointerSettings,
+    updateAutosaveFrequency,
+    efficiencyMode,
+    updateEfficiencyMode,
+  } = useProjectPreferences(hierarchy, command, clientReadOnlyRef, hostSessionRef);
+  const browserActivity = useBrowserActivity(efficiencyMode);
+  /** The camera and selection of a page suspended while hidden, restored when it is shown. */
+  const [suspendedCanvasView, setSuspendedCanvasView] = useState<{
+    readonly pageId: string;
+    readonly view: CanvasView;
+  }>();
+  const captureSuspendedCanvasView = useCallback((pageId: string) => {
+    const view = canvasRef.current?.captureView();
+    setSuspendedCanvasView(view === undefined ? undefined : { pageId, view });
+  }, []);
+  const {
     pages,
     readyPageIds,
     unavailablePageIds,
@@ -486,6 +517,11 @@ export function App() {
           : "guest",
     persistenceRevision: eventRevisions.persistence,
     pictureInPictures,
+    // Normal mode keeps one previous page warm while active; otherwise inactive pages are freed.
+    warmLivePageLimit: !efficiencyMode && !browserActivity.idle ? WARM_LIVE_PAGE_LIMIT : 0,
+    suspendSelectedPage:
+      efficiencyMode && browserActivity.idle && browserActivity.hidden && !markdownEditing,
+    onSuspendSelectedPage: captureSuspendedCanvasView,
     clientReadOnly,
     clientReadOnlyRef,
     clientHostingStoppedRef,
@@ -542,6 +578,12 @@ export function App() {
     readonly cardId?: string;
   }>(undefined);
   const selectedPageReady = selectedPage !== undefined && readyPageIds.has(selectedPage.id);
+  // The restored canvas reads its view once on mount, so the view is dropped once it is shown.
+  useEffect(() => {
+    if (suspendedCanvasView === undefined) return;
+    if (selectedPage?.id === suspendedCanvasView.pageId && !selectedPageReady) return;
+    setSuspendedCanvasView(undefined);
+  }, [selectedPage?.id, selectedPageReady, suspendedCanvasView]);
   useEffect(() => {
     const pending = pendingElementRevealRef.current;
     if (pending === undefined || selectedPage === undefined) return;
@@ -565,22 +607,6 @@ export function App() {
     onPrompt: setPageLinkPrompt,
     onCreatePage: createPageInBackground,
   });
-  const {
-    markdownBoxAppearance,
-    markdownColorStyles,
-    laserPointerSettings,
-    autosaveIntervalSeconds,
-    cardTemplates,
-    saveCardTemplate,
-    deleteCardTemplate,
-    markdownTemplates,
-    saveMarkdownTemplate,
-    deleteMarkdownTemplate,
-    updateMarkdownBoxAppearance,
-    updateMarkdownColorStyles,
-    updateLaserPointerSettings,
-    updateAutosaveFrequency,
-  } = useProjectPreferences(hierarchy, command, clientReadOnlyRef, hostSessionRef);
 
   useEffect(() => {
     if (navigationOverlay) setOverlayNavigationOpen(false);
@@ -1429,6 +1455,7 @@ export function App() {
           laserPointerSettings,
           keyboardPanSpeedMultiplier,
           autosaveIntervalSeconds,
+          efficiencyMode,
           drawingPreferences,
           palmRejection,
           canvasToolbarHeightDraft,
@@ -1445,6 +1472,7 @@ export function App() {
           onLaserPointerSettingsChange: updateLaserPointerSettings,
           onKeyboardPanSpeedMultiplierChange: updateKeyboardPanSpeedMultiplier,
           onAutosaveIntervalChange: updateAutosaveFrequency,
+          onEfficiencyModeChange: updateEfficiencyMode,
           onPenDrawsTouchNavigatesChange: (enabled) => {
             if (clientReadOnlyRef.current) return;
             setDrawingPreferences((current) => ({
@@ -1553,7 +1581,7 @@ export function App() {
                   pages={pages}
                   pictureInPictures={pictureInPictures}
                   session={canvasSessionRef.current}
-                  pageReady={selectedPage !== undefined && readyPageIds.has(selectedPage.id)}
+                  pageReady={selectedPageReady}
                   pageUnavailable={
                     selectedPage !== undefined &&
                     selectedPageData === undefined &&
@@ -1589,6 +1617,11 @@ export function App() {
                   geometryPreviews={geometryPreviewsByPage[selectedPage?.id ?? ""] ?? []}
                   laserPointers={laserPointersByPage[selectedPage?.id ?? ""] ?? []}
                   canvasRef={canvasRef}
+                  initialCanvasView={
+                    suspendedCanvasView?.pageId === selectedPage?.id
+                      ? suspendedCanvasView?.view
+                      : undefined
+                  }
                   fileMenuRef={fileMenuRef}
                   onPageTitleCommit={(title) => {
                     if (selectedSection === undefined || selectedPage === undefined) return;

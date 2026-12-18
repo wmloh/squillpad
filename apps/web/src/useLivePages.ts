@@ -23,7 +23,7 @@ import type { PictureInPictureView } from "./PictureInPictureOverlay";
 import { accessToken } from "./host-access";
 import { errorMessage, requestJson, withRepositoryOperationRetry } from "./host-api";
 import { LatestValuePublisher } from "./latest-value-publisher";
-import { LivePageRetention } from "./live-page-retention";
+import { LivePageRetention, WARM_LIVE_PAGE_LIMIT } from "./live-page-retention";
 import { forgetPageImageAssets } from "./page-assets";
 import {
   clearNotebookPageContent,
@@ -66,6 +66,15 @@ interface LivePageOptions {
   readonly cachePrincipal?: string | undefined;
   readonly persistenceRevision?: number | undefined;
   readonly pictureInPictures: readonly PictureInPictureView[];
+  /** Inactive live pages kept connected; defaults to the normal active limit. */
+  readonly warmLivePageLimit?: number;
+  /**
+   * Frees the selected page's live document and projection while this holds, if the page is
+   * clean and nothing else needs it. Its view comes back when this no longer holds.
+   */
+  readonly suspendSelectedPage?: boolean;
+  /** Called just before the selected page is suspended, while its canvas is still mounted. */
+  readonly onSuspendSelectedPage?: (pageId: string) => void;
   readonly clientReadOnly: boolean;
   readonly clientReadOnlyRef: RefObject<boolean>;
   readonly clientHostingStoppedRef: RefObject<boolean>;
@@ -84,6 +93,9 @@ export function useLivePages({
   cachePrincipal,
   persistenceRevision,
   pictureInPictures,
+  warmLivePageLimit = WARM_LIVE_PAGE_LIMIT,
+  suspendSelectedPage = false,
+  onSuspendSelectedPage,
   clientReadOnly,
   clientReadOnlyRef,
   clientHostingStoppedRef,
@@ -136,6 +148,17 @@ export function useLivePages({
   const saveStatusEpochRef = useRef(0);
   const savingPageRef = useRef(savingPage);
   const laserPageRef = useRef<string | undefined>(undefined);
+  const warmLivePageLimitRef = useRef(warmLivePageLimit);
+  warmLivePageLimitRef.current = warmLivePageLimit;
+  const suspendSelectedPageRef = useRef(suspendSelectedPage);
+  suspendSelectedPageRef.current = suspendSelectedPage;
+  const onSuspendSelectedPageRef = useRef(onSuspendSelectedPage);
+  onSuspendSelectedPageRef.current = onSuspendSelectedPage;
+  /** The selected page while its live document and projection are suspended. */
+  const [suspendedPageId, setSuspendedPageId] = useState<string>();
+  const suspendedPageIdRef = useRef<string | undefined>(undefined);
+  const saveStatusesRef = useRef(saveStatuses);
+  saveStatusesRef.current = saveStatuses;
   const pendingMarkdownRef = useRef(new Map<string, Record<string, string>>());
   const pendingSynchronizedMarkdownRef = useRef(new Map<string, Record<string, string>>());
   const markdownPublisherRef = useRef<
@@ -287,7 +310,7 @@ export function useLivePages({
   const viewedPageIds = useCallback((): Set<string> => {
     const viewed = new Set<string>(pictureInPicturesRef.current.map((view) => view.pageId));
     const selected = selectionRef.current.pageId;
-    if (selected !== undefined) viewed.add(selected);
+    if (selected !== undefined && selected !== suspendedPageIdRef.current) viewed.add(selected);
     return viewed;
   }, []);
 
@@ -340,6 +363,7 @@ export function useLivePages({
     if (selection.sectionId !== undefined && selection.pageId !== undefined)
       targets.push({ sectionId: selection.sectionId, pageId: selection.pageId });
     for (const { sectionId, pageId } of targets) {
+      if (pageId === suspendedPageIdRef.current) continue;
       if (pagesRef.current[pageId] !== undefined) {
         if (clientReadOnlyRef.current)
           setReadyPageIds((current) =>
@@ -384,12 +408,21 @@ export function useLivePages({
     selection.pageId,
     selection.sectionId,
     setError,
+    suspendedPageId,
     viewedPageIds,
   ]);
 
   useEffect(() => {
     evictInactiveProjections();
   }, [evictInactiveProjections, pictureInPictures, selection.pageId]);
+
+  // Showing the tab again, or choosing another page, brings a suspended page back.
+  useEffect(() => {
+    if (suspendedPageId === undefined) return;
+    if (suspendSelectedPage && selection.pageId === suspendedPageId) return;
+    suspendedPageIdRef.current = undefined;
+    setSuspendedPageId(undefined);
+  }, [selection.pageId, suspendSelectedPage, suspendedPageId]);
 
   const markPageDirty = useCallback((pageId: string) => {
     const projectId = hierarchyRef.current?.notebook.projectId;
@@ -426,7 +459,7 @@ export function useLivePages({
     const sectionId = selection.sectionId;
     const pageId = selection.pageId;
     if (sectionId === undefined || pageId === undefined || livePagesRef.current.has(pageId)) return;
-    if (clientReadOnlyRef.current) return;
+    if (clientReadOnlyRef.current || pageId === suspendedPageIdRef.current) return;
     let cancelled = false;
     const resident = pagesRef.current[pageId];
     // A copy read while the host was unreachable is replaced by current host content if possible.
@@ -560,6 +593,7 @@ export function useLivePages({
     onlineRevision,
     selection.pageId,
     selection.sectionId,
+    suspendedPageId,
     synchronizationGeneration,
   ]);
 
@@ -623,11 +657,30 @@ export function useLivePages({
     };
   }, [persistenceRevision, saveReadRevision, savingPage, selection.pageId, syncStatuses]);
 
+  /**
+   * Whether the selected page may be suspended now: requested, connected and holding no local or
+   * canonical work. A page with unsaved canonical changes, as in manual-save mode, stays live so
+   * suspension never forces a save. Other pins (reference views, operations, pending Markdown and
+   * unsynchronized connections) are applied separately.
+   */
+  const selectedPageSuspendable = useCallback(
+    (pageId: string): boolean => {
+      if (!suspendSelectedPageRef.current || clientReadOnlyRef.current) return false;
+      const livePage = livePagesRef.current.get(pageId);
+      const projectId = hierarchyRef.current?.notebook.projectId;
+      if (livePage === undefined || projectId === undefined) return false;
+      if (livePage.client.status !== "synchronized") return false;
+      const status = saveStatusesRef.current[pageStatusKey(projectId, pageId)];
+      return status !== undefined && !status.dirty && status.status === "saved";
+    },
+    [clientReadOnlyRef],
+  );
+
   /** Pages whose live connection must stay open: visible, saving, or holding unconfirmed edits. */
   const pinnedLivePageIds = useCallback((): Set<string> => {
     const pinned = new Set<string>(livePageOperationsRef.current.keys());
     const selected = selectionRef.current.pageId;
-    if (selected !== undefined) pinned.add(selected);
+    if (selected !== undefined && !selectedPageSuspendable(selected)) pinned.add(selected);
     for (const view of pictureInPicturesRef.current) pinned.add(view.pageId);
     if (savingPageRef.current !== undefined) pinned.add(savingPageRef.current.id);
     if (laserPageRef.current !== undefined) pinned.add(laserPageRef.current);
@@ -638,13 +691,13 @@ export function useLivePages({
       if (livePage.client.status !== "synchronized") pinned.add(pageId);
     }
     return pinned;
-  }, []);
+  }, [selectedPageSuspendable]);
 
   const releasableLivePageIds = useCallback(() => {
     const pages = livePagesRef.current;
     const retention = livePageRetentionRef.current;
     const pinned = pinnedLivePageIds();
-    const inactive = retention.releasable(pages.keys(), pinned);
+    const inactive = retention.releasable(pages.keys(), pinned, warmLivePageLimitRef.current);
     if (
       inactive.length === 0 &&
       [...pages.values()].some(({ client }) => client.waitingForSlotAfterRetry)
@@ -674,6 +727,11 @@ export function useLivePages({
         !releasableLivePageIds().includes(pageId)
       )
         return;
+      if (pageId === selectionRef.current.pageId) {
+        onSuspendSelectedPageRef.current?.(pageId);
+        suspendedPageIdRef.current = pageId;
+        setSuspendedPageId(pageId);
+      }
       livePagesRef.current.delete(pageId);
       livePageRetentionRef.current.forget(pageId);
       geometryPublisherRef.current?.cancel(pageId);
@@ -740,8 +798,11 @@ export function useLivePages({
     releaseInactiveLivePages,
     savingPage,
     saveProgressByPage,
+    saveStatuses,
     selection.pageId,
+    suspendSelectedPage,
     syncStatuses,
+    warmLivePageLimit,
   ]);
 
   useEffect(() => {

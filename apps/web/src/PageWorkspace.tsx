@@ -14,6 +14,7 @@ import {
   CanvasFileMenu,
   type CanvasSession,
   type CanvasTemplateServices,
+  type CanvasView,
   MarkdownSearchControl,
   SpatialCanvas,
   type CanvasElementsChange,
@@ -71,6 +72,8 @@ export interface PageWorkspaceProps {
   readonly geometryPreviews: readonly GeometryPreview[];
   readonly laserPointers: readonly LaserPointer[];
   readonly canvasRef: RefObject<SpatialCanvasHandle | null>;
+  /** A view to restore when the selected page's canvas mounts, after it was suspended. */
+  readonly initialCanvasView?: CanvasView | undefined;
   readonly fileMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly onPageTitleCommit: (title: string) => void;
   readonly onMarkdownSearchQueryChange: (query: string) => void;
@@ -145,6 +148,7 @@ export function PageWorkspace({
   geometryPreviews,
   laserPointers,
   canvasRef,
+  initialCanvasView,
   fileMenuRef,
   onPageTitleCommit,
   onMarkdownSearchQueryChange,
@@ -258,6 +262,7 @@ export function PageWorkspace({
               fullscreen={canvasFullscreen}
               session={session}
               pageId={selectedPage.id}
+              {...(initialCanvasView === undefined ? {} : { initialView: initialCanvasView })}
               {...(selectedPage.canvasSize === undefined
                 ? {}
                 : { pageSize: selectedPage.canvasSize })}

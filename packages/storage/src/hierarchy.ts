@@ -45,6 +45,7 @@ import {
   type MarkdownTemplate,
   withArchived,
   withAutosaveIntervalSeconds,
+  withEfficiencyMode,
   withLanHostingEnabled,
   withLanSharingDefault,
   withLaserPointerSettings,
@@ -293,6 +294,20 @@ export class ProjectHierarchyService {
         settings: {
           ...notebook.settings,
           metadata: withLanHostingEnabled(notebook.settings.metadata, enabled),
+        },
+      });
+    });
+  }
+
+  /** Updates whether every browser and the host use Efficiency mode for this project. */
+  updateEfficiencyMode(enabled: boolean): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withEfficiencyMode(notebook.settings.metadata, enabled),
         },
       });
     });

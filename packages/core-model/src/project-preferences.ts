@@ -10,6 +10,7 @@ export const LAN_HOSTING_ENABLED_METADATA_KEY = "squillpad:lan-hosting-enabled";
 export const PASSWORDS_REQUIRED_METADATA_KEY = "squillpad:passwords-required";
 export const AUTOSAVE_INTERVAL_SECONDS_METADATA_KEY = "squillpad:autosave-interval-seconds";
 export const SECTION_COLOR_METADATA_KEY = "squillpad:section-color";
+export const EFFICIENCY_MODE_METADATA_KEY = "squillpad:efficiency-mode";
 
 export const LASER_POINTER_DECAY_MIN_SECONDS = 0.5;
 export const LASER_POINTER_DECAY_MAX_SECONDS = 5;
@@ -163,6 +164,19 @@ export function withLanHostingEnabled(
 ): CanonicalMetadata {
   if (typeof enabled !== "boolean") throw new Error("LAN hosting must be a boolean");
   return { ...metadata, [LAN_HOSTING_ENABLED_METADATA_KEY]: enabled };
+}
+
+/** Existing notebooks and invalid values use normal mode. */
+export function readEfficiencyMode(metadata: CanonicalMetadata): boolean {
+  return metadata[EFFICIENCY_MODE_METADATA_KEY] === true;
+}
+
+export function withEfficiencyMode(
+  metadata: CanonicalMetadata,
+  enabled: boolean,
+): CanonicalMetadata {
+  if (typeof enabled !== "boolean") throw new Error("Efficiency mode must be a boolean");
+  return { ...metadata, [EFFICIENCY_MODE_METADATA_KEY]: enabled };
 }
 
 /** Reads the validated disabled-mode autosave interval from notebook metadata. */

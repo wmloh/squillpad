@@ -4,6 +4,7 @@ apps/:
       main.tsx: Browser entry point
       App.tsx: Browser startup, session state, and composition
       useProjectEvents.ts: Authenticated project event connection, reconnect, and browser presence
+      useBrowserActivity.ts: Per-browser idle deadline for normal and Efficiency modes, and tab visibility
       useLivePages.ts: On-demand page loading, live page connections, edits, awareness, and save acknowledgements
       "{live-page-retention,page-assets,page-content-cache}.ts": Live page retention, image asset access, and stored page copies for offline viewing
       "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, event-driven ordered refreshes, and routing

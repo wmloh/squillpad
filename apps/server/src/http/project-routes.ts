@@ -303,6 +303,7 @@ async function handleHierarchyRequest(
       requireSharingAuthorization(authentication, request);
     } else if (
       action === "update-autosave-frequency" ||
+      action === "update-efficiency-mode" ||
       action === "update-lan-hosting" ||
       action === "purge-trash-item" ||
       action === "empty-trash"
@@ -534,6 +535,8 @@ async function executeHierarchyCommand(
       return hierarchy.updateLanHostingEnabled(requiredBoolean(body, "enabled"));
     case "update-autosave-frequency":
       return hierarchy.updateAutosaveIntervalSeconds(requiredAutosaveIntervalSeconds(body));
+    case "update-efficiency-mode":
+      return hierarchy.updateEfficiencyMode(requiredBoolean(body, "enabled"));
     default:
       throw new Error(`Unknown hierarchy action: ${action}`);
   }

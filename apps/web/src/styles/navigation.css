@@ -30,7 +30,13 @@
     opacity var(--ui-motion-layout) ease,
     transform var(--ui-motion-layout) var(--ui-motion-snappy),
     visibility 0s;
-  /* Only transform: will-change opacity would isolate the backdrop of nested glass menus. */
+}
+/*
+ * Promote the list only when a collapse is about to start, rather than holding a compositing layer
+ * for the whole session. Only transform: will-change opacity would isolate the backdrop of nested
+ * glass menus.
+ */
+.notebook-layout:has(.navigation-toggle:is(:hover, :focus-visible)) .navigation-lists {
   will-change: transform;
 }
 .notebook-layout.navigation-collapsed:not(.is-navigation-overlay) .navigation-lists {

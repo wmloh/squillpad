@@ -22,6 +22,7 @@ import {
   isAutosaveIntervalSeconds,
   isSectionColor,
   readAutosaveIntervalSeconds,
+  readEfficiencyMode,
   readLanSharingDefault,
   readLaserPointerSettings,
   readMarkdownBoxAppearance,
@@ -30,6 +31,7 @@ import {
   readSynchronizedInkColors,
   withLaserPointerSettings,
   withAutosaveIntervalSeconds,
+  withEfficiencyMode,
   withLanSharingDefault,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
@@ -57,6 +59,12 @@ const roundTrips: readonly {
     write: (metadata) => withLanSharingDefault(metadata, false),
     read: readLanSharingDefault,
     value: false,
+  },
+  {
+    name: "Efficiency mode",
+    write: (metadata) => withEfficiencyMode(metadata, true),
+    read: readEfficiencyMode,
+    value: true,
   },
   {
     name: "autosave interval",

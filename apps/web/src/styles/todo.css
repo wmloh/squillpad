@@ -646,6 +646,11 @@
     todo-spin 9s linear infinite reverse,
     todo-twinkle 1.6s ease-in-out infinite alternate;
 }
+/* An idle browser freezes the effect where it is, keeping its appearance without repainting. */
+:root[data-activity="idle"] .todo-task.is-working::before,
+:root[data-activity="idle"] .todo-task.is-working::after {
+  animation-play-state: paused;
+}
 @keyframes todo-spin {
   to {
     --todo-spin: 360deg;

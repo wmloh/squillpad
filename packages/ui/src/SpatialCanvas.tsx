@@ -236,6 +236,11 @@ export interface SpatialCanvasProps {
   readonly session?: CanvasSession;
   readonly children?: ReactNode;
   readonly camera?: Camera;
+  /**
+   * A view captured with `captureView` to restore when the canvas mounts, in place of the opening
+   * fit.
+   */
+  readonly initialView?: CanvasView;
   readonly layers?: readonly CanvasLayer[] | undefined;
   readonly contentBounds?: Bounds;
   readonly pageSize?: CanvasPageSize;
@@ -324,7 +329,15 @@ export const DEFAULT_CANVAS_TOOLBAR_HEIGHT = 44;
 export const CANVAS_TOOLBAR_HEIGHT_MIN = 24;
 export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
+/** The part of an uncontrolled canvas view that survives unmounting and remounting a page. */
+export interface CanvasView {
+  readonly camera: Camera;
+  readonly selectedIds: readonly string[];
+}
+
 export interface SpatialCanvasHandle {
+  /** Returns the current camera and selection for a later `initialView`. */
+  readonly captureView: () => CanvasView;
   readonly confirmLeaveInkRecording: () => boolean;
   /** Centers an element after the page's opening fit, for example a block opened from a list. */
   /** Centers an element; for a board, `cardId` centers and briefly highlights one card. */
@@ -431,6 +444,7 @@ function SpatialCanvasImpl(
     session,
     children,
     camera: controlledCamera,
+    initialView,
     contentBounds,
     pageSize,
     dimmedElementIds,
@@ -778,6 +792,12 @@ function SpatialCanvasImpl(
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [hoveredId, setHoveredId] = useState<string>();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  /** The view to restore for the page this canvas mounted on, dropped once it shows another. */
+  const initialViewRef = useRef<{ readonly pageId: string; readonly view: CanvasView }>(
+    initialView === undefined ? undefined : { pageId, view: initialView },
+  );
   const [selectedTextGroupId, setSelectedTextGroupId] = useState<string>();
   const [textGroupDropTargetId, setTextGroupDropTargetId] = useState<string>();
   /** A lone Markdown block dragged over a board column becomes a card on release. */
@@ -1475,6 +1495,8 @@ function SpatialCanvasImpl(
   );
   const homeRef = useRef(home);
   homeRef.current = home;
+  const setCameraRef = useRef(setCamera);
+  setCameraRef.current = setCamera;
   const revealMarkdownSearchFrameRef = useRef<number | undefined>(undefined);
   const centerMarkdownSearchMatch = useCallback(
     (match: { readonly elementId: string; readonly index: number } | undefined) => {
@@ -1569,7 +1591,17 @@ function SpatialCanvasImpl(
     setLocalGeometryPreview(undefined);
     onGeometryPreviewChangeRef.current?.(undefined);
     setIsPanning(false);
-    const frame = requestAnimationFrame(() => homeRef.current());
+    // Kept rather than consumed so a repeated mount effect restores the same view.
+    if (initialViewRef.current?.pageId !== pageId) initialViewRef.current = undefined;
+    const restoredView = initialViewRef.current?.view;
+    if (restoredView !== undefined) {
+      const present = new Set(elementsRef.current.map((element) => element.id));
+      setSelectedIds(new Set(restoredView.selectedIds.filter((id) => present.has(id))));
+    }
+    const frame = requestAnimationFrame(() => {
+      if (restoredView === undefined) homeRef.current();
+      else setCameraRef.current(restoredView.camera);
+    });
     return () => {
       cancelAnimationFrame(frame);
       for (const timer of laserClearTimers.values()) {
@@ -4435,6 +4467,10 @@ function SpatialCanvasImpl(
   useImperativeHandle(
     ref,
     () => ({
+      captureView: () => ({
+        camera: cameraRef.current,
+        selectedIds: [...selectedIdsRef.current],
+      }),
       confirmLeaveInkRecording: confirmLeave,
       centerElement: (elementId: string, cardId?: string) => {
         // The opening fit runs on the next frame; center after it.
@@ -4467,7 +4503,7 @@ function SpatialCanvasImpl(
         if (!readOnlyRef.current) markdownImportRef.current?.click();
       },
     }),
-    [centerCameraOn, centerCanvasElement, confirmLeave, fileCommands],
+    [cameraRef, centerCameraOn, centerCanvasElement, confirmLeave, fileCommands],
   );
   useEffect(() => {
     if (revealedCard === undefined) return;

@@ -23,10 +23,12 @@ import {
   readLanSharingDefault,
   readLaserPointerSettings,
   readMarkdownBoxAppearance,
+  readEfficiencyMode,
   readMarkdownColorStyles,
   readPasswordsRequired,
   readSynchronizedInkColors,
   withAutosaveIntervalSeconds,
+  withEfficiencyMode,
   withLanSharingDefault,
   withLaserPointerSettings,
   withMarkdownBoxAppearance,
@@ -54,6 +56,7 @@ export interface PortableProjectSettings {
   readonly lanSharingDefault?: boolean;
   readonly passwordsRequired?: boolean;
   readonly autosaveIntervalSeconds?: AutosaveIntervalSeconds;
+  readonly efficiencyMode?: boolean;
   /** Project card templates; omitted when the project has none. */
   readonly cardTemplates?: readonly CardTemplate[];
   /** Project Markdown templates; omitted when the project has none. */
@@ -87,6 +90,7 @@ export function createProjectSettingsExport(settings: NotebookSettings): Project
       passwordsRequired: readPasswordsRequired(settings.metadata),
       autosaveIntervalSeconds:
         readAutosaveIntervalSeconds(settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
+      efficiencyMode: readEfficiencyMode(settings.metadata),
       ...(cardTemplates.length === 0 ? {} : { cardTemplates }),
       ...(markdownTemplates.length === 0 ? {} : { markdownTemplates }),
     },
@@ -123,6 +127,7 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
         "lanSharingDefault",
         "passwordsRequired",
         "autosaveIntervalSeconds",
+        "efficiencyMode",
         "cardTemplates",
         "markdownTemplates",
       ],
@@ -144,6 +149,7 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
     (value.passwordsRequired === undefined || typeof value.passwordsRequired === "boolean") &&
     (value.autosaveIntervalSeconds === undefined ||
       isAutosaveIntervalSeconds(value.autosaveIntervalSeconds)) &&
+    (value.efficiencyMode === undefined || typeof value.efficiencyMode === "boolean") &&
     (value.cardTemplates === undefined || isCardTemplateList(value.cardTemplates)) &&
     (value.markdownTemplates === undefined || isMarkdownTemplateList(value.markdownTemplates))
   );
@@ -182,6 +188,9 @@ export function mergePortableProjectSettings(
   }
   if (imported.autosaveIntervalSeconds !== undefined) {
     metadata = withAutosaveIntervalSeconds(metadata, imported.autosaveIntervalSeconds);
+  }
+  if (imported.efficiencyMode !== undefined) {
+    metadata = withEfficiencyMode(metadata, imported.efficiencyMode);
   }
   if (imported.cardTemplates !== undefined) {
     metadata = withCardTemplates(
