@@ -29,6 +29,8 @@ import {
   type TagJumpOrigin,
 } from "@squillpad/ui";
 
+import type { TagRewriteFailures } from "./app-types";
+
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { PageKeyDialog } from "./PageKeyDialog";
 import { navigateToPage } from "./page-routing";
@@ -50,6 +52,16 @@ type TagDialogRequest =
       readonly kind: "source";
       readonly pageId: string;
       readonly pageKey: string | undefined;
+      readonly resolve: (draft: SourceTagDraft | undefined) => void;
+    }
+  | {
+      readonly kind: "edit-source";
+      readonly sectionId: string;
+      readonly pageId: string;
+      readonly pageKey: string | undefined;
+      readonly elementId: string;
+      readonly tagId: string;
+      readonly header: string | undefined;
       readonly resolve: (draft: SourceTagDraft | undefined) => void;
     }
   | {
@@ -76,7 +88,17 @@ interface CanvasTagOptions {
     sectionId: string,
     pageId: string,
     pageKey: string | undefined,
-  ) => Promise<void>;
+  ) => Promise<unknown>;
+  /** Changes a source tag's ID and header on the host; rejects with the host's message. */
+  readonly renameSourceTag: (
+    sectionId: string,
+    pageId: string,
+    elementId: string,
+    tagId: string,
+    header: string | undefined,
+  ) => Promise<TagRewriteFailures | undefined>;
+  /** Reports references a tag ID change could not update. */
+  readonly onTagRewriteFailures: (failures: TagRewriteFailures) => void;
 }
 
 /**
@@ -92,6 +114,8 @@ export function useCanvasTagServices({
   mutationDisabled,
   navigationBlocked,
   setPageKey,
+  renameSourceTag,
+  onTagRewriteFailures,
 }: CanvasTagOptions): {
   readonly services: CanvasTagServices | undefined;
   readonly dialogs: ReactNode;
@@ -206,6 +230,31 @@ export function useCanvasTagServices({
       }),
     [sectionOf],
   );
+  const editSourceTag = useCallback(
+    (
+      pageId: string,
+      tag: { readonly elementId: string; readonly tagId: string; readonly header?: string },
+    ) =>
+      new Promise<SourceTagDraft | undefined>((resolve) => {
+        const section = sectionOf(pageId);
+        const page = section?.pages.find((candidate) => candidate.id === pageId);
+        if (section === undefined || page === undefined) {
+          resolve(undefined);
+          return;
+        }
+        setRequest({
+          kind: "edit-source",
+          sectionId: section.manifest.id,
+          pageId,
+          pageKey: readPageKey(page.metadata),
+          elementId: tag.elementId,
+          tagId: tag.tagId,
+          header: tag.header,
+          resolve,
+        });
+      }),
+    [sectionOf],
+  );
   const createReference = useCallback(
     (pageId: string) =>
       new Promise<string | undefined>((resolve) =>
@@ -233,7 +282,9 @@ export function useCanvasTagServices({
     if (projectId === undefined) return undefined;
     return {
       follow,
-      ...(readOnly ? {} : { createSourceTag, createReference, confirmSourceTagRemoval }),
+      ...(readOnly
+        ? {}
+        : { createSourceTag, editSourceTag, createReference, confirmSourceTagRemoval }),
       ...(arrival === undefined ? {} : { arrival }),
       onArrivalShown,
       ...(backPill && backTitle !== undefined
@@ -247,6 +298,7 @@ export function useCanvasTagServices({
     confirmSourceTagRemoval,
     createReference,
     createSourceTag,
+    editSourceTag,
     follow,
     goBack,
     onArrivalShown,
@@ -297,16 +349,49 @@ export function useCanvasTagServices({
         }}
       />
       <SourceTagDialog
-        open={request?.kind === "source" && !readOnly}
-        pageId={shown?.kind === "source" ? shown.pageId : undefined}
-        pageKey={shown?.kind === "source" ? shown.pageKey : undefined}
+        open={(request?.kind === "source" || request?.kind === "edit-source") && !readOnly}
+        pageId={
+          shown?.kind === "source" || shown?.kind === "edit-source" ? shown.pageId : undefined
+        }
+        pageKey={
+          shown?.kind === "source" || shown?.kind === "edit-source" ? shown.pageKey : undefined
+        }
+        editing={
+          shown?.kind === "edit-source"
+            ? {
+                elementId: shown.elementId,
+                tagId: shown.tagId,
+                ...(shown.header === undefined ? {} : { header: shown.header }),
+              }
+            : undefined
+        }
+        disabled={mutationDisabled}
         fallbackFocus={fallbackFocus}
         onCancel={() => {
-          if (request?.kind === "source") request.resolve(undefined);
+          if (request?.kind === "source" || request?.kind === "edit-source") {
+            request.resolve(undefined);
+          }
           close();
         }}
-        onSubmit={(draft) => {
-          if (request?.kind === "source") request.resolve(draft);
+        onSubmit={async (draft) => {
+          if (request?.kind === "source") {
+            request.resolve(draft);
+          } else if (request?.kind === "edit-source") {
+            if (draft.tagId === request.tagId) {
+              request.resolve(draft);
+            } else {
+              // Rejections keep the dialog open with the host's message.
+              const failures = await renameSourceTag(
+                request.sectionId,
+                request.pageId,
+                request.elementId,
+                draft.tagId,
+                draft.header,
+              );
+              request.resolve(undefined);
+              if (failures !== undefined) onTagRewriteFailures(failures);
+            }
+          }
           close();
         }}
       />
@@ -352,11 +437,16 @@ export function useCanvasTagServices({
   return { services, dialogs, goBack };
 }
 
-/** Asks for a new source tag's optional header and its tag ID, unique on the page. */
+/**
+ * Asks for a source tag's optional header and its tag ID, unique on the page: a new tag, or an
+ * existing one when `editing` names it. Changing an existing tag's ID moves its references.
+ */
 function SourceTagDialog({
   open,
   pageId,
   pageKey,
+  editing,
+  disabled = false,
   fallbackFocus,
   onSubmit,
   onCancel,
@@ -364,8 +454,13 @@ function SourceTagDialog({
   readonly open: boolean;
   readonly pageId: string | undefined;
   readonly pageKey: string | undefined;
+  readonly editing?:
+    | { readonly elementId: string; readonly tagId: string; readonly header?: string }
+    | undefined;
+  readonly disabled?: boolean;
   readonly fallbackFocus: () => HTMLElement | undefined;
-  readonly onSubmit: (draft: SourceTagDraft) => void;
+  /** May reject with a message to show, keeping the dialog open. */
+  readonly onSubmit: (draft: SourceTagDraft) => void | Promise<void>;
   readonly onCancel: () => void;
 }) {
   const titleId = useId();
@@ -376,6 +471,8 @@ function SourceTagDialog({
   const [header, setHeader] = useState("");
   const [value, setValue] = useState("");
   const [edited, setEdited] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
   const modal = useModalDialog({
     open,
     onDismiss: onCancel,
@@ -386,15 +483,27 @@ function SourceTagDialog({
   const lookup = useTagRegistry();
   const taken = useMemo(
     () =>
-      new Set((pageId === undefined ? [] : (lookup?.tagsOf(pageId) ?? [])).map((tag) => tag.tagId)),
-    [lookup, pageId],
+      new Set(
+        (pageId === undefined ? [] : (lookup?.tagsOf(pageId) ?? []))
+          .filter((tag) => tag.elementId !== editing?.elementId)
+          .map((tag) => tag.tagId),
+      ),
+    [editing?.elementId, lookup, pageId],
   );
+  const references =
+    editing === undefined || pageId === undefined
+      ? 0
+      : (lookup?.referenceCount(pageId, editing.tagId) ?? 0);
 
   useEffect(() => {
     if (!open) return;
-    setHeader("");
-    setValue("");
-    setEdited(false);
+    setHeader(editing?.header ?? "");
+    setValue(editing?.tagId ?? "");
+    setEdited(editing !== undefined);
+    setBusy(false);
+    setFailure(undefined);
+    // The dialog fills in once per opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   if (!modal.visible) return null;
@@ -410,11 +519,35 @@ function SourceTagDialog({
           : trimmedHeader.length > 0 && !isSourceTagHeader(trimmedHeader)
             ? `Keep the header to one line of up to ${SOURCE_TAG_HEADER_MAX_LENGTH} characters.`
             : undefined;
-  const save = (event: FormEvent) => {
+  const unchanged =
+    editing !== undefined && value === editing.tagId && trimmedHeader === (editing.header ?? "");
+  const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (problem !== undefined) return;
-    onSubmit({ tagId: value, ...(trimmedHeader.length === 0 ? {} : { header: trimmedHeader }) });
+    if (problem !== undefined || busy || disabled) return;
+    if (unchanged) {
+      onCancel();
+      return;
+    }
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      await onSubmit({
+        tagId: value,
+        ...(trimmedHeader.length === 0 ? {} : { header: trimmedHeader }),
+      });
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "The tag could not be changed.");
+    } finally {
+      setBusy(false);
+    }
   };
+  const renaming = editing !== undefined && value !== editing.tagId;
+  const hint =
+    (value.length > 0 ? problem : undefined) ??
+    failure ??
+    (renaming && references > 0
+      ? `${references} ${references === 1 ? "reference" : "references"} will be updated to the new ID.`
+      : "Unique on this page.");
 
   return (
     <dialog
@@ -425,9 +558,9 @@ function SourceTagDialog({
       style={modal.originStyle}
       {...modal.dialogProps}
     >
-      <form className="confirmation-dialog__body" onSubmit={save}>
+      <form className="confirmation-dialog__body" onSubmit={(event) => void save(event)}>
         {pageKey === undefined ? null : <p className="confirmation-dialog__eyebrow">#{pageKey}</p>}
-        <h2 id={titleId}>Add source tag</h2>
+        <h2 id={titleId}>{editing === undefined ? "Add source tag" : "Edit source tag"}</h2>
         <p className="confirmation-dialog__description">
           References jump here. Others reach it as{" "}
           <code>{`{{tag:${pageKey ?? "page-id"}/${value || "tag-id"}}}`}</code>.
@@ -442,6 +575,7 @@ function SourceTagDialog({
             autoComplete="off"
             onChange={(event) => {
               setHeader(event.target.value);
+              setFailure(undefined);
               if (!edited) setValue(suggestTagId(event.target.value) ?? "");
             }}
           />
@@ -460,6 +594,7 @@ function SourceTagDialog({
               aria-describedby={hintId}
               onChange={(event) => {
                 setEdited(true);
+                setFailure(undefined);
                 setValue(event.target.value.toLowerCase().replace(/[\s_]/gu, "-"));
               }}
             />
@@ -468,12 +603,12 @@ function SourceTagDialog({
         <p
           id={hintId}
           className={
-            problem !== undefined && value.length > 0
+            (problem !== undefined && value.length > 0) || failure !== undefined
               ? "template-dialog__error"
               : "page-key-dialog__hint"
           }
         >
-          {(value.length > 0 ? problem : undefined) ?? "Unique on this page."}
+          {hint}
         </p>
         <div className="confirmation-dialog__actions">
           <button type="button" onClick={onCancel}>
@@ -482,9 +617,10 @@ function SourceTagDialog({
           <button
             type="submit"
             className="template-dialog__primary"
-            disabled={problem !== undefined}
+            disabled={problem !== undefined || busy || disabled}
+            aria-busy={busy || undefined}
           >
-            Add
+            {editing === undefined ? "Add" : "Save"}
           </button>
         </div>
       </form>

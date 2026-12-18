@@ -46,6 +46,16 @@ export interface CanvasTagServices {
    * undefined when cancelled. Absent when tags cannot be created.
    */
   readonly createSourceTag?: (pageId: string) => Promise<SourceTagDraft | undefined>;
+  /**
+   * Asks for a source tag's new tag ID and header. A changed tag ID is applied by the host, which
+   * also rewrites the references that reach the tag, and resolves undefined; so does cancelling.
+   * When only the header changed, resolves the draft for the canvas to apply as an undoable edit.
+   * Absent when tags cannot be edited.
+   */
+  readonly editSourceTag?: (
+    pageId: string,
+    tag: { readonly elementId: string; readonly tagId: string; readonly header?: string },
+  ) => Promise<SourceTagDraft | undefined>;
   /** Asks for a reference target; resolves undefined when cancelled. */
   readonly createReference?: (pageId: string) => Promise<string | undefined>;
   /** Asks before deleting source tags that references still point at. */

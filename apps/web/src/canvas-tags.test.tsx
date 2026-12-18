@@ -336,29 +336,40 @@ const hierarchy = {
   ],
 } as unknown as NotebookHierarchy;
 
-describe("tag navigation history", () => {
-  function mountServices(selectedPageId: string) {
-    const result: { current?: ReturnType<typeof useCanvasTagServices> } = {};
-    function Harness({ pageId }: { readonly pageId: string }) {
-      const value = useCanvasTagServices({
-        hierarchy,
-        selectedPageId: pageId,
-        lookup: lookupWith(),
-        readOnly: false,
-        mutationDisabled: false,
-        navigationBlocked: () => false,
-        setPageKey: vi.fn(),
-      });
-      useEffect(() => {
-        result.current = value;
-      });
-      return value.dialogs;
-    }
-    const show = (pageId: string) => act(() => root.render(<Harness pageId={pageId} />));
-    show(selectedPageId);
-    return { result, show };
+function mountServices(
+  selectedPageId: string,
+  overrides: Partial<Parameters<typeof useCanvasTagServices>[0]> = {},
+) {
+  const result: { current?: ReturnType<typeof useCanvasTagServices> } = {};
+  const lookup = lookupWith();
+  function Harness({ pageId }: { readonly pageId: string }) {
+    const value = useCanvasTagServices({
+      hierarchy,
+      selectedPageId: pageId,
+      lookup,
+      readOnly: false,
+      mutationDisabled: false,
+      navigationBlocked: () => false,
+      setPageKey: vi.fn(),
+      renameSourceTag: vi.fn(async () => undefined),
+      onTagRewriteFailures: vi.fn(),
+      ...overrides,
+    });
+    useEffect(() => {
+      result.current = value;
+    });
+    return (
+      <TagRegistryContext.Provider value={{ lookup, retain: () => () => undefined }}>
+        {value.dialogs}
+      </TagRegistryContext.Provider>
+    );
   }
+  const show = (pageId: string) => act(() => root.render(<Harness pageId={pageId} />));
+  show(selectedPageId);
+  return { result, show };
+}
 
+describe("tag navigation history", () => {
   it("opens other pages on the tag, records origins and returns with Back", () => {
     const { result, show } = mountServices(PAGE_B);
     const origin = { pageId: PAGE_B, camera: { x: 5, y: 6, zoom: 1.5 } };
@@ -451,5 +462,133 @@ describe("tag navigation history", () => {
       act(() => undefined);
     }
     expect(backs).toBe(TAG_BACK_LIMIT);
+  });
+});
+
+/** Presses an object twice with a mouse, as a double-click does. */
+function pressTwice(target: Element) {
+  // At the default camera the tag's top-left corner is at its world position.
+  const box = { x: 1000, y: 400 };
+  const surface = target.closest<HTMLElement>(".spatial-canvas")!;
+  // jsdom has no pointer capture.
+  Object.assign(surface, {
+    setPointerCapture: () => undefined,
+    releasePointerCapture: () => undefined,
+    hasPointerCapture: () => false,
+  });
+  for (const type of ["pointerdown", "pointerup", "pointerdown", "pointerup"] as const) {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      clientX: box.x + 2,
+      clientY: box.y + 2,
+      button: 0,
+      buttons: type === "pointerdown" ? 1 : 0,
+    });
+    Object.defineProperties(event, {
+      pointerId: { value: 1 },
+      pointerType: { value: "mouse" },
+      isPrimary: { value: true },
+    });
+    target.dispatchEvent(event);
+  }
+}
+
+/** Types into a React-controlled input. */
+function typeInto(input: HTMLInputElement, value: string) {
+  // React tracks the value it last set, so set it through the native setter.
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  act(() => {
+    setValue.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("source tag editing", () => {
+  it("opens the editor on double-click and applies a header-only change on the canvas", async () => {
+    const onElementsChange = vi.fn();
+    const editSourceTag = vi.fn(async () => ({ tagId: "intro", header: "Start here" }));
+    const tags: CanvasTagServices = { follow: vi.fn(), editSourceTag };
+    const canvas = renderCanvas({ elements: [sourceTag], onElementsChange }, tags);
+    await act(async () => {
+      pressTwice(container.querySelector(".canvas-source-tag")!);
+    });
+    expect(editSourceTag).toHaveBeenCalledWith(PAGE_A, {
+      elementId: SOURCE_ID,
+      tagId: "intro",
+      header: "Introduction",
+    });
+    const latest = onElementsChange.mock.calls.at(-1)?.[0] as readonly CanvasElement[];
+    expect(latest.find((element) => element.id === SOURCE_ID)).toMatchObject({
+      tagId: "intro",
+      header: "Start here",
+    });
+
+    // The double-click selected the tag, so the context menu offers editing it again.
+    act(() => {
+      canvas.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 200, clientY: 150 }),
+      );
+    });
+    expect(
+      [...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
+    ).toContain("Edit source tag…");
+  });
+
+  it("does not offer editing to read-only canvases", () => {
+    const editSourceTag = vi.fn(async () => undefined);
+    renderCanvas({ elements: [sourceTag], readOnly: true }, { follow: vi.fn(), editSourceTag });
+    act(() => pressTwice(container.querySelector(".canvas-source-tag")!));
+    expect(editSourceTag).not.toHaveBeenCalled();
+  });
+
+  it("sends a changed tag ID to the host, shows its refusal and reports failed rewrites", async () => {
+    const renameSourceTag = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Another source tag on this page already uses this tag ID"))
+      .mockResolvedValueOnce({ pages: ["Notes"], profiles: 1 });
+    const onTagRewriteFailures = vi.fn();
+    const { result } = mountServices(PAGE_A, { renameSourceTag, onTagRewriteFailures });
+    let resolved: unknown = "pending";
+    act(() => {
+      void result.current!.services!.editSourceTag!(PAGE_A, {
+        elementId: SOURCE_ID,
+        tagId: "intro",
+        header: "Introduction",
+      }).then((draft) => {
+        resolved = draft;
+      });
+    });
+    const inputs = container.querySelectorAll<HTMLInputElement>(".tag-dialog input");
+    expect(container.querySelector(".tag-dialog h2")?.textContent).toBe("Edit source tag");
+    expect(inputs[0]!.value).toBe("Introduction");
+    expect(inputs[1]!.value).toBe("intro");
+    typeInto(inputs[1]!, "overview");
+    // Page B's two references move with the tag.
+    expect(container.querySelector(".tag-dialog")?.textContent).toContain(
+      "2 references will be updated",
+    );
+    const submit = () =>
+      act(async () => {
+        container
+          .querySelector<HTMLFormElement>(".tag-dialog form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+    await submit();
+    expect(container.querySelector(".template-dialog__error")?.textContent).toContain(
+      "already uses this tag ID",
+    );
+    expect(resolved).toBe("pending");
+    await submit();
+    expect(renameSourceTag).toHaveBeenLastCalledWith(
+      SECTION,
+      PAGE_A,
+      SOURCE_ID,
+      "overview",
+      "Introduction",
+    );
+    // The host applied the change, so the canvas has nothing to do.
+    expect(resolved).toBeUndefined();
+    expect(onTagRewriteFailures).toHaveBeenCalledWith({ pages: ["Notes"], profiles: 1 });
   });
 });

@@ -90,6 +90,37 @@ describe("profile settings store", () => {
     expect(await reopened.updateTodo("alice")).toEqual(tasks);
   });
 
+  it("rewrites task descriptions in every profile and announces only changed ones", async () => {
+    const root = await temporaryDirectory("squillpad-profile-settings-");
+    const store = await ProfileSettingsStore.open(root);
+    const groupId = "00000000-0000-4000-8000-000000000001";
+    for (const [username, description] of [
+      ["alice", "See {{tag:guide/intro}}"],
+      ["bob", "Nothing to change"],
+    ] as const) {
+      await store.updateTodo(username, { action: "create-group", id: groupId, name: "Tasks" });
+      await store.updateTodo(username, {
+        action: "create-task",
+        groupId,
+        id: "00000000-0000-4000-8000-000000000002",
+        title: "Task",
+        description,
+      });
+    }
+    const changed: string[] = [];
+    store.onChange((username, domain) => changed.push(`${username}:${domain}`));
+    const failed = await store.rewriteTodoDescriptions((description) =>
+      description.includes("guide/") ? description.replace("guide/", "handbook/") : undefined,
+    );
+    expect(failed).toEqual([]);
+    expect(changed).toEqual(["alice:todo"]);
+    const reopened = await ProfileSettingsStore.open(root);
+    const task = (username: string) =>
+      reopened.get(username)?.todo?.groups[groupId]?.tasks["00000000-0000-4000-8000-000000000002"];
+    expect(task("alice")?.description).toBe("See {{tag:handbook/intro}}");
+    expect(task("bob")?.description).toBe("Nothing to change");
+  });
+
   it("loads legacy profile files with the default arrow-key pan speed", async () => {
     const root = await temporaryDirectory("squillpad-profile-settings-");
     await mkdir(join(root, "profiles"));

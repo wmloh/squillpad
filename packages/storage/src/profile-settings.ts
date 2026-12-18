@@ -187,6 +187,33 @@ export class ProfileSettingsStore {
     });
   }
 
+  /**
+   * Rewrites every profile's task descriptions, saving and announcing only changed profiles.
+   * Returns the usernames whose tasks could not be saved; their tasks are left as they were.
+   */
+  rewriteTodoDescriptions(
+    rewrite: (description: string) => string | undefined,
+  ): Promise<readonly string[]> {
+    return this.#exclusive(async () => {
+      const failed: string[] = [];
+      for (const [username, settings] of [...this.#profiles]) {
+        const todo = rewriteTodoData(settings.todo, rewrite);
+        if (todo === undefined) continue;
+        const next = { ...settings, todo };
+        try {
+          assertProfileSettings(next);
+          await this.#persist(username, next);
+        } catch {
+          failed.push(username);
+          continue;
+        }
+        this.#profiles.set(username, next);
+        for (const listener of this.#changeListeners) listener(username, "todo");
+      }
+      return failed;
+    });
+  }
+
   nextScheduledTodoClear(now = Date.now()): number | undefined {
     let deadline = Infinity;
     for (const settings of this.#profiles.values()) {
@@ -267,6 +294,28 @@ export class ProfileSettingsStore {
 export function profileSettingsRelativePath(username: string): string {
   assertProfileUsername(username);
   return `${PROFILE_SETTINGS_DIRECTORY}/${username}.json`;
+}
+
+/** Applies a description rewrite to every task; undefined when no description changes. */
+function rewriteTodoData(
+  todo: TodoData | undefined,
+  rewrite: (description: string) => string | undefined,
+): TodoData | undefined {
+  if (todo === undefined) return undefined;
+  let groups: Record<string, TodoData["groups"][string]> | undefined;
+  for (const [groupId, group] of Object.entries(todo.groups)) {
+    let tasks: Record<string, (typeof group.tasks)[string]> | undefined;
+    for (const [taskId, task] of Object.entries(group.tasks)) {
+      const description = rewrite(task.description);
+      if (description === undefined) continue;
+      tasks ??= { ...group.tasks };
+      tasks[taskId] = { ...task, description };
+    }
+    if (tasks === undefined) continue;
+    groups ??= { ...todo.groups };
+    groups[groupId] = { ...group, tasks };
+  }
+  return groups === undefined ? undefined : { ...todo, groups };
 }
 
 function mergeProfileSettings(

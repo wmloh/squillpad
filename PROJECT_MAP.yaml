@@ -12,7 +12,7 @@ apps/:
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
-      CanvasTags.tsx: Source and reference tag dialogs, tag jump arrivals and the Back history
+      CanvasTags.tsx: Source tag add and edit, reference tag dialogs, tag jump arrivals and the Back history
       "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
       "CardTemplate{s,sDialog,FormDialog,Controls}.tsx": Project card template manager, new-card-from-template form and their board services
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
@@ -51,6 +51,7 @@ apps/:
       project-events.ts: Revisioned resource invalidations, project presence and LAN browser liveness
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
+      tag-reference-rewrite.ts: Source tag edits and tag reference rewriting in open and closed pages and To-Do tasks after page ID or tag ID changes
       tag-registry.ts: Incremental index of page IDs, source tags and reference counts from canonical pages and live rooms
       "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
       notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
@@ -76,7 +77,7 @@ packages/:
       markdown-templates.ts: Project Markdown templates for the slash menu, storage, import merging and placeholder expansion
       notebook-organization.ts: Section and page icon and archive metadata
       page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion
-      "{page-tags,markdown-code-ranges}.ts": Page and tag IDs, tag token parsing outside code, tag summaries, registry building and lookup
+      "{page-tags,markdown-code-ranges}.ts": Page and tag IDs, tag token parsing outside code, tag summaries, registry building, lookup and reference rewriting
       recycle-bin.ts: Recycle bin manifest items and validation
       "{templates,starter-templates}.ts": Template manifests, date and title placeholders, bounds, layer matching, and built-in read-only starters
       repository-snapshots.ts: Snapshot API response types shared by host and browser

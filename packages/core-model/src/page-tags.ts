@@ -378,6 +378,136 @@ export function withUniqueSourceTagIds<T extends CanvasRecord>(
   return changed ? result : additions;
 }
 
+/**
+ * A change that moves where references must point: a page ID renamed, or a source tag's ID
+ * renamed on the page with internal ID `pageId` (whose page ID is `pageKey`, if any).
+ */
+export type TagRename =
+  | { readonly kind: "page-key"; readonly from: string; readonly to: string }
+  | {
+      readonly kind: "tag";
+      readonly pageId: string;
+      readonly pageKey: string | undefined;
+      readonly from: string;
+      readonly to: string;
+    };
+
+/**
+ * Rewrites one reference target written on `contextPageId` (undefined for page-less text such as
+ * To-Do tasks); undefined when the target is unaffected. Bare targets follow a tag rename only on
+ * the renamed tag's own page.
+ */
+export type TagTargetRewrite = (
+  target: TagTarget,
+  contextPageId: string | undefined,
+) => TagTarget | undefined;
+
+export function tagTargetRewriter(rename: TagRename): TagTargetRewrite {
+  if (rename.kind === "page-key") {
+    return (target) =>
+      target.pageKey === rename.from ? { pageKey: rename.to, tagId: target.tagId } : undefined;
+  }
+  return (target, contextPageId) => {
+    if (target.tagId !== rename.from) return undefined;
+    const here =
+      target.pageKey === undefined
+        ? contextPageId === rename.pageId
+        : rename.pageKey !== undefined && target.pageKey === rename.pageKey;
+    return here ? { ...target, tagId: rename.to } : undefined;
+  };
+}
+
+/** Rewrites `{{tag:...}}` tokens outside code in Markdown; undefined when nothing changes. */
+export function rewriteTagTokens(
+  source: string,
+  rewrite: TagTargetRewrite,
+  contextPageId: string | undefined,
+): string | undefined {
+  let result = source;
+  let changed = false;
+  const tokens = findTagTokens(source);
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index]!;
+    const next = rewrite(token.target, contextPageId);
+    if (next === undefined) continue;
+    result = `${result.slice(0, token.start)}${formatTagToken(next)}${result.slice(token.end)}`;
+    changed = true;
+  }
+  return changed ? result : undefined;
+}
+
+/** Top-level fields to replace on one canvas record. */
+export interface CanvasRecordFieldUpdate {
+  readonly id: string;
+  readonly set: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Rewrites reference targets held by canvas records of the page `contextPageId`: reference
+ * elements and Kanban card comments. Markdown sources, including card descriptions, are
+ * rewritten separately with {@link rewriteTagTokens}.
+ */
+export function rewriteCanvasTagTargets(
+  canvas: readonly CanvasRecord[],
+  rewrite: TagTargetRewrite,
+  contextPageId: string,
+): readonly CanvasRecordFieldUpdate[] {
+  const updates: CanvasRecordFieldUpdate[] = [];
+  for (const record of canvas) {
+    if (record.kind === "tag-reference") {
+      const target = parseTagTarget(record.target);
+      const next = target === undefined ? undefined : rewrite(target, contextPageId);
+      if (next !== undefined)
+        updates.push({ id: record.id, set: { target: formatTagTarget(next) } });
+    } else if (record.kind === "board") {
+      let cards: Record<string, (typeof record.cards)[string]> | undefined;
+      for (const [cardId, card] of Object.entries(record.cards)) {
+        let comments: Record<string, NonNullable<typeof card.comments>[string]> | undefined;
+        for (const [commentId, comment] of Object.entries(card.comments ?? {})) {
+          const source = rewriteTagTokens(comment.source, rewrite, contextPageId);
+          if (source === undefined) continue;
+          comments ??= { ...card.comments };
+          comments[commentId] = { ...comment, source };
+        }
+        if (comments === undefined) continue;
+        cards ??= { ...record.cards };
+        cards[cardId] = { ...card, comments };
+      }
+      if (cards !== undefined) updates.push({ id: record.id, set: { cards } });
+    }
+  }
+  return updates;
+}
+
+/**
+ * The internal page ID that references by `pageKey` reach: the lowest among pages sharing it,
+ * as in {@link buildTagRegistry}.
+ */
+export function pageKeyWinner(
+  pages: Iterable<{ readonly pageId: string; readonly pageKey: string | undefined }>,
+  pageKey: string,
+): string | undefined {
+  let winner: string | undefined;
+  for (const page of pages) {
+    if (page.pageKey !== pageKey) continue;
+    if (winner === undefined || compareCodeUnits(page.pageId, winner) < 0) winner = page.pageId;
+  }
+  return winner;
+}
+
+/** The element ID of the source tag that references to `tagId` reach on a page, if any. */
+export function sourceTagWinner(
+  canvas: readonly CanvasRecord[],
+  tagId: string,
+): string | undefined {
+  let winner: string | undefined;
+  for (const record of canvas) {
+    if (record.kind !== "source-tag" || record.tagId !== tagId) continue;
+    if (winner === undefined || compareCodeUnits(record.id, winner) < 0) winner = record.id;
+  }
+  return winner;
+}
+
 function rankByPrefix<T>(items: readonly T[], text: (item: T) => string, query: string): T[] {
   const starts = items.filter((item) => text(item).startsWith(query));
   const contains = items.filter(

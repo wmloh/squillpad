@@ -566,6 +566,30 @@ it("delivers project revisions and tracks authenticated LAN browsers independent
 it("publishes page IDs and source tags through the tag registry and its event domain", async () => {
   const { root, session, sectionId, pageId } = await disposableProject();
   await session.close();
+  const groupId = "00000000-0000-4000-8000-000000000001";
+  const taskId = "00000000-0000-4000-8000-000000000002";
+  const at = "2026-12-18T00:00:00.000Z";
+  const todo = applyTodoCommand(
+    applyTodoCommand(EMPTY_TODO, { action: "create-group", id: groupId, name: "Tasks" }, at),
+    {
+      action: "create-task",
+      groupId,
+      id: taskId,
+      title: "Read",
+      description: "Read {{tag:intro/start}} then {{tag:start}}",
+    },
+    at,
+  );
+  await mkdir(join(root, "profiles"), { recursive: true });
+  const profileFile = join(root, "profiles", "alice.json");
+  await writeFile(
+    profileFile,
+    JSON.stringify({
+      schemaVersion: 1,
+      username: "alice",
+      settings: { ...DEFAULT_PROFILE_SETTINGS, todo },
+    }),
+  );
   const service = await startService({ projectPath: root });
   const headers = { authorization: `Bearer ${service.accessToken!}` };
   const socket = new WebSocket(service.origin.replace("http:", "ws:") + PROJECT_EVENTS_PATH, [
@@ -611,7 +635,7 @@ it("publishes page IDs and source tags through the tag registry and its event do
         },
         markdownRecord({ z: 1 }),
       ],
-      markdown: { [markdownRecord().id]: "Go to {{tag:start}}" },
+      markdown: { [markdownRecord().id]: "Go to {{tag:start}} or {{tag:intro/start}}" },
     }),
   });
   expect(saved.status).toBe(200);
@@ -622,13 +646,50 @@ it("publishes page IDs and source tags through the tag registry and its event do
     pages: [
       { pageId, pageKey: "intro", tags: [{ tagId: "start", header: "Start", position: [40, 60] }] },
     ],
-    references: { [pageId]: { start: 1 } },
+    references: { [pageId]: { start: 2 } },
   });
 
   // The page ID cannot be cleared while the page holds a source tag.
   const cleared = await command({ action: "set-page-key", sectionId, pageId });
   expect(cleared.status).toBe(400);
   expect(((await cleared.json()) as { error: string }).error).toMatch(/source tags/u);
+
+  // Changing the page ID moves qualified references in closed pages and To-Do tasks.
+  const page = async () =>
+    (await (
+      await fetch(`${service.origin}/api/pages/${sectionId}/${pageId}`, { headers })
+    ).json()) as {
+      canvas: { tagId?: string; header?: string }[];
+      markdown: Record<string, string>;
+    };
+  const description = async () =>
+    (JSON.parse(await readFile(profileFile, "utf8")) as ProfileSettingsRecord).settings.todo
+      ?.groups[groupId]?.tasks[taskId]?.description;
+  expect(
+    (await command({ action: "set-page-key", sectionId, pageId, pageKey: "guide" })).status,
+  ).toBe(200);
+  expect((await page()).markdown[markdownRecord().id]).toBe(
+    "Go to {{tag:start}} or {{tag:guide/start}}",
+  );
+  expect(await description()).toBe("Read {{tag:guide/start}} then {{tag:start}}");
+
+  // Renaming the source tag moves bare references on its page and qualified ones elsewhere.
+  const rename = (tagId: string, header?: string) =>
+    command({
+      action: "rename-source-tag",
+      sectionId,
+      pageId,
+      elementId: "00000000-0000-4000-8000-0000000000f1",
+      tagId,
+      ...(header === undefined ? {} : { header }),
+    });
+  expect((await rename("Bad ID")).status).toBe(400);
+  expect((await rename("begin")).status).toBe(200);
+  const renamed = await page();
+  expect(renamed.canvas[0]).toMatchObject({ tagId: "begin" });
+  expect(renamed.canvas[0]?.header).toBeUndefined();
+  expect(renamed.markdown[markdownRecord().id]).toBe("Go to {{tag:begin}} or {{tag:guide/begin}}");
+  expect(await description()).toBe("Read {{tag:guide/begin}} then {{tag:start}}");
 });
 
 it("expires an unresponsive project socket and removes its LAN presence", async () => {

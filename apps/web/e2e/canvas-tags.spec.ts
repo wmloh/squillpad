@@ -238,3 +238,56 @@ test("keeps a tag jump within a bounded page at QHD", async ({ page }) => {
   const edge = (await boundary.boundingBox())!;
   expect(shown.y + shown.height - (edge.y + edge.height)).toBeLessThanOrEqual(48 + 2);
 });
+
+test("edits a source tag's ID and header and keeps its references resolved at QHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  await addSourceTag(page, canvas, { x: bounds.width - 500, y: 300 }, "Introduction", "guide");
+  await addReference(page, canvas, { x: 120, y: 120 }, [{ type: "intro", choose: "introduction" }]);
+  const pill = references(page);
+  await expect(pill).toHaveAttribute("data-tag-status", "resolved");
+
+  await sourceTags(page).dblclick();
+  const dialog = page.getByRole("dialog", { name: "Edit source tag" });
+  await expect(dialog).toHaveAttribute("data-confirmation-phase", "open");
+  await expect(dialog.getByRole("textbox", { name: "Header (optional)" })).toHaveValue(
+    "Introduction",
+  );
+  const tagId = dialog.getByRole("textbox", { name: "Tag ID" });
+  await expect(tagId).toHaveValue("introduction");
+  await tagId.fill("overview");
+  await expect(dialog.getByText("1 reference will be updated to the new ID.")).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Header (optional)" }).fill("Overview");
+  await page.screenshot({ path: "test-results/canvas-tags-edit-light.png" });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(sourceTags(page)).toContainText("#overview");
+  await expect(sourceTags(page)).toContainText("Overview");
+  await expect(pill).toHaveAttribute("data-tag-target", "overview");
+  await expect(pill).toHaveAttribute("data-tag-status", "resolved");
+  await expect(pill.locator(".canvas-tag-reference__label")).toHaveText("Overview");
+
+  // A header-only change stays on the canvas and can be undone.
+  await sourceTags(page).dblclick();
+  await expect(dialog).toHaveAttribute("data-confirmation-phase", "open");
+  await dialog.getByRole("textbox", { name: "Header (optional)" }).fill("Summary");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(sourceTags(page)).toContainText("Summary");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(sourceTags(page)).toContainText("Overview");
+  await expect(sourceTags(page)).toContainText("#overview");
+
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await sourceTags(page).dblclick();
+  await expect(dialog).toHaveAttribute("data-confirmation-phase", "open");
+  await settleFrames(page);
+  await page.screenshot({ path: "test-results/canvas-tags-edit-dark.png" });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});

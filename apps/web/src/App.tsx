@@ -104,6 +104,7 @@ import type {
   HierarchyCommand,
   SaveStatus,
   SynchronizationStatusResponse,
+  TagRewriteFailures,
 } from "./app-types";
 
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
@@ -292,6 +293,25 @@ export function App() {
   const operationFailureRef = useRef(operationFailure);
   operationFailureRef.current = operationFailure;
   const dismissCanvasOperationFailure = useCallback(() => setOperationFailure(undefined), []);
+  const reportTagRewriteFailures = useCallback(
+    (failures: TagRewriteFailures) => {
+      const places = [
+        ...(failures.pages.length === 0 ? [] : [`pages ${failures.pages.join(", ")}`]),
+        ...(failures.profiles === 0
+          ? []
+          : [
+              `To-Do tasks of ${failures.profiles} ${failures.profiles === 1 ? "profile" : "profiles"}`,
+            ]),
+      ];
+      handleCanvasOperationError({
+        operation: "tag-rename",
+        kind: "storage",
+        title: "Some tag references were not updated",
+        explanation: `References in ${places.join(" and ")} could not be saved and still use the previous ID. Update them by hand.`,
+      });
+    },
+    [handleCanvasOperationError],
+  );
   const retryCanvasOperation = useCallback(() => {
     const retry = operationFailureRef.current?.failure.retry;
     setOperationFailure(undefined);
@@ -318,6 +338,7 @@ export function App() {
     updateSectionColor,
     setIcon,
     setPageKey,
+    renameSourceTag,
     setArchived,
     reorderSection,
     navigateToSelectedSectionPage,
@@ -623,6 +644,8 @@ export function App() {
     mutationDisabled: busy || markdownEditing || clientReadOnly,
     navigationBlocked: () => markdownEditingRef.current,
     setPageKey,
+    renameSourceTag,
+    onTagRewriteFailures: reportTagRewriteFailures,
   });
   const followTagFromTodo = canvasTags.services?.follow;
   // To-Do tasks belong to no page, so their references name the page and keep no Back place.
@@ -1811,8 +1834,9 @@ export function App() {
         onCancel={() => setPageKeyTarget(undefined)}
         onSubmit={async (pageKey) => {
           if (pageKeyTarget === undefined) return;
-          await setPageKey(pageKeyTarget.sectionId, pageKeyTarget.pageId, pageKey);
+          const failures = await setPageKey(pageKeyTarget.sectionId, pageKeyTarget.pageId, pageKey);
           setPageKeyTarget(undefined);
+          if (failures !== undefined) reportTagRewriteFailures(failures);
         }}
       />
       <BoundedPageDialog

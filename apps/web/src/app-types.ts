@@ -12,7 +12,16 @@ import type { createPageDocument, PageSyncClient } from "@squillpad/synchronizat
 export type HierarchyCommand = Readonly<Record<string, unknown>> & { readonly action: string };
 
 /** A hierarchy command response; create and duplicate commands also name the item they added. */
-export type HierarchyCommandResult = NotebookHierarchy & { readonly createdId?: string };
+export type HierarchyCommandResult = NotebookHierarchy & {
+  readonly createdId?: string;
+  readonly tagRewriteFailures?: TagRewriteFailures;
+};
+
+/** What a page ID or tag ID change could not update: page titles and a count of profiles. */
+export interface TagRewriteFailures {
+  readonly pages: readonly string[];
+  readonly profiles: number;
+}
 
 /**
  * The open section and page. `home` opens the notebook dashboard instead of a page; its section

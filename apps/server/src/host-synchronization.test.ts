@@ -599,6 +599,113 @@ describe("host synchronization", () => {
     });
   });
 
+  it("rewrites tag references in open, closed and unreadable pages after tag ID changes", async () => {
+    const fixture = await startHost(undefined, { sharingEnabled: false });
+    const { sectionId, pageId: liveId } = fixture;
+    const targetId = (await fixture.hierarchy.createPage(sectionId, "Target")).createdId;
+    const brokenId = (await fixture.hierarchy.createPage(sectionId, "Broken")).createdId;
+    await fixture.hierarchy.updatePageKey(sectionId, targetId, "guide");
+    const tagElementId = "00000000-0000-4000-8000-0000000000f1";
+    const CARD_ID = "00000000-0000-4000-8000-0000000000f4";
+    const COMMENT_ID = "00000000-0000-4000-8000-0000000000f5";
+    const referenceId = "00000000-0000-4000-8000-0000000000f2";
+    const board: BoardCanvasRecord = {
+      ...createBoardRecord("00000000-0000-4000-8000-0000000000f3", { x: 0, y: 400 }, () =>
+        crypto.randomUUID(),
+      ),
+      cards: {
+        [CARD_ID]: {
+          columnId: "",
+          order: "a",
+          title: "Card",
+          comments: {
+            [COMMENT_ID]: {
+              author: "a",
+              authorId: "a",
+              createdAt: "2026-12-18T00:00:00.000Z",
+              source: "See {{tag:guide/intro}}",
+            },
+          },
+        },
+      },
+    };
+    const [firstColumn] = orderedBoardColumns(board).map(([columnId]) => columnId);
+    const targetBoard = {
+      ...board,
+      cards: { [CARD_ID]: { ...board.cards[CARD_ID]!, columnId: firstColumn! } },
+    };
+    await fixture.hierarchy.savePageContent(
+      sectionId,
+      targetId,
+      [
+        { id: tagElementId, kind: "source-tag", tagId: "intro", position: [0, 0], z: 0 },
+        { id: referenceId, kind: "tag-reference", target: "intro", position: [0, 80], z: 1 },
+        markdownRecord({ z: 2 }),
+        { ...targetBoard, z: 3 },
+      ],
+      { [MARKDOWN_ID]: "Here: {{tag:intro}}" },
+    );
+    await writeFile(
+      join(fixture.root, "sections", sectionId, "pages", brokenId, "canvas.jsonl"),
+      "not canvas records\n",
+    );
+    const live = client(fixture.url, fixture.projectId, liveId);
+    await synced(live);
+    replacePageContent(live.document, {
+      canvas: [
+        markdownRecord(),
+        { id: referenceId, kind: "tag-reference", target: "guide/intro", position: [0, 0], z: 1 },
+      ],
+      markdown: { [MARKDOWN_ID]: "Live {{tag:guide/intro}}, `{{tag:guide/intro}}`, {{tag:intro}}" },
+    });
+    await live.readPersistence();
+    const response = await fetch(
+      new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")),
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "rename-source-tag",
+          sectionId,
+          pageId: targetId,
+          elementId: tagElementId,
+          tagId: "overview",
+          header: "Overview",
+        }),
+      },
+    );
+    expect(response.status).toBe(200);
+    // The unreadable page is reported; the others are rewritten.
+    expect(
+      ((await response.json()) as { tagRewriteFailures?: unknown }).tagRewriteFailures,
+    ).toEqual({ pages: ["Broken"], profiles: 0 });
+    await eventually(() => {
+      const content = materializePageDocument(live.document);
+      return (
+        content.markdown[MARKDOWN_ID] ===
+          "Live {{tag:guide/overview}}, `{{tag:guide/intro}}`, {{tag:intro}}" &&
+        content.canvas.some(
+          (record) => record.kind === "tag-reference" && record.target === "guide/overview",
+        )
+      );
+    });
+    const target = await fixture.hierarchy.loadPage(sectionId, targetId);
+    expect(target.markdown[MARKDOWN_ID]).toBe("Here: {{tag:overview}}");
+    expect(target.canvas.find((record) => record.id === tagElementId)).toMatchObject({
+      tagId: "overview",
+      header: "Overview",
+    });
+    expect(target.canvas.find((record) => record.id === referenceId)).toMatchObject({
+      target: "overview",
+    });
+    const savedBoard = target.canvas.find((record) => record.kind === "board");
+    expect(
+      savedBoard?.kind === "board"
+        ? savedBoard.cards[CARD_ID]?.comments?.[COMMENT_ID]?.source
+        : undefined,
+    ).toBe("See {{tag:guide/overview}}");
+  });
+
   it("keeps Markdown edits in page activity without exposing notebook task tracking", async () => {
     const fixture = await startHost(undefined, { materializeDelayMs: 0 });
     const { sectionId, pageId } = fixture;

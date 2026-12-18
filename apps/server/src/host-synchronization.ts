@@ -11,6 +11,7 @@ import {
   type NotebookHierarchy,
 } from "@squillpad/core-model";
 import {
+  applyPageMutation,
   createPageDocument,
   decodePagePersistencePayload,
   encodePagePersistenceMessage,
@@ -530,27 +531,67 @@ export class HostSynchronizationService {
    * autosave persists, and returns those rooms' page IDs. Callers rewrite other pages on disk.
    * Call only from inside a serialized hierarchy mutation.
    */
-  async rewriteLoadedMarkdown(
+  rewriteLoadedMarkdown(
     rewrite: (source: string) => string | undefined,
+  ): Promise<ReadonlySet<string>> {
+    return this.rewriteLoadedContent((_pageId, content) => {
+      const markdown: Record<string, string> = {};
+      for (const [objectId, source] of Object.entries(content.markdown)) {
+        const next = rewrite(source);
+        if (next !== undefined) markdown[objectId] = next;
+      }
+      return { markdown };
+    }, PAGE_LINK_REWRITE_ORIGIN);
+  }
+
+  /**
+   * Applies a content rewrite to every loaded page room, as {@link rewriteLoadedMarkdown} does,
+   * and returns those rooms' page IDs, including rooms whose rewrite failed. Record updates are
+   * validated and applied together; a page whose rewrite fails is left unchanged and its ID is
+   * added to `failed` when given. Call only from inside a serialized hierarchy mutation.
+   */
+  async rewriteLoadedContent(
+    rewrite: (pageId: string, content: SynchronizedPageContent) => LoadedPageRewrite | undefined,
+    origin: string,
+    failed?: Set<string>,
   ): Promise<ReadonlySet<string>> {
     const pageIds = new Set<string>();
     for (const room of await this.#loadedRooms()) {
       if (room.deletionState !== undefined) continue;
       pageIds.add(room.identity.pageId);
-      let markdown: Readonly<Record<string, string>>;
       try {
-        ({ markdown } = materializePageDocument(room.document));
+        applyLoadedPageRewrite(
+          room.document,
+          rewrite(room.identity.pageId, materializePageDocument(room.document)),
+          origin,
+        );
       } catch {
-        continue;
-      }
-      for (const [objectId, source] of Object.entries(markdown)) {
-        const next = rewrite(source);
-        if (next !== undefined) {
-          updateMarkdownSource(room.document, objectId, next, PAGE_LINK_REWRITE_ORIGIN);
-        }
+        failed?.add(room.identity.pageId);
       }
     }
     return pageIds;
+  }
+
+  /**
+   * Applies a content rewrite to one loaded page room. Returns false, without calling `rewrite`,
+   * when the page has no loaded room so the caller edits its canonical files instead. Call only
+   * from inside a serialized hierarchy mutation.
+   */
+  async rewriteLoadedPage(
+    pageId: string,
+    rewrite: (content: SynchronizedPageContent) => LoadedPageRewrite | undefined,
+    origin: string,
+  ): Promise<boolean> {
+    for (const room of await this.#loadedRooms()) {
+      if (room.deletionState !== undefined || room.identity.pageId !== pageId) continue;
+      applyLoadedPageRewrite(
+        room.document,
+        rewrite(materializePageDocument(room.document)),
+        origin,
+      );
+      return true;
+    }
+    return false;
   }
 
   /** Returns the current content of loaded pages, keyed by page ID. */
@@ -1515,4 +1556,42 @@ function firstError(errors: ReadonlyMap<string, string>): string | undefined {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Markdown sources to replace and record fields to set in one loaded page. */
+export interface LoadedPageRewrite {
+  readonly markdown?: Readonly<Record<string, string>>;
+  readonly records?: readonly {
+    readonly id: string;
+    readonly set: Readonly<Record<string, unknown>>;
+    readonly unset?: readonly string[];
+  }[];
+}
+
+function applyLoadedPageRewrite(
+  document: Y.Doc,
+  rewrite: LoadedPageRewrite | undefined,
+  origin: string,
+): void {
+  if (rewrite === undefined) return;
+  document.transact(() => {
+    if (rewrite.records !== undefined && rewrite.records.length > 0) {
+      applyPageMutation(
+        document,
+        {
+          kind: "batch",
+          operations: rewrite.records.map(({ id, set, unset }) => ({
+            type: "patch",
+            id,
+            set,
+            ...(unset === undefined ? {} : { unset }),
+          })),
+        },
+        origin,
+      );
+    }
+    for (const [objectId, source] of Object.entries(rewrite.markdown ?? {})) {
+      updateMarkdownSource(document, objectId, source, origin);
+    }
+  }, origin);
 }

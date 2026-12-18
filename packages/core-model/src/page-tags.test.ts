@@ -20,6 +20,11 @@ import {
   withPageKey,
   withUniqueSourceTagIds,
   type TagRegistryInput,
+  pageKeyWinner,
+  rewriteCanvasTagTargets,
+  rewriteTagTokens,
+  sourceTagWinner,
+  tagTargetRewriter,
 } from "./page-tags.js";
 import { substituteTemplateText } from "./templates.js";
 
@@ -246,5 +251,96 @@ describe("tag registry", () => {
       "introduction",
     ]);
     expect(lookup.tagCompletions(PAGE_B, "sta").map((tag) => tag.header)).toEqual(["Start"]);
+  });
+});
+
+describe("tag reference rewriting", () => {
+  const pageKey = tagTargetRewriter({ kind: "page-key", from: "intro", to: "guide" });
+  const tag = tagTargetRewriter({
+    kind: "tag",
+    pageId: PAGE_A,
+    pageKey: "intro",
+    from: "start",
+    to: "begin",
+  });
+
+  it("rewrites qualified tokens everywhere and bare tokens only on the tag's page", () => {
+    const source = "{{tag:intro/start}} {{tag:start}} `{{tag:intro/start}}` {{tag:other/start}}";
+    expect(rewriteTagTokens(source, pageKey, PAGE_B)).toBe(
+      "{{tag:guide/start}} {{tag:start}} `{{tag:intro/start}}` {{tag:other/start}}",
+    );
+    expect(rewriteTagTokens(source, tag, PAGE_A)).toBe(
+      "{{tag:intro/begin}} {{tag:begin}} `{{tag:intro/start}}` {{tag:other/start}}",
+    );
+    expect(rewriteTagTokens(source, tag, PAGE_B)).toBe(
+      "{{tag:intro/begin}} {{tag:start}} `{{tag:intro/start}}` {{tag:other/start}}",
+    );
+    // Page-less text, such as To-Do tasks, keeps bare tokens.
+    expect(rewriteTagTokens("{{tag:start}}", tag, undefined)).toBeUndefined();
+    expect(rewriteTagTokens("no tokens", pageKey, PAGE_A)).toBeUndefined();
+  });
+
+  it("updates reference elements and card comments but leaves other records alone", () => {
+    const board: BoardCanvasRecord = {
+      id: "00000000-0000-4000-8000-0000000000b0",
+      kind: "board",
+      title: "Board",
+      position: [0, 0],
+      z: 0,
+      columns: { c: { name: "To do", order: "a" } },
+      cards: {
+        one: { columnId: "c", order: "a", title: "One" },
+        two: {
+          columnId: "c",
+          order: "b",
+          title: "Two",
+          comments: {
+            x: {
+              author: "a",
+              authorId: "a",
+              createdAt: "2026-12-18T00:00:00.000Z",
+              source: "{{tag:start}}",
+            },
+          },
+        },
+      },
+    };
+    const reference = {
+      id: "00000000-0000-4000-8000-0000000000r1",
+      kind: "tag-reference" as const,
+      target: "intro/start",
+      position: [0, 0] as const,
+      z: 1,
+    };
+    const updates = rewriteCanvasTagTargets(
+      [board, reference, sourceTag("1", "start")],
+      tag,
+      PAGE_A,
+    );
+    expect(updates).toHaveLength(2);
+    const cards = updates[0]!.set.cards as BoardCanvasRecord["cards"];
+    expect(cards.one).toBe(board.cards.one);
+    expect(cards.two?.comments?.x?.source).toBe("{{tag:begin}}");
+    expect(updates[1]).toEqual({ id: reference.id, set: { target: "intro/begin" } });
+    expect(rewriteCanvasTagTargets([board, reference], tag, PAGE_B)).toEqual([
+      { id: reference.id, set: { target: "intro/begin" } },
+    ]);
+  });
+
+  it("finds the page and source tag that references reach", () => {
+    expect(
+      pageKeyWinner(
+        [
+          { pageId: PAGE_C, pageKey: "intro" },
+          { pageId: PAGE_A, pageKey: "intro" },
+          { pageId: PAGE_B, pageKey: undefined },
+        ],
+        "intro",
+      ),
+    ).toBe(PAGE_A);
+    expect(sourceTagWinner([sourceTag("9", "start"), sourceTag("1", "start")], "start")).toBe(
+      sourceTag("1", "start").id,
+    );
+    expect(sourceTagWinner([sourceTag("1", "start")], "other")).toBeUndefined();
   });
 });

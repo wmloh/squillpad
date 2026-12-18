@@ -42,6 +42,12 @@ import type { HostSynchronizationService } from "../host-synchronization.js";
 import { collectPinnedBoards } from "../notebook-tasks.js";
 import { PAGE_LINK_REWRITING_ACTIONS, rewritePageLinksAfterChange } from "../page-link-rewrite.js";
 import {
+  editSourceTag,
+  pageKeyRename,
+  rewriteTagReferences,
+  type TagReferenceRewriteResult,
+} from "../tag-reference-rewrite.js";
+import {
   requireProjectSettingsHostAuthorization,
   requireSharingAuthorization,
 } from "./authorization.js";
@@ -329,20 +335,51 @@ async function handleHierarchyRequest(
       return;
     }
     const deletedBy = authentication?.status(request).username ?? null;
-    const execute = PAGE_LINK_REWRITING_ACTIONS.has(action)
-      ? async () => {
-          const before = await hierarchy.load();
-          const result = await executeHierarchyCommand(
-            hierarchy,
-            action,
-            body,
-            deletedBy,
-            synchronization,
+    const rewriteTodos =
+      authentication === undefined
+        ? undefined
+        : (rewrite: (description: string) => string | undefined) =>
+            authentication.rewriteTodoDescriptions(rewrite);
+    const execute = async () => {
+      if (action === "rename-source-tag") {
+        const rename = await editSourceTag(hierarchy, synchronization, {
+          sectionId: requiredString(body, "sectionId"),
+          pageId: requiredString(body, "pageId"),
+          elementId: requiredString(body, "elementId"),
+          // Tag IDs are kebab-case, not the UUIDs that other `...Id` fields hold.
+          tagId: typeof body.tagId === "string" ? body.tagId : "",
+          header: optionalString(body, "header"),
+        });
+        const result = await hierarchy.load();
+        return rename === undefined
+          ? result
+          : withTagRewriteFailures(
+              result,
+              await rewriteTagReferences(hierarchy, synchronization, rewriteTodos, result, rename),
+            );
+      }
+      const keepsReferences = PAGE_LINK_REWRITING_ACTIONS.has(action) || action === "set-page-key";
+      const before = keepsReferences ? await hierarchy.load() : undefined;
+      const result = await executeHierarchyCommand(
+        hierarchy,
+        action,
+        body,
+        deletedBy,
+        synchronization,
+      );
+      if (before === undefined) return result;
+      if (PAGE_LINK_REWRITING_ACTIONS.has(action)) {
+        await rewritePageLinksAfterChange(hierarchy, synchronization, before, result);
+        return result;
+      }
+      const rename = pageKeyRename(before, result, requiredString(body, "pageId"));
+      return rename === undefined
+        ? result
+        : withTagRewriteFailures(
+            result,
+            await rewriteTagReferences(hierarchy, synchronization, rewriteTodos, result, rename),
           );
-          await rewritePageLinksAfterChange(hierarchy, synchronization, before, result);
-          return result;
-        }
-      : () => executeHierarchyCommand(hierarchy, action, body, deletedBy, synchronization);
+    };
     const deletion =
       body.confirmed === true && (action === "delete-section" || action === "delete-page")
         ? {
@@ -365,6 +402,22 @@ async function handleHierarchyRequest(
           : 400;
     sendJson(response, status, { error: errorMessage(error) });
   }
+}
+
+/**
+ * Adds what a tag reference rewrite could not reach to a command result: page titles and the
+ * number of profiles whose To-Do tasks still use the previous ID.
+ */
+function withTagRewriteFailures<T extends NotebookHierarchy>(
+  result: T,
+  rewrite: TagReferenceRewriteResult,
+): T {
+  if (rewrite.failedPageIds.length === 0 && rewrite.failedProfiles.length === 0) return result;
+  const failed = new Set(rewrite.failedPageIds);
+  const pages = result.sections.flatMap((section) =>
+    section.pages.filter((page) => failed.has(page.id)).map((page) => page.title),
+  );
+  return { ...result, tagRewriteFailures: { pages, profiles: rewrite.failedProfiles.length } };
 }
 
 /** Duplicates from loaded live rooms where available, without saving the source pages. */

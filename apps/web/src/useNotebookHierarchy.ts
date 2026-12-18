@@ -6,7 +6,12 @@ import {
   type NotebookHierarchy,
 } from "@squillpad/core-model";
 import type { SpatialCanvasHandle } from "@squillpad/ui";
-import type { HierarchyCommand, HierarchyCommandResult, Selection } from "./app-types";
+import type {
+  HierarchyCommand,
+  HierarchyCommandResult,
+  Selection,
+  TagRewriteFailures,
+} from "./app-types";
 import {
   containsRoute,
   navigateToPage,
@@ -373,29 +378,62 @@ export function useNotebookHierarchy({
   };
 
   /**
-   * Assigns or clears a page ID. Unlike other commands it rejects with the host's message, such
-   * as a taken page ID, so the dialog that asked can show it.
+   * Sends a command that rejects with the host's message, such as a taken ID, so the dialog that
+   * asked can show it. Resolves what a tag reference rewrite could not update, if anything.
    */
-  const setPageKey = useCallback(
-    async (sectionId: string, pageId: string, pageKey: string | undefined) => {
+  const strictCommand = useCallback(
+    async (body: HierarchyCommand): Promise<TagRewriteFailures | undefined> => {
       if (clientReadOnlyRef.current) throw new Error("This notebook is read-only");
-      await mutateHierarchy((isCurrent) =>
-        withRepositoryOperationRetry(() => {
-          if (!isCurrent()) return Promise.resolve(undefined);
-          return requestJson<HierarchyCommandResult>(`${API_PATH}/commands`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              action: "set-page-key",
-              sectionId,
-              pageId,
-              ...(pageKey === undefined ? {} : { pageKey }),
-            }),
-          });
-        }),
+      let failures: TagRewriteFailures | undefined;
+      await mutateHierarchy(
+        (isCurrent) =>
+          withRepositoryOperationRetry(() => {
+            if (!isCurrent()) return Promise.resolve(undefined);
+            return requestJson<HierarchyCommandResult>(`${API_PATH}/commands`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            });
+          }),
+        (next) => {
+          failures = next.tagRewriteFailures;
+        },
       );
+      return failures;
     },
     [clientReadOnlyRef, mutateHierarchy],
+  );
+
+  /** Assigns or clears a page ID; references to a changed page ID follow it. */
+  const setPageKey = useCallback(
+    (sectionId: string, pageId: string, pageKey: string | undefined) =>
+      strictCommand({
+        action: "set-page-key",
+        sectionId,
+        pageId,
+        ...(pageKey === undefined ? {} : { pageKey }),
+      }),
+    [strictCommand],
+  );
+
+  /** Changes a source tag's ID and header on the host, which rewrites references to it. */
+  const renameSourceTag = useCallback(
+    (
+      sectionId: string,
+      pageId: string,
+      elementId: string,
+      tagId: string,
+      header: string | undefined,
+    ) =>
+      strictCommand({
+        action: "rename-source-tag",
+        sectionId,
+        pageId,
+        elementId,
+        tagId,
+        ...(header === undefined ? {} : { header }),
+      }),
+    [strictCommand],
   );
 
   /** Archives or unarchives a section, or a page when `pageId` is given. */
@@ -466,6 +504,7 @@ export function useNotebookHierarchy({
     updateSectionColor,
     setIcon,
     setPageKey,
+    renameSourceTag,
     setArchived,
     reorderSection,
     navigateToSelectedSectionPage,

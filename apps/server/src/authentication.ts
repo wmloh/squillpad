@@ -493,6 +493,16 @@ export class AuthenticationService {
     return createProfileSettingsExport(this.profileSettings(request));
   }
 
+  /**
+   * Rewrites every profile's task descriptions, as tag references do when IDs change. Returns
+   * the usernames whose tasks could not be saved.
+   */
+  rewriteTodoDescriptions(
+    rewrite: (description: string) => string | undefined,
+  ): Promise<readonly string[]> {
+    return this.#profileSettings?.rewriteTodoDescriptions(rewrite) ?? Promise.resolve([]);
+  }
+
   /** Lists every settings-only profile available in the synchronized project. */
   listProfileSettings(): readonly ProfileSettingsRecord[] {
     return (

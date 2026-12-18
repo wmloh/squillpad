@@ -95,7 +95,9 @@ export function PageKeyDialog({
         <h2 id={titleId}>{pageKey === undefined ? "Set page ID" : "Change page ID"}</h2>
         <p className="confirmation-dialog__description">
           {reason ??
-            "Tag references use the page ID to reach this page's source tags, such as {{tag:page-id/tag-id}}."}
+            (pageKey === undefined
+              ? "Tag references use the page ID to reach this page's source tags, such as {{tag:page-id/tag-id}}."
+              : "Tag references use the page ID to reach this page's source tags. Changing it updates references across the notebook and To-Do tasks.")}
         </p>
         <label className="template-dialog__field" htmlFor={inputId}>
           Page ID

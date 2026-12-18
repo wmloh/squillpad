@@ -8,7 +8,8 @@ export type CanvasOperation =
   | "cut"
   | "markdown-export"
   | "svg-export"
-  | "png-export";
+  | "png-export"
+  | "tag-rename";
 
 /**
  * Why an operation failed: input the canvas cannot use, notebook or local data that could not be
@@ -65,6 +66,7 @@ const TITLES: Readonly<Record<CanvasOperation, string>> = {
   "markdown-export": "Markdown export failed",
   "svg-export": "SVG export failed",
   "png-export": "PNG export failed",
+  "tag-rename": "Some tag references were not updated",
 };
 
 /** Describes a failure for people, or returns undefined for a cancellation. */

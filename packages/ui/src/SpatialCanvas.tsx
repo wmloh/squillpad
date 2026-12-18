@@ -815,6 +815,21 @@ function SpatialCanvasImpl(
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [hoveredId, setHoveredId] = useState<string>();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const lastSourceTagPressRef = useRef<{ id: string; time: number; point: Point }>(undefined);
+  // A key press or a press elsewhere, such as in a dialog, ends a source tag double press.
+  useEffect(() => {
+    const reset = (event: Event) => {
+      if (event.type === "keydown" || !surfaceRef.current?.contains(event.target as Node)) {
+        lastSourceTagPressRef.current = undefined;
+      }
+    };
+    window.addEventListener("keydown", reset, true);
+    window.addEventListener("pointerdown", reset, true);
+    return () => {
+      window.removeEventListener("keydown", reset, true);
+      window.removeEventListener("pointerdown", reset, true);
+    };
+  }, []);
   const selectedIdsRef = useRef(selectedIds);
   selectedIdsRef.current = selectedIds;
   /** The view to restore for the page this canvas mounted on, dropped once it shows another. */
@@ -2147,6 +2162,73 @@ function SpatialCanvasImpl(
       });
     }
   };
+  /** Edits a source tag's ID and header in a dialog, if this canvas still shows the same page. */
+  const requestSourceTagEdit = (elementId: string) => {
+    const services = tagServicesRef.current;
+    const element = elementsRef.current.find((candidate) => candidate.id === elementId);
+    if (
+      readOnlyRef.current ||
+      services?.editSourceTag === undefined ||
+      element?.kind !== "source-tag" ||
+      isLockedElement(element)
+    ) {
+      return;
+    }
+    const requestedPageId = pageId;
+    setSelectedIds(new Set([elementId]));
+    void services
+      .editSourceTag(requestedPageId, {
+        elementId,
+        tagId: element.tagId,
+        ...(element.header === undefined ? {} : { header: element.header }),
+      })
+      .then((draft) => {
+        if (
+          draft === undefined ||
+          !mountedRef.current ||
+          readOnlyRef.current ||
+          pageIdRef.current !== requestedPageId
+        ) {
+          return;
+        }
+        const current = elementsRef.current.find((candidate) => candidate.id === elementId);
+        if (current?.kind !== "source-tag" || current.tagId !== draft.tagId) return;
+        if (current.header === draft.header) return;
+        const { header: _header, ...rest } = current;
+        const next = { ...rest, ...(draft.header === undefined ? {} : { header: draft.header }) };
+        gestureHistoryRef.current = undefined;
+        onElementsChange(
+          elementsRef.current.map((candidate) => (candidate.id === elementId ? next : candidate)),
+        );
+      });
+  };
+  /**
+   * Opens the editor on a second press of the same source tag, since pressing an object captures
+   * the pointer and the browser's double-click then lands on the canvas. Returns true when it did.
+   */
+  const sourceTagDoublePress = (
+    element: CanvasElement,
+    event: React.PointerEvent<HTMLDivElement>,
+    point: Point,
+  ) => {
+    const last = lastSourceTagPressRef.current;
+    lastSourceTagPressRef.current =
+      element.kind === "source-tag" ? { id: element.id, time: event.timeStamp, point } : undefined;
+    if (
+      element.kind !== "source-tag" ||
+      last?.id !== element.id ||
+      event.timeStamp - last.time > SOURCE_TAG_DOUBLE_PRESS_MS ||
+      Math.hypot(point.x - last.point.x, point.y - last.point.y) > SOURCE_TAG_DOUBLE_PRESS_SLOP ||
+      tagServicesRef.current?.editSourceTag === undefined ||
+      isLockedElement(element)
+    ) {
+      return false;
+    }
+    lastSourceTagPressRef.current = undefined;
+    event.preventDefault();
+    requestSourceTagEdit(element.id);
+    return true;
+  };
   const followTag = useCallback(
     (target: string) => {
       tagServicesRef.current?.follow(target, { pageId, camera: cameraRef.current });
@@ -2967,6 +3049,11 @@ function SpatialCanvasImpl(
       }
 
       if (element !== undefined) {
+        if (!(event.shiftKey || event.ctrlKey || event.metaKey)) {
+          if (sourceTagDoublePress(element, event, point)) return;
+        } else {
+          lastSourceTagPressRef.current = undefined;
+        }
         setTextGroupDropTarget(undefined);
         const wasTextGroupSelected = selectedTextGroupId !== undefined;
         setSelectedTextGroupId(undefined);
@@ -4875,6 +4962,12 @@ function SpatialCanvasImpl(
       key: event.timeStamp,
     });
   };
+  const editableSourceTagId = (() => {
+    if (tagServices?.editSourceTag === undefined || selectedIds.size !== 1) return undefined;
+    const [id] = selectedIds;
+    const element = elementsRef.current.find((candidate) => candidate.id === id);
+    return element?.kind === "source-tag" && !isLockedElement(element) ? element.id : undefined;
+  })();
   const contextMenuItems = (world: Point): readonly CanvasContextMenuItem[] => [
     {
       id: "markdown",
@@ -4906,6 +4999,17 @@ function SpatialCanvasImpl(
             title: "Add a source tag here that references can jump to",
             icon: <SourceTagIcon />,
             select: () => requestTagInsert("source-tag", world),
+          },
+        ]),
+    ...(editableSourceTagId === undefined
+      ? []
+      : [
+          {
+            id: "edit-source-tag",
+            label: "Edit source tag…",
+            title: "Change the selected source tag's ID or header",
+            icon: <SourceTagIcon />,
+            select: () => requestSourceTagEdit(editableSourceTagId),
           },
         ]),
     ...(tagServices?.createReference === undefined
@@ -5683,6 +5787,9 @@ function combinedBounds(elements: readonly CanvasElement[]): Bounds | undefined 
 
 /** How long a card reached from Home stays highlighted. */
 const CARD_REVEAL_MS = 2400;
+/** Longest gap and farthest screen distance between two presses that open a source tag editor. */
+const SOURCE_TAG_DOUBLE_PRESS_MS = 450;
+const SOURCE_TAG_DOUBLE_PRESS_SLOP = 8;
 
 function isAttachableTextBox(element: CanvasElement | undefined): boolean {
   return (

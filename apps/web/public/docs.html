@@ -539,6 +539,7 @@
           <li><a href="#everyday-use">Everyday use</a></li>
           <li><a href="#text-box-groups">Markdown text box groups</a></li>
           <li><a href="#kanban-boards">Kanban boards</a></li>
+          <li><a href="#tags">Source and reference tags</a></li>
           <li><a href="#templates">Templates</a></li>
           <li><a href="#focus-and-pip">Fullscreen and Picture in picture</a></li>
           <li><a href="#import-export">Bring things in and take things out</a></li>
@@ -1537,6 +1538,58 @@
         </p>
       </section>
 
+      <section class="card" aria-labelledby="tags">
+        <h2 id="tags">Jump to places with source and reference tags</h2>
+        <p class="section-lead">
+          A source tag marks a spot on a page. References point at it from anywhere in the
+          notebook and take you straight there, on the same page or another one.
+        </p>
+        <h3>Mark a place</h3>
+        <ul>
+          <li>
+            <strong>Add a source tag:</strong> right-click the canvas and choose
+            <strong>Source tag…</strong>. Give it an optional header and a tag ID such as
+            <code>introduction</code>, in lowercase letters, digits and single hyphens. A tag ID is
+            unique on its page.
+          </li>
+          <li>
+            <strong>Page IDs:</strong> a page needs a page ID, such as <code>guide</code>, before it
+            can hold source tags, and SquillPad asks for one the first time. Set, change or clear
+            it from the page menu in the sidebar; it shows as a faint <code>#guide</code> badge in
+            the page heading. A page ID cannot be cleared while the page has source tags.
+          </li>
+          <li>
+            <strong>Edit a source tag:</strong> double-click it with <strong>Select</strong>, or
+            select it, right-click the canvas and choose <strong>Edit source tag…</strong>. A new
+            header alone can be undone like other canvas edits.
+          </li>
+        </ul>
+        <h3>Point at it</h3>
+        <ul>
+          <li>
+            <strong>On the canvas:</strong> right-click and choose <strong>Reference tag…</strong>,
+            then pick a page ID and a tag. The reference shows the tag's header; its arrow button
+            takes you there.
+          </li>
+          <li>
+            <strong>In text:</strong> type <code>/tag</code> in a Markdown box to insert a token
+            such as <code>{{tag:guide/introduction}}</code>, or <code>{{tag:introduction}}</code>
+            for a tag on the same page. Tokens also work in Kanban card descriptions and comments,
+            and in To-Do task descriptions, which always name the page.
+          </li>
+          <li>
+            <strong>Go back:</strong> after a jump, choose the <strong>Back</strong> pill or press
+            <kbd>Alt</kbd>+<kbd>←</kbd> to return to where you were.
+          </li>
+        </ul>
+        <p class="note">
+          Changing a page ID or a tag ID updates every reference that pointed at it: on open and
+          closed pages, on Kanban boards, and in everyone's To-Do tasks. If a page cannot be
+          saved, SquillPad names it so you can fix its references by hand. Deleting a source tag
+          that references still use asks first; those references then show as broken.
+        </p>
+      </section>
+
       <section class="card" aria-labelledby="templates">
         <h2 id="templates">Reuse layouts with templates</h2>
         <p class="section-lead">
@@ -1867,6 +1920,10 @@
               <tr>
                 <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>F</kbd></td>
                 <td>Focus Markdown search</td>
+              </tr>
+              <tr>
+                <td><kbd>Alt</kbd>+<kbd>←</kbd></td>
+                <td>Go back after a tag jump</td>
               </tr>
               <tr>
                 <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd></td>
