@@ -830,6 +830,7 @@ export function App() {
           domain === "sharing" ||
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
+          domain === "health" ||
           (domain === "todo" && selection.todo === true),
       );
       if (affected.length === 0) return;
@@ -1378,7 +1379,7 @@ export function App() {
         onLanSharingEnabledChange={setLanSharingEnabled}
         notebookHealthRef={notebookHealthRef}
         notebookHealthAvailable={hierarchy !== undefined}
-        notebookHealthRefreshKey={hierarchy}
+        notebookHealthRevision={eventRevisions.health}
         onRevealHealthProblem={revealHealthProblem}
         repositorySynchronizationRef={repositorySynchronizationRef}
         authenticatedUsername={authenticatedUsername}

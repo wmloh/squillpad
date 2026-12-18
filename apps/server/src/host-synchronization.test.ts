@@ -1,4 +1,4 @@
-import { access, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, unlink, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import * as Y from "yjs";
@@ -24,6 +24,7 @@ import {
   REPOSITORY_OPERATION_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_REASON,
   type PageSyncClient,
+  type ProjectEventDomain,
   materializePageDocument,
   replacePageContent,
   updateMarkdownSource,
@@ -31,6 +32,7 @@ import {
 import {
   openProject,
   ProjectHierarchyService,
+  type NotebookHealthChange,
   type StoredPageContent,
   type ProjectSession,
 } from "@squillpad/storage";
@@ -42,6 +44,7 @@ import {
   HostSynchronizationService,
   type HostSynchronizationOptions,
 } from "./host-synchronization.js";
+import { NotebookHealthMonitor } from "./notebook-health.js";
 import {
   disposableProject,
   eventually,
@@ -1153,6 +1156,61 @@ describe("host synchronization", () => {
     ).toBe("edited outside the app\n");
   });
 
+  it("keeps cached notebook health current from saves and external asset changes", async () => {
+    const changes: NotebookHealthChange[] = [];
+    const events: ProjectEventDomain[][] = [];
+    const monitor: { current?: NotebookHealthMonitor } = {};
+    const fixture = await startHost(undefined, {
+      onHealthChange: (change) => {
+        changes.push(change);
+        monitor.current?.invalidate(change);
+      },
+      onProjectChange: (domains) => events.push([...domains]),
+    });
+    const published: number[] = [];
+    const health = new NotebookHealthMonitor(
+      fixture.session,
+      () => fixture.synchronization,
+      () => published.push(Date.now()),
+    );
+    monitor.current = health;
+    onTestCleanup(() => health.close());
+    expect((await health.summary()).issueCount).toBe(0);
+
+    const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(clientValue);
+    replacePageContent(clientValue.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "See [[Nowhere]]\n" },
+    });
+    await eventually(async () => (await health.summary()).issueCount === 1);
+    expect(changes.some((change) => [...(change.pageIds ?? [])].includes(fixture.pageId))).toBe(
+      true,
+    );
+
+    // An asset written outside the app is localized to its page and publishes a health event.
+    events.length = 0;
+    const assets = join(
+      fixture.root,
+      "sections",
+      fixture.sectionId,
+      "pages",
+      fixture.pageId,
+      "assets",
+    );
+    await mkdir(assets, { recursive: true });
+    const orphan = join(assets, `${"a".repeat(64)}.png`);
+    await writeFile(orphan, Uint8Array.from([137, 80, 78, 71]));
+    const old = new Date(Date.now() - 60 * 60_000);
+    await utimes(orphan, old, old);
+    await eventually(() => events.some((domains) => domains.includes("health")));
+    expect(
+      changes.some((change) => [...(change.assetPageIds ?? [])].includes(fixture.pageId)),
+    ).toBe(true);
+    await eventually(async () => (await health.summary()).issueCount === 2);
+    expect(published).toEqual([]);
+  });
+
   it("reconciles an externally edited canvas record by stable object ID", async () => {
     const project = await disposableProject();
     await project.session.close();
@@ -1671,6 +1729,8 @@ type HostTimingOptions = Pick<
   | "clientLimit"
   | "autosaveIntervalSeconds"
   | "idleRoomReleaseMs"
+  | "onHealthChange"
+  | "onProjectChange"
 >;
 
 function client(

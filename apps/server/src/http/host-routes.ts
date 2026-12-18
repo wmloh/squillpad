@@ -111,6 +111,14 @@ export const notebookHealthRoute: HostRoute = {
     runHostMaintenance(request, response, "GET", options.notebookHealth),
 };
 
+/** The Health chip's issue count, readable by every signed-in profile. */
+export const notebookHealthSummaryRoute: HostRoute = {
+  matches: (url) => url === "/api/notebook-health/summary",
+  pausedDuringSnapshot: always,
+  handle: (request, response, { options }) =>
+    runHostMaintenance(request, response, "GET", options.notebookHealthSummary),
+};
+
 export const orphanImageCleanupRoute: HostRoute = {
   matches: (url) => url === "/api/notebook-health/orphan-images/cleanup",
   pausedDuringSnapshot: always,

@@ -56,3 +56,44 @@ test("reports a broken link, jumps to it and clears the runtime cache after conf
   await expect(panel.getByRole("status")).toContainText("Cleared");
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 });
+
+test("updates the Health chip from host events without polling or measuring the full report", async ({
+  page,
+}) => {
+  const healthReads: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && path.startsWith("/api/notebook-health")) {
+      healthReads.push(path);
+    }
+  });
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  const before = (await (await page.request.get("/api/notebook-health/summary")).json()) as {
+    readonly issueCount: number;
+  };
+  const summary = page.locator(".notebook-health__summary");
+  await expect.poll(() => healthReads).toContain("/api/notebook-health/summary");
+
+  const canvas = page.getByLabel("Infinite page canvas");
+  const bounds = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(bounds.x + 520, bounds.y + 360);
+  await page.keyboard.insertText("See [[Event driven nowhere]]");
+  await page.keyboard.press("Escape");
+  await expectSaved(page, ({ markdown }) =>
+    Object.values(markdown).some((source) => source.includes("[[Event driven nowhere]]")),
+  );
+  const count = before.issueCount + 1;
+  await expect(summary).toHaveAttribute(
+    "aria-label",
+    `Notebook health: ${count} issue${count === 1 ? "" : "s"}`,
+  );
+  expect(healthReads).not.toContain("/api/notebook-health");
+
+  // A settled notebook makes no further health requests.
+  await page.waitForTimeout(500);
+  healthReads.length = 0;
+  await page.waitForTimeout(2_000);
+  expect(healthReads).toEqual([]);
+});

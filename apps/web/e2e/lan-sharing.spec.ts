@@ -93,6 +93,8 @@ test("unchanged pages and Home do not poll and hierarchy and sharing update from
         "/api/sharing",
         "/api/hierarchy/activity",
         "/api/hierarchy/pinned-boards",
+        "/api/notebook-health",
+        "/api/notebook-health/summary",
       ].includes(path)
     )
       reads.push(path);

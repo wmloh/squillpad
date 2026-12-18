@@ -110,6 +110,12 @@ export interface NotebookHealthReport {
   readonly issues: readonly NotebookHealthIssue[];
 }
 
+/** What the top-bar Health chip shows, served from the host's cached page summaries. */
+export interface NotebookHealthSummary {
+  readonly measuredAt: string;
+  readonly issueCount: number;
+}
+
 export interface NotebookHealthCleanupResult {
   readonly removedBytes: number;
   readonly removedFileCount: number;

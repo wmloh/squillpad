@@ -59,7 +59,8 @@ export interface AppChromeProps {
   readonly notebookHealthRef: RefObject<HTMLDetailsElement | null>;
   /** Shows the Health chip once a notebook is loaded. */
   readonly notebookHealthAvailable: boolean;
-  readonly notebookHealthRefreshKey: unknown;
+  /** Changes when the host reports that notebook health may have changed. */
+  readonly notebookHealthRevision?: number | undefined;
   readonly onRevealHealthProblem: (target: HealthRevealTarget) => void;
   readonly repositorySynchronizationRef: RefObject<RepositorySynchronizationHandle | null>;
   readonly authenticatedUsername: string | undefined;
@@ -117,7 +118,7 @@ export function AppChrome({
   onLanSharingEnabledChange,
   notebookHealthRef,
   notebookHealthAvailable,
-  notebookHealthRefreshKey,
+  notebookHealthRevision,
   onRevealHealthProblem,
   repositorySynchronizationRef,
   authenticatedUsername,
@@ -229,7 +230,7 @@ export function AppChrome({
                 detailsRef={notebookHealthRef}
                 hostSession={hostSession}
                 clientReadOnly={clientReadOnly}
-                refreshKey={notebookHealthRefreshKey}
+                revision={notebookHealthRevision}
                 onReveal={onRevealHealthProblem}
               />
             )}

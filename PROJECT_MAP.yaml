@@ -48,7 +48,7 @@ apps/:
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
       "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
-      notebook-health.ts: Health report, storage maintenance and repair wiring for an open project
+      notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
       "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
       "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot and template validation
@@ -85,7 +85,7 @@ packages/:
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
       "{profile-settings,diagnostics}.ts": Profile preferences and personal task persistence, and storage maintenance
-      notebook-health.ts: Per-page element and byte estimates, shared images and issue detection from canonical files
+      notebook-health.ts: Incrementally cached per-page health summaries, shared images and issue detection from canonical files
   synchronization/:
     src/:
       index.ts: Shared Yjs page documents and synchronization types

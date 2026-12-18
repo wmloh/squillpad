@@ -43,6 +43,7 @@ import {
 } from "@squillpad/synchronization";
 import {
   cleanupRuntimeCache,
+  type NotebookHealthChange,
   type RuntimeCacheCleanupResult,
   type ProjectHierarchyService,
   type StoredPageContent,
@@ -148,6 +149,8 @@ export interface HostSynchronizationOptions {
   readonly idleRoomReleaseMs?: number;
   readonly logger?: StructuredLogger;
   readonly onProjectChange?: (domains: readonly ProjectEventDomain[]) => void;
+  /** Reports canonical and asset changes that cached health summaries must measure again. */
+  readonly onHealthChange?: (change: NotebookHealthChange) => void;
 }
 
 /**
@@ -233,6 +236,8 @@ export class HostSynchronizationService {
       },
       onWatchError: (directory, message) => {
         this.#canonicalErrors.set(directory, message);
+        // External changes may go unobserved until watching recovers.
+        this.#options.onHealthChange?.({ all: true });
         this.#options.onProjectChange?.(["health", "persistence"]);
       },
     });
@@ -642,6 +647,7 @@ export class HostSynchronizationService {
     this.pageActivity.reset();
     this.#projectId = projectId;
     this.#hierarchyRevision += 1;
+    this.#options.onHealthChange?.({ all: true });
     await cleanupRuntimeCache(this.#options.projectRoot);
     await this.#startWatching();
   }
@@ -1137,6 +1143,7 @@ export class HostSynchronizationService {
     }
     if (expected !== undefined) this.#watcher.completeWrites(expected, true);
     this.pageActivity.record(room.identity.pageId, room.lastEditor);
+    this.#options.onHealthChange?.({ pageIds: [room.identity.pageId] });
     this.#options.onProjectChange?.(["activity", "health"]);
   }
 
@@ -1228,6 +1235,11 @@ export class HostSynchronizationService {
       const scan = await this.#watcher.scan(eventPaths);
       await this.#reconcileCanonicalChanges(scan.changed, scan.massChange);
       this.#watcher.accept(scan.current);
+      const health = healthChangeFromPaths(scan.changed, eventPaths, this.#options.projectRoot);
+      if (health !== undefined) this.#options.onHealthChange?.(health);
+      if (scan.changed.length === 0 && health !== undefined) {
+        this.#options.onProjectChange?.(["health"]);
+      }
       if (scan.changed.length > 0) {
         const affectedPages = new Map<string, string>();
         for (const path of scan.changed) {
@@ -1247,6 +1259,7 @@ export class HostSynchronizationService {
     } catch (error) {
       this.#canonicalErrors.set("project", errorMessage(error));
       this.#options.hierarchy.invalidateCachedHierarchy();
+      this.#options.onHealthChange?.({ all: true });
       this.#options.onProjectChange?.(["hierarchy", "health", "persistence"]);
       this.#logger.error("sync.external_rescan_failed", {
         error: errorMessage(error),
@@ -1380,12 +1393,47 @@ export class HostSynchronizationService {
     const previous = this.#pageStatuses.get(key);
     if (JSON.stringify(previous) === JSON.stringify(next)) return;
     this.#pageStatuses.set(key, next);
-    this.#options.onProjectChange?.(
-      previous?.revision !== next.revision
-        ? ["persistence", "health", "activity"]
-        : ["persistence", "health"],
-    );
+    // Health shows only failed saves; content changes are reported when saves complete.
+    const failureChanged = (previous?.status === "error") !== (next.status === "error");
+    this.#options.onProjectChange?.([
+      "persistence",
+      ...(failureChanged ? (["health"] as const) : []),
+      ...(previous?.revision !== next.revision ? (["activity"] as const) : []),
+    ]);
   }
+}
+
+const PAGE_ASSET_PATH = /^sections\/([0-9a-f-]{36})\/pages\/([0-9a-f-]{36})\/assets(?:\/[^/]+)?$/;
+
+/**
+ * Localizes canonical changes and asset events to health summaries. Manifest changes may move
+ * pages or change link targets, so they remeasure the layout and verify summaries against files.
+ */
+function healthChangeFromPaths(
+  changed: readonly string[],
+  eventPaths: readonly string[],
+  projectRoot: string,
+): NotebookHealthChange | undefined {
+  const pageIds = new Set<string>();
+  const assetPageIds = new Set<string>();
+  let structure = false;
+  for (const path of changed) {
+    const identity = pageIdentityFromCanonicalPath(path, projectRoot);
+    if (identity !== undefined) pageIds.add(identity.pageId);
+    if (identity === undefined || isManifestPath(canonicalRelativePath(path, projectRoot))) {
+      structure = true;
+    }
+  }
+  for (const path of eventPaths) {
+    const match = PAGE_ASSET_PATH.exec(canonicalRelativePath(path, projectRoot));
+    if (match !== null) assetPageIds.add(match[2]!);
+  }
+  if (!structure && pageIds.size === 0 && assetPageIds.size === 0) return undefined;
+  return {
+    ...(structure ? { structure, verify: true } : {}),
+    pageIds,
+    assetPageIds,
+  };
 }
 
 function invalidateCanonicalSave(room: HostPageRoom): void {

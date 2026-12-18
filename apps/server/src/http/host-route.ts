@@ -3,9 +3,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   NotebookHealthCleanupResult,
   NotebookHealthReport,
+  NotebookHealthSummary,
   NotebookHierarchy,
 } from "@squillpad/core-model";
 import type {
+  NotebookHealthChange,
   ProjectHierarchyService,
   ProjectStorageDiagnostics,
   RuntimeCacheCleanupResult,
@@ -45,6 +47,10 @@ export interface HostServerOptions extends HostSecurityOptions {
   readonly storageDiagnostics?: () => Promise<ProjectStorageDiagnostics>;
   /** Builds the notebook health report; readable by every signed-in profile. */
   readonly notebookHealth?: () => Promise<NotebookHealthReport>;
+  /** The Health chip's issue count from cached summaries; readable by every signed-in profile. */
+  readonly notebookHealthSummary?: () => Promise<NotebookHealthSummary>;
+  /** Reports changes the cached health summaries must measure again. */
+  readonly invalidateNotebookHealth?: (change: NotebookHealthChange) => void;
   /** Removes unreferenced image assets older than the grace period; host only. */
   readonly cleanupOrphanImages?: () => Promise<NotebookHealthCleanupResult>;
   /** Saves one loaded page again after a failed save; host only. */

@@ -7,6 +7,7 @@ import {
   healthRoute,
   helloRoute,
   notebookHealthRoute,
+  notebookHealthSummaryRoute,
   orphanImageCleanupRoute,
   presenceRoute,
   retryPageSaveRoute,
@@ -43,6 +44,7 @@ const API_ROUTES: readonly HostRoute[] = [
   storageDiagnosticsRoute,
   runtimeCacheCleanupRoute,
   notebookHealthRoute,
+  notebookHealthSummaryRoute,
   orphanImageCleanupRoute,
   retryPageSaveRoute,
   hierarchyRoutes,
@@ -93,15 +95,21 @@ export function createHostServer(options: HostServerOptions = {}): Server {
     void Promise.resolve()
       .then(async () => {
         await route.handle(request, response, context);
-        const events = options.projectEvents;
         if (
-          events === undefined ||
           response.statusCode < 200 ||
           response.statusCode >= 300 ||
           request.method === "GET" ||
           request.method === "HEAD"
         )
           return;
+        // Hierarchy changes can move pages and rewrite links on pages outside live rooms, and page
+        // routes write outside them, so the cached health summaries are checked against files.
+        if (route === hierarchyRoutes || route === projectSettingsRoutes) {
+          options.invalidateNotebookHealth?.({ structure: true, verify: true });
+        }
+        if (route === pageRoutes) options.invalidateNotebookHealth?.({ verify: true });
+        const events = options.projectEvents;
+        if (events === undefined) return;
         if (route === pageRoutes) events.invalidate(["activity", "health", "persistence"]);
         if (route === templateRoutes) events.invalidate(["templates", "health"]);
         if (

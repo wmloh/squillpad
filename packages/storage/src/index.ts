@@ -26,8 +26,12 @@ export * from "./hierarchy.js";
 export { ProjectTemplateService, type TemplateSaveRequest } from "./templates.js";
 export * from "./diagnostics.js";
 export {
+  NotebookHealthCache,
   inspectNotebookHealth,
+  type NotebookHealthChange,
+  type NotebookHealthInputs,
   type NotebookHealthOptions,
+  type NotebookHealthResult,
   type NotebookHealthSource,
 } from "./notebook-health.js";
 export * from "./profile-settings.js";

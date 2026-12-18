@@ -103,25 +103,45 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function mountHealth(hostSession: boolean) {
+/** Waits past the chip's event coalescing delay. */
+const EVENT_SETTLE_MS = 300;
+
+async function mountHealth(hostSession: boolean, options: { readonly open?: boolean } = {}) {
   const requests: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     requests.push(`${init?.method ?? "GET"} ${requestUrl(input)}`);
     if (requestUrl(input) === "/api/notebook-health") return jsonResponse(REPORT);
+    if (requestUrl(input) === "/api/notebook-health/summary") {
+      return jsonResponse({ measuredAt: REPORT.measuredAt, issueCount: REPORT.issues.length });
+    }
     return jsonResponse({ removedBytes: 64, removedFileCount: 2 });
   });
   const onReveal = vi.fn();
-  const { container } = await mount(
+  const element = (revision: number) => (
     <NotebookHealth
       detailsRef={createRef<HTMLDetailsElement>()}
       hostSession={hostSession}
       clientReadOnly={false}
-      refreshKey={0}
+      revision={revision}
       onReveal={onReveal}
-    />,
+    />
   );
+  const { container, render } = await mount(element(0));
+  await settle(EVENT_SETTLE_MS);
+  if (options.open !== false) await openPanel(container);
+  return {
+    container,
+    requests,
+    onReveal,
+    rerender: (revision: number) => render(element(revision)),
+  };
+}
+
+async function openPanel(container: HTMLElement) {
+  const details = container.querySelector("details")!;
+  details.open = true;
+  details.dispatchEvent(new Event("toggle"));
   await settle();
-  return { container, requests, onReveal };
 }
 
 function tab(container: HTMLElement, name: string) {
@@ -131,6 +151,38 @@ function tab(container: HTMLElement, name: string) {
 }
 
 describe("NotebookHealth", () => {
+  it("shows the cached issue count without polling and measures the report only when opened", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+    try {
+      const { container, requests, rerender } = await mountHealth(false, { open: false });
+      expect(container.querySelector("summary")?.getAttribute("aria-label")).toBe(
+        "Notebook health: 3 issues",
+      );
+      expect(requests).toEqual(["GET /api/notebook-health/summary"]);
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // A burst of host health events is coalesced into one request.
+      await rerender(1);
+      await rerender(2);
+      await settle(EVENT_SETTLE_MS);
+      expect(requests).toEqual([
+        "GET /api/notebook-health/summary",
+        "GET /api/notebook-health/summary",
+      ]);
+
+      const reports = () => requests.filter((request) => request === "GET /api/notebook-health");
+      await openPanel(container);
+      expect(reports()).toHaveLength(1);
+      await rerender(3);
+      await settle(EVENT_SETTLE_MS);
+      expect(reports()).toHaveLength(2);
+      expect(requests).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the issue count to every profile and repairs only to the host", async () => {
     const client = await mountHealth(false);
     expect(client.container.querySelector("summary")?.getAttribute("aria-label")).toBe(

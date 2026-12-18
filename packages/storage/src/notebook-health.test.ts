@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ORPHAN_IMAGE_GRACE_MS, cleanupOrphanImageAssets } from "./diagnostics.js";
 import { ProjectHierarchyService } from "./hierarchy.js";
+import { NotebookHealthCache } from "./notebook-health.js";
 import { createProject, openProject } from "./project-lifecycle.js";
 import { removeTemporaryDirectories, temporaryProjectRoot } from "./test-support.js";
 
@@ -228,6 +229,125 @@ describe("notebook health report", () => {
     expect(remaining).toHaveLength(3);
     expect(remaining).not.toContain(oldOrphan.slice("assets/".length));
     expect(remaining).toContain(liveOrphan.slice("assets/".length));
+    await session.close();
+  });
+
+  it("keeps cached summaries in step with full inspection while measuring only reported changes", async () => {
+    const projectRoot = await temporaryProjectRoot("squillpad-health-cache-");
+    const starter = await createProject(projectRoot, {
+      starterSectionTitle: "Notes",
+      starterPageTitle: "Alpha",
+    });
+    await starter.close();
+    const session = await openProject(projectRoot);
+    const hierarchy = new ProjectHierarchyService(session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]!.manifest.id;
+    const alphaId = initial.sections[0]!.pages[0]!.id;
+    const betaId = (await hierarchy.createPage(sectionId, "Beta")).createdId;
+    const markdown = (text: string): [CanvasRecord[], Record<string, string>] => [
+      [
+        {
+          kind: "markdown",
+          id: MARKDOWN_ID,
+          position: [0, 0],
+          z: 1,
+          width: 200,
+          height: 100,
+          source: `markdown/${MARKDOWN_ID}.md`,
+        },
+      ],
+      { [MARKDOWN_ID]: text },
+    ];
+    await hierarchy.savePageContent(sectionId, alphaId, ...markdown("See [[Beta]].\n"));
+    const shared = await hierarchy.saveImageAsset(sectionId, betaId, PNG);
+    await hierarchy.savePageContent(sectionId, betaId, [image(SHARED_IMAGE_ID, shared, 1)], {});
+
+    let now = Date.now();
+    const failed = new Set<string>();
+    const live = new Map<string, ReadonlySet<string>>();
+    const liveRequests: string[][] = [];
+    const cache = new NotebookHealthCache(session, {
+      now: () => now,
+      failedSavePageIds: () => failed,
+      liveImageAssets: (pageIds) => {
+        liveRequests.push([...pageIds]);
+        return Promise.resolve(live);
+      },
+    });
+    const expectParity = async () => {
+      const full = await session.notebookHealth({
+        now,
+        failedSavePageIds: failed,
+        liveImageAssets: live,
+      });
+      expect((await cache.summary()).value.issueCount).toBe(full.issues.length);
+      expect((await cache.report()).value).toEqual(full);
+      return full;
+    };
+    const issueKinds = async () =>
+      (await cache.report()).value.issues.map((issue) =>
+        issue.kind === "broken-link" ? `${issue.kind}:${issue.target}:${issue.reason}` : issue.kind,
+      );
+
+    expect((await expectParity()).issues).toEqual([]);
+
+    // A rename changes link resolution with only the manifests remeasured.
+    await hierarchy.renamePage(sectionId, betaId, "Bravo");
+    cache.invalidate({ structure: true });
+    expect((await cache.summary()).value.issueCount).toBe(1);
+    await expectParity();
+
+    // An unreported external edit is left out of the cheap count but found by the detailed report.
+    const notePath = join(projectRoot, "sections", sectionId, "pages", alphaId, "markdown");
+    await writeFile(join(notePath, `${MARKDOWN_ID}.md`), "See [[Bravo]] and [[Gone]] now.\n");
+    expect((await cache.summary()).value.issueCount).toBe(1);
+    expect(await issueKinds()).toEqual(["broken-link:Gone:missing"]);
+    await expectParity();
+
+    // A reported save is remeasured without verifying other pages.
+    await hierarchy.savePageContent(sectionId, alphaId, ...markdown("[[Bravo]]\n"));
+    cache.invalidate({ pageIds: [alphaId] });
+    expect((await cache.summary()).value.issueCount).toBe(0);
+
+    // A new unreferenced image becomes an orphan when its grace period passes, with no rescan.
+    await hierarchy.saveImageAsset(sectionId, betaId, NEW_ORPHAN);
+    cache.invalidate({ assetPageIds: [betaId] });
+    liveRequests.length = 0;
+    const young = await Promise.all([cache.summary(), cache.summary(), cache.report()]);
+    expect([young[0].value.issueCount, young[1].value.issueCount, young[2].value.issues]).toEqual([
+      0,
+      0,
+      [],
+    ]);
+    expect(liveRequests).toEqual([[betaId]]);
+    const deadline = young[0].nextDeadline!;
+    expect(deadline).toBeGreaterThan(now);
+    now = deadline;
+    expect(await issueKinds()).toEqual(["orphan-images"]);
+    await expectParity();
+
+    // Failed saves, archiving, the recycle bin and restoring stay in step.
+    failed.add(betaId);
+    await expectParity();
+    failed.clear();
+    await hierarchy.updatePageArchived(sectionId, betaId, true);
+    cache.invalidate({ structure: true });
+    await expectParity();
+    await hierarchy.deletePage(sectionId, betaId, true);
+    cache.invalidate({ structure: true });
+    expect(await issueKinds()).toEqual(["broken-link:Bravo:trashed"]);
+    await expectParity();
+    await hierarchy.restoreTrashItem((await hierarchy.loadTrash())[0]!.id);
+    cache.invalidate({ structure: true });
+    await expectParity();
+
+    // Cleanup removes the orphan; a full invalidation recovers from anything else.
+    await cleanupOrphanImageAssets(projectRoot, { modifiedBefore: now - ORPHAN_IMAGE_GRACE_MS });
+    cache.invalidate({ allAssets: true });
+    expect((await cache.summary()).value.issueCount).toBe(0);
+    cache.invalidate({ all: true });
+    await expectParity();
     await session.close();
   });
 });

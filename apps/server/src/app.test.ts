@@ -234,6 +234,8 @@ describe("host server", () => {
     const retried: string[] = [];
     const base = await startServer({
       notebookHealth: () => Promise.resolve(EMPTY_HEALTH_REPORT),
+      notebookHealthSummary: () =>
+        Promise.resolve({ measuredAt: EMPTY_HEALTH_REPORT.measuredAt, issueCount: 0 }),
       cleanupOrphanImages: () => Promise.resolve({ removedBytes: 9, removedFileCount: 1 }),
       retryPageSave: async (pageId) => {
         if (pageId === FAILING_PAGE_ID) throw new Error("Canonical save failed");
@@ -242,6 +244,10 @@ describe("host server", () => {
     });
 
     expect(await (await fetch(`${base}/api/notebook-health`)).json()).toEqual(EMPTY_HEALTH_REPORT);
+    expect(await (await fetch(`${base}/api/notebook-health/summary`)).json()).toEqual({
+      measuredAt: EMPTY_HEALTH_REPORT.measuredAt,
+      issueCount: 0,
+    });
     expect(
       await (
         await fetch(`${base}/api/notebook-health/orphan-images/cleanup`, { method: "POST" })
@@ -400,6 +406,8 @@ describe("host server", () => {
       hierarchy: project.hierarchy,
       sharing: () => ({ enabled: true, connections: [{ url: "secret" }] }),
       notebookHealth: () => Promise.resolve(EMPTY_HEALTH_REPORT),
+      notebookHealthSummary: () =>
+        Promise.resolve({ measuredAt: EMPTY_HEALTH_REPORT.measuredAt, issueCount: 0 }),
       cleanupOrphanImages: () => Promise.resolve({ removedBytes: 0, removedFileCount: 0 }),
       retryPageSave: () => Promise.resolve(),
       token,
@@ -464,6 +472,9 @@ describe("host server", () => {
     expect((await fetch(`${base}/api/hierarchy`, { headers: profile })).status).toBe(200);
     expect(await (await fetch(`${base}/api/notebook-health`, { headers: profile })).json()).toEqual(
       EMPTY_HEALTH_REPORT,
+    );
+    expect((await fetch(`${base}/api/notebook-health/summary`, { headers: profile })).status).toBe(
+      200,
     );
 
     // A profile cookie reads the notebook but never reaches host-only controls.

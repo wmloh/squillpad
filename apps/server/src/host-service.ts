@@ -27,7 +27,7 @@ import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
 import { ProjectEvents } from "./project-events.js";
 import { HostSynchronizationService } from "./host-synchronization.js";
-import { projectMaintenanceOptions } from "./notebook-health.js";
+import { NotebookHealthMonitor, projectMaintenanceOptions } from "./notebook-health.js";
 import { RepositorySynchronizationService } from "./repository-synchronization.js";
 import { createAccessToken } from "./security.js";
 import { consoleLogger, type StructuredLogger } from "./logging.js";
@@ -135,6 +135,14 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       if (domain === "todo") rescheduleTodo?.();
     });
     const hierarchy = session === undefined ? undefined : new ProjectHierarchyService(session);
+    const health =
+      session === undefined
+        ? undefined
+        : new NotebookHealthMonitor(
+            session,
+            () => synchronization,
+            () => projectEvents?.invalidate(["health"]),
+          );
     synchronization =
       readOnly || session === undefined || hierarchy === undefined || notebook === undefined
         ? undefined
@@ -145,6 +153,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             canvasRecordEncoding,
             sharingEnabled: sharing.enabled,
             onProjectChange: (domains) => projectEvents?.invalidate(domains),
+            onHealthChange: (change) => health?.invalidate(change),
             autosaveIntervalSeconds:
               readAutosaveIntervalSeconds(notebook.settings.metadata) ??
               DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
@@ -215,6 +224,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         try {
           todoStopped = true;
           clearTimeout(todoTimer);
+          health?.close();
           projectEvents?.close(notifyClients);
           await todoPass;
           await repositorySynchronization?.settled();
@@ -374,7 +384,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       ...(hierarchy === undefined ? {} : { hierarchy }),
       ...(projectSession === undefined
         ? {}
-        : projectMaintenanceOptions(projectSession, hierarchy, synchronization)),
+        : projectMaintenanceOptions(projectSession, hierarchy, synchronization, health)),
       ...(synchronization === undefined ? {} : { synchronization }),
       ...(repositorySynchronization === undefined ? {} : { repositorySynchronization }),
       stopHosting: () => close(true),

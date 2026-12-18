@@ -16,7 +16,7 @@ import {
   ProjectHierarchyService,
 } from "@squillpad/storage";
 import { createHostServer } from "../src/app.js";
-import { projectMaintenanceOptions } from "../src/notebook-health.js";
+import { NotebookHealthMonitor, projectMaintenanceOptions } from "../src/notebook-health.js";
 import { AuthenticationService } from "../src/authentication.js";
 import { ProjectEvents } from "../src/project-events.js";
 import { HostSynchronizationService } from "../src/host-synchronization.js";
@@ -261,6 +261,11 @@ async function createE2eHost() {
   const lanHostingAvailable = readLanHostingEnabled(notebook.settings.metadata);
   const projectEvents = new ProjectEvents();
   localProjectEvents = projectEvents;
+  const health = new NotebookHealthMonitor(
+    session,
+    () => synchronization,
+    () => projectEvents.invalidate(["health"]),
+  );
   synchronization = new HostSynchronizationService({
     hierarchy,
     projectId: notebook.projectId,
@@ -268,6 +273,7 @@ async function createE2eHost() {
     canvasRecordEncoding,
     sharingEnabled: lanHostingAvailable && sharingEnabled,
     onProjectChange: (domains) => projectEvents.invalidate(domains),
+    onHealthChange: (change) => health.invalidate(change),
     // Short enough for browser checks to observe idle room release.
     idleRoomReleaseMs: 1_000,
     autosaveIntervalSeconds:
@@ -277,7 +283,7 @@ async function createE2eHost() {
     projectEvents,
     hierarchy,
     synchronization,
-    ...projectMaintenanceOptions(session, hierarchy, synchronization),
+    ...projectMaintenanceOptions(session, hierarchy, synchronization, health),
     sharing: () => ({
       available: lanHostingAvailable,
       enabled: lanHostingAvailable && sharingEnabled,

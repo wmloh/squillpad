@@ -94,18 +94,35 @@ export async function orphanAssets(
   liveAssets: ReadonlySet<string> | undefined,
   modifiedBefore?: number,
 ): Promise<{ readonly path: string; readonly size: number }[]> {
+  return (await listAssetFiles(pageDirectory))
+    .filter(
+      (file) =>
+        !referenced.has(file.asset) &&
+        liveAssets?.has(file.asset) !== true &&
+        (modifiedBefore === undefined || file.mtimeMs < modifiedBefore),
+    )
+    .map(({ path, size }) => ({ path, size }));
+}
+
+export interface AssetFile {
+  /** Page-relative asset name, as image records reference it. */
+  readonly asset: string;
+  readonly path: string;
+  readonly size: number;
+  readonly mtimeMs: number;
+}
+
+/** Lists a page's image asset files: the candidates for orphan detection. */
+export async function listAssetFiles(pageDirectory: string): Promise<AssetFile[]> {
   const assetsDirectory = join(pageDirectory, "assets");
-  const orphans: { path: string; size: number }[] = [];
+  const files: AssetFile[] = [];
   for (const entry of await readOptionalDirectory(assetsDirectory)) {
     if (!entry.isFile() || !ASSET_FILENAME_PATTERN.test(entry.name)) continue;
-    const asset = `assets/${entry.name}`;
-    if (referenced.has(asset) || liveAssets?.has(asset) === true) continue;
     const path = join(assetsDirectory, entry.name);
     const stats = await lstat(path);
-    if (modifiedBefore !== undefined && stats.mtimeMs >= modifiedBefore) continue;
-    orphans.push({ path, size: stats.size });
+    files.push({ asset: `assets/${entry.name}`, path, size: stats.size, mtimeMs: stats.mtimeMs });
   }
-  return orphans;
+  return files;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

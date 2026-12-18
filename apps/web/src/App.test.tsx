@@ -140,6 +140,8 @@ function mockHostApi(routes: Record<string, () => Response | Promise<Response>>)
     "/api/sync/status": () => jsonResponse({ synchronizationGeneration: GENERATION }),
     "/api/sharing": () => jsonResponse({ enabled: false, connections: [] }),
     "/api/notebook-health": () => jsonResponse({ ...emptyHealthReport(), pages: [] }),
+    "/api/notebook-health/summary": () =>
+      jsonResponse({ measuredAt: emptyHealthReport().measuredAt, issueCount: 0 }),
     "/api/presence": () => jsonResponse({ participants: [] }),
     "/api/repository-sync/status": () => jsonResponse({ error: "host only" }, 403),
   };
@@ -226,7 +228,7 @@ function appChromeProps(hostSession: boolean): AppChromeProps {
     onLanSharingEnabledChange: () => undefined,
     notebookHealthRef: createRef<HTMLDetailsElement>(),
     notebookHealthAvailable: false,
-    notebookHealthRefreshKey: 0,
+    notebookHealthRevision: 0,
     onRevealHealthProblem: () => undefined,
     repositorySynchronizationRef: createRef<RepositorySynchronizationHandle>(),
     authenticatedUsername: undefined,

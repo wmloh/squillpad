@@ -15,6 +15,7 @@ import {
   type NotebookHealthIssue,
   type NotebookHealthPage,
   type NotebookHealthReport,
+  type NotebookHealthSummary,
 } from "@squillpad/core-model";
 import {
   closeAnimatedMenu,
@@ -26,8 +27,8 @@ import {
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { errorMessage, requestJson } from "./host-api";
 
-/** Background refresh interval; the panel also refreshes when it opens and after each fix. */
-const REFRESH_INTERVAL_MS = 30_000;
+/** Coalesces bursts of host health events, such as several saves, into one request. */
+const EVENT_REFRESH_DELAY_MS = 250;
 
 /** A page and, optionally, the element on it to center. */
 export interface HealthRevealTarget {
@@ -42,8 +43,8 @@ export interface NotebookHealthProps {
   /** Repairs run only on the host; other profiles see the report alone. */
   readonly hostSession: boolean;
   readonly clientReadOnly: boolean;
-  /** Changes when the hierarchy changes, so an open report is measured again. */
-  readonly refreshKey: unknown;
+  /** Changes when the host reports that health may have changed; the chip then refreshes. */
+  readonly revision?: number | undefined;
   readonly onReveal: (target: HealthRevealTarget) => void;
 }
 
@@ -73,13 +74,15 @@ export function NotebookHealth({
   detailsRef,
   hostSession,
   clientReadOnly,
-  refreshKey,
+  revision,
   onReveal,
 }: NotebookHealthProps) {
   const idPrefix = useId();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<HealthTab>("overview");
   const [report, setReport] = useState<NotebookHealthReport>();
+  const [issueCount, setIssueCount] = useState(0);
+  const openRef = useRef(open);
   const [loadError, setLoadError] = useState<string>();
   const [fix, setFix] = useState<Fix>();
   const [fixing, setFixing] = useState(false);
@@ -93,6 +96,7 @@ export function NotebookHealth({
         method: "GET",
       });
       setReport(next);
+      setIssueCount(next.issues.length);
       setLoadError(undefined);
     } catch (reason) {
       setLoadError(errorMessage(reason));
@@ -100,10 +104,22 @@ export function NotebookHealth({
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh, refreshKey]);
+    openRef.current = open;
+  }, [open]);
+
+  // A closed chip needs only the cached issue count; the detailed report is measured when shown.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (openRef.current) {
+        void refresh();
+        return;
+      }
+      requestJson<NotebookHealthSummary>("/api/notebook-health/summary", { method: "GET" })
+        .then((summary) => setIssueCount(summary.issueCount))
+        .catch(() => undefined);
+    }, EVENT_REFRESH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [refresh, revision]);
 
   useEffect(() => {
     if (open) void refresh();
@@ -150,7 +166,6 @@ export function NotebookHealth({
     onReveal(target);
   };
 
-  const issueCount = report?.issues.length ?? 0;
   const selectTab = (next: HealthTab) => {
     setTab(next);
     tabRefs.current.get(next)?.focus();
