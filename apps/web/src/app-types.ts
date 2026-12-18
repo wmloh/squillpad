@@ -1,4 +1,5 @@
 import type {
+  BoardCanvasRecord,
   CanvasElement,
   CanvasLayer,
   NotebookHierarchy,
@@ -92,34 +93,14 @@ export interface PageActivityResponse {
   readonly pages: readonly PageActivityEntry[];
 }
 
-/** An unchecked task item in a Markdown block, as the host lists it. */
-export interface NotebookTask {
+/** Current contents of a board pinned to Home, including searchable card notes. */
+export interface NotebookPinnedBoard {
   readonly sectionId: string;
   readonly pageId: string;
-  readonly objectId: string;
-  readonly line: number;
-  readonly text: string;
+  readonly board: BoardCanvasRecord;
+  readonly notes: Readonly<Record<string, string>>;
 }
 
-export interface NotebookTasksResponse {
-  readonly tasks: readonly NotebookTask[];
-  readonly truncated: boolean;
-}
-
-/** A board card that is overdue or due soon, outside its board's Done column. */
-export interface NotebookDueCard {
-  readonly sectionId: string;
-  readonly pageId: string;
-  readonly boardId: string;
-  readonly cardId: string;
-  readonly title: string;
-  readonly boardTitle: string;
-  readonly columnName: string;
-  readonly due: string;
-  readonly state: "overdue" | "soon";
-}
-
-export interface NotebookDueCardsResponse {
-  readonly cards: readonly NotebookDueCard[];
-  readonly truncated: boolean;
+export interface NotebookPinnedBoardsResponse {
+  readonly boards: readonly NotebookPinnedBoard[];
 }

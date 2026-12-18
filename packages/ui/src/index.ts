@@ -185,3 +185,5 @@ export {
   useShortcutBindings,
 } from "./keyboard-shortcut-context";
 export { randomId } from "./random-id";
+
+export { KanbanFilterFields } from "./KanbanBoardFilter";

@@ -601,7 +601,7 @@ test("limits columns, filters cards, moves content between board and canvas and 
   await expect(cards).toHaveCount(6);
   await expectSaved(page, (canonical) => cardColumn(canonical, "Book room") === "Doing");
 
-  // An overdue card outside the Done column is listed on Home and jumps back to its board.
+  // A pinned board lists its cards on Home and jumps back to the selected card.
   const alpha = board.getByRole("article", { name: "Card Alpha" });
   await alpha.hover();
   await alpha.getByRole("button", { name: "Card details: Alpha" }).click();
@@ -613,13 +613,15 @@ test("limits columns, filters cards, moves content between board and canvas and 
   await expectSaved(page, (canonical) =>
     Object.values(savedBoard(canonical)?.cards ?? {}).some((card) => card.due === "2020-01-02"),
   );
+  await board.locator('summary[aria-label="Board actions"]').click();
+  await board.getByRole("button", { name: "Pin to Home", exact: true }).click();
   await openNavigation(page);
   await page.locator(".navigation-home__button").click();
-  const due = page.getByRole("region", { name: "Due cards", exact: true });
-  await expect(due.locator(".notebook-home__card-title")).toHaveText(["Alpha"]);
+  const pinned = page.getByRole("region", { name: "Pinned boards", exact: true });
+  const due = pinned.locator(".notebook-home__card", { hasText: "Alpha" });
   await expect(due.locator(".notebook-home__due-state")).toHaveClass(/is-overdue/);
   await page.screenshot({ path: testInfo.outputPath("kanban-home-due-cards.png") });
-  await due.locator(".notebook-home__card").click();
+  await due.click();
   await expect(
     page.locator(".canvas-element.kind-board .kanban-card.is-revealed", { hasText: "Alpha" }),
   ).toBeVisible();

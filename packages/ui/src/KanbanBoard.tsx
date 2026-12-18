@@ -229,7 +229,11 @@ const KanbanBoardView = memo(function KanbanBoardView({
     cardTemplates = [],
     manageCardTemplates,
     fillCardTemplate,
+    isPinnedToHome,
+    toggleHomePin,
+    homePinsFull,
   } = useContext(KanbanBoardContext);
+  const pinned = isPinnedToHome?.(board.id) === true;
   const today = localIsoDate();
   const detailed = boardDensity(board) === "detailed";
   const layout = boardLayout(board);
@@ -545,11 +549,32 @@ const KanbanBoardView = memo(function KanbanBoardView({
             <span>Detailed</span>
           </button>
         )}
-        {interactive && manageCardTemplates !== undefined && (
+        {interactive && (manageCardTemplates !== undefined || toggleHomePin !== undefined) && (
           <KanbanMenu label="Board actions" className="kanban-board__menu">
-            <button type="button" onClick={() => manageCardTemplates()}>
-              Card templates…
+            <button type="button" onClick={() => setEditing({ kind: "board" })}>
+              Rename board
             </button>
+            {toggleHomePin !== undefined && (
+              <button
+                type="button"
+                disabled={!pinned && (board.title.trim().length === 0 || homePinsFull)}
+                title={
+                  !pinned && board.title.trim().length === 0
+                    ? "Name this board first"
+                    : !pinned && homePinsFull
+                      ? "Home has reached its pinned board limit"
+                      : undefined
+                }
+                onClick={() => toggleHomePin(board.id)}
+              >
+                {pinned ? "Unpin from Home" : "Pin to Home"}
+              </button>
+            )}
+            {manageCardTemplates !== undefined && (
+              <button type="button" onClick={() => manageCardTemplates()}>
+                Card templates…
+              </button>
+            )}
           </KanbanMenu>
         )}
         {interactive && (

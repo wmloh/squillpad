@@ -209,9 +209,13 @@ function mergeProfileSettings(
   current: ProfileSettings,
   importedSettings: ProfileSettings,
 ): ProfileSettings {
-  // Favorites name pages of this project, so an import never replaces them.
-  const { favoritePageIds: _importedFavorites, ...imported } = importedSettings;
-  const { favoritePageIds, ...currentPortable } = current;
+  // Favorites and board pins reference this project, so an import never replaces them.
+  const {
+    favoritePageIds: _importedFavorites,
+    homeBoardPins: _importedPins,
+    ...imported
+  } = importedSettings;
+  const { favoritePageIds, homeBoardPins, ...currentPortable } = current;
   return {
     ...currentPortable,
     ...imported,
@@ -232,6 +236,7 @@ function mergeProfileSettings(
       shape: clonePalette(imported.drawingPalettes.shape),
     },
     ...optionalFavorites(favoritePageIds),
+    ...(homeBoardPins === undefined ? {} : { homeBoardPins: structuredClone(homeBoardPins) }),
   };
 }
 
@@ -265,6 +270,9 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
     },
     keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
     ...optionalFavorites(settings.favoritePageIds),
+    ...(settings.homeBoardPins === undefined
+      ? {}
+      : { homeBoardPins: structuredClone(settings.homeBoardPins) }),
     ...(settings.keyboardShortcuts === undefined
       ? {}
       : { keyboardShortcuts: cloneShortcutOverrides(settings.keyboardShortcuts) }),

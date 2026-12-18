@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
+import {
+  addBoardCard,
+  createBoardRecord,
+  DEFAULT_PROFILE_SETTINGS,
+  orderedBoardColumns,
+  setBoardCardDetail,
+  type ProfileSettings,
+} from "@squillpad/core-model";
 
-import { canvasOf, expect, openNavigation, test, type Page } from "./support";
+import { canvasOf, chooseOption, expect, openNavigation, test, type Page } from "./support";
 
 interface HierarchyShape {
   readonly notebook: { readonly projectId: string };
@@ -51,14 +59,6 @@ async function writeBlock(
   return id;
 }
 
-async function canonicalMarkdown(page: Page, sectionId: string, pageId: string) {
-  const response = await page.request.get(`/api/pages/${sectionId}/${pageId}`);
-  expect(response).toBeOK();
-  return Object.values(
-    ((await response.json()) as { markdown: Record<string, string> }).markdown,
-  ).join("\n");
-}
-
 /** "Alpha" holds two tasks far from the origin, "Beta" one, and archived "Hidden" one. */
 async function seed(page: Page) {
   const initial = await tree(page);
@@ -81,7 +81,7 @@ async function seed(page: Page) {
     sectionId,
     alpha.id,
     "## Draft\n- [ ] Write **outline**\n- [x] Pick a title\n- [ ] Review draft",
-    [2400, 1800],
+    [0, 0],
   );
   await writeBlock(page, sectionId, betaId, "- [ ] Book the room");
   await writeBlock(page, sectionId, hiddenId, "- [ ] Archived chore");
@@ -101,153 +101,217 @@ async function seed(page: Page) {
   };
 }
 
-function tasksPanel(page: Page) {
-  return page.getByRole("region", { name: "Open tasks", exact: true });
+async function writeBoard(page: Page, sectionId: string, pageId: string, title: string) {
+  let board = createBoardRecord(randomUUID(), { x: 0, y: 0 }, randomUUID, title);
+  const [todo, doing, done] = orderedBoardColumns(board).map(([id]) => id);
+  const cardId = randomUUID();
+  board = setBoardCardDetail(
+    addBoardCard(board, todo!, cardId, `${title} urgent`),
+    cardId,
+    "priority",
+    "5",
+  );
+  board = setBoardCardDetail(board, cardId, "due", "2020-01-02");
+  board = addBoardCard(board, doing!, randomUUID(), `${title} ongoing`);
+  board = addBoardCard(board, done!, randomUUID(), `${title} finished`);
+  const response = await page.request.get(`/api/pages/${sectionId}/${pageId}`);
+  const content = (await response.json()) as {
+    canvas: { kind: string }[];
+    markdown: Record<string, string>;
+  };
+  board = {
+    ...board,
+    position: [0, 250 + content.canvas.filter((record) => record.kind === "board").length * 400],
+  };
+  expect(
+    await page.request.put(`/api/pages/${sectionId}/${pageId}`, {
+      data: { ...content, canvas: [...content.canvas, board] },
+    }),
+  ).toBeOK();
+  return { board, cardId, todo };
 }
 
-function taskTexts(page: Page) {
-  return tasksPanel(page).locator(".notebook-home__task-text");
+const pinned = (page: Page) => page.getByRole("region", { name: "Pinned boards", exact: true });
+const cardTitles = (page: Page) => pinned(page).locator(".notebook-home__card-title");
+
+async function pinBoard(page: Page, title: string) {
+  const board = page.getByLabel(`Kanban board ${title}`, { exact: true });
+  await board.locator('summary[aria-label="Board actions"]').click();
+  await board.getByRole("button", { name: "Pin to Home", exact: true }).click();
+  await expect(board.locator("details.kanban-board__menu")).not.toHaveAttribute("open", "");
 }
 
-test("opens Home first, ticks tasks and centers a task's block at FHD in both themes", async ({
+async function openPage(page: Page, title: string) {
+  await openNavigation(page);
+  await page
+    .locator(".page-list .navigation-item-title", { hasText: new RegExp(`^${title}$`, "u") })
+    .click();
+  await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue(title);
+}
+
+const home = (page: Page) => page.locator(".navigation-home__button");
+
+test("shows only pinned boards, saves independent filters and reveals cards at FHD", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
-  const { projectId, sectionId, alphaId, alphaBlock } = await seed(page);
-  // A fresh tab opens the notebook on Home rather than the first page.
+  const { projectId, sectionId, alphaId, betaId } = await seed(page);
+  const alpha = await writeBoard(page, sectionId, alphaId, "Planning");
+  await writeBoard(page, sectionId, betaId, "Operations");
+  await writeBoard(page, sectionId, betaId, "Unpinned");
   await page.evaluate(() => sessionStorage.clear());
   await page.goto("/");
   await expect(page).toHaveURL(new RegExp(`#/projects/${projectId}/home$`, "u"));
-  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
   await expect(canvasOf(page)).toHaveCount(0);
-  await openNavigation(page);
-  const homeEntry = page.locator(".navigation-home__button");
-  await expect(homeEntry).toHaveAttribute("aria-current", "page");
+  await expect(pinned(page).getByRole("tab")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Open tasks", exact: true })).toHaveCount(0);
+  await expect(cardTitles(page)).toHaveCount(0);
+  await openPage(page, "Alpha");
+  await pinBoard(page, "Planning");
+  const board = page.getByLabel("Kanban board Planning", { exact: true });
+  const menu = board.locator('summary[aria-label="Board actions"]');
+  await menu.click();
+  await expect(board.getByRole("button", { name: "Unpin from Home", exact: true })).toBeVisible();
+  await menu.press("Escape");
+  await expect(board.locator("details.kanban-board__menu")).not.toHaveAttribute("open", "");
+  await menu.click();
+  await board.getByRole("button", { name: "Rename board", exact: true }).click();
+  const title = board.getByRole("textbox", { name: "Board title", exact: true });
+  await title.fill("   ");
+  await title.press("Enter");
+  await expect(board.getByRole("heading", { name: "Planning", exact: true })).toBeVisible();
+  await menu.click();
+  await board.getByRole("button", { name: "Rename board", exact: true }).click();
+  await title.fill("Roadmap");
+  await title.press("Enter");
+  await expect(page.getByLabel("Kanban board Roadmap", { exact: true })).toBeVisible();
 
-  // Tasks group by page in notebook order; archived pages and checked items stay off the list.
-  await expect(taskTexts(page)).toHaveText(["Write outline", "Review draft", "Book the room"]);
-  await expect(tasksPanel(page).locator(".notebook-home__page-title")).toHaveText([
-    "Alpha",
-    "Beta",
+  await openPage(page, "Beta");
+  await pinBoard(page, "Operations");
+  await home(page).click();
+  await expect(pinned(page).getByRole("tab")).toHaveText(["Roadmap", "Operations"]);
+  await expect(cardTitles(page)).toHaveText([
+    "Planning urgent",
+    "Planning ongoing",
+    "Planning finished",
   ]);
-  const changed = page.getByRole("region", { name: "Recently changed", exact: true });
-  await expect(changed.locator(".notebook-home__page-title")).toHaveText(["Beta", "Alpha"]);
-  await page.screenshot({ path: "test-results/notebook-home-light.png" });
-
-  // Ticking writes the closed page's file and refreshes the list and its changes.
-  await page.getByRole("checkbox", { name: "Mark done: Write outline", exact: true }).click();
-  await expect(taskTexts(page)).toHaveText(["Review draft", "Book the room"]);
-  expect(await canonicalMarkdown(page, sectionId, alphaId)).toContain("- [x] Write **outline**");
-  await expect(changed.locator(".notebook-home__page-title").first()).toHaveText("Alpha");
-
+  await chooseOption(pinned(page).getByRole("combobox", { name: "Priority" }), "5");
+  await chooseOption(pinned(page).getByRole("combobox", { name: "Due" }), "Overdue");
+  await expect(cardTitles(page)).toHaveText(["Planning urgent"]);
+  await pinned(page).getByRole("checkbox", { name: "To do", exact: true }).uncheck();
+  await expect(cardTitles(page)).toHaveCount(0);
+  await pinned(page).getByRole("checkbox", { name: "To do", exact: true }).check();
+  await expect(cardTitles(page)).toHaveText(["Planning urgent"]);
+  await pinned(page).getByRole("tab", { name: "Operations" }).click();
+  await expect(cardTitles(page)).toHaveText([
+    "Operations urgent",
+    "Operations ongoing",
+    "Operations finished",
+  ]);
+  await pinned(page).getByRole("tab", { name: "Operations" }).press("ArrowLeft");
+  await expect(cardTitles(page)).toHaveText(["Planning urgent"]);
+  await page.reload();
+  await expect(cardTitles(page)).toHaveText(["Planning urgent"]);
+  await page.screenshot({ path: testInfo.outputPath("home-pinned-light.png") });
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
-  // Wait for the theme's colour transition to finish before capturing it.
-  const background = (selector: string) =>
-    page
-      .locator(selector)
-      .first()
-      .evaluate((element) => getComputedStyle(element).backgroundColor);
-  await expect
-    .poll(
-      async () =>
-        (await background(".notebook-home__action")) ===
-        (await background(".notebook-home__panel")),
-    )
-    .toBe(true);
-  await page.screenshot({ path: "test-results/notebook-home-dark.png" });
-
-  // A task opens its page with the source block centered, away from the opening fit.
-  await taskTexts(page).filter({ hasText: "Review draft" }).click();
+  await page.screenshot({
+    path: testInfo.outputPath("home-pinned-dark.png"),
+    animations: "disabled",
+  });
+  await pinned(page)
+    .getByRole("button", { name: /Planning urgent/u })
+    .click();
   await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Alpha");
-  await expect(homeEntry).not.toHaveAttribute("aria-current", "page");
-  const block = page.locator(`.page-workspace [data-canvas-element-id="${alphaBlock}"]`);
-  await expect
-    .poll(async () => {
-      const canvas = await canvasOf(page).boundingBox();
-      const target = await block.boundingBox();
-      if (canvas === null || target === null) return Number.POSITIVE_INFINITY;
-      return Math.abs(canvas.x + canvas.width / 2 - (target.x + target.width / 2));
-    })
-    .toBeLessThan(4);
-
-  // Home returns from the sidebar entry and from Back.
-  await homeEntry.click();
-  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
-  await expect(homeEntry).toHaveAttribute("aria-current", "page");
-  await page.goBack();
-  await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Alpha");
+  await expect(
+    page.locator(`[data-canvas-element-id="${alpha.board.id}"] .kanban-card.is-revealed`),
+  ).toContainText("Planning urgent");
+  await home(page).click();
+  await pinned(page).getByRole("button", { name: "Unpin" }).click();
+  await expect(pinned(page).getByRole("tab")).toHaveText(["Operations"]);
+  await page.reload();
+  await expect(pinned(page).getByRole("tab")).toHaveText(["Operations"]);
 });
 
-test("creates pages and sections from Home and follows outside changes at QHD", async ({
-  page,
-}) => {
+test("creates pages and sections and shows recently changed pages at QHD", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await page.goto("/");
   const { projectId, sectionId, betaId } = await seed(page);
   await page.goto(`/#/projects/${projectId}/home`);
-  await expect(taskTexts(page)).toHaveCount(3);
-
-  // Pages opened elsewhere show up under Recent on Home.
-  await openNavigation(page);
-  await page.locator(".page-list .navigation-item-title", { hasText: /^Beta$/u }).click();
-  await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Beta");
-  await page.locator(".navigation-home__button").click();
+  const changed = page.getByRole("region", { name: "Recently changed", exact: true });
+  await expect(changed.locator(".notebook-home__page-title")).toHaveText(["Beta", "Alpha"]);
+  await openPage(page, "Beta");
+  await home(page).click();
   const recent = page.getByRole("region", { name: "Recently opened", exact: true });
   await expect(recent.locator(".notebook-home__page-title")).toHaveText(["Beta"]);
   await recent.locator(".notebook-home__page").click();
   await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Beta");
-  await page.locator(".navigation-home__button").click();
-
-  // A task added by another client appears without reloading.
-  await writeBlock(page, sectionId, betaId, "- [ ] Book the room\n- [ ] Send the invite");
-  await expect(taskTexts(page)).toHaveText(
-    ["Write outline", "Review draft", "Book the room", "Send the invite"],
-    { timeout: 10_000 },
-  );
-
-  // New page goes to the selected section and opens with its title focused.
+  await home(page).click();
+  await writeBlock(page, sectionId, betaId, "- [ ] Send the invite");
+  await expect(page.getByText("Send the invite", { exact: true })).toHaveCount(0);
   const newPage = page.getByRole("button", { name: /^New page in /u });
   await expect(newPage).toBeEnabled();
   await newPage.click();
   await expect(page.getByRole("textbox", { name: "Page title" })).toBeFocused();
   await expect(page.locator(".page-list > li[data-reorder-id]")).toHaveCount(3);
-
-  await page.locator(".navigation-home__button").click();
+  await home(page).click();
   const sectionCount = await page.locator(".section-list > li[data-reorder-id]").count();
   await page.locator(".notebook-home__action", { hasText: "New section" }).click();
   await expect(page.locator(".section-list > li[data-reorder-id]")).toHaveCount(sectionCount + 1);
-  // An empty section has no page to show, so Home stays in the workspace.
   await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
 });
 
-test("ticks a task on a live page and lays Home out in three columns at UWQHD", async ({
-  page,
-}) => {
+test("keeps board pins and filters in a profile at UWQHD", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 3440, height: 1440 });
+  let saved: ProfileSettings = { ...DEFAULT_PROFILE_SETTINGS };
+  let readOnly = false;
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/auth/status", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      status: 200,
+      json: {
+        ...(await response.json()),
+        authenticated: true,
+        username: "reader",
+        readOnly,
+        hostAuthorized: readOnly,
+        profileSettingsAvailable: true,
+        profileSettings: saved,
+      },
+    });
+  });
+  await page.route("**/api/profile/settings", async (route) => {
+    saved = (route.request().postDataJSON() as { settings: ProfileSettings }).settings;
+    await route.fulfill({ json: { settings: saved } });
+  });
   await page.goto("/");
-  const { projectId, sectionId, betaId } = await seed(page);
-  await page.goto("/");
-  await openNavigation(page);
-  // Opening Beta loads its live room; ticking from Home then edits through that room.
-  await page.locator(".page-list .navigation-item-title", { hasText: /^Beta$/u }).click();
-  await expect(canvasOf(page)).toBeVisible();
-  await expect(page.locator(".page-workspace").getByText("Book the room")).toBeVisible();
-  await page.locator(".navigation-home__button").click();
-  await expect(page).toHaveURL(new RegExp(`#/projects/${projectId}/home$`, "u"));
-
-  const tasks = await tasksPanel(page).boundingBox();
+  const { sectionId, betaId } = await seed(page);
+  const { board } = await writeBoard(page, sectionId, betaId, "Operations");
+  await page.reload();
+  await openPage(page, "Beta");
+  await pinBoard(page, "Operations");
+  await home(page).click();
+  await chooseOption(pinned(page).getByRole("combobox", { name: "Due" }), "Overdue");
+  await expect
+    .poll(() => saved.homeBoardPins)
+    .toEqual([{ pageId: betaId, boardId: board.id, filter: { text: "", due: "overdue" } }]);
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(cardTitles(page)).toHaveText(["Operations urgent"]);
+  const panel = await pinned(page).boundingBox();
   const changed = await page.getByRole("region", { name: "Recently changed" }).boundingBox();
   const favorites = await page.getByRole("region", { name: "Favorite pages" }).boundingBox();
-  if (tasks === null || changed === null || favorites === null) throw new Error("Missing panels");
-  expect(changed.x).toBeGreaterThan(tasks.x + tasks.width - 1);
+  if (panel === null || changed === null || favorites === null) throw new Error("Missing panels");
+  expect(changed.x).toBeGreaterThan(panel.x + panel.width - 1);
   expect(favorites.x).toBeGreaterThan(changed.x + changed.width - 1);
-
-  await page.getByRole("checkbox", { name: "Mark done: Book the room", exact: true }).click();
-  await expect(taskTexts(page)).toHaveText(["Write outline", "Review draft"]);
-  await expect
-    .poll(() => canonicalMarkdown(page, sectionId, betaId), { timeout: 10_000 })
-    .toBe("- [x] Book the room");
-  await page.screenshot({ path: "test-results/notebook-home-uwqhd.png" });
+  await page.screenshot({ path: testInfo.outputPath("home-pinned-uwqhd.png") });
+  readOnly = true;
+  await page.reload();
+  await expect(cardTitles(page)).toHaveText(["Operations urgent"]);
+  await expect(pinned(page).getByRole("button", { name: "Unpin" })).toBeDisabled();
+  await expect(pinned(page).getByRole("combobox", { name: "Due" })).toBeDisabled();
+  await expect(pinned(page).getByRole("checkbox", { name: "To do" })).toBeDisabled();
 });

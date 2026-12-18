@@ -535,7 +535,7 @@ export function createBoardRecord(
     kind: "board",
     position: [canonicalCoordinate(position.x), canonicalCoordinate(position.y)],
     z: 0,
-    title,
+    title: title.trim() || "Board",
     columns: Object.fromEntries(
       DEFAULT_BOARD_COLUMN_NAMES.map((name, index) => [createId(), { name, order: keys[index]! }]),
     ),
@@ -544,7 +544,8 @@ export function createBoardRecord(
 }
 
 export function renameBoard(board: BoardCanvasRecord, title: string): BoardCanvasRecord {
-  return board.title === title ? board : { ...board, title };
+  const name = title.trim();
+  return name.length === 0 || board.title === name ? board : { ...board, title: name };
 }
 
 /** Appends a column; returns the board unchanged at the column limit. */

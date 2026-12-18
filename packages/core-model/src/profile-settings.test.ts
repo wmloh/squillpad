@@ -136,10 +136,35 @@ describe("profile settings format", () => {
   });
 
   it("keeps favorite pages in the profile but leaves them out of portable exports", () => {
-    const settings = { ...DEFAULT_PROFILE_SETTINGS, favoritePageIds: [PAGE_A, PAGE_B] };
+    const settings = {
+      ...DEFAULT_PROFILE_SETTINGS,
+      favoritePageIds: [PAGE_A, PAGE_B],
+      homeBoardPins: [
+        {
+          pageId: PAGE_A,
+          boardId: PAGE_B,
+          filter: { text: "", due: "overdue" as const, columnIds: [PAGE_A] },
+        },
+      ],
+    };
     expect(isProfileSettings(settings)).toBe(true);
     const exported = createProfileSettingsExport(settings);
     expect(exported.settings).not.toHaveProperty("favoritePageIds");
+    expect(exported.settings).not.toHaveProperty("homeBoardPins");
+    expect(
+      isProfileSettings({
+        ...settings,
+        homeBoardPins: [settings.homeBoardPins[0], settings.homeBoardPins[0]],
+      }),
+    ).toBe(false);
+    expect(
+      isProfileSettings({
+        ...settings,
+        homeBoardPins: [
+          { ...settings.homeBoardPins[0], filter: { text: "", priority: "invalid" } },
+        ],
+      }),
+    ).toBe(false);
     expect(isProfileSettingsExport(exported)).toBe(true);
   });
 

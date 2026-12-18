@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
   CANVAS_PAGE_PRESETS,
+  HOME_BOARD_PINS_MAX,
   createProjectSettingsExport,
   isAutosaveIntervalSeconds,
   isCardTemplate,
@@ -36,7 +37,7 @@ import {
 
 import { AuthenticationError, type AuthenticationService } from "../authentication.js";
 import type { HostSynchronizationService } from "../host-synchronization.js";
-import { checkOpenTask, collectDueCards, collectOpenTasks } from "../notebook-tasks.js";
+import { collectPinnedBoards } from "../notebook-tasks.js";
 import { PAGE_LINK_REWRITING_ACTIONS, rewritePageLinksAfterChange } from "../page-link-rewrite.js";
 import {
   requireProjectSettingsHostAuthorization,
@@ -279,33 +280,18 @@ async function handleHierarchyRequest(
       );
       return;
     }
-    if (request.method === "GET" && request.url === "/api/hierarchy/tasks") {
-      sendJson(response, 200, await collectOpenTasks(hierarchy, synchronization));
-      return;
-    }
-    if (request.method === "GET" && request.url?.startsWith("/api/hierarchy/due-cards?")) {
-      // The viewer's own date decides what is due, since the host may be in another time zone.
-      const today = new URL(request.url, "http://localhost").searchParams.get("today") ?? "";
-      sendJson(response, 200, await collectDueCards(hierarchy, synchronization, today));
-      return;
-    }
-    if (request.method === "POST" && request.url === "/api/hierarchy/tasks/check") {
-      const body = await readJsonObject(request);
-      const task = {
-        sectionId: requiredString(body, "sectionId"),
-        pageId: requiredString(body, "pageId"),
-        objectId: requiredString(body, "objectId"),
-        line: optionalInteger(body, "line") ?? -1,
-        text: requiredString(body, "text"),
-      };
-      assertId(task.sectionId);
-      assertId(task.pageId);
-      assertId(task.objectId);
-      if (task.line < 0) throw new Error("line must be a whole number");
-      const editor = authentication?.status(request).username ?? null;
-      sendJson(response, 200, {
-        checked: await checkOpenTask(hierarchy, synchronization, task, editor),
-      });
+    if (request.method === "GET" && request.url?.startsWith("/api/hierarchy/pinned-boards?")) {
+      const pins = new URL(request.url, "http://localhost").searchParams.getAll("pin");
+      if (pins.length > HOME_BOARD_PINS_MAX) throw new Error("Too many pinned boards");
+      for (const pin of pins) {
+        const [pageId, boardId, extra] = pin.split(":");
+        if (pageId === undefined || boardId === undefined || extra !== undefined) {
+          throw new Error("Invalid pinned board");
+        }
+        assertId(pageId);
+        assertId(boardId);
+      }
+      sendJson(response, 200, await collectPinnedBoards(hierarchy, synchronization, new Set(pins)));
       return;
     }
     if (request.method !== "POST" || request.url !== "/api/hierarchy/commands") {

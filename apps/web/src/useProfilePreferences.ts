@@ -3,6 +3,8 @@ import {
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   isProfileSettingsExport,
   readFavoritePageIds,
+  readHomeBoardPins,
+  type HomeBoardPin,
   readKeyboardPanSpeedMultiplier,
   resolveShortcutBindings,
   serializeProfileSettingsExport,
@@ -67,6 +69,7 @@ export function useProfilePreferences({
   const [canvasToolbarHeightDraft, setCanvasToolbarHeightDraft] = useState(
     String(DEFAULT_CANVAS_TOOLBAR_HEIGHT),
   );
+  const [homeBoardPins, setHomeBoardPins] = useState<readonly HomeBoardPin[]>([]);
   const [favoritePageIds, setFavoritePageIds] = useState<readonly string[]>([]);
   const [session, setSession] = useState<ProfileSession>();
   const [profileSettingsReady, setProfileSettingsReady] = useState(false);
@@ -96,6 +99,7 @@ export function useProfilePreferences({
     setProfileDrawingPalettes(normalizeProfileDrawingPalettes(settings.drawingPalettes));
     setCanvasToolbarHeight(clampCanvasToolbarHeight(settings.toolbarHeight));
     setFavoritePageIds(readFavoritePageIds(settings.favoritePageIds));
+    setHomeBoardPins(readHomeBoardPins(settings.homeBoardPins));
   }, []);
 
   const openProfileSession = useCallback(
@@ -134,6 +138,7 @@ export function useProfilePreferences({
           clampCanvasToolbarHeight(status?.toolbarHeight ?? DEFAULT_CANVAS_TOOLBAR_HEIGHT),
         );
         setFavoritePageIds([]);
+        setHomeBoardPins([]);
       }
     },
     [applyProfileSettings],
@@ -149,6 +154,7 @@ export function useProfilePreferences({
       palmRejection,
       drawingPalettes: profileDrawingPalettes,
       favoritePageIds,
+      homeBoardPins,
       // Profiles that keep the defaults leave the field out.
       ...(Object.keys(shortcutOverrides).length === 0
         ? {}
@@ -163,6 +169,7 @@ export function useProfilePreferences({
     palmRejection,
     profileDrawingPalettes,
     favoritePageIds,
+    homeBoardPins,
   ]);
 
   useEffect(() => {
@@ -332,6 +339,8 @@ export function useProfilePreferences({
     /** Favorites live in the profile only while the host offers profile settings. */
     profileFavoritesAvailable: session !== undefined && profileSettingsReady,
     profileFavoritePageIds: favoritePageIds,
+    profileHomeBoardPins: homeBoardPins,
+    saveProfileHomeBoardPins: setHomeBoardPins,
     saveProfileFavoritePageIds,
   };
 }

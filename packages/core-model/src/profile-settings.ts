@@ -1,5 +1,8 @@
 import {
   serializeCanonicalJson,
+  BOARD_CARD_PRIORITIES,
+  BOARD_COLUMN_MAX,
+  BOARD_TEXT_MAX,
   type InkStyle,
   type ShapeStyle,
   TABLE_DIMENSION_MAX,
@@ -7,6 +10,7 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from "./canonical-format.js";
+import type { BoardFilter } from "./kanban-workflow.js";
 import { validateShortcutOverrides, type ShortcutOverrides } from "./keyboard-shortcuts.js";
 import {
   DRAWING_PALETTE_MAX_SLOTS,
@@ -120,6 +124,7 @@ export interface ProfileSettings {
    * reading older records; exports leave it out because page IDs belong to one project.
    */
   readonly favoritePageIds?: readonly string[];
+  readonly homeBoardPins?: readonly HomeBoardPin[];
   /** Keyboard shortcut changes from the defaults; optional, and absent means all defaults. */
   readonly keyboardShortcuts?: ShortcutOverrides;
 }
@@ -184,7 +189,11 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
 /** Creates a settings-only export document from complete profile settings. */
 export function createProfileSettingsExport(settings: ProfileSettings): ProfileSettingsExport {
   if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
-  const { favoritePageIds: _favoritePageIds, ...portable } = settings;
+  const {
+    favoritePageIds: _favoritePageIds,
+    homeBoardPins: _homeBoardPins,
+    ...portable
+  } = settings;
   return {
     format: PROFILE_SETTINGS_EXPORT_FORMAT,
     schemaVersion: PROFILE_SETTINGS_SCHEMA_VERSION,
@@ -212,7 +221,7 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
     ["application", "drawing", "drawingPalettes", "palmRejection", "toolbarHeight"],
     "$",
     issues,
-    ["favoritePageIds", "keyboardPanSpeedMultiplier", "keyboardShortcuts"],
+    ["favoritePageIds", "homeBoardPins", "keyboardPanSpeedMultiplier", "keyboardShortcuts"],
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -250,7 +259,72 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
       message: `must list at most ${FAVORITE_PAGES_MAX} distinct page IDs`,
     });
   }
+  if (value.homeBoardPins !== undefined && !isHomeBoardPins(value.homeBoardPins)) {
+    issues.push({
+      path: "$.homeBoardPins",
+      message: "must list valid, distinct board pins and filters",
+    });
+  }
   return result<ProfileSettings>(value, issues);
+}
+
+/** A personal Home board tab, keyed by page and board so moves and renames keep its filter. */
+export interface HomeBoardPin {
+  readonly pageId: string;
+  readonly boardId: string;
+  readonly filter: BoardFilter;
+}
+
+export const HOME_BOARD_PINS_MAX = 100;
+
+export function homeBoardPinKey(pin: Pick<HomeBoardPin, "pageId" | "boardId">): string {
+  return `${pin.pageId}:${pin.boardId}`;
+}
+
+function isHomeBoardPins(value: unknown): value is readonly HomeBoardPin[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= HOME_BOARD_PINS_MAX &&
+    value.every(isHomeBoardPin) &&
+    new Set(value.map(homeBoardPinKey)).size === value.length
+  );
+}
+
+function isHomeBoardPin(value: unknown): value is HomeBoardPin {
+  if (
+    !isRecord(value) ||
+    typeof value.pageId !== "string" ||
+    !PAGE_ID_PATTERN.test(value.pageId) ||
+    typeof value.boardId !== "string" ||
+    !PAGE_ID_PATTERN.test(value.boardId) ||
+    !isRecord(value.filter)
+  )
+    return false;
+  const filter = value.filter;
+  const smallText = (text: unknown) => typeof text === "string" && text.length <= BOARD_TEXT_MAX;
+  return (
+    smallText(filter.text) &&
+    (filter.labelId === undefined || smallText(filter.labelId)) &&
+    (filter.assignee === undefined || filter.assignee === null || smallText(filter.assignee)) &&
+    (filter.due === undefined ||
+      ["overdue", "soon", "week", "none"].some((window) => window === filter.due)) &&
+    (filter.priority === undefined ||
+      BOARD_CARD_PRIORITIES.some((priority) => priority === filter.priority)) &&
+    (filter.effort === undefined || isIntegerInRange(filter.effort, 1, 5)) &&
+    (filter.columnIds === undefined ||
+      (Array.isArray(filter.columnIds) &&
+        filter.columnIds.length <= BOARD_COLUMN_MAX &&
+        filter.columnIds.every(smallText))) &&
+    (filter.field === undefined ||
+      (isRecord(filter.field) &&
+        smallText(filter.field.templateId) &&
+        smallText(filter.field.fieldId) &&
+        smallText(filter.field.optionId)))
+  );
+}
+
+export function readHomeBoardPins(value: unknown): readonly HomeBoardPin[] {
+  return isHomeBoardPins(value) ? value : [];
 }
 
 /** Checks a favorite page list: distinct page IDs, at most {@link FAVORITE_PAGES_MAX}. */

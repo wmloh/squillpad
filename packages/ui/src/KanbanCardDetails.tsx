@@ -75,6 +75,10 @@ export interface KanbanBoardServices {
   readonly username?: string | undefined;
   /** Project card templates; templated cards follow the live template with their ID. */
   readonly cardTemplates?: readonly CardTemplate[];
+  /** Personal Home pin state and commands for boards on the active page. */
+  readonly isPinnedToHome?: (boardId: string) => boolean;
+  readonly toggleHomePin?: (boardId: string) => void;
+  readonly homePinsFull?: boolean;
   /** Opens the project card template manager; absent when templates cannot be changed. */
   readonly manageCardTemplates?: (() => void) | undefined;
   /** Asks for a new card's values from a template; resolves undefined when cancelled. */

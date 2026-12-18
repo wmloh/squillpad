@@ -14,7 +14,8 @@ apps/:
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
-      "{NotebookHome.tsx,useNotebookDashboard.ts}": Home dashboard with due board cards, open tasks, recent changes, shortcuts and create actions
+      "{NotebookHome,HomePinnedBoards}.tsx": Home dashboard with pinned board tabs and card filters, recent changes, shortcuts and create actions
+      "{useNotebookDashboard,useHomeBoardPins}.ts": Home activity, pinned board contents and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
@@ -43,7 +44,7 @@ apps/:
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
       page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
-      "{page-activity,notebook-tasks}.ts": Runtime page modification index, notebook-wide open task listing and ticking, and due board cards
+      "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
       notebook-health.ts: Health report, storage maintenance and repair wiring for an open project
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
       "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
@@ -62,7 +63,7 @@ packages/:
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown and board ordering and export
-      markdown-tasks.ts: Unchecked Markdown task items and ticking
+      markdown-tasks.ts: Unchecked Markdown task items for board card conversion
       markdown-templates.ts: Project Markdown templates for the slash menu, storage, import merging and placeholder expansion
       notebook-organization.ts: Section and page icon and archive metadata
       page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion

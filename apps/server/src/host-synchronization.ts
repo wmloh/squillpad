@@ -66,7 +66,6 @@ import { EXTERNAL_CANONICAL_ORIGIN, PagePersistenceScheduler } from "./live/page
 /** Origin of host edits that keep `[[Page]]` links pointing at renamed or moved pages. */
 const PAGE_LINK_REWRITE_ORIGIN = "page-link-rewrite";
 /** Origin of host edits made for a client outside the page, such as ticking a dashboard task. */
-const HOST_MARKDOWN_EDIT_ORIGIN = "host-markdown-edit";
 import {
   capturePageRevision,
   clearIdleTimer,
@@ -528,10 +527,16 @@ export class HostSynchronizationService {
   }
 
   /** Returns the current content of loaded pages, keyed by page ID. */
-  async loadedPageContent(): Promise<ReadonlyMap<string, SynchronizedPageContent>> {
+  async loadedPageContent(
+    pageIds?: ReadonlySet<string>,
+  ): Promise<ReadonlyMap<string, SynchronizedPageContent>> {
     const result = new Map<string, SynchronizedPageContent>();
     for (const room of await this.#loadedRooms()) {
-      if (room.deletionState !== undefined) continue;
+      if (
+        room.deletionState !== undefined ||
+        (pageIds !== undefined && !pageIds.has(room.identity.pageId))
+      )
+        continue;
       try {
         result.set(room.identity.pageId, materializePageDocument(room.document));
       } catch {
@@ -539,53 +544,6 @@ export class HostSynchronizationService {
       }
     }
     return result;
-  }
-
-  /**
-   * Edits one Markdown block for `editor`: through the page's live room when it is loaded, so
-   * clients receive the change and autosave persists it, otherwise in the canonical files.
-   * Returns false when `edit` declines the current source.
-   */
-  editPageMarkdown(
-    sectionId: string,
-    pageId: string,
-    objectId: string,
-    edit: (source: string) => string | undefined,
-    editor: string | null,
-  ): Promise<boolean> {
-    return this.#serializeCanonicalOperation(async () => {
-      if (this.#closed || this.#repositoryOperationActive) {
-        throw new Error("The host is stopping or busy with a repository snapshot");
-      }
-      const room = (await this.#loadedRooms()).find(
-        (candidate) =>
-          candidate.identity.pageId === pageId && candidate.deletionState === undefined,
-      );
-      if (room !== undefined) {
-        const source = materializePageDocument(room.document).markdown[objectId];
-        const next = source === undefined ? undefined : edit(source);
-        if (next === undefined) return false;
-        room.lastEditor = editor;
-        updateMarkdownSource(room.document, objectId, next, HOST_MARKDOWN_EDIT_ORIGIN);
-        return true;
-      }
-      const stored = await this.#options.hierarchy.loadPage(sectionId, pageId);
-      const source = stored.markdown[objectId];
-      const next = source === undefined ? undefined : edit(source);
-      if (next === undefined) return false;
-      await this.#options.hierarchy.savePageContent(
-        sectionId,
-        pageId,
-        stored.canvas,
-        {
-          ...stored.markdown,
-          [objectId]: next,
-        },
-        stored.layers,
-      );
-      this.pageActivity.record(pageId, editor);
-      return true;
-    });
   }
 
   /**

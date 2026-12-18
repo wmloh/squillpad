@@ -49,6 +49,7 @@ export interface BoardFilter {
   /** Words that must all appear in the title, assignee, label names, checklist or notes. */
   readonly text: string;
   readonly labelId?: string;
+  readonly columnIds?: readonly string[];
   /** An assignee name compared without case, or null for cards without an assignee. */
   readonly assignee?: string | null;
   readonly due?: BoardDueWindow;
@@ -68,6 +69,7 @@ export function isBoardFilterActive(filter: BoardFilter): boolean {
   return (
     filter.text.trim().length > 0 ||
     filter.labelId !== undefined ||
+    filter.columnIds !== undefined ||
     filter.assignee !== undefined ||
     filter.due !== undefined ||
     filter.priority !== undefined ||
@@ -126,6 +128,11 @@ export function boardFilterMatches(
   return new Set(
     ids.filter((id) => {
       const card = board.cards[id]!;
+      if (
+        filter.columnIds !== undefined &&
+        !filter.columnIds.includes(boardCardColumnId(board, card) ?? "")
+      )
+        return false;
       if (filter.priority !== undefined && card.priority !== filter.priority) return false;
       if (filter.effort !== undefined && card.estimate !== filter.effort) return false;
       if (filter.labelId !== undefined && card.labels?.[filter.labelId] !== true) return false;

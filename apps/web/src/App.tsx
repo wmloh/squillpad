@@ -68,7 +68,7 @@ import { loadTemplate, loadTemplateAsset } from "./template-api";
 import { navigateToHome, navigateToPage } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
 import { useNotebookDashboard } from "./useNotebookDashboard";
-import type { NotebookDueCard, NotebookTask } from "./app-types";
+import { useHomeBoardPins } from "./useHomeBoardPins";
 import { useProfilePreferences } from "./useProfilePreferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
@@ -500,6 +500,8 @@ export function App() {
     profileFavoritesAvailable,
     profileFavoritePageIds,
     saveProfileFavoritePageIds,
+    profileHomeBoardPins,
+    saveProfileHomeBoardPins,
   } = useProfilePreferences({ clientReadOnly, clientReadOnlyRef, setBusy, setError });
   const pageShortcuts = usePageShortcuts({
     hierarchy,
@@ -510,23 +512,31 @@ export function App() {
     saveProfileFavoritePageIds,
     clientReadOnly,
   });
-  const dashboard = useNotebookDashboard(hierarchy, selectedPage === undefined);
-  /** A task's Markdown block or a board card to center once its page, opened from Home, is ready. */
-  const pendingTaskRevealRef = useRef<{
+  const homeBoards = useHomeBoardPins({
+    projectId: hierarchy?.notebook.projectId,
+    username: authenticatedUsername,
+    profileAvailable: profileFavoritesAvailable,
+    profilePins: profileHomeBoardPins,
+    saveProfilePins: saveProfileHomeBoardPins,
+    readOnly: clientReadOnly,
+  });
+  const dashboard = useNotebookDashboard(hierarchy, selectedPage === undefined, homeBoards.pins);
+  /** An element or board card to center once its page is ready. */
+  const pendingElementRevealRef = useRef<{
     readonly pageId: string;
     readonly objectId: string;
     readonly cardId?: string;
   }>(undefined);
   const selectedPageReady = selectedPage !== undefined && readyPageIds.has(selectedPage.id);
   useEffect(() => {
-    const pending = pendingTaskRevealRef.current;
+    const pending = pendingElementRevealRef.current;
     if (pending === undefined || selectedPage === undefined) return;
     if (pending.pageId !== selectedPage.id) {
-      pendingTaskRevealRef.current = undefined;
+      pendingElementRevealRef.current = undefined;
       return;
     }
     if (!selectedPageReady) return;
-    pendingTaskRevealRef.current = undefined;
+    pendingElementRevealRef.current = undefined;
     canvasRef.current?.centerElement(pending.objectId, pending.cardId);
   }, [selectedPage, selectedPageReady]);
   const openLinkedPage = (page: PageLinkTarget) => {
@@ -848,6 +858,21 @@ export function App() {
     onSave: saveCardTemplate,
     onDelete: deleteCardTemplate,
   });
+  const { pins: pinnedBoards, toggle: toggleHomePin, full: homePinsFull } = homeBoards;
+  const boardServices = useMemo(
+    () => ({
+      ...kanbanBoardServices,
+      ...(selectedPage === undefined || clientReadOnly
+        ? {}
+        : {
+            isPinnedToHome: (boardId: string) =>
+              pinnedBoards.some((pin) => pin.pageId === selectedPage.id && pin.boardId === boardId),
+            toggleHomePin: (boardId: string) => toggleHomePin(selectedPage.id, boardId),
+            homePinsFull,
+          }),
+    }),
+    [kanbanBoardServices, selectedPage, clientReadOnly, pinnedBoards, toggleHomePin, homePinsFull],
+  );
   const [markdownTemplatesOpen, setMarkdownTemplatesOpen] = useState(false);
   const selectedPageTitle = selectedPage?.title ?? "";
   const markdownTemplateServices = useMemo<MarkdownTemplateServices>(
@@ -1213,23 +1238,18 @@ export function App() {
   };
   const openDashboardPage = (sectionId: string, pageId: string) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
-    pendingTaskRevealRef.current = undefined;
+    pendingElementRevealRef.current = undefined;
     navigateToPage(hierarchy.notebook.projectId, sectionId, pageId);
-  };
-  const openDashboardTask = (task: NotebookTask) => {
-    if (hierarchy === undefined || markdownEditingRef.current) return;
-    pendingTaskRevealRef.current = { pageId: task.pageId, objectId: task.objectId };
-    navigateToPage(hierarchy.notebook.projectId, task.sectionId, task.pageId);
   };
   const revealHealthProblem = (target: HealthRevealTarget) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
     if (target.elementId === undefined) {
-      pendingTaskRevealRef.current = undefined;
+      pendingElementRevealRef.current = undefined;
     } else if (selectedPage?.id === target.pageId && selectedPageReady) {
       canvasRef.current?.centerElement(target.elementId, target.cardId);
       return;
     } else {
-      pendingTaskRevealRef.current = {
+      pendingElementRevealRef.current = {
         pageId: target.pageId,
         objectId: target.elementId,
         ...(target.cardId === undefined ? {} : { cardId: target.cardId }),
@@ -1237,14 +1257,18 @@ export function App() {
     }
     navigateToPage(hierarchy.notebook.projectId, target.sectionId, target.pageId);
   };
-  const openDashboardCard = (card: NotebookDueCard) => {
-    if (hierarchy === undefined || markdownEditingRef.current) return;
-    pendingTaskRevealRef.current = {
-      pageId: card.pageId,
-      objectId: card.boardId,
-      cardId: card.cardId,
-    };
-    navigateToPage(hierarchy.notebook.projectId, card.sectionId, card.pageId);
+  const openDashboardCard = (
+    sectionId: string,
+    pageId: string,
+    boardId: string,
+    cardId?: string,
+  ) => {
+    revealHealthProblem({
+      sectionId,
+      pageId,
+      elementId: boardId,
+      ...(cardId === undefined ? {} : { cardId }),
+    });
   };
   const selectedSaveSnapshot =
     selectedPage === undefined
@@ -1483,7 +1507,7 @@ export function App() {
         onToggleTheme={toggleTheme}
       >
         <PageLinkContext.Provider value={pageLinkServices}>
-          <KanbanBoardContext.Provider value={kanbanBoardServices}>
+          <KanbanBoardContext.Provider value={boardServices}>
             <MarkdownTemplateContext.Provider value={markdownTemplateServices}>
               {selectedPage === undefined ? (
                 <NotebookHome
@@ -1494,13 +1518,12 @@ export function App() {
                   dashboard={dashboard}
                   creationDisabled={mutationDisabled}
                   navigationDisabled={navigationDisabled}
-                  clientReadOnly={clientReadOnly}
+                  homeBoards={homeBoards}
                   onCreatePage={() => createPage()}
                   onCreateBoundedPage={openBoundedPageDialog}
                   onCreatePageFromTemplate={chooseTemplateForNewPage}
                   onCreateSection={() => createSection()}
                   onOpenPage={openDashboardPage}
-                  onOpenTask={openDashboardTask}
                   onOpenCard={openDashboardCard}
                 />
               ) : (

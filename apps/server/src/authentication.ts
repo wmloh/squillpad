@@ -861,6 +861,9 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       shape: clonePalette(settings.drawingPalettes.shape),
     },
     keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
+    ...(settings.homeBoardPins === undefined
+      ? {}
+      : { homeBoardPins: structuredClone(settings.homeBoardPins) }),
     ...(settings.favoritePageIds === undefined
       ? {}
       : { favoritePageIds: [...settings.favoritePageIds] }),
