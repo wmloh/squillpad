@@ -8,6 +8,7 @@ import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_LAN_SHARING_ENABLED,
   readAutosaveIntervalSeconds,
+  readEfficiencyMode,
   readLanHostingEnabled,
   readLanSharingDefault,
   readPasswordsRequired,
@@ -27,6 +28,7 @@ import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
 import { ProjectEvents } from "./project-events.js";
 import { HostSynchronizationService } from "./host-synchronization.js";
+import { LanAutoOff } from "./lan-auto-off.js";
 import { NotebookHealthMonitor, projectMaintenanceOptions } from "./notebook-health.js";
 import { RepositorySynchronizationService } from "./repository-synchronization.js";
 import { createAccessToken } from "./security.js";
@@ -55,6 +57,8 @@ export interface HostServiceOptions {
   readonly port?: number;
   readonly webRoot?: string;
   readonly logger?: StructuredLogger;
+  /** Overrides the Efficiency-mode LAN auto-off delay; intended for tests. */
+  readonly lanAutoOffDelayMs?: number;
 }
 
 export interface HostService {
@@ -83,6 +87,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
   let profileSettings: ProfileSettingsStore | undefined;
   let synchronization: HostSynchronizationService | undefined;
   let projectEvents: ProjectEvents | undefined;
+  let lanAutoOff: LanAutoOff | undefined;
   let server: ReturnType<typeof createHostServer> | undefined;
   let todoTimer: ReturnType<typeof setTimeout> | undefined;
   let rescheduleTodo: (() => void) | undefined;
@@ -129,7 +134,12 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
             projectId: notebook.projectId,
             passwordsRequired: readPasswordsRequired(notebook.settings.metadata),
           });
-    projectEvents = authentication === undefined ? undefined : new ProjectEvents();
+    projectEvents =
+      authentication === undefined
+        ? undefined
+        : new ProjectEvents({
+            onLanBrowsersChange: (remoteBrowsers) => lanAutoOff?.update({ remoteBrowsers }),
+          });
     profileSettings?.onChange((username, domain) => {
       projectEvents?.invalidate([domain], username);
       if (domain === "todo") rescheduleTodo?.();
@@ -174,6 +184,9 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
               try {
                 const restored = await projectSession.loadNotebook();
                 projectName = restored.title;
+                lanAutoOff?.update({
+                  efficiencyMode: readEfficiencyMode(restored.settings.metadata),
+                });
                 await authentication?.updatePasswordPolicy(
                   readPasswordsRequired(restored.settings.metadata),
                   () => Promise.resolve(),
@@ -224,6 +237,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         try {
           todoStopped = true;
           clearTimeout(todoTimer);
+          lanAutoOff?.close();
           health?.close();
           projectEvents?.close(notifyClients);
           await todoPass;
@@ -267,15 +281,24 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       );
       return connections;
     };
-    const setSharingEnabled = async (enabled: boolean): Promise<void> => {
-      const transition = sharingTransition.then(async () => {
+    const queueSharingTransition = async (change: () => Promise<void> | void): Promise<void> => {
+      const transition = sharingTransition.then(change);
+      sharingTransition = transition.catch(() => undefined);
+      await transition;
+    };
+    const disableSharing = async (): Promise<void> => {
+      sharing = { ...sharing, enabled: false, connections: [] };
+      lanAutoOff?.update({ sharingEnabled: false });
+      projectEvents?.disconnectRemote();
+      projectEvents?.invalidate(["sharing"]);
+      await synchronization?.setSharingEnabled(false);
+    };
+    const setSharingEnabled = (enabled: boolean): Promise<void> =>
+      queueSharingTransition(async () => {
         if (!projectOpen) throw new Error("LAN sharing requires an open project");
         if (sharing.enabled === enabled) return;
         if (!enabled) {
-          sharing = { ...sharing, enabled: false, connections: [] };
-          projectEvents?.disconnectRemote();
-          projectEvents?.invalidate(["sharing"]);
-          await synchronization?.setSharingEnabled(false);
+          await disableSharing();
           return;
         }
         const address = server?.address();
@@ -285,13 +308,26 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         const connections = await makeConnections(address.port);
         await synchronization?.setSharingEnabled(true);
         sharing = { ...sharing, enabled: true, connections };
+        lanAutoOff?.update({ sharingEnabled: true });
         projectEvents?.invalidate(["sharing"]);
       });
-      sharingTransition = transition.catch(() => undefined);
-      await transition;
-    };
-    const setClientLimit = async (limit: number): Promise<void> => {
-      const transition = sharingTransition.then(() => {
+    if (lanHostingAvailable) {
+      lanAutoOff = new LanAutoOff({
+        ...(options.lanAutoOffDelayMs === undefined ? {} : { delayMs: options.lanAutoOffDelayMs }),
+        // Revalidated in sharing order, so an admitted browser or manual change wins the race.
+        expire: (stillDue) =>
+          queueSharingTransition(async () => {
+            if (!stillDue() || closePromise !== undefined || !sharing.enabled) return;
+            await disableSharing();
+          }),
+        onError: (error) =>
+          (options.logger ?? consoleLogger).warn("lan-sharing-auto-disable-failed", {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      });
+    }
+    const setClientLimit = (limit: number): Promise<void> =>
+      queueSharingTransition(() => {
         if (!projectOpen || synchronization === undefined) {
           throw new Error("Client limits require an open project");
         }
@@ -299,9 +335,6 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         sharing = { ...sharing, clientLimit: limit };
         projectEvents?.invalidate(["sharing"]);
       });
-      sharingTransition = transition.catch(() => undefined);
-      await transition;
-    };
     const onHierarchyMutation = (action: string, next: NotebookManifest | undefined): void => {
       if (next === undefined) return;
       projectName = next.title;
@@ -332,6 +365,9 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
         synchronization?.setAutosaveIntervalSeconds(
           readAutosaveIntervalSeconds(next.settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
         );
+      }
+      if (action === "update-efficiency-mode" || action === "import-project-settings") {
+        lanAutoOff?.update({ efficiencyMode: readEfficiencyMode(next.settings.metadata) });
       }
     };
     const defaultWebRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
@@ -398,6 +434,11 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
     if (projectOpen && sharing.enabled) {
       sharing = { ...sharing, connections: await makeConnections(actualPort) };
     }
+    lanAutoOff?.update({
+      efficiencyMode: notebook !== undefined && readEfficiencyMode(notebook.settings.metadata),
+      sharingEnabled: sharing.enabled,
+      remoteBrowsers: projectEvents?.connectedLanBrowsers ?? 0,
+    });
 
     if (profileSettings !== undefined) {
       const settings = profileSettings;
@@ -459,6 +500,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       close,
     };
   } catch (error) {
+    lanAutoOff?.close();
     projectEvents?.close();
     todoStopped = true;
     clearTimeout(todoTimer);

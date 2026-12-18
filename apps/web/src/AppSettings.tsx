@@ -388,7 +388,7 @@ export function AppSettings({
                   checked={efficiencyMode}
                   disabled={busy || clientReadOnly}
                   label="Efficiency mode"
-                  description="For every browser on this notebook: idle after one minute, fewer pages kept loaded, and hidden idle pages freed until shown."
+                  description="For every browser on this notebook: idle after one minute, fewer pages kept loaded, and hidden idle pages freed until shown. LAN sharing turns off after two minutes with no remote browsers."
                   onChange={onEfficiencyModeChange}
                 />
                 <ToggleSwitch

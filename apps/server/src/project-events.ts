@@ -42,9 +42,14 @@ export class ProjectEvents {
     handleProtocols: (protocols) =>
       protocols.has(PROJECT_EVENTS_SUBPROTOCOL) ? PROJECT_EVENTS_SUBPROTOCOL : false,
   });
+  readonly #onLanBrowsersChange: ((count: number) => void) | undefined;
   #timer: ReturnType<typeof setInterval> | undefined;
   #scheduled = false;
   #closed = false;
+
+  constructor(options: { readonly onLanBrowsersChange?: (count: number) => void } = {}) {
+    this.#onLanBrowsersChange = options.onLanBrowsersChange;
+  }
 
   attach(
     server: Server,
@@ -97,7 +102,10 @@ export class ProjectEvents {
         this.#subscriptions.set(client, subscription);
         this.#startHeartbeat();
         if (subscription.member !== undefined) this.invalidate(["presence"]);
-        if (!subscription.local) this.invalidate(["sharing"]);
+        if (!subscription.local) {
+          this.invalidate(["sharing"]);
+          this.#onLanBrowsersChange?.(this.connectedLanBrowsers);
+        }
         // Admission and initial state are synchronous, with no gap for mutations.
         this.#send(subscription, PROJECT_EVENT_DOMAINS, true);
         subscription.pending.clear();
@@ -202,7 +210,10 @@ export class ProjectEvents {
       this.#timer = undefined;
     }
     if (entry.member !== undefined) this.invalidate(["presence"]);
-    if (!entry.local) this.invalidate(["sharing"]);
+    if (!entry.local) {
+      this.invalidate(["sharing"]);
+      this.#onLanBrowsersChange?.(this.connectedLanBrowsers);
+    }
   }
 
   #startHeartbeat(): void {

@@ -590,3 +590,86 @@ it("expires an unresponsive project socket and removes its LAN presence", async 
     vi.useRealTimers();
   }
 });
+
+it("turns off unused LAN sharing in Efficiency mode only after a full period without remote browsers", async () => {
+  const { root, session, sectionId, pageId } = await disposableProject();
+  await session.close();
+  const delay = 300;
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  let service = await startService({ projectPath: root, lanAutoOffDelayMs: delay });
+  const headers = () => ({ authorization: `Bearer ${service.accessToken}` });
+  const command = async (body: Record<string, unknown>) =>
+    expect(
+      (await postJson(`${service.origin}/api/hierarchy/commands`, body, headers())).status,
+    ).toBe(200);
+  const setSharing = async (enabled: boolean) =>
+    expect((await postJson(`${service.origin}/api/sharing`, { enabled }, headers())).status).toBe(
+      200,
+    );
+  const connect = (cookie?: string) => {
+    const socket = new WebSocket(
+      service.origin.replace("http:", "ws:") + PROJECT_EVENTS_PATH,
+      cookie === undefined
+        ? [PROJECT_EVENTS_SUBPROTOCOL, `squillpad-token.${service.accessToken}`]
+        : [PROJECT_EVENTS_SUBPROTOCOL],
+      cookie === undefined ? {} : { headers: { cookie }, localAddress: "127.0.0.2" },
+    );
+    const events: ProjectEvent[] = [];
+    socket.on("message", (data) => {
+      if (!Buffer.isBuffer(data)) throw new Error("Expected a text project event");
+      events.push(JSON.parse(data.toString()) as ProjectEvent);
+    });
+    onTestCleanup(() => socket.terminate());
+    return { socket, events };
+  };
+
+  // Normal mode never turns sharing off, and host activity has no effect on the deadline.
+  await pause(delay * 2);
+  expect(service.sharing()).toMatchObject({ available: true, enabled: true });
+  const host = connect();
+  // A remote reader on Home has a project connection but no page sockets.
+  const reader = await registerProfile(service.origin, service.accessToken!, "reader");
+  const remote = connect(reader);
+  await eventually(() => service.sharing().connectedLanBrowsers === 1);
+  await command({ action: "update-efficiency-mode", enabled: true });
+  await pause(delay * 2);
+  expect(service.sharing()).toMatchObject({ enabled: true, connectedClients: 0 });
+
+  const left = Date.now();
+  remote.socket.terminate();
+  await eventually(() => !service.sharing().enabled);
+  expect(Date.now() - left).toBeGreaterThanOrEqual(delay - 20);
+  expect(service.sharing()).toMatchObject({ enabled: false, connections: [] });
+  await eventually(() =>
+    host.events.some((event) => !event.initial && event.domains.includes("sharing")),
+  );
+  expect(host.socket.readyState).toBe(WebSocket.OPEN);
+  // Host editing and saving continue with sharing off.
+  await command({ action: "rename-page", sectionId, pageId, title: "Still local" });
+
+  // Each manual re-enable starts a fresh period.
+  await setSharing(true);
+  const enabled = Date.now();
+  await eventually(() => !service.sharing().enabled);
+  expect(Date.now() - enabled).toBeGreaterThanOrEqual(delay - 20);
+
+  // Turning Efficiency mode off cancels the deadline and does not re-enable sharing.
+  await command({ action: "update-efficiency-mode", enabled: false });
+  expect(service.sharing().enabled).toBe(false);
+  await setSharing(true);
+  await pause(delay * 2);
+  expect(service.sharing().enabled).toBe(true);
+  await command({ action: "update-efficiency-mode", enabled: true });
+  await service.close();
+
+  // The stored default still controls startup, and the countdown starts from boot.
+  service = await startService({ projectPath: root, lanAutoOffDelayMs: delay });
+  expect(service.sharing().enabled).toBe(true);
+  await eventually(() => !service.sharing().enabled);
+  await command({ action: "update-lan-sharing-default", enabled: false });
+  await service.close();
+  service = await startService({ projectPath: root, lanAutoOffDelayMs: delay });
+  expect(service.sharing()).toMatchObject({ enabled: false, defaultEnabled: false });
+  await setSharing(true);
+  await eventually(() => !service.sharing().enabled);
+});

@@ -42,6 +42,7 @@ apps/:
       main.ts: Node host entry point
       index.ts: Host service public exports
       host-service.ts: Host and project lifecycle, LAN access, and personal task clearing deadlines
+      lan-auto-off.ts: Efficiency-mode deadline that turns off LAN sharing with no remote browsers
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups including templates, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
