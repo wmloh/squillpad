@@ -1,5 +1,11 @@
 import { afterEach, expect, it } from "vitest";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  applyTodoCommand,
+  DEFAULT_PROFILE_SETTINGS,
+  EMPTY_TODO,
+  type ProfileSettingsRecord,
+} from "@squillpad/core-model";
 import { request as httpRequest } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -22,6 +28,54 @@ async function startService(options: HostServiceOptions) {
   onTestCleanup(() => service.close());
   return service;
 }
+
+it("archives overdue personal tasks on host startup without opening To-Do", async () => {
+  const { root, session } = await disposableProject();
+  await session.close();
+  const groupId = "00000000-0000-4000-8000-000000000001";
+  const id = "00000000-0000-4000-8000-000000000002";
+  const at = "2025-01-01T00:00:00.000Z";
+  let todo = applyTodoCommand(
+    EMPTY_TODO,
+    { action: "create-group", id: groupId, name: "Personal" },
+    at,
+  );
+  todo = applyTodoCommand(
+    todo,
+    {
+      action: "schedule",
+      groupId,
+      schedule: { frequency: "daily", day: 0, time: "12:00", timezone: "UTC" },
+    },
+    at,
+  );
+  todo = applyTodoCommand(
+    todo,
+    { action: "create-task", groupId, id, title: "Old task", description: "" },
+    at,
+  );
+  todo = applyTodoCommand(todo, { action: "status", groupId, id, status: "done" }, at);
+  await mkdir(join(root, "profiles"), { recursive: true });
+  const file = join(root, "profiles", "alice.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      schemaVersion: 1,
+      username: "alice",
+      settings: { ...DEFAULT_PROFILE_SETTINGS, todo },
+    }),
+  );
+  await startService({ port: 0, projectPath: root });
+  await expect
+    .poll(async () => {
+      const record = JSON.parse(await readFile(file, "utf8")) as ProfileSettingsRecord;
+      return record.settings.todo?.groups[groupId]?.tasks[id]?.history;
+    })
+    .toMatchObject([
+      { kind: "done", at },
+      { kind: "cleared", reason: "scheduled" },
+    ]);
+});
 
 it("opens declined migrations with saved content, no editing, and no live rooms", async () => {
   const { root, session, sectionId, pageId } = await disposableProject();

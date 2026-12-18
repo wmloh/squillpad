@@ -4,6 +4,10 @@ import { basename, join, resolve } from "node:path";
 
 import {
   DEFAULT_PROFILE_SETTINGS,
+  EMPTY_TODO,
+  applyTodoCommand,
+  clearScheduledTodo,
+  type TodoData,
   isProfileSettings,
   isProfileUsername,
   readKeyboardPanSpeedMultiplier,
@@ -106,7 +110,11 @@ export class ProfileSettingsStore {
       assertProfileUsername(username);
       assertProfileSettings(settings);
       const previous = this.#profiles.get(username);
-      const next = cloneProfileSettings(settings);
+      const { todo: _todo, ...preferences } = settings;
+      const next = cloneProfileSettings({
+        ...preferences,
+        ...(previous?.todo === undefined ? {} : { todo: previous.todo }),
+      });
       this.#profiles.set(username, next);
       try {
         await this.#persist(username, next);
@@ -137,6 +145,35 @@ export class ProfileSettingsStore {
       }
       return cloneProfileSettings(next);
     });
+  }
+
+  /** Mutates task state independently of preference updates. */
+  updateTodo(
+    username: string,
+    command?: unknown,
+    fallback = DEFAULT_PROFILE_SETTINGS,
+  ): Promise<TodoData> {
+    return this.#exclusive(async () => {
+      assertProfileUsername(username);
+      const current = this.#profiles.get(username) ?? fallback;
+      const before = current.todo ?? EMPTY_TODO;
+      const at = new Date().toISOString();
+      const cleared = clearScheduledTodo(before, at);
+      const todo = command === undefined ? cleared : applyTodoCommand(cleared, command, at);
+      if (todo !== before) {
+        const next = { ...current, todo };
+        assertProfileSettings(next);
+        await this.#persist(username, next);
+        this.#profiles.set(username, next);
+      }
+      return structuredClone(todo);
+    });
+  }
+
+  async clearScheduledTodos(): Promise<void> {
+    for (const [username, settings] of this.#profiles) {
+      if (settings.todo !== undefined) await this.updateTodo(username);
+    }
   }
 
   /** Waits for all atomic profile writes already queued by this host. */
@@ -213,6 +250,7 @@ function mergeProfileSettings(
   const {
     favoritePageIds: _importedFavorites,
     homeBoardPins: _importedPins,
+    todo: _importedTodo,
     ...imported
   } = importedSettings;
   const { favoritePageIds, homeBoardPins, ...currentPortable } = current;
@@ -270,6 +308,7 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
     },
     keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
     ...optionalFavorites(settings.favoritePageIds),
+    ...(settings.todo === undefined ? {} : { todo: structuredClone(settings.todo) }),
     ...(settings.homeBoardPins === undefined
       ? {}
       : { homeBoardPins: structuredClone(settings.homeBoardPins) }),

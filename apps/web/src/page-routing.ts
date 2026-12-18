@@ -11,10 +11,18 @@ export function resolveSelection(hierarchy: NotebookHierarchy, candidate: Select
   const parsedRoute = parsePageRoute(location.hash);
   const route = parsedRoute.projectId === hierarchy.notebook.projectId ? parsedRoute : {};
   const stored = readStoredSelection(hierarchy.notebook.projectId);
+  if (route.todo === true) {
+    const { sectionId } = homeSelection(hierarchy, candidate.sectionId ?? stored.sectionId);
+    return { ...(sectionId === undefined ? {} : { sectionId }), todo: true };
+  }
   if (route.home === true) {
     return homeSelection(hierarchy, candidate.sectionId ?? stored.sectionId);
   }
   for (const selection of [route, candidate, stored]) {
+    if (selection.todo === true) {
+      const { sectionId } = homeSelection(hierarchy, selection.sectionId);
+      return { ...(sectionId === undefined ? {} : { sectionId }), todo: true };
+    }
     if (selection.home === true) return homeSelection(hierarchy, selection.sectionId);
     const section = hierarchy.sections.find((item) => item.manifest.id === selection.sectionId);
     if (section === undefined) continue;
@@ -47,6 +55,8 @@ function defaultPageId(section: NotebookSection): string | undefined {
 }
 
 export function parsePageRoute(hash: string): PageRoute {
+  const todo = /^#\/projects\/([0-9a-f-]+)\/todo$/.exec(hash)?.[1];
+  if (todo !== undefined) return { projectId: todo, todo: true };
   const home = /^#\/projects\/([0-9a-f-]+)\/home$/.exec(hash)?.[1];
   if (home !== undefined) return { projectId: home, home: true };
   const match = /^#\/projects\/([0-9a-f-]+)\/sections\/([0-9a-f-]+)\/pages\/([0-9a-f-]+)$/.exec(
@@ -61,6 +71,7 @@ export function parsePageRoute(hash: string): PageRoute {
 }
 
 export function pageRoute(projectId: string, selection: Selection): string {
+  if (selection.todo === true) return `#/projects/${projectId}/todo`;
   if (selection.home === true) return homeRoute(projectId);
   return selection.sectionId !== undefined && selection.pageId !== undefined
     ? `#/projects/${projectId}/sections/${selection.sectionId}/pages/${selection.pageId}`
@@ -76,6 +87,7 @@ function readStoredSelection(projectId: string): Selection {
       ...(typeof record.sectionId === "string" ? { sectionId: record.sectionId } : {}),
       ...(typeof record.pageId === "string" ? { pageId: record.pageId } : {}),
       ...(record.home === true ? { home: true } : {}),
+      ...(record.todo === true ? { todo: true } : {}),
     };
   } catch {
     return {};
@@ -97,4 +109,8 @@ export function homeRoute(projectId: string): string {
 /** Opens the notebook dashboard through the route, so Back returns to the previous page. */
 export function navigateToHome(projectId: string): void {
   location.hash = homeRoute(projectId);
+}
+
+export function navigateToTodo(projectId: string): void {
+  location.hash = pageRoute(projectId, { todo: true });
 }

@@ -10,6 +10,7 @@ import {
   isProfileSettings,
   readKeyboardPanSpeedMultiplier,
   type ProfileDrawingPalettes,
+  type TodoData,
   type ProfileSettings,
   type ProfileSettingsExport,
   type ProfileSettingsRecord,
@@ -442,7 +443,7 @@ export class AuthenticationService {
       }
       const saved = await this.#profileSettings.save(username, settings);
       await this.#persistLegacyProfilePreferences(username, account, saved);
-      return saved;
+      return cloneProfileSettings(saved);
     });
   }
 
@@ -462,7 +463,22 @@ export class AuthenticationService {
       }
       const saved = await this.#profileSettings.merge(username, settings);
       await this.#persistLegacyProfilePreferences(username, account, saved);
-      return saved;
+      return cloneProfileSettings(saved);
+    });
+  }
+
+  async updateTodo(
+    request: IncomingMessage,
+    expectedUsername: string | undefined,
+    command?: unknown,
+  ): Promise<TodoData> {
+    return this.#exclusive(async () => {
+      const username = this.#requireProfileUsername(request, expectedUsername);
+      if (this.#profileSettings === undefined)
+        throw new AuthenticationError(503, "Task storage is unavailable");
+      const account = this.#document.accounts.find((candidate) => candidate.username === username);
+      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
+      return this.#profileSettings.updateTodo(username, command, this.#profileSettingsFor(account));
     });
   }
 
@@ -473,7 +489,11 @@ export class AuthenticationService {
 
   /** Lists every settings-only profile available in the synchronized project. */
   listProfileSettings(): readonly ProfileSettingsRecord[] {
-    return this.#profileSettings?.list() ?? [];
+    return (
+      this.#profileSettings
+        ?.list()
+        .map((record) => ({ ...record, settings: cloneProfileSettings(record.settings) })) ?? []
+    );
   }
 
   async resetPassword(usernameInput: string, password: string): Promise<void> {
@@ -846,8 +866,9 @@ function validDate(value: string): boolean {
 }
 
 function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
+  const { todo: _todo, ...preferences } = settings;
   return {
-    ...settings,
+    ...preferences,
     application: { ...settings.application },
     drawing: {
       ...settings.drawing,

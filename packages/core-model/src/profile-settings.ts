@@ -1,3 +1,4 @@
+import { isTodoData, type TodoData } from "./todo.js";
 import {
   serializeCanonicalJson,
   BOARD_CARD_PRIORITIES,
@@ -125,6 +126,7 @@ export interface ProfileSettings {
    */
   readonly favoritePageIds?: readonly string[];
   readonly homeBoardPins?: readonly HomeBoardPin[];
+  readonly todo?: TodoData;
   /** Keyboard shortcut changes from the defaults; optional, and absent means all defaults. */
   readonly keyboardShortcuts?: ShortcutOverrides;
 }
@@ -192,6 +194,7 @@ export function createProfileSettingsExport(settings: ProfileSettings): ProfileS
   const {
     favoritePageIds: _favoritePageIds,
     homeBoardPins: _homeBoardPins,
+    todo: _todo,
     ...portable
   } = settings;
   return {
@@ -221,7 +224,7 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
     ["application", "drawing", "drawingPalettes", "palmRejection", "toolbarHeight"],
     "$",
     issues,
-    ["favoritePageIds", "homeBoardPins", "keyboardPanSpeedMultiplier", "keyboardShortcuts"],
+    ["favoritePageIds", "homeBoardPins", "keyboardPanSpeedMultiplier", "keyboardShortcuts", "todo"],
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -264,6 +267,9 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
       path: "$.homeBoardPins",
       message: "must list valid, distinct board pins and filters",
     });
+  }
+  if (value.todo !== undefined && !isTodoData(value.todo)) {
+    issues.push({ path: "$.todo", message: "must contain valid personal task groups" });
   }
   return result<ProfileSettings>(value, issues);
 }

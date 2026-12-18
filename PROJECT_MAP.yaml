@@ -14,6 +14,7 @@ apps/:
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
+      TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules and archive
       "{NotebookHome,HomePinnedBoards}.tsx": Home dashboard with pinned board tabs and card filters, recent changes, shortcuts and create actions
       "{useNotebookDashboard,useHomeBoardPins}.ts": Home activity, pinned board contents and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
@@ -38,7 +39,7 @@ apps/:
     src/:
       main.ts: Node host entry point
       index.ts: Host service public exports
-      host-service.ts: Host and project lifecycle, including the LAN or loopback listen address and the LAN hello identification
+      host-service.ts: Host and project lifecycle, LAN access, and scheduled personal task clearing
       app.ts: HTTP server, central request checks, and route table
       http/: Request parsing, authorization, route groups including templates, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
@@ -54,6 +55,7 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
+      todo.ts: Personal task records, lifecycle commands and calendar clearing
       kanban-board.ts: Kanban board layout, order keys, Done column and WIP limits, card details and chips, edits and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
@@ -80,7 +82,7 @@ packages/:
       hierarchy.ts: Section and page filesystem operations, including pages from templates and recycle bin delete, restore and purge
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
-      "{profile-settings,diagnostics}.ts": Profile persistence and storage maintenance
+      "{profile-settings,diagnostics}.ts": Profile preferences and personal task persistence, and storage maintenance
       notebook-health.ts: Per-page element and byte estimates, shared images and issue detection from canonical files
   synchronization/:
     src/:

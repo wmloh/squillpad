@@ -65,8 +65,9 @@ import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { useAppShortcuts, type AppShortcutHandlers } from "./useAppShortcuts";
 import { isPageHidden, listedPages } from "./hierarchy-visibility";
 import { loadTemplate, loadTemplateAsset } from "./template-api";
-import { navigateToHome, navigateToPage } from "./page-routing";
+import { navigateToHome, navigateToPage, navigateToTodo } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
+import { TodoWorkspace } from "./TodoWorkspace";
 import { useNotebookDashboard } from "./useNotebookDashboard";
 import { useHomeBoardPins } from "./useHomeBoardPins";
 import { useProfilePreferences } from "./useProfilePreferences";
@@ -520,7 +521,11 @@ export function App() {
     saveProfilePins: saveProfileHomeBoardPins,
     readOnly: clientReadOnly,
   });
-  const dashboard = useNotebookDashboard(hierarchy, selectedPage === undefined, homeBoards.pins);
+  const dashboard = useNotebookDashboard(
+    hierarchy,
+    selectedPage === undefined && selection.todo !== true,
+    homeBoards.pins,
+  );
   /** An element or board card to center once its page is ready. */
   const pendingElementRevealRef = useRef<{
     readonly pageId: string;
@@ -1400,7 +1405,10 @@ export function App() {
         navigationDisabled={navigationDisabled}
         theme={applicationPreferences.theme}
         pageShortcuts={pageShortcuts}
-        homeActive={selectedPage === undefined}
+        homeActive={selectedPage === undefined && selection.todo !== true}
+        todoActive={selection.todo === true}
+        todoAvailable={authenticatedUsername !== undefined && !clientReadOnly}
+        onOpenTodo={() => navigateToTodo(hierarchy.notebook.projectId)}
         onOpenHome={openHome}
         recycleBin={{
           detailsRef: recycleBinRef,
@@ -1509,7 +1517,13 @@ export function App() {
         <PageLinkContext.Provider value={pageLinkServices}>
           <KanbanBoardContext.Provider value={boardServices}>
             <MarkdownTemplateContext.Provider value={markdownTemplateServices}>
-              {selectedPage === undefined ? (
+              {selection.todo === true ? (
+                <TodoWorkspace
+                  key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
+                  username={authenticatedUsername}
+                  disabled={clientReadOnly}
+                />
+              ) : selectedPage === undefined ? (
                 <NotebookHome
                   hierarchy={hierarchy}
                   selectedSection={selectedSection}

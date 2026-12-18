@@ -181,6 +181,9 @@ export interface AppNavigationProps {
   /** True while the notebook dashboard is shown instead of a page. */
   readonly homeActive: boolean;
   readonly onOpenHome: () => void;
+  readonly todoActive: boolean;
+  readonly todoAvailable: boolean;
+  readonly onOpenTodo: () => void;
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
   readonly onCreateBoundedPage: () => void;
@@ -243,6 +246,9 @@ export function AppNavigation({
   onCreateBoundedPage,
   homeActive,
   onOpenHome,
+  todoActive,
+  todoAvailable,
+  onOpenTodo,
   onRenameSection,
   onSectionColorChange,
   onSetIcon,
@@ -1045,6 +1051,29 @@ export function AppNavigation({
                 className="navigation-home__icon"
               />
               Home
+            </button>
+            <button
+              className={`navigation-todo__button${todoActive ? " is-active" : ""}`}
+              type="button"
+              aria-current={todoActive ? "page" : undefined}
+              disabled={navigationDisabled || !todoAvailable}
+              onClick={() => {
+                onOpenTodo();
+                if (navigationOverlay) onCloseNavigation({ restoreFocus: true });
+              }}
+            >
+              <svg
+                className="navigation-home__icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <path d="m7 12 3 3 7-7" />
+              </svg>
+              To-Do
             </button>
           </div>
           <PageShortcuts

@@ -202,6 +202,28 @@ async function handleProfileSettingsRequest(
     return;
   }
   try {
+    if (request.url === "/api/profile/todo" || request.url?.startsWith("/api/profile/todo?")) {
+      if (request.method === "GET") {
+        sendJson(response, 200, {
+          todo: await authentication.updateTodo(
+            request,
+            new URL(request.url, "http://localhost").searchParams.get("username") ?? undefined,
+          ),
+        });
+        return;
+      }
+      if (request.method === "POST") {
+        const body = await readJsonObject(request, 256 * 1024);
+        sendJson(response, 200, {
+          todo: await authentication.updateTodo(
+            request,
+            requiredString(body, "expectedUsername"),
+            body.command ?? null,
+          ),
+        });
+        return;
+      }
+    }
     if (request.method === "GET" && request.url === "/api/profile/settings") {
       sendJson(response, 200, { settings: authentication.profileSettings(request) });
       return;

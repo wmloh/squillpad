@@ -22,6 +22,7 @@ export interface Selection {
   readonly sectionId?: string;
   readonly pageId?: string;
   readonly home?: true;
+  readonly todo?: true;
 }
 
 export interface PageRoute extends Selection {

@@ -71,6 +71,25 @@ describe("profile settings store", () => {
     );
   });
 
+  it("preserves private tasks across preference writes, imports and reopening", async () => {
+    const root = await temporaryDirectory("squillpad-profile-settings-");
+    const store = await ProfileSettingsStore.open(root);
+    const groupId = "00000000-0000-4000-8000-000000000001";
+    await store.updateTodo("alice", { action: "create-group", id: groupId, name: "Private" });
+    const tasks = await store.updateTodo("alice", {
+      action: "create-task",
+      groupId,
+      id: "00000000-0000-4000-8000-000000000002",
+      title: "Task",
+      description: "",
+    });
+    await store.save("alice", { ...DEFAULT_PROFILE_SETTINGS, toolbarHeight: 56 });
+    await store.merge("alice", DEFAULT_PROFILE_SETTINGS);
+    expect(await store.updateTodo("bob")).toEqual({ groups: {} });
+    const reopened = await ProfileSettingsStore.open(root);
+    expect(await reopened.updateTodo("alice")).toEqual(tasks);
+  });
+
   it("loads legacy profile files with the default arrow-key pan speed", async () => {
     const root = await temporaryDirectory("squillpad-profile-settings-");
     await mkdir(join(root, "profiles"));

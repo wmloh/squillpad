@@ -136,6 +136,7 @@ export function useNotebookHierarchy({
       if (
         route.projectId === current.notebook.projectId &&
         route.home !== true &&
+        route.todo !== true &&
         !containsRoute(current, route)
       ) {
         return;

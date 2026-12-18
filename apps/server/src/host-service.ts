@@ -29,7 +29,7 @@ import { HostSynchronizationService } from "./host-synchronization.js";
 import { projectMaintenanceOptions } from "./notebook-health.js";
 import { RepositorySynchronizationService } from "./repository-synchronization.js";
 import { createAccessToken } from "./security.js";
-import type { StructuredLogger } from "./logging.js";
+import { consoleLogger, type StructuredLogger } from "./logging.js";
 
 export interface HostConnection {
   readonly url: string;
@@ -81,6 +81,8 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
   let profileSettings: ProfileSettingsStore | undefined;
   let synchronization: HostSynchronizationService | undefined;
   let server: ReturnType<typeof createHostServer> | undefined;
+  let todoTimer: ReturnType<typeof setInterval> | undefined;
+  let todoPass: Promise<void> | undefined;
 
   try {
     if (options.projectPath !== undefined) {
@@ -180,6 +182,8 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       closePromise = (async () => {
         let failure: unknown;
         try {
+          clearInterval(todoTimer);
+          await todoPass;
           await repositorySynchronization?.settled();
           await synchronization?.close({ notifyClients });
           await profileSettings?.flush();
@@ -333,6 +337,27 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       sharing = { ...sharing, connections: await makeConnections(actualPort) };
     }
 
+    if (profileSettings !== undefined) {
+      const checkTodo = () => {
+        if (todoPass !== undefined) return;
+        todoPass = profileSettings!
+          .clearScheduledTodos()
+          .catch((error: unknown) => {
+            if (
+              !(error instanceof Error && error.message.includes("Repository snapshot operation"))
+            )
+              (options.logger ?? consoleLogger).warn("todo-scheduled-clear-failed", {
+                error: error instanceof Error ? error.message : String(error),
+              });
+          })
+          .finally(() => {
+            todoPass = undefined;
+          });
+      };
+      checkTodo();
+      todoTimer = setInterval(checkTodo, 30_000);
+      todoTimer.unref();
+    }
     const flush = async (): Promise<void> => {
       await repositorySynchronization?.settled();
       await synchronization?.flush();
@@ -354,6 +379,8 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
       close,
     };
   } catch (error) {
+    clearInterval(todoTimer);
+    await todoPass;
     await synchronization?.close().catch(() => undefined);
     if (server !== undefined) await closeServer(server).catch(() => undefined);
     await session?.close().catch(() => undefined);
