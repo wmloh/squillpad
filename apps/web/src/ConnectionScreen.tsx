@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AuthenticationStatusResponse } from "./app-types";
+import { MoonIcon, SunIcon } from "./AppChrome";
 import { Dropdown } from "./Dropdown";
 import { accessHeaders, clearAccessToken, validateHostUrl } from "./host-access";
 import { requestJson } from "./host-api";
@@ -11,6 +12,7 @@ export interface ConnectionScreenProps {
   readonly onRetry?: () => void;
   readonly transientOperation?: boolean;
   readonly theme?: "light" | "dark";
+  readonly onToggleTheme: () => void;
 }
 
 const NEW_PROFILE = ":new";
@@ -45,6 +47,7 @@ export function ConnectionScreen({
   onRetry,
   transientOperation = false,
   theme = "dark",
+  onToggleTheme,
 }: ConnectionScreenProps) {
   const [hostUrl, setHostUrl] = useState("");
   const [message, setMessage] = useState<string>();
@@ -61,6 +64,7 @@ export function ConnectionScreen({
   const username = creating ? newProfileName.trim().toLowerCase() : selectedProfile;
   const canRegister = authenticationStatus?.canRegister === true;
   const passwordsRequired = authenticationStatus?.passwordsRequired === true;
+  const themeLabel = `Switch to ${theme === "dark" ? "light" : "dark"} mode`;
   const canSubmit = creating
     ? canRegister &&
       PROFILE_NAME_PATTERN.test(username) &&
@@ -203,12 +207,23 @@ export function ConnectionScreen({
   return (
     <main className="connection-screen">
       <section className="connection-card" aria-labelledby="connection-title">
-        <img
-          className="brand-mark"
-          src={theme === "dark" ? "./brand/dark.svg" : "./brand/light.svg"}
-          alt=""
-          aria-hidden="true"
-        />
+        <div className="connection-header">
+          <img
+            className="brand-mark"
+            src={theme === "dark" ? "./brand/dark.svg" : "./brand/light.svg"}
+            alt=""
+            aria-hidden="true"
+          />
+          <button
+            className="theme-toggle"
+            type="button"
+            aria-label={themeLabel}
+            title={themeLabel}
+            onClick={onToggleTheme}
+          >
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          </button>
+        </div>
         <h1 id="connection-title">
           {authentication
             ? "Sign in to this notebook"

@@ -432,7 +432,9 @@ describe("App session and chrome", () => {
   });
 
   it("offers a host URL form with the reason no notebook is open", () => {
-    const root = staticDom(<ConnectionScreen error="No project is open." />);
+    const root = staticDom(
+      <ConnectionScreen error="No project is open." onToggleTheme={() => {}} />,
+    );
 
     expect(root.textContent).toContain("Authorized host URL");
     expect(root.textContent).toContain("No project is open.");
@@ -440,7 +442,7 @@ describe("App session and chrome", () => {
   });
 
   it("waits for profile choices before displaying credential fields", () => {
-    const root = staticDom(<ConnectionScreen authentication />);
+    const root = staticDom(<ConnectionScreen authentication onToggleTheme={() => {}} />);
 
     expect(root.querySelector('label[for="account-profile"]')?.textContent).toBe("Profile");
     expect(root.querySelector('[role="combobox"]:disabled')?.textContent).toBe("Loading profiles…");

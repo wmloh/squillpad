@@ -324,12 +324,27 @@ refreshHostsButton.addEventListener("click", refreshHosts);
 
 const themeButton = document.querySelector("#theme-toggle");
 // Dark is the default; only a saved light choice changes it.
-if (localStorage.getItem("squillpad-manager-theme") === "light")
-  document.documentElement.dataset.theme = "light";
+try {
+  if (localStorage.getItem("squillpad-manager-theme") === "light")
+    document.documentElement.dataset.theme = "light";
+} catch {
+  // Restricted storage keeps the default theme.
+}
+function updateThemeLabel() {
+  const label = `Switch to ${document.documentElement.dataset.theme === "light" ? "dark" : "light"} mode`;
+  themeButton.setAttribute("aria-label", label);
+  themeButton.title = label;
+}
+updateThemeLabel();
 themeButton.addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
   document.documentElement.dataset.theme = next;
-  localStorage.setItem("squillpad-manager-theme", next);
+  updateThemeLabel();
+  try {
+    localStorage.setItem("squillpad-manager-theme", next);
+  } catch {
+    // The theme still changes for this visit.
+  }
 });
 
 if (token === "") setNotice("This project manager URL is missing its session token.", "error");

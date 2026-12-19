@@ -112,6 +112,15 @@ test("supports passwordless profile creation, revocation and first-password setu
     await guest.reload();
     await expect(profiles).toHaveAttribute("data-value", "owner");
     await guest.keyboard.press("Tab");
+    const themeToggle = guest.locator(".connection-header .theme-toggle");
+    await expect(themeToggle).toBeFocused();
+    await expect(themeToggle).toHaveAccessibleName("Switch to light mode");
+    await themeToggle.press("Enter");
+    await expect(guest.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(themeToggle).toHaveAccessibleName("Switch to dark mode");
+    await themeToggle.press("Space");
+    await expect(guest.locator("html")).toHaveAttribute("data-theme", "dark");
+    await guest.keyboard.press("Tab");
     await expect(profiles).toBeFocused();
     expect(await profiles.evaluate((control) => getComputedStyle(control).outlineStyle)).toBe(
       "solid",

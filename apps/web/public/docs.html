@@ -184,6 +184,39 @@
         background: var(--paper);
         text-decoration: none;
       }
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .theme-toggle {
+        display: grid;
+        place-items: center;
+        width: 2.125rem;
+        height: 2.125rem;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 0.4rem;
+        color: var(--ink);
+        background: transparent;
+        cursor: pointer;
+      }
+      .theme-toggle:is(:hover, :focus-visible, :active) {
+        border-color: var(--control-line);
+        background: var(--accent-soft);
+      }
+      .theme-toggle:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .theme-toggle svg {
+        width: 1.15rem;
+        height: 1.15rem;
+      }
+      :root[data-theme="light"] .theme-sun,
+      :root[data-theme="dark"] .theme-moon {
+        display: none;
+      }
       .hero {
         max-width: 47rem;
         margin-bottom: 2.5rem;
@@ -523,7 +556,44 @@
             aria-hidden="true"
           />
         </a>
-        <a class="back-link" href="./">Back to the app</a>
+        <div class="topbar-actions">
+          <button
+            class="theme-toggle"
+            id="theme-toggle"
+            type="button"
+            aria-label="Switch to light mode"
+            title="Switch to light mode"
+          >
+            <svg
+              class="theme-sun"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path
+                d="M12 2.5v2M12 19.5v2M4.58 4.58l1.42 1.42M18 18l1.42 1.42M2.5 12h2M19.5 12h2M4.58 19.42 6 18M18 6l1.42-1.42"
+              />
+            </svg>
+            <svg
+              class="theme-moon"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            >
+              <path d="M20.5 15.2A8.5 8.5 0 0 1 8.8 3.5 8.5 8.5 0 1 0 20.5 15.2Z" />
+            </svg>
+          </button>
+          <a class="back-link" href="./">Back to the app</a>
+        </div>
       </nav>
 
       <nav class="section-nav" aria-label="Guide sections">

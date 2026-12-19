@@ -37,7 +37,7 @@ apps/:
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
-    public/: Built-in help, service worker, and browser assets
+    public/: Built-in guide with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
     src/:
@@ -131,7 +131,7 @@ packages/:
 scripts/:
   project-manager.mjs: Local project discovery, creation with access settings, launching, and network host routes
   network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
-  project-manager-ui/: Project manager browser interface with local projects and network hosts
+  project-manager-ui/: Themed project manager browser interface with local projects and network hosts
   "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
   check-package-boundaries.mjs: Workspace dependency and source import checks
 launchers/: Local project launchers

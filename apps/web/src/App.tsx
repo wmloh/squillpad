@@ -88,6 +88,7 @@ import { TodoWorkspace } from "./TodoWorkspace";
 import { useNotebookDashboard } from "./useNotebookDashboard";
 import { useHomeBoardPins } from "./useHomeBoardPins";
 import { useProfilePreferences } from "./useProfilePreferences";
+import { saveApplicationPreferences } from "./application-preferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { BoundedPageDialog } from "./BoundedPageDialog";
@@ -1045,6 +1046,16 @@ export function App() {
   const appShortcutHandlersRef = useRef<AppShortcutHandlers>({});
   useAppShortcuts(keyboardShortcuts, appShortcutHandlersRef);
 
+  const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
+  const toggleTheme = () => {
+    const preferences = { ...applicationPreferences, theme: nextTheme } as const;
+    setApplicationPreferences(preferences);
+    if (authenticatedUsername === undefined) {
+      // An explicit signed-out choice also persists after an in-place session revocation.
+      saveApplicationPreferences(preferences, window.localStorage);
+    }
+  };
+
   if (loading) {
     return (
       <main className="loading-screen">
@@ -1071,12 +1082,19 @@ export function App() {
   }
 
   if (authenticationRequired)
-    return <ConnectionScreen authentication theme={applicationPreferences.theme} />;
+    return (
+      <ConnectionScreen
+        authentication
+        theme={applicationPreferences.theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
 
   if (hierarchy === undefined)
     return (
       <ConnectionScreen
         theme={applicationPreferences.theme}
+        onToggleTheme={toggleTheme}
         {...(error === undefined ? {} : { error })}
         {...(repositoryOperationError
           ? { onRetry: retryProjectLoad, transientOperation: true }
@@ -1252,12 +1270,6 @@ export function App() {
     );
   };
 
-  const toggleTheme = () => {
-    setApplicationPreferences((current) => ({
-      ...current,
-      theme: current.theme === "light" ? "dark" : "light",
-    }));
-  };
   const exportProjectSettings = async () => {
     if (!hostSessionRef.current || clientReadOnlyRef.current) return;
     setBusy(true);
@@ -1329,7 +1341,6 @@ export function App() {
       }),
     );
   }
-  const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
   const logout = async () => {
     invalidateProfileSession();
     if (hierarchy !== undefined) await clearNotebookPageContent(hierarchy.notebook.projectId);

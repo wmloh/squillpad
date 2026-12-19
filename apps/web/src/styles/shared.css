@@ -47,8 +47,28 @@
   border-radius: var(--ui-radius-card);
   background: var(--app-surface);
 }
-.connection-card .brand-mark {
+.connection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
   margin: 0 0 1rem;
+}
+.connection-card .connection-header .theme-toggle {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--ui-control-height-large);
+  min-height: var(--ui-control-height-large);
+  padding: 0;
+  border: 1px solid transparent;
+  color: var(--app-text);
+  background: transparent;
+}
+.connection-card .connection-header .theme-toggle:is(:hover, :focus-visible, :active) {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
 }
 .connection-card h1 {
   margin: 0 0 0.7rem;

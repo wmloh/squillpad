@@ -22,9 +22,15 @@ const launcherDiagnosticLimit = 16 * 1024;
 const networkHostsFile = join(launcherDirectory, "network-hosts.json");
 
 const contentTypes = {
-  "/": ["index.html", "text/html; charset=utf-8"],
-  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
-  "/styles.css": ["styles.css", "text/css; charset=utf-8"],
+  "/": [join(uiDirectory, "index.html"), "text/html; charset=utf-8"],
+  "/app.js": [join(uiDirectory, "app.js"), "text/javascript; charset=utf-8"],
+  "/styles.css": [join(uiDirectory, "styles.css"), "text/css; charset=utf-8"],
+  "/theme-tokens.css": [
+    join(repositoryRoot, "apps/web/src/styles/tokens.css"),
+    "text/css; charset=utf-8",
+  ],
+  "/brand/light.svg": [join(repositoryRoot, "apps/web/public/brand/light.svg"), "image/svg+xml"],
+  "/brand/dark.svg": [join(repositoryRoot, "apps/web/public/brand/dark.svg"), "image/svg+xml"],
 };
 
 export function parseLauncherHeader(source, launcherFile) {
@@ -495,7 +501,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
       if (request.method === "GET" && contentTypes[requestUrl.pathname] !== undefined) {
         const [file, contentType] = contentTypes[requestUrl.pathname];
-        const body = await readFile(join(uiDirectory, file));
+        const body = await readFile(file);
         response.writeHead(200, {
           "Content-Type": contentType,
           "Cache-Control": "no-store",
