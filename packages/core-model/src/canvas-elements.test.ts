@@ -199,6 +199,41 @@ describe("canvas element model", () => {
     });
   });
 
+  it("resizes source tags horizontally and leaves reference tags unchanged", () => {
+    const source: CanvasElement = {
+      kind: "source-tag",
+      id: MARKDOWN_ID,
+      position: [10, 20],
+      z: 0,
+      tagId: "start",
+    };
+    const reference: CanvasElement = {
+      kind: "tag-reference",
+      id: SHAPE_ID,
+      position: [10, 90],
+      z: 1,
+      target: "start",
+    };
+    const [resized] = resizeElement([source, reference], source.id, {
+      x: 5,
+      y: 50,
+      width: 240,
+      height: 120,
+    });
+    expect(resized).toMatchObject({ position: [5, 20], width: 240 });
+    expect(elementBounds(resized!)).toEqual({ x: 5, y: 20, width: 240, height: 48 });
+    const [compact] = resizeElement([resized!], source.id, {
+      x: 5,
+      y: 20,
+      width: 2,
+      height: 48,
+    });
+    expect(compact).toMatchObject({ width: 76 });
+    expect(
+      resizeElement([reference], reference.id, { x: 0, y: 0, width: 240, height: 48 })[0],
+    ).toBe(reference);
+  });
+
   it("groups mixed Markdown and ink selections for selection and movement", () => {
     const grouped = groupElements([markdown, ink, shape], new Set([MARKDOWN_ID, INK_ID]), GROUP_ID);
     expect(expandGroupedSelection(grouped, new Set([MARKDOWN_ID]))).toEqual(

@@ -11,7 +11,14 @@ import {
   encodeInkPointsBase64,
   InkPointCodecError,
 } from "./ink-point-codec.js";
-import { isSourceTagHeader, isTagId, parseTagTarget } from "./page-tags.js";
+import {
+  isSourceTagColor,
+  isSourceTagHeader,
+  isTagId,
+  parseTagTarget,
+  SOURCE_TAG_MIN_WIDTH,
+  type SourceTagColor,
+} from "./page-tags.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 
 /** Current canonical project schema version. */
@@ -354,6 +361,9 @@ export interface SourceTagCanvasRecord extends CanvasRecordBase {
   readonly kind: "source-tag";
   readonly tagId: string;
   readonly header?: string;
+  readonly color?: SourceTagColor;
+  /** A manually resized world-space width. Missing uses the default header-based width. */
+  readonly width?: number;
 }
 
 /** A link to one source tag: `page-id/tag-id`, or a bare `tag-id` on the same page. */
@@ -550,7 +560,18 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "groupId",
       "locked",
       "header",
+      "color",
+      "width",
     ]);
+    if (value.width !== undefined) {
+      positiveCoordinate(value.width, "$.width", issues);
+      if (typeof value.width === "number" && value.width < SOURCE_TAG_MIN_WIDTH) {
+        issues.push({ path: "$.width", message: `must be at least ${SOURCE_TAG_MIN_WIDTH}` });
+      }
+    }
+    if (value.color !== undefined && !isSourceTagColor(value.color)) {
+      issues.push({ path: "$.color", message: "must be a source tag color" });
+    }
     if (!isTagId(value.tagId)) {
       issues.push({ path: "$.tagId", message: "must be a kebab-case tag ID" });
     }

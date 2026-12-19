@@ -109,9 +109,6 @@ import type {
 
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
-const SAVE_STATUS_POSSIBILITIES = "Saved, Unsaved, Saving, Save failed";
-const SYNCHRONIZATION_STATUS_POSSIBILITIES =
-  "Synced, Connecting, Waiting for a slot, Offline, Sync failed, Host disconnected, Reloading, Page deleted, Host stopped, Signed out";
 let nextPictureInPictureId = 0;
 
 type PendingDeletion =
@@ -1951,27 +1948,27 @@ async function fetchSynchronizationStatus(): Promise<SynchronizationStatusRespon
 function synchronizationStatusDescription(status: SynchronizationStatus): string {
   switch (status) {
     case "connecting":
-      return "Connecting this page to the notebook host.";
+      return "Connecting to the notebook host.";
     case "waiting-for-slot":
-      return "The host has reached its connection limit. This page retries automatically.";
+      return "The host is at its connection limit. Retrying automatically.";
     case "synchronized":
-      return "This page is live with the notebook host.";
+      return "Connected to the notebook host. Page changes sync automatically.";
     case "offline":
-      return "The connection to the host is lost. Edits stay in this browser and sync when it returns.";
+      return "Connection lost. Your edits stay in this browser and sync when the host reconnects.";
     case "error":
-      return "Syncing this page with the host failed. Reload the page if this continues.";
+      return "Unable to sync with the host. Reload the page if the problem continues.";
     case "host-disconnected":
-      return "The host disconnected, so this page is read-only until it reconnects.";
+      return "The host disconnected. This page is read-only until it reconnects.";
     case "project-reloaded":
-      return "The project changed on the host, for example after a snapshot. This page is reloading.";
+      return "Reloading this page after the project changed on the host.";
     case "page-deleted":
-      return "This page was deleted from the notebook.";
+      return "This page has been deleted from the notebook.";
     case "host-stopped":
-      return "The host stopped, so this page is read-only.";
+      return "The host has stopped. This page is read-only.";
     case "session-revoked":
-      return "This profile was signed out. Sign in again to keep editing.";
+      return "You were signed out. Sign in again to continue editing.";
     case "version-mismatch":
-      return "The host runs an older SquillPad version, so this page stopped syncing. Edits stay in this browser and sync after the host is updated and the page reloads.";
+      return "The host needs a SquillPad update. Your edits stay in this browser and sync after the update and page reload.";
   }
 }
 
@@ -1982,9 +1979,9 @@ export function synchronizationStatusTooltip(
 ): string {
   const sharing =
     lanSharingEnabled === false && status === "synchronized"
-      ? "\nLAN sharing is off, so other devices cannot open or edit this notebook."
+      ? "\nLAN sharing is off. Other devices cannot access this notebook."
       : "";
-  return `${synchronizationStatusDescription(status)}${sharing}\nPossible statuses: ${SYNCHRONIZATION_STATUS_POSSIBILITIES}`;
+  return `${synchronizationStatusDescription(status)}${sharing}`;
 }
 
 function saveStatusLabel(status: SaveStatus, dirty = false): string {
@@ -2009,27 +2006,23 @@ export function saveStatusTooltip(
   if (manualSaveActive) {
     description =
       status === "error"
-        ? "The last save to disk failed. Select to try again."
-        : "This page has changes that are not on disk yet. Select to save now, or wait for autosave.";
+        ? "Unable to save to disk. Select to retry."
+        : "Unsaved changes. Select to save now or wait for autosave.";
   } else {
     switch (status) {
       case "saving":
-        description = "Writing this page's changes to disk.";
+        description = "Saving changes to disk.";
         break;
       case "saved":
-        description = dirty
-          ? "This page has changes waiting to be written to disk."
-          : "All changes to this page are on disk.";
+        description = dirty ? "Changes are waiting to be saved." : "All changes saved to disk.";
         break;
       case "error":
-        description = "The last save to disk failed.";
+        description = "Unable to save to disk.";
         break;
     }
     if (lanSharingEnabled === true) {
-      description += "\nWhile LAN sharing is on, changes are saved automatically.";
+      description += "\nSaving is automatic while LAN sharing is on.";
     }
   }
-  return manualSaveActive
-    ? description
-    : `${description}\nPossible statuses: ${SAVE_STATUS_POSSIBILITIES}`;
+  return description;
 }

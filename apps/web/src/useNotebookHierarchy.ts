@@ -4,6 +4,7 @@ import {
   localDateString,
   type CanvasPagePreset,
   type NotebookHierarchy,
+  type SourceTagColor,
 } from "@squillpad/core-model";
 import type { SpatialCanvasHandle } from "@squillpad/ui";
 import type {
@@ -424,6 +425,7 @@ export function useNotebookHierarchy({
       elementId: string,
       tagId: string,
       header: string | undefined,
+      color?: SourceTagColor,
     ) =>
       strictCommand({
         action: "rename-source-tag",
@@ -432,6 +434,7 @@ export function useNotebookHierarchy({
         elementId,
         tagId,
         ...(header === undefined ? {} : { header }),
+        ...(color === undefined ? {} : { color }),
       }),
     [strictCommand],
   );

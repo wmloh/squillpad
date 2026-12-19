@@ -7,6 +7,26 @@ export const PAGE_KEY_METADATA_KEY = "squillpad:page-key";
 export const TAG_ID_MAX_LENGTH = 64;
 /** Longest optional source tag header. */
 export const SOURCE_TAG_HEADER_MAX_LENGTH = 120;
+/** Compact source tag width, enough for the target icon and padding. */
+export const SOURCE_TAG_MIN_WIDTH = 76;
+
+/** Fixed source-tag palette. Missing colors in older records use blue. */
+export const SOURCE_TAG_COLORS = {
+  blue: "#2563eb",
+  teal: "#087e8b",
+  green: "#16803d",
+  amber: "#a15c08",
+  orange: "#c2410c",
+  red: "#c72935",
+  pink: "#be367d",
+  purple: "#7c3aed",
+} as const;
+export type SourceTagColor = keyof typeof SOURCE_TAG_COLORS;
+export const DEFAULT_SOURCE_TAG_COLOR: SourceTagColor = "blue";
+
+export function isSourceTagColor(value: unknown): value is SourceTagColor {
+  return typeof value === "string" && Object.hasOwn(SOURCE_TAG_COLORS, value);
+}
 
 const TAG_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const TAG_TOKEN_PATTERN = /\{\{tag:([^{}\s]*)\}\}/gu;
@@ -132,6 +152,7 @@ export interface TagRegistrySourceTag {
   readonly tagId: string;
   readonly elementId: string;
   readonly header?: string;
+  readonly color?: SourceTagColor;
   readonly position: CanonicalPoint;
   /** Another source tag on the same page won this tag ID; references never resolve here. */
   readonly duplicate?: true;
@@ -167,6 +188,7 @@ export function summarizePageTags(
         tagId: record.tagId,
         elementId: record.id,
         ...(record.header === undefined ? {} : { header: record.header }),
+        ...(record.color === undefined ? {} : { color: record.color }),
         position: record.position,
       });
     } else if (record.kind === "tag-reference") {

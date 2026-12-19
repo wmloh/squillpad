@@ -969,6 +969,10 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.page-shortcuts__content::-webkit-scrollbar {
+  display: none;
 }
 .page-shortcuts__group + .page-shortcuts__group {
   margin-top: var(--ui-space-3);

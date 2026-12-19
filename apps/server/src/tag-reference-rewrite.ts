@@ -1,4 +1,5 @@
 import {
+  isSourceTagColor,
   isSourceTagHeader,
   isTagId,
   pageKeyWinner,
@@ -10,6 +11,7 @@ import {
   TAG_ID_MAX_LENGTH,
   type CanvasRecord,
   type NotebookHierarchy,
+  type SourceTagColor,
   type TagRename,
 } from "@squillpad/core-model";
 import { HierarchyError, type ProjectHierarchyService } from "@squillpad/storage";
@@ -136,6 +138,7 @@ export interface SourceTagEdit {
   readonly tagId: string;
   /** The new header; undefined removes it. */
   readonly header: string | undefined;
+  readonly color?: SourceTagColor;
 }
 
 /**
@@ -155,6 +158,9 @@ export async function editSourceTag(
   }
   if (edit.header !== undefined && !isSourceTagHeader(edit.header)) {
     throw new Error("The header must be one line of up to 120 characters");
+  }
+  if (edit.color !== undefined && !isSourceTagColor(edit.color)) {
+    throw new Error("Unknown source tag color");
   }
   let previous: string | undefined;
   let reached = false;
@@ -181,7 +187,11 @@ export async function editSourceTag(
       records: [
         {
           id: record.id,
-          set: { tagId: edit.tagId, ...(edit.header === undefined ? {} : { header: edit.header }) },
+          set: {
+            tagId: edit.tagId,
+            ...(edit.header === undefined ? {} : { header: edit.header }),
+            ...(edit.color === undefined ? {} : { color: edit.color }),
+          },
           ...(edit.header === undefined ? { unset: ["header"] } : {}),
         },
       ],

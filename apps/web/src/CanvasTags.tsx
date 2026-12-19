@@ -5,11 +5,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
+  DEFAULT_SOURCE_TAG_COLOR,
+  SOURCE_TAG_COLORS,
   isSourceTagHeader,
   isTagId,
   parseTagTarget,
@@ -18,6 +21,7 @@ import {
   suggestTagId,
   TAG_ID_MAX_LENGTH,
   type NotebookHierarchy,
+  type SourceTagColor,
   type TagLookup,
 } from "@squillpad/core-model";
 import {
@@ -62,6 +66,7 @@ type TagDialogRequest =
       readonly elementId: string;
       readonly tagId: string;
       readonly header: string | undefined;
+      readonly color: SourceTagColor | undefined;
       readonly resolve: (draft: SourceTagDraft | undefined) => void;
     }
   | {
@@ -96,6 +101,7 @@ interface CanvasTagOptions {
     elementId: string,
     tagId: string,
     header: string | undefined,
+    color?: SourceTagColor,
   ) => Promise<TagRewriteFailures | undefined>;
   /** Reports references a tag ID change could not update. */
   readonly onTagRewriteFailures: (failures: TagRewriteFailures) => void;
@@ -231,10 +237,7 @@ export function useCanvasTagServices({
     [sectionOf],
   );
   const editSourceTag = useCallback(
-    (
-      pageId: string,
-      tag: { readonly elementId: string; readonly tagId: string; readonly header?: string },
-    ) =>
+    (pageId: string, tag: SourceTagDraft & { readonly elementId: string }) =>
       new Promise<SourceTagDraft | undefined>((resolve) => {
         const section = sectionOf(pageId);
         const page = section?.pages.find((candidate) => candidate.id === pageId);
@@ -250,6 +253,7 @@ export function useCanvasTagServices({
           elementId: tag.elementId,
           tagId: tag.tagId,
           header: tag.header,
+          color: tag.color,
           resolve,
         });
       }),
@@ -362,6 +366,7 @@ export function useCanvasTagServices({
                 elementId: shown.elementId,
                 tagId: shown.tagId,
                 ...(shown.header === undefined ? {} : { header: shown.header }),
+                ...(shown.color === undefined ? {} : { color: shown.color }),
               }
             : undefined
         }
@@ -387,6 +392,7 @@ export function useCanvasTagServices({
                 request.elementId,
                 draft.tagId,
                 draft.header,
+                draft.color,
               );
               request.resolve(undefined);
               if (failures !== undefined) onTagRewriteFailures(failures);
@@ -454,9 +460,7 @@ function SourceTagDialog({
   readonly open: boolean;
   readonly pageId: string | undefined;
   readonly pageKey: string | undefined;
-  readonly editing?:
-    | { readonly elementId: string; readonly tagId: string; readonly header?: string }
-    | undefined;
+  readonly editing?: (SourceTagDraft & { readonly elementId: string }) | undefined;
   readonly disabled?: boolean;
   readonly fallbackFocus: () => HTMLElement | undefined;
   /** May reject with a message to show, keeping the dialog open. */
@@ -469,6 +473,7 @@ function SourceTagDialog({
   const hintId = useId();
   const headerRef = useRef<HTMLInputElement>(null);
   const [header, setHeader] = useState("");
+  const [color, setColor] = useState<SourceTagColor>(DEFAULT_SOURCE_TAG_COLOR);
   const [value, setValue] = useState("");
   const [edited, setEdited] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -498,6 +503,7 @@ function SourceTagDialog({
   useEffect(() => {
     if (!open) return;
     setHeader(editing?.header ?? "");
+    setColor(editing?.color ?? DEFAULT_SOURCE_TAG_COLOR);
     setValue(editing?.tagId ?? "");
     setEdited(editing !== undefined);
     setBusy(false);
@@ -520,7 +526,10 @@ function SourceTagDialog({
             ? `Keep the header to one line of up to ${SOURCE_TAG_HEADER_MAX_LENGTH} characters.`
             : undefined;
   const unchanged =
-    editing !== undefined && value === editing.tagId && trimmedHeader === (editing.header ?? "");
+    editing !== undefined &&
+    value === editing.tagId &&
+    trimmedHeader === (editing.header ?? "") &&
+    color === (editing.color ?? DEFAULT_SOURCE_TAG_COLOR);
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (problem !== undefined || busy || disabled) return;
@@ -533,6 +542,9 @@ function SourceTagDialog({
     try {
       await onSubmit({
         tagId: value,
+        ...(editing === undefined || color !== (editing.color ?? DEFAULT_SOURCE_TAG_COLOR)
+          ? { color }
+          : {}),
         ...(trimmedHeader.length === 0 ? {} : { header: trimmedHeader }),
       });
     } catch (error) {
@@ -610,6 +622,25 @@ function SourceTagDialog({
         >
           {hint}
         </p>
+        <fieldset className="tag-dialog__colors" disabled={disabled || busy}>
+          <legend>Color</legend>
+          <div className="tag-dialog__swatches">
+            {(Object.keys(SOURCE_TAG_COLORS) as SourceTagColor[]).map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-label={name[0]!.toUpperCase() + name.slice(1)}
+                aria-pressed={name === color}
+                title={name[0]!.toUpperCase() + name.slice(1)}
+                className="tag-dialog__swatch"
+                style={{ "--tag-color": SOURCE_TAG_COLORS[name] } as CSSProperties}
+                onClick={() => setColor(name)}
+              >
+                {name === color ? <span aria-hidden="true">✓</span> : null}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <div className="confirmation-dialog__actions">
           <button type="button" onClick={onCancel}>
             Cancel

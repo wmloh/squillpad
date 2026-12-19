@@ -22,6 +22,7 @@ import {
   triangleVertices,
 } from "./shape-geometry.js";
 import { boardLayout, remapBoardIds } from "./kanban-board.js";
+import { SOURCE_TAG_MIN_WIDTH } from "./page-tags.js";
 
 /** A heterogeneous object that participates in the shared page canvas model. */
 export type CanvasElement = CanvasRecord;
@@ -71,6 +72,16 @@ export interface DuplicateElementsResult {
   readonly sourceIds: ReadonlyMap<string, string>;
 }
 
+/** Estimate the initial tag width from its header's rendered font size. */
+export function sourceTagWidth(header: string | undefined, headerFontSize: number): number {
+  return canonicalCoordinate(
+    Math.min(
+      380,
+      Math.max(SOURCE_TAG_MIN_WIDTH, 56 + (header?.length ?? 0) * headerFontSize * 0.625),
+    ),
+  );
+}
+
 /**
  * World-space size of a source tag or reference, estimated from its text so bounds stay
  * deterministic without measuring fonts. Tags scale with the canvas like other objects.
@@ -80,11 +91,10 @@ export function tagElementSize(element: SourceTagCanvasRecord | TagReferenceCanv
   readonly height: number;
 } {
   if (element.kind === "source-tag") {
-    const characters = Math.max(element.header?.length ?? 0, element.tagId.length + 1);
     return {
-      // Room for the pole, padding and swallow-tail beside bold header text.
-      width: canonicalCoordinate(Math.min(380, Math.max(96, 48 + characters * 9))),
-      height: element.header === undefined ? 36 : 56,
+      // Preserve the original automatic width of records saved before resizing was supported.
+      width: element.width ?? sourceTagWidth(element.header, 16),
+      height: 48,
     };
   }
   return {
@@ -458,12 +468,18 @@ export function preserveLockedElements(
 /** Reports whether an element supports rectangular resize handles. */
 export function isResizableElement(
   element: CanvasElement,
-): element is BoardCanvasRecord | ImageCanvasRecord | MarkdownCanvasRecord | ShapeCanvasRecord {
+): element is
+  | BoardCanvasRecord
+  | ImageCanvasRecord
+  | MarkdownCanvasRecord
+  | ShapeCanvasRecord
+  | SourceTagCanvasRecord {
   return (
     element.kind === "board" ||
     element.kind === "image" ||
     element.kind === "markdown" ||
-    element.kind === "shape"
+    element.kind === "shape" ||
+    element.kind === "source-tag"
   );
 }
 
@@ -480,6 +496,12 @@ export function resizeElement(
   }
   return elements.map((element) => {
     if (element.id !== id || !isResizableElement(element)) return element;
+    if (element.kind === "source-tag") {
+      const width = canonicalCoordinate(Math.max(SOURCE_TAG_MIN_WIDTH, bounds.width));
+      const x = canonicalCoordinate(bounds.x);
+      if (x === element.position[0] && width === tagElementSize(element).width) return element;
+      return { ...element, position: [x, element.position[1]], width };
+    }
     const position = [canonicalCoordinate(bounds.x), canonicalCoordinate(bounds.y)] as const;
     if (element.kind === "board") {
       const scale = Math.min(

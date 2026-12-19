@@ -124,7 +124,11 @@ describe("canvas tags", () => {
     const onElementsChange = vi.fn();
     const tags: CanvasTagServices = {
       follow: vi.fn(),
-      createSourceTag: vi.fn(async () => ({ tagId: "intro", header: "Introduction" })),
+      createSourceTag: vi.fn(async () => ({
+        tagId: "intro",
+        header: "Introduction",
+        color: "teal" as const,
+      })),
       createReference: vi.fn(async () => "guide/intro"),
     };
     const canvas = renderCanvas({ elements: [sourceTag], onElementsChange }, tags);
@@ -149,6 +153,7 @@ describe("canvas tags", () => {
       kind: "source-tag",
       tagId: "intro-2",
       header: "Introduction",
+      color: "teal",
     });
 
     await pick("Reference tag…");
@@ -564,6 +569,11 @@ describe("source tag editing", () => {
     expect(inputs[0]!.value).toBe("Introduction");
     expect(inputs[1]!.value).toBe("intro");
     typeInto(inputs[1]!, "overview");
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('.tag-dialog__swatch[aria-label="Purple"]')!
+        .click(),
+    );
     // Page B's two references move with the tag.
     expect(container.querySelector(".tag-dialog")?.textContent).toContain(
       "2 references will be updated",
@@ -586,6 +596,7 @@ describe("source tag editing", () => {
       SOURCE_ID,
       "overview",
       "Introduction",
+      "purple",
     );
     // The host applied the change, so the canvas has nothing to do.
     expect(resolved).toBeUndefined();

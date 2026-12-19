@@ -1,4 +1,9 @@
-import { findTagTokens, parseTagTarget, type TagResolution } from "@squillpad/core-model";
+import {
+  DEFAULT_SOURCE_TAG_COLOR,
+  findTagTokens,
+  parseTagTarget,
+  type TagResolution,
+} from "@squillpad/core-model";
 import {
   createContext,
   useContext,
@@ -12,7 +17,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 
-import { LinkIcon, WarningIcon } from "./CanvasTagViews";
+import { LinkIcon, tagColorStyle, WarningIcon } from "./CanvasTagViews";
 import {
   completeTagToken,
   TagRegistryContext,
@@ -72,6 +77,9 @@ export function TagReferenceChip({
     className: `tag-reference-chip is-${status}`,
     "data-tag-target": target,
     "data-tag-status": status,
+    "data-tag-color":
+      resolved === undefined ? undefined : (resolved.tag.color ?? DEFAULT_SOURCE_TAG_COLOR),
+    style: resolved === undefined ? undefined : tagColorStyle(resolved.tag.color),
     title: tagReferenceTitle(target, resolution, contextPageId),
   };
   if (resolved === undefined || follow === undefined) return <span {...common}>{content}</span>;

@@ -14,6 +14,7 @@ import {
   isNotebookIconValue,
   isPageKey,
   isSectionColor,
+  isSourceTagColor,
   isSynchronizedInkColors,
   MARKDOWN_FONT_SIZE_MAX,
   MARKDOWN_FONT_SIZE_MIN,
@@ -342,14 +343,21 @@ async function handleHierarchyRequest(
             authentication.rewriteTodoDescriptions(rewrite);
     const execute = async () => {
       if (action === "rename-source-tag") {
+        const color = body.color;
+        if (color !== undefined && !isSourceTagColor(color)) {
+          throw new Error("Unknown source tag color");
+        }
+        const pageId = requiredString(body, "pageId");
         const rename = await editSourceTag(hierarchy, synchronization, {
           sectionId: requiredString(body, "sectionId"),
-          pageId: requiredString(body, "pageId"),
+          pageId,
           elementId: requiredString(body, "elementId"),
           // Tag IDs are kebab-case, not the UUIDs that other `...Id` fields hold.
           tagId: typeof body.tagId === "string" ? body.tagId : "",
           header: optionalString(body, "header"),
+          ...(color === undefined ? {} : { color }),
         });
+        synchronization?.tagRegistry.invalidate({ pageIds: [pageId] });
         const result = await hierarchy.load();
         return rename === undefined
           ? result

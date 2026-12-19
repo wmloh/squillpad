@@ -817,6 +817,10 @@
 .markdown-content h1 {
   color: var(--markdown-color-heading1, inherit);
 }
+.markdown-content h2,
+.canvas-source-tag__header {
+  font-size: 1.5em;
+}
 .markdown-content h2 {
   color: var(--markdown-color-heading2, inherit);
 }
@@ -2308,6 +2312,10 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.kanban-card-pane__body::-webkit-scrollbar {
+  display: none;
 }
 .kanban-card-pane__body > :not([data-detail-field="priority"], [data-detail-field="estimate"]) {
   grid-column: 1 / -1;
@@ -2868,79 +2876,54 @@
   color: var(--app-danger);
 }
 
-/* Source tags: world-scaled accent banner flags that scale with the canvas. */
+/* Source tags: filled destination pills that scale with the canvas. */
 .canvas-source-tag {
   position: relative;
   box-sizing: border-box;
   display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
   height: 100%;
+  padding: 0 15px;
+  border: 1px solid color-mix(in srgb, var(--tag-color) 70%, white);
+  border-radius: 999px;
+  background: linear-gradient(
+    135deg,
+    var(--tag-color),
+    color-mix(in srgb, var(--tag-color) 75%, black)
+  );
+  color: white;
+  box-shadow:
+    0 3px 12px color-mix(in srgb, var(--tag-color) 40%, transparent),
+    inset 0 1px 1px rgb(255 255 255 / 20%);
   font-family: var(--app-font-family);
+  font-size: var(--markdown-font-size, var(--type-body-size));
   white-space: nowrap;
-  filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--app-accent-glow) 30%, transparent))
-    drop-shadow(0 4px 8px color-mix(in srgb, var(--app-accent-glow) 22%, transparent));
 }
-.canvas-source-tag__pole {
-  flex: 0 0 4px;
-  margin-right: 2px;
-  border-radius: 2px;
-  background: var(--app-accent-foreground);
-}
-.canvas-source-tag__flag {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: center;
-  gap: 1px;
-  min-width: 0;
-  padding: 0 24px 0 10px;
-  border-radius: 3px 0 0 3px;
-  background: linear-gradient(135deg, var(--app-accent-strong), var(--app-accent));
-  color: var(--app-accent-contrast);
-  /* A swallow-tail banner end. */
-  clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 50%, 100% 100%, 0 100%);
+.canvas-source-tag__icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 .canvas-source-tag__header {
+  min-width: 0;
   overflow: hidden;
-  font-size: 15px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: min(1.2em, 46px);
   text-overflow: ellipsis;
 }
-.canvas-source-tag__id {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  overflow: hidden;
-  font-family: var(--app-font-family-mono);
-  font-size: 12px;
-  line-height: 1.2;
-  opacity: 0.88;
-}
-.canvas-source-tag.is-compact .canvas-source-tag__id {
-  font-size: 13px;
-  font-weight: 600;
-  opacity: 1;
-}
-.canvas-source-tag__warning {
-  flex: none;
-  width: 12px;
-  height: 12px;
-}
-.canvas-source-tag.is-duplicate .canvas-source-tag__flag {
+.canvas-source-tag.is-duplicate {
   background:
-    repeating-linear-gradient(
-      -45deg,
-      transparent 0 6px,
-      color-mix(in srgb, var(--app-accent-contrast) 14%, transparent) 6px 9px
-    ),
-    color-mix(in srgb, var(--app-accent) 55%, var(--app-muted));
+    repeating-linear-gradient(-45deg, transparent 0 6px, rgb(255 255 255 / 16%) 6px 9px),
+    color-mix(in srgb, var(--tag-color) 75%, var(--app-muted));
 }
 .canvas-source-tag.is-arriving::after {
   position: absolute;
   inset: -6px;
-  border: 2px solid var(--app-accent);
-  border-radius: 10px;
+  border: 2px solid var(--tag-color);
+  border-radius: 999px;
   content: "";
   opacity: 0;
   pointer-events: none;
@@ -3032,6 +3015,22 @@
   color: var(--app-danger);
 }
 
+.canvas-tag-reference[data-tag-color] {
+  border-color: color-mix(in srgb, var(--tag-color) 68%, var(--app-surface));
+  background: color-mix(in srgb, var(--tag-color) 13%, var(--app-surface));
+  color: color-mix(in srgb, var(--tag-color) 65%, var(--app-text));
+}
+.canvas-tag-reference[data-tag-color] .canvas-tag-reference__go {
+  color: white;
+  background: var(--tag-color);
+}
+.canvas-tag-reference[data-tag-color] .canvas-tag-reference__go:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tag-color) 80%, black);
+}
+.canvas-tag-reference[data-tag-color] .canvas-tag-reference__go:focus-visible {
+  outline-color: var(--tag-color);
+}
+
 /* Inline `{{tag:...}}` chips in Markdown previews, card text and To-Do tasks. */
 .tag-reference-chip,
 .markdown-content .tag-reference-chip {
@@ -3064,6 +3063,19 @@ a.tag-reference-chip:hover {
 a.tag-reference-chip:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
+}
+.tag-reference-chip[data-tag-color],
+.markdown-content .tag-reference-chip[data-tag-color] {
+  border-color: color-mix(in srgb, var(--tag-color) 68%, var(--app-surface));
+  background: color-mix(in srgb, var(--tag-color) 13%, var(--app-surface));
+  color: color-mix(in srgb, var(--tag-color) 65%, var(--app-text));
+}
+a.tag-reference-chip[data-tag-color]:hover {
+  border-color: var(--tag-color);
+  background: color-mix(in srgb, var(--tag-color) 22%, var(--app-surface));
+}
+a.tag-reference-chip[data-tag-color]:focus-visible {
+  outline-color: var(--tag-color);
 }
 .tag-reference-chip__icon {
   flex: none;

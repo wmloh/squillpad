@@ -358,16 +358,17 @@ describe("App session and chrome", () => {
 
   it("keeps sync, LAN sharing and disk saves distinct in untruncated tooltips", () => {
     const unshared = synchronizationStatusTooltip("synchronized", false);
-    expect(unshared).toContain("live with the notebook host");
+    expect(unshared).toContain("Connected to the notebook host");
     expect(unshared).toContain("LAN sharing is off");
     expect(synchronizationStatusTooltip("synchronized", true)).not.toContain("LAN sharing");
 
     const synchronizationTooltip = synchronizationStatusTooltip("offline");
     const saveTooltip = saveStatusTooltip("saving", false, true, false);
-    expect(synchronizationTooltip).toContain("sync when it returns");
+    expect(synchronizationTooltip).toContain("sync when the host reconnects");
     expect(saveTooltip).toContain("to disk");
     expect(saveTooltip).toContain("LAN sharing is on");
     expect(`${synchronizationTooltip}\n${saveTooltip}`).not.toMatch(/…|\.\.\./);
+    expect(`${synchronizationTooltip}\n${saveTooltip}`).not.toContain("Possible statuses");
   });
 
   it("renders self and duplicate profile presence avatars with hover details", () => {

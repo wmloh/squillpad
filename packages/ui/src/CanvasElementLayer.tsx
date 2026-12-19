@@ -479,6 +479,7 @@ export function CanvasElementLayer({
                 element={element}
                 pageId={pageId}
                 arriving={arrivingTagId === element.id}
+                fontSize={effectiveMarkdownBoxAppearance.fontSize}
               />
             ) : element.kind === "tag-reference" ? (
               <TagReferenceView element={element} pageId={pageId} onFollow={onFollowTag} />
@@ -513,7 +514,9 @@ export function CanvasElementLayer({
                   shapeRotation(element.geometry) !== 0
                     ? element
                     : undefined;
-                const resizeHandles = RESIZE_HANDLES.map((handle) => (
+                const handles: readonly ResizeHandle[] =
+                  element.kind === "source-tag" ? ["e", "w"] : RESIZE_HANDLES;
+                const resizeHandles = handles.map((handle) => (
                   <button
                     key={handle}
                     type="button"

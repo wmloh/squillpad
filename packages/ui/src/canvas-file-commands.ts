@@ -4,6 +4,7 @@ import {
   linearizeMarkdownBlocks,
   type CanvasElement,
   type PageLinkIndex,
+  type TagLookup,
 } from "@squillpad/core-model";
 
 import { blobDataUrl } from "./canvas-clipboard";
@@ -23,6 +24,7 @@ interface FileCommandContext {
   readonly pageId: string;
   /** Converts `[[Page]]` links to and from relative `../<section>/<page>.md` paths when set. */
   readonly pageLinkIndex: PageLinkIndex | undefined;
+  readonly tagLookup?: TagLookup | undefined;
   readonly markdownElements?: readonly CanvasElement[];
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
@@ -134,6 +136,8 @@ async function createVisualExport(context: FileCommandContext) {
     markdownHtml,
     markdownFontSize,
     theme,
+    pageId: context.pageId,
+    ...(context.tagLookup === undefined ? {} : { tagLookup: context.tagLookup }),
     ...(selectedIds === undefined ? {} : { selectedIds }),
     ...(region === undefined ? {} : { region }),
   });

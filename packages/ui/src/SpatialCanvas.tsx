@@ -47,6 +47,8 @@ import {
   CanvasSpatialIndex,
   deleteElements,
   withUniqueSourceTagIds,
+  SOURCE_TAG_MIN_WIDTH,
+  sourceTagWidth,
   type SourceTagCanvasRecord,
   type TagReferenceCanvasRecord,
   detachTextBoxGroupBlock,
@@ -2152,7 +2154,9 @@ function SpatialCanvasImpl(
           ...base,
           kind,
           tagId: draft.tagId,
+          width: sourceTagWidth(draft.header, effectiveMarkdownBoxAppearance.fontSize * 1.5),
           ...(draft.header === undefined ? {} : { header: draft.header }),
+          ...(draft.color === undefined ? {} : { color: draft.color }),
         });
       });
     } else {
@@ -2181,6 +2185,7 @@ function SpatialCanvasImpl(
         elementId,
         tagId: element.tagId,
         ...(element.header === undefined ? {} : { header: element.header }),
+        ...(element.color === undefined ? {} : { color: element.color }),
       })
       .then((draft) => {
         if (
@@ -2193,9 +2198,14 @@ function SpatialCanvasImpl(
         }
         const current = elementsRef.current.find((candidate) => candidate.id === elementId);
         if (current?.kind !== "source-tag" || current.tagId !== draft.tagId) return;
-        if (current.header === draft.header) return;
+        const color = draft.color ?? current.color;
+        if (current.header === draft.header && current.color === color) return;
         const { header: _header, ...rest } = current;
-        const next = { ...rest, ...(draft.header === undefined ? {} : { header: draft.header }) };
+        const next = {
+          ...rest,
+          ...(draft.header === undefined ? {} : { header: draft.header }),
+          ...(color === undefined ? {} : { color }),
+        };
         gestureHistoryRef.current = undefined;
         onElementsChange(
           elementsRef.current.map((candidate) => (candidate.id === elementId ? next : candidate)),
@@ -3406,6 +3416,7 @@ function SpatialCanvasImpl(
               delta,
               resizedElement?.kind === "markdown" ? 72 : 24,
               keepAspect,
+              resizedElement?.kind === "source-tag" ? SOURCE_TAG_MIN_WIDTH : 24,
             );
       updateGeometryPreview({
         kind: "resize",
@@ -4756,6 +4767,7 @@ function SpatialCanvasImpl(
   fileContext.current = () => ({
     pageId,
     pageLinkIndex: pageLinks?.index,
+    tagLookup: tagRegistry?.lookup,
     markdownElements: allElements,
     elements: view.display(elementsRef.current),
     sources: sourcesRef.current,
@@ -5812,8 +5824,8 @@ function resizeBoundsForHandle(
   delta: Point,
   minimumHeight: number,
   keepAspect = false,
+  minimumWidth = 24,
 ): CanvasBounds {
-  const minimumWidth = 24;
   if (keepAspect && bounds.width > 0 && bounds.height > 0) {
     return proportionalBoundsForHandle(
       bounds,

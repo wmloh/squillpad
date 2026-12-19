@@ -2266,6 +2266,47 @@
   margin-right: auto;
 }
 /* Tag dialogs: the reference target's page and tag suggestions. */
+.tag-dialog__colors {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tag-dialog__colors legend {
+  padding: 0;
+  color: var(--app-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.tag-dialog__swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 6px 2px 2px;
+}
+.tag-dialog button.tag-dialog__swatch {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--tag-color) 70%, white);
+  border-radius: 999px;
+  background: var(--tag-color);
+  color: white;
+  font-size: 17px;
+  font-weight: 700;
+}
+.tag-dialog button.tag-dialog__swatch:hover:not(:disabled),
+.tag-dialog button.tag-dialog__swatch[aria-pressed="true"] {
+  outline: 2px solid var(--app-text);
+  outline-offset: 2px;
+}
+.tag-dialog button.tag-dialog__swatch:focus-visible {
+  outline: 2px solid var(--app-accent-foreground);
+  outline-offset: 3px;
+}
+
 .tag-dialog__target {
   font-family: var(--app-font-family-mono);
 }

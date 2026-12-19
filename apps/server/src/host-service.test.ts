@@ -674,7 +674,7 @@ it("publishes page IDs and source tags through the tag registry and its event do
   expect(await description()).toBe("Read {{tag:guide/start}} then {{tag:start}}");
 
   // Renaming the source tag moves bare references on its page and qualified ones elsewhere.
-  const rename = (tagId: string, header?: string) =>
+  const rename = (tagId: string, header?: string, color?: string) =>
     command({
       action: "rename-source-tag",
       sectionId,
@@ -682,11 +682,16 @@ it("publishes page IDs and source tags through the tag registry and its event do
       elementId: "00000000-0000-4000-8000-0000000000f1",
       tagId,
       ...(header === undefined ? {} : { header }),
+      ...(color === undefined ? {} : { color }),
     });
   expect((await rename("Bad ID")).status).toBe(400);
-  expect((await rename("begin")).status).toBe(200);
+  expect((await rename("begin", undefined, "black")).status).toBe(400);
+  expect((await rename("begin", undefined, "purple")).status).toBe(200);
   const renamed = await page();
-  expect(renamed.canvas[0]).toMatchObject({ tagId: "begin" });
+  expect(renamed.canvas[0]).toMatchObject({ tagId: "begin", color: "purple" });
+  expect(await registry()).toMatchObject({
+    pages: [{ pageId, tags: [{ tagId: "begin", color: "purple" }] }],
+  });
   expect(renamed.canvas[0]?.header).toBeUndefined();
   expect(renamed.markdown[markdownRecord().id]).toBe("Go to {{tag:begin}} or {{tag:guide/begin}}");
   expect(await description()).toBe("Read {{tag:guide/begin}} then {{tag:start}}");

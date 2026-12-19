@@ -111,6 +111,17 @@ describe("tag tokens", () => {
 describe("canonical tag records", () => {
   it("validates source tags and references", () => {
     expect(validateCanvasRecord(sourceTag("1", "start", "Start here")).success).toBe(true);
+    expect(validateCanvasRecord({ ...sourceTag("1", "start"), width: 240 }).success).toBe(true);
+    expect(validateCanvasRecord({ ...sourceTag("1", "start"), width: 24 }).success).toBe(false);
+    expect(validateCanvasRecord({ ...sourceTag("1", "start"), color: "purple" }).success).toBe(
+      true,
+    );
+    expect(validateCanvasRecord({ ...sourceTag("1", "start"), color: "black" }).success).toBe(
+      false,
+    );
+    expect(
+      summarizePageTags([{ ...sourceTag("1", "start"), color: "purple" }], {}).sourceTags[0],
+    ).toMatchObject({ color: "purple" });
     expect(validateCanvasRecord({ ...sourceTag("1", "Bad ID") }).success).toBe(false);
     expect(validateCanvasRecord({ ...sourceTag("1", "start"), header: " padded " }).success).toBe(
       false,
@@ -124,6 +135,7 @@ describe("canonical tag records", () => {
       z: 1,
     };
     expect(validateCanvasRecord(reference).success).toBe(true);
+    expect(validateCanvasRecord({ ...reference, width: 240 }).success).toBe(false);
     expect(validateCanvasRecord({ ...reference, target: "a/b/c" }).success).toBe(false);
   });
 

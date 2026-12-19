@@ -1,5 +1,36 @@
 import { expect, gotoStarterPage, openToolbarMenu, test } from "./support";
 
+test("shows concise save and sync status tooltips in both themes", async ({ page }) => {
+  await gotoStarterPage(page);
+  const status = page.getByRole("group", { name: "Notebook status" });
+  const save = status.getByRole("button", { name: "Save status: Saved" });
+  const sync = status.getByText("Synced", { exact: true });
+  const saveTooltip = page.locator("#save-status-tooltip");
+  const syncTooltip = page.locator("#synchronization-status-tooltip");
+
+  for (const theme of ["light", "dark"]) {
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await save.hover();
+    await expect(saveTooltip).toBeVisible();
+    await expect(saveTooltip).toHaveText(
+      "All changes saved to disk. Saving is automatic while LAN sharing is on.",
+    );
+    await sync.hover();
+    await expect(syncTooltip).toBeVisible();
+    await expect(syncTooltip).toHaveText(
+      "Connected to the notebook host. Page changes sync automatically.",
+    );
+    await expect(saveTooltip).toBeHidden();
+    await page.locator(".navigation-footer .theme-toggle").click();
+    await expect(syncTooltip).toBeHidden();
+  }
+
+  await sync.focus();
+  await expect(syncTooltip).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(syncTooltip).toBeHidden();
+});
+
 test("shows the styled tooltip in place of native titles, with shortcuts", async ({ page }) => {
   await gotoStarterPage(page);
   const tooltip = page.locator(".app-tooltip");

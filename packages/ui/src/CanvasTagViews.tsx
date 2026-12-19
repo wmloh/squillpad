@@ -1,20 +1,31 @@
-import type { SourceTagCanvasRecord, TagReferenceCanvasRecord } from "@squillpad/core-model";
+import {
+  DEFAULT_MARKDOWN_FONT_SIZE,
+  DEFAULT_SOURCE_TAG_COLOR,
+  SOURCE_TAG_COLORS,
+  type SourceTagCanvasRecord,
+  type SourceTagColor,
+  type TagReferenceCanvasRecord,
+} from "@squillpad/core-model";
+import type { CSSProperties } from "react";
 
 import { useTagRegistry } from "./tag-registry";
 
 /**
- * A source tag as a world-scaled accent banner flag with its header and `#tag-id`. A tag that
+ * A source tag as a world-scaled filled pill with an optional header. A tag that
  * lost its ID to another source tag on the page shows a duplicate warning.
  */
 export function SourceTagView({
   element,
   pageId,
   arriving = false,
+  fontSize = DEFAULT_MARKDOWN_FONT_SIZE,
 }: {
   readonly element: SourceTagCanvasRecord;
   /** The containing page, to check for duplicates; omitted in static previews. */
   readonly pageId?: string | undefined;
   readonly arriving?: boolean;
+  /** Base rendered Markdown font size, before heading scaling. */
+  readonly fontSize?: number;
 }) {
   const lookup = useTagRegistry();
   const resolution =
@@ -25,22 +36,33 @@ export function SourceTagView({
   const title = duplicate
     ? `Another source tag on this page already uses #${element.tagId}; references go there`
     : `Source tag #${element.tagId}${references > 0 ? ` · ${references} ${references === 1 ? "reference" : "references"}` : ""}`;
+  const color = element.color ?? DEFAULT_SOURCE_TAG_COLOR;
   return (
     <div
       className={`canvas-source-tag${element.header === undefined ? " is-compact" : ""}${duplicate ? " is-duplicate" : ""}${arriving ? " is-arriving" : ""}`}
       data-tag-id={element.tagId}
+      data-tag-color={color}
+      style={{ ...tagColorStyle(color), "--markdown-font-size": `${fontSize}px` } as CSSProperties}
       title={title}
+      aria-label={element.header === undefined ? title : `${element.header} · ${title}`}
     >
-      <span className="canvas-source-tag__pole" aria-hidden="true" />
-      <span className="canvas-source-tag__flag">
-        {element.header === undefined ? null : (
-          <span className="canvas-source-tag__header">{element.header}</span>
-        )}
-        <span className="canvas-source-tag__id">
-          {duplicate ? <WarningIcon className="canvas-source-tag__warning" /> : null}#
-          {element.tagId}
-        </span>
-      </span>
+      {duplicate ? (
+        <WarningIcon className="canvas-source-tag__icon" />
+      ) : (
+        <svg
+          className="canvas-source-tag__icon"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="1.8" fill="currentColor" />
+        </svg>
+      )}
+      {element.header === undefined ? null : (
+        <span className="canvas-source-tag__header">{element.header}</span>
+      )}
     </div>
   );
 }
@@ -77,6 +99,10 @@ export function TagReferenceView({
       className={`canvas-tag-reference${broken ? " is-broken" : ""}`}
       data-tag-target={element.target}
       data-tag-status={resolution?.status ?? "loading"}
+      data-tag-color={
+        resolved === undefined ? undefined : (resolved.tag.color ?? DEFAULT_SOURCE_TAG_COLOR)
+      }
+      style={resolved === undefined ? undefined : tagColorStyle(resolved.tag.color)}
       title={title}
     >
       {broken ? (
@@ -109,6 +135,11 @@ export function TagReferenceView({
       )}
     </div>
   );
+}
+
+/** The shared color used by a source tag, its references, and their theme-aware styles. */
+export function tagColorStyle(color: SourceTagColor = DEFAULT_SOURCE_TAG_COLOR): CSSProperties {
+  return { "--tag-color": SOURCE_TAG_COLORS[color] } as CSSProperties;
 }
 
 export function LinkIcon({ className }: { readonly className: string }) {

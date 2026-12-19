@@ -55,6 +55,7 @@ const sourceTag = (tagId: string, header: string, position: [number, number]) =>
     z: 0,
     tagId,
     header,
+    color: "teal",
   }) as CanvasRecord;
 
 /**
@@ -145,6 +146,7 @@ test("inserts a tag reference with /tag and follows its preview chip at QHD", as
 
   const chip = canvas.locator(".tag-reference-chip");
   await expect(chip).toHaveAttribute("data-tag-status", "resolved");
+  await expect(chip).toHaveAttribute("data-tag-color", "teal");
   await expect(chip).toHaveText("Introduction");
   await chip.click();
   await expect(page).toHaveURL(new RegExp(`/pages/${guideId}$`, "u"));
@@ -233,7 +235,9 @@ test("suggests and follows page-named references in To-Do tasks at UWQHD", async
 
   const chips = page.locator(".todo-task .tag-reference-chip");
   await expect(chips).toHaveText(["Introduction", "intro"]);
+  await expect(chips.first()).toHaveAttribute("data-tag-color", "teal");
   await expect(chips.nth(1)).toHaveAttribute("data-tag-status", "missing-page");
+  await expect(chips.nth(1)).not.toHaveAttribute("data-tag-color");
   await chips.first().click();
   await expect(page).toHaveURL(new RegExp(`/pages/${guideId}$`, "u"));
   await expect.poll(() => offCentre(canvasOf(page), sourceTags(page))).toBeLessThan(3);

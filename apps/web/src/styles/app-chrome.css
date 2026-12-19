@@ -95,6 +95,13 @@
   background: var(--app-glass-dense-surface);
   gap: var(--ui-space-9);
 }
+.section-settings__menu {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.section-settings__menu::-webkit-scrollbar {
+  display: none;
+}
 /* Each storage scope: a heading with its persistence note, titled cards, then transfer buttons. */
 .settings-scope {
   display: grid;

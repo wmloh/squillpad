@@ -1,3 +1,4 @@
+import type { SourceTagColor } from "@squillpad/core-model";
 import { createContext, useContext } from "react";
 
 import { clampZoom, type Camera, type Point } from "./canvas-camera";
@@ -32,6 +33,7 @@ export type TagArrival = {
 export interface SourceTagDraft {
   readonly tagId: string;
   readonly header?: string;
+  readonly color?: SourceTagColor;
 }
 
 /** Tag dialogs and navigation, provided by the application around its page canvas. */
@@ -49,12 +51,12 @@ export interface CanvasTagServices {
   /**
    * Asks for a source tag's new tag ID and header. A changed tag ID is applied by the host, which
    * also rewrites the references that reach the tag, and resolves undefined; so does cancelling.
-   * When only the header changed, resolves the draft for the canvas to apply as an undoable edit.
+   * When only the header or color changed, resolves the draft for the canvas to apply as an undoable edit.
    * Absent when tags cannot be edited.
    */
   readonly editSourceTag?: (
     pageId: string,
-    tag: { readonly elementId: string; readonly tagId: string; readonly header?: string },
+    tag: SourceTagDraft & { readonly elementId: string },
   ) => Promise<SourceTagDraft | undefined>;
   /** Asks for a reference target; resolves undefined when cancelled. */
   readonly createReference?: (pageId: string) => Promise<string | undefined>;

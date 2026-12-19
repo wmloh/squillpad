@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { CanvasElement } from "@squillpad/core-model";
+import {
+  buildTagRegistry,
+  createTagLookup,
+  SOURCE_TAG_COLORS,
+  summarizePageTags,
+  type CanvasElement,
+} from "@squillpad/core-model";
 
 import {
   exportImageAssets,
@@ -64,6 +70,31 @@ describe("visual export", () => {
     expect(exported.svg).toContain("M ");
     expect(exported.svg).toContain('fill="#38245f"');
     expect(exported.svg).toContain("#d9cff0");
+  });
+
+  it("exports colored tag pills and keeps a headerless source ID in its title", () => {
+    const elements: CanvasElement[] = [
+      {
+        kind: "source-tag",
+        id: SHAPE_ID,
+        position: [0, 0],
+        z: 0,
+        tagId: "destination",
+        color: "purple",
+      },
+      { kind: "tag-reference", id: INK_ID, position: [100, 0], z: 1, target: "destination" },
+    ];
+    const tagLookup = createTagLookup(
+      buildTagRegistry(
+        [{ pageId: IMAGE_ID, pageKey: "guide", summary: summarizePageTags(elements, {}) }],
+        1,
+      ),
+    );
+    const { svg } = exportPageToSvg({ elements, tagLookup, pageId: IMAGE_ID });
+    expect(svg).toContain(`height="48" rx="24" fill="${SOURCE_TAG_COLORS.purple}"`);
+    expect(svg).toContain("<title>Source tag #destination</title>");
+    expect(svg).not.toMatch(/<text[^>]*>#destination<\/text>/u);
+    expect(svg).toContain(`stroke:${SOURCE_TAG_COLORS.purple}`);
   });
 
   it("exports rotated boxes about their centers and triangles as polygons", () => {
