@@ -22,6 +22,10 @@ class RepositoryOperationRetryExhaustedError extends Error {
   }
 }
 
+export function isRepositoryOperationInProgress(error: unknown): boolean {
+  return error instanceof RepositoryOperationInProgressError;
+}
+
 export function isRepositoryOperationRetryExhausted(
   error: unknown,
 ): error is RepositoryOperationRetryExhaustedError {

@@ -39,6 +39,7 @@ export interface HistoricalSnapshot {
 }
 
 export const CURRENT_SNAPSHOT_ID = "current";
+const PRUNE_PATH = "/api/repository-sync/history/prune";
 
 export interface SnapshotOption {
   readonly id: string;
@@ -78,6 +79,10 @@ export interface RepositorySynchronizationState {
   readonly note: string;
   readonly busy: boolean;
   readonly error: string | undefined;
+  /** The GitHub commit that failed current validation while the local project passed it. */
+  readonly invalidRemoteCommit: string | undefined;
+  /** Whether a snapshot selected in history failed current validation. */
+  readonly invalidSnapshotSeen: boolean;
   readonly message: string | undefined;
   readonly review: RepositorySnapshotReviewState | undefined;
   readonly confirmation: Confirmation | undefined;
@@ -128,6 +133,8 @@ export interface RepositorySynchronizationState {
   readonly beginOperation: () => () => void;
   readonly run: (path: string, body: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly openHistory: () => void;
+  readonly forcePushInvalidRemote: () => void;
+  readonly pruneInvalidSnapshots: () => void;
   readonly selectSnapshot: (side: "older" | "newer", id: string) => void;
   readonly requestRestore: (commit: CommitSummary, typed?: string) => Promise<void>;
   readonly confirmPending: () => void;
@@ -150,6 +157,8 @@ export function useRepositorySynchronization(
   const [note, setNote] = useState("");
   const [operationCount, setOperationCount] = useState(0);
   const [error, setError] = useState<string>();
+  const [invalidRemoteCommit, setInvalidRemoteCommit] = useState<string>();
+  const [invalidSnapshotSeen, setInvalidSnapshotSeen] = useState(false);
   const [message, setMessage] = useState<string>();
   const [review, setReview] = useState<RepositorySnapshotReviewState>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -209,7 +218,9 @@ export function useRepositorySynchronization(
         }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (cancelled) return;
+        setError(errorMessage(reason));
+        setInvalidRemoteCommit(invalidRemoteCommitOf(reason));
       });
     return () => {
       cancelled = true;
@@ -284,7 +295,9 @@ export function useRepositorySynchronization(
         setNewerSnapshot(newer);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (cancelled) return;
+        setError(errorMessage(reason));
+        if (isInvalidSnapshotError(reason)) setInvalidSnapshotSeen(true);
       })
       .finally(release);
     return () => {
@@ -370,7 +383,9 @@ export function useRepositorySynchronization(
         if (newer === undefined) setPreviewMode("older");
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (cancelled) return;
+        setError(errorMessage(reason));
+        if (isInvalidSnapshotError(reason)) setInvalidSnapshotSeen(true);
       })
       .finally(release);
     return () => {
@@ -442,7 +457,13 @@ export function useRepositorySynchronization(
           setPendingConfirmation({ kind: "request", path, body });
           setConfirmationInput("");
           setMessage(result.message);
+          // The confirmation is shown in the main dialog beneath the history dialog.
+          if (path === PRUNE_PATH) setHistoryOpen(false);
         } else handleResult(result);
+        if (result.outcome !== "confirmation-required") {
+          setInvalidRemoteCommit(undefined);
+          if (path === PRUNE_PATH) setInvalidSnapshotSeen(false);
+        }
         if (path.endsWith("/configure")) {
           const nextStatus = await fetchJson<RepositoryStatus>("/api/repository-sync/status", {
             method: "GET",
@@ -452,12 +473,24 @@ export function useRepositorySynchronization(
         }
       } catch (reason) {
         setError(errorMessage(reason));
+        // A failed force push keeps its button available; other failures report their own state.
+        if (!path.endsWith("/force-push")) setInvalidRemoteCommit(invalidRemoteCommitOf(reason));
       } finally {
         release();
       }
     },
     [beginOperation, handleResult, url],
   );
+
+  const pruneInvalidSnapshots = useCallback(() => {
+    if (busy || reloadRequested) return;
+    void run(PRUNE_PATH, {});
+  }, [busy, reloadRequested, run]);
+
+  const forcePushInvalidRemote = useCallback(() => {
+    if (busy || reloadRequested || invalidRemoteCommit === undefined) return;
+    void run("/api/repository-sync/force-push", { remoteCommit: invalidRemoteCommit });
+  }, [busy, invalidRemoteCommit, reloadRequested, run]);
 
   const loadHistory = useCallback(async () => {
     const release = beginOperation();
@@ -567,6 +600,8 @@ export function useRepositorySynchronization(
     note,
     busy,
     error,
+    invalidRemoteCommit,
+    invalidSnapshotSeen,
     message,
     review,
     confirmation,
@@ -617,6 +652,8 @@ export function useRepositorySynchronization(
     beginOperation,
     run,
     openHistory,
+    forcePushInvalidRemote,
+    pruneInvalidSnapshots,
     selectSnapshot,
     requestRestore,
     confirmPending,
@@ -762,17 +799,44 @@ function previewElementSignature(
   });
 }
 
+/** A failed snapshot request, carrying the GitHub commit when only its format is invalid. */
+class RepositoryRequestError extends Error {
+  readonly invalidRemoteCommit: string | undefined;
+  readonly invalidSnapshot: boolean;
+
+  constructor(message: string, invalidRemoteCommit: string | undefined, invalidSnapshot: boolean) {
+    super(message);
+    this.invalidRemoteCommit = invalidRemoteCommit;
+    this.invalidSnapshot = invalidSnapshot;
+  }
+}
+
 async function fetchJson<T>(path: string, init: RequestInit): Promise<T> {
   const headers = new Headers(accessHeaders());
   if (init.body !== undefined) headers.set("content-type", "application/json");
   const response = await fetch(path, { ...init, headers, cache: "no-store" });
-  const body = (await response.json().catch(() => ({}))) as { readonly error?: unknown } & T;
+  const body = (await response.json().catch(() => ({}))) as {
+    readonly error?: unknown;
+    readonly remoteSnapshotInvalid?: { readonly remoteCommit?: unknown };
+    readonly invalidSnapshot?: unknown;
+  } & T;
   if (!response.ok) {
-    throw new Error(
+    const remoteCommit = body.remoteSnapshotInvalid?.remoteCommit;
+    throw new RepositoryRequestError(
       typeof body.error === "string" ? body.error : `Request failed (${response.status})`,
+      typeof remoteCommit === "string" ? remoteCommit : undefined,
+      body.invalidSnapshot !== undefined,
     );
   }
   return body;
+}
+
+function isInvalidSnapshotError(reason: unknown): boolean {
+  return reason instanceof RepositoryRequestError && reason.invalidSnapshot;
+}
+
+function invalidRemoteCommitOf(reason: unknown): string | undefined {
+  return reason instanceof RepositoryRequestError ? reason.invalidRemoteCommit : undefined;
 }
 
 export function formatTimestamp(value: string): string {

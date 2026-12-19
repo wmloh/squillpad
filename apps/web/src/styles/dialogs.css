@@ -1060,6 +1060,12 @@
   gap: 1rem;
   justify-content: space-between;
 }
+.repository-sync-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--ui-space-6);
+}
 .repository-sync-title-row {
   display: flex;
   align-items: center;
@@ -1112,6 +1118,24 @@
 .repository-sync-dialog button.danger {
   border-color: var(--app-danger);
   color: var(--app-danger);
+}
+.repository-sync-dialog .repository-sync-force-push-button {
+  min-height: var(--ui-control-height-action);
+  padding: 0.35rem 0.65rem;
+  border-color: color-mix(in srgb, var(--app-danger) 78%, var(--app-surface));
+  color: var(--app-surface);
+  background: var(--app-danger);
+  font-weight: var(--type-weight-strong);
+}
+.repository-sync-dialog .repository-sync-force-push-button:hover:not(:disabled),
+.repository-sync-dialog .repository-sync-force-push-button:focus-visible {
+  border-color: var(--app-danger);
+  color: var(--app-surface);
+  background: color-mix(in srgb, var(--app-danger) 86%, var(--app-surface));
+}
+.repository-sync-dialog .repository-sync-force-push-button:focus-visible {
+  outline: 2px solid var(--app-danger);
+  outline-offset: 2px;
 }
 .repository-sync-dialog .repository-sync-close {
   width: 2.2rem;

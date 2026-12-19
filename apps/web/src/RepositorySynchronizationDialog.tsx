@@ -6,6 +6,9 @@ import { SnapshotHistoryView } from "./SnapshotHistory";
 import type { RepositorySynchronizationState } from "./useRepositorySynchronization";
 import { useModalDialog } from "./useModalDialog";
 
+const FORCE_PUSH_PHRASE = "FORCE PUSH";
+const PRUNE_PHRASE = "DELETE INVALID";
+
 interface RepositorySynchronizationDialogProps {
   readonly state: RepositorySynchronizationState;
   readonly theme: "light" | "dark";
@@ -23,6 +26,8 @@ export function RepositorySynchronizationDialogs({
     note,
     busy,
     error,
+    invalidRemoteCommit,
+    invalidSnapshotSeen,
     message,
     review,
     confirmation,
@@ -36,6 +41,8 @@ export function RepositorySynchronizationDialogs({
     beginOperation,
     run,
     openHistory,
+    forcePushInvalidRemote,
+    pruneInvalidSnapshots,
     confirmPending,
     closeSynchronization,
     handleResult,
@@ -66,6 +73,8 @@ export function RepositorySynchronizationDialogs({
 
   if (status === undefined) return null;
 
+  const forcePush = confirmation?.phrase === FORCE_PUSH_PHRASE;
+  const prune = confirmation?.phrase === PRUNE_PHRASE;
   const repositoryLinkDisabled =
     busy || review !== undefined || confirmation !== undefined || reloadRequested;
 
@@ -238,6 +247,17 @@ export function RepositorySynchronizationDialogs({
                   >
                     Snapshot history
                   </button>
+                  {invalidRemoteCommit !== undefined && (
+                    <button
+                      type="button"
+                      className="repository-sync-force-push-button"
+                      title="Replace the GitHub snapshot, which is in an outdated format, with this host's project"
+                      disabled={busy || review !== undefined || reloadRequested}
+                      onClick={forcePushInvalidRemote}
+                    >
+                      Force push to GitHub
+                    </button>
+                  )}
                 </div>
                 <small className="repository-sync-hint">
                   Syncing saves open pages, records a snapshot, and compares it with GitHub. If both
@@ -252,7 +272,11 @@ export function RepositorySynchronizationDialogs({
             <div className="repository-sync-error" role="alert">
               <strong>Sync stopped.</strong>
               <p>{error}</p>
-              <p>Nothing on GitHub was overwritten. Fix the problem, then try again.</p>
+              <p>
+                {invalidRemoteCommit === undefined
+                  ? "Nothing on GitHub was overwritten. Fix the problem, then try again."
+                  : "Nothing on GitHub was overwritten. This project is valid, so you can force push it to replace the GitHub snapshot."}
+              </p>
             </div>
           )}
 
@@ -281,6 +305,13 @@ export function RepositorySynchronizationDialogs({
                     ))}
                   </ul>
                 </>
+              ) : prune ? (
+                <p>
+                  This rewrites snapshot history on this host and on GitHub. The current project
+                  content stays the same.
+                </p>
+              ) : forcePush ? (
+                <p>This replaces the project on GitHub, where other hosts sync from.</p>
               ) : (
                 <p>
                   This replaces the project on this host and on GitHub, where other hosts sync from.
@@ -299,7 +330,7 @@ export function RepositorySynchronizationDialogs({
                 disabled={busy || confirmationInput !== confirmation.phrase}
                 onClick={confirmPending}
               >
-                Replace project
+                {prune ? "Delete invalid snapshots" : forcePush ? "Force push" : "Replace project"}
               </button>
             </section>
           )}
@@ -322,19 +353,32 @@ export function RepositorySynchronizationDialogs({
                 See how the project changed between any two snapshots.
               </p>
             </div>
-            <button
-              ref={historyCloseRef}
-              type="button"
-              className="repository-sync-close"
-              aria-label="Close snapshot history"
-              title="Close"
-              disabled={busy || reloadRequested}
-              onClick={() => {
-                if (!busy && !reloadRequested) setHistoryOpen(false);
-              }}
-            >
-              <RepositorySyncCloseIcon />
-            </button>
+            <div className="repository-sync-header-actions">
+              {invalidSnapshotSeen && (
+                <button
+                  type="button"
+                  className="repository-sync-force-push-button"
+                  title="Check every snapshot and delete those that fail validation from this host and GitHub"
+                  disabled={busy || reloadRequested}
+                  onClick={pruneInvalidSnapshots}
+                >
+                  Delete invalid snapshots
+                </button>
+              )}
+              <button
+                ref={historyCloseRef}
+                type="button"
+                className="repository-sync-close"
+                aria-label="Close snapshot history"
+                title="Close"
+                disabled={busy || reloadRequested}
+                onClick={() => {
+                  if (!busy && !reloadRequested) setHistoryOpen(false);
+                }}
+              >
+                <RepositorySyncCloseIcon />
+              </button>
+            </div>
           </header>
 
           {history === undefined ? (

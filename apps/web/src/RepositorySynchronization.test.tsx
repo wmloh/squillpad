@@ -179,6 +179,66 @@ describe("RepositorySynchronization", () => {
     expect(requestedPaths(fetchMock)).not.toContain("/api/repository-sync/run");
   });
 
+  it("offers a confirmed force push only when the GitHub snapshot alone has an invalid format", async () => {
+    const remoteCommit = "b".repeat(40);
+    const forcePushBodies: unknown[] = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = requestUrl(input);
+      if (path === "/api/repository-sync/status") return jsonResponse(repositoryStatus());
+      if (path === "/api/repository-sync/check") {
+        return jsonResponse(
+          {
+            error: "The GitHub snapshot is not in the current project format.",
+            remoteSnapshotInvalid: { remoteCommit },
+          },
+          400,
+        );
+      }
+      if (path === "/api/repository-sync/force-push") {
+        const body = JSON.parse(requestText(init)) as Record<string, unknown>;
+        forcePushBodies.push(body);
+        return jsonResponse(
+          body.confirmation === "FORCE PUSH"
+            ? { outcome: "synced", message: "Replaced the GitHub snapshot." }
+            : {
+                outcome: "confirmation-required",
+                message: "Type FORCE PUSH to replace the GitHub snapshot.",
+                confirmation: { phrase: "FORCE PUSH", deletedPaths: [] },
+              },
+        );
+      }
+      return jsonResponse({ configured: false });
+    });
+    await renderSynchronization();
+    await settle(10);
+    await openDialog();
+
+    const force = view.querySelector<HTMLButtonElement>(".repository-sync-force-push-button");
+    expect(force?.textContent).toBe("Force push to GitHub");
+    expect(force?.previousElementSibling?.textContent).toBe("Snapshot history");
+    await click(force);
+    await settle();
+    expect(forcePushBodies).toEqual([{ remoteCommit }]);
+    expect(view.querySelector(".repository-sync-confirmation")?.textContent).toContain(
+      "replaces the project on GitHub",
+    );
+
+    await typeInto(
+      view.querySelector<HTMLInputElement>(".repository-sync-confirmation input"),
+      "FORCE PUSH",
+    );
+    await click(
+      view.querySelector<HTMLButtonElement>(".repository-sync-confirmation button.danger"),
+    );
+    await settle();
+    expect(forcePushBodies.at(-1)).toEqual({ remoteCommit, confirmation: "FORCE PUSH" });
+    expect(view.querySelector(".repository-sync-force-push-button")).toBeNull();
+    expect(view.querySelector(".repository-sync-message")?.textContent).toBe(
+      "Replaced the GitHub snapshot.",
+    );
+    expect(requestedPaths(fetchMock)).toContain("/api/repository-sync/check");
+  });
+
   it("shows both snapshots and all three conflict choices in the sync view", async () => {
     const { local, remote } = divergentCommits(
       { message: "Add text box" },
@@ -748,6 +808,71 @@ describe("RepositorySynchronization", () => {
         .filter(([input]) => requestUrl(input) === "/api/repository-sync/history/snapshot")
         .map(([, init]) => JSON.parse(requestText(init)) as unknown),
     ).toContainEqual({ commit: newerCommit.commit, compareTo: olderCommit.commit });
+  });
+
+  it("offers a confirmed deletion of invalid snapshots after one fails to load", async () => {
+    const commit = snapshotCommit({ message: "Outdated snapshot" });
+    const pruneBodies: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = requestUrl(input);
+      if (path === "/api/repository-sync/status") return jsonResponse(repositoryStatus());
+      if (path === "/api/repository-sync/check") return jsonResponse(upToDateCheck());
+      if (path === "/api/repository-sync/comparison") return jsonResponse(changeComparison());
+      if (path === "/api/repository-sync/history") return jsonResponse({ commits: [commit] });
+      if (path === "/api/hierarchy") return jsonResponse(snapshotHierarchy());
+      if (path === "/api/repository-sync/history/snapshot") {
+        return jsonResponse(
+          {
+            error: "This snapshot is not in the current project format.",
+            invalidSnapshot: { commit: commit.commit },
+          },
+          400,
+        );
+      }
+      if (path === "/api/repository-sync/history/prune") {
+        const body = JSON.parse(requestText(init)) as Record<string, unknown>;
+        pruneBodies.push(body);
+        return jsonResponse(
+          body.confirmation === "DELETE INVALID"
+            ? { outcome: "synced", message: "Deleted 1 snapshot that failed validation." }
+            : {
+                outcome: "confirmation-required",
+                message: "Type DELETE INVALID to delete 1 snapshot.",
+                confirmation: { phrase: "DELETE INVALID", deletedPaths: [] },
+              },
+        );
+      }
+      return jsonResponse(snapshotPage());
+    });
+    await renderSynchronization();
+    await settle(10);
+    await openDialog();
+    await click(view.querySelector<HTMLButtonElement>(".repository-sync-history-button"));
+    await settle(10);
+
+    const prune = view.querySelector<HTMLButtonElement>(
+      ".repository-sync-history-dialog .repository-sync-force-push-button",
+    );
+    expect(prune?.textContent).toBe("Delete invalid snapshots");
+    await click(prune);
+    await settle(10);
+    expect(pruneBodies).toEqual([{}]);
+    expect(view.querySelector(".repository-sync-confirmation")?.textContent).toContain(
+      "rewrites snapshot history",
+    );
+
+    await typeInto(
+      view.querySelector<HTMLInputElement>(".repository-sync-confirmation input"),
+      "DELETE INVALID",
+    );
+    await click(
+      view.querySelector<HTMLButtonElement>(".repository-sync-confirmation button.danger"),
+    );
+    await settle();
+    expect(pruneBodies.at(-1)).toEqual({ confirmation: "DELETE INVALID" });
+    expect(view.querySelector(".repository-sync-message")?.textContent).toBe(
+      "Deleted 1 snapshot that failed validation.",
+    );
   });
 
   it("allows restoring the newest Git snapshot when live current content has drifted", async () => {

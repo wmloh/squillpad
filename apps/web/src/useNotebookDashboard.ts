@@ -7,7 +7,10 @@ import type {
   PageActivityEntry,
   PageActivityResponse,
 } from "./app-types";
-import { errorMessage, requestJson } from "./host-api";
+import { errorMessage, isRepositoryOperationInProgress, requestJson } from "./host-api";
+
+/** Delay before Home retries while a snapshot operation pauses notebook requests. */
+const SNAPSHOT_RETRY_MS = 1_000;
 
 export interface NotebookDashboardData {
   readonly activity: readonly PageActivityEntry[] | undefined;
@@ -26,11 +29,13 @@ export function useNotebookDashboard(
   const [boards, setBoards] = useState<readonly NotebookPinnedBoard[]>();
   const [error, setError] = useState<string>();
   const requestRef = useRef(0);
+  const retryTimerRef = useRef<number | undefined>(undefined);
   const projectId = hierarchy?.notebook.projectId;
   const query = new URLSearchParams(pins.map((pin) => ["pin", homeBoardPinKey(pin)])).toString();
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<void> => {
     const request = ++requestRef.current;
+    window.clearTimeout(retryTimerRef.current);
     try {
       const [nextActivity, nextBoards] = await Promise.all([
         requestJson<PageActivityResponse>("/api/hierarchy/activity", { method: "GET" }),
@@ -45,7 +50,13 @@ export function useNotebookDashboard(
       setBoards((current) => sameValue(current, nextBoards.boards));
       setError(undefined);
     } catch (reason) {
-      if (request === requestRef.current) setError(errorMessage(reason));
+      if (request !== requestRef.current) return;
+      // Keep the current dashboard while snapshot work briefly pauses notebook requests.
+      if (isRepositoryOperationInProgress(reason)) {
+        retryTimerRef.current = window.setTimeout(() => void refresh(), SNAPSHOT_RETRY_MS);
+        return;
+      }
+      setError(errorMessage(reason));
     }
   }, [query]);
 
@@ -59,6 +70,7 @@ export function useNotebookDashboard(
     const timer = window.setTimeout(() => void refresh(), 75);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(retryTimerRef.current);
       requestRef.current += 1;
     };
   }, [projectId, refresh, refreshRevision, visible]);

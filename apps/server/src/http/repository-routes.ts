@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type {
-  RepositoryMergePageOverride,
-  RepositorySynchronizationService,
+import {
+  InvalidSnapshotError,
+  RemoteSnapshotFormatError,
+  type RepositoryMergePageOverride,
+  type RepositorySynchronizationService,
 } from "../repository-synchronization.js";
 import type { HostRoute } from "./host-route.js";
 import {
@@ -135,6 +137,15 @@ const commandEndpoints = new Map<string, RepositoryEndpoint>([
     }),
   ],
   [
+    "/api/repository-sync/force-push",
+    withBody((synchronization, body) =>
+      synchronization.forcePublishLocal(
+        requiredString(body, "remoteCommit"),
+        optionalString(body, "confirmation"),
+      ),
+    ),
+  ],
+  [
     "/api/repository-sync/history/snapshot",
     withBody((synchronization, body) =>
       synchronization.historicalSnapshot(
@@ -151,6 +162,12 @@ const commandEndpoints = new Map<string, RepositoryEndpoint>([
         requiredString(body, "sectionId"),
         requiredString(body, "pageId"),
       ),
+    ),
+  ],
+  [
+    "/api/repository-sync/history/prune",
+    withBody((synchronization, body) =>
+      synchronization.pruneInvalidSnapshots(optionalString(body, "confirmation")),
     ),
   ],
   [
@@ -190,7 +207,15 @@ async function handleRepositorySynchronization(
   try {
     sendJson(response, 200, await endpoint(synchronization, request));
   } catch (error) {
-    sendJson(response, 400, { error: errorMessage(error) });
+    sendJson(response, 400, {
+      error: errorMessage(error),
+      ...(error instanceof RemoteSnapshotFormatError
+        ? { remoteSnapshotInvalid: { remoteCommit: error.remoteCommit } }
+        : {}),
+      ...(error instanceof InvalidSnapshotError
+        ? { invalidSnapshot: { commit: error.commit } }
+        : {}),
+    });
   }
 }
 

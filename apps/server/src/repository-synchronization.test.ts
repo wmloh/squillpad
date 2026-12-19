@@ -18,6 +18,8 @@ import {
 } from "@squillpad/storage";
 
 import {
+  InvalidSnapshotError,
+  RemoteSnapshotFormatError,
   RepositorySynchronizationService,
   type RepositorySynchronizationOptions,
 } from "./repository-synchronization.js";
@@ -158,23 +160,32 @@ describe("repository synchronization", () => {
     await expect(service.check()).rejects.toThrow(/canvas\.jsonl/);
   });
 
-  it("checks remote changes without committing or applying them", async () => {
+  it("checks remote changes without committing, applying them or pausing the host", async () => {
     const fixture = await createFixture();
     let flushes = 0;
     let cleanups = 0;
-    const service = fixture.service({
+    let exclusiveOperations = 0;
+    let pausedDuringFlush = false;
+    const service: RepositorySynchronizationService = fixture.service({
       flushCanonical: () => {
         flushes += 1;
+        pausedDuringFlush ||= service.mutationActive;
         return Promise.resolve();
       },
       cleanupOrphanImageAssets: () => {
         cleanups += 1;
         return Promise.resolve();
       },
+      beginExclusiveCanonicalOperation: () => {
+        exclusiveOperations += 1;
+        return Promise.resolve(() => undefined);
+      },
     });
     await service.configure(fixture.remoteUrl);
     flushes = 0;
     cleanups = 0;
+    exclusiveOperations = 0;
+    pausedDuringFlush = false;
 
     const remoteClone = join(fixture.root, "remote-clone");
     await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
@@ -202,13 +213,16 @@ describe("repository synchronization", () => {
       },
     });
     expect(flushes).toBe(1);
-    expect(cleanups).toBe(1);
     await expect(service.comparison()).resolves.toMatchObject({
       outcome: "apply-remote",
       applyRemote: { insertions: 1, deletions: 1 },
     });
     expect(flushes).toBe(2);
-    expect(cleanups).toBe(2);
+    expect({ cleanups, exclusiveOperations, pausedDuringFlush }).toEqual({
+      cleanups: 0,
+      exclusiveOperations: 0,
+      pausedDuringFlush: false,
+    });
     expect((await fixture.session.loadNotebook()).title).toBe("Local project");
   });
 
@@ -598,6 +612,90 @@ describe("repository synchronization", () => {
     ).toBe(localCommit);
     expect(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"])).toBe(localCommit);
     expect((await fixture.session.loadNotebook()).title).toBe("Local truth");
+  });
+
+  it("force pushes over a GitHub snapshot whose format alone is invalid", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    await service.configure(fixture.remoteUrl);
+
+    const remoteClone = join(fixture.root, "invalid-remote-clone");
+    await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
+    await configureIdentity(remoteClone);
+    const remoteNotebook = JSON.parse(
+      await readFile(join(remoteClone, "notebook.json"), "utf8"),
+    ) as Record<string, unknown>;
+    await writeFile(
+      join(remoteClone, "notebook.json"),
+      serializeCanonicalJson({ ...remoteNotebook, retiredField: true }),
+      "utf8",
+    );
+    await git(remoteClone, ["commit", "-am", "Outdated format"]);
+    await git(remoteClone, ["push", "origin", "main"]);
+    const remoteCommit = await gitOutput(remoteClone, ["rev-parse", "HEAD"]);
+
+    const failure = await service.synchronize().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RemoteSnapshotFormatError);
+    expect((failure as RemoteSnapshotFormatError).remoteCommit).toBe(remoteCommit);
+    await expect(service.forcePublishLocal("c".repeat(40), "FORCE PUSH")).rejects.toThrow(
+      "Nothing was pushed",
+    );
+    await expect(service.forcePublishLocal(remoteCommit)).resolves.toMatchObject({
+      outcome: "confirmation-required",
+      confirmation: { phrase: "FORCE PUSH" },
+    });
+
+    await expect(service.forcePublishLocal(remoteCommit, "FORCE PUSH")).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const localHead = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
+    expect(
+      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+    ).toBe(localHead);
+    await expect(service.synchronize()).resolves.toMatchObject({ outcome: "up-to-date" });
+  });
+
+  it("deletes invalid snapshots from local and GitHub history while keeping the rest", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    await service.configure(fixture.remoteUrl);
+    const notebookPath = join(fixture.projectRoot, "notebook.json");
+    const valid = await readFile(notebookPath, "utf8");
+    await writeFile(
+      notebookPath,
+      serializeCanonicalJson({ ...(JSON.parse(valid) as object), retiredField: true }),
+      "utf8",
+    );
+    await git(fixture.projectRoot, ["commit", "-am", "Outdated format"]);
+    const invalidCommit = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
+    await writeFile(notebookPath, valid, "utf8");
+    await git(fixture.projectRoot, ["commit", "-am", "Current format", "-m", "Kept note"]);
+    await git(fixture.projectRoot, ["push", "squillpad-sync", "HEAD:main"]);
+    const before = await gitOutput(fixture.projectRoot, ["log", "--format=%s|%an|%aI", "HEAD"]);
+
+    await expect(service.historicalSnapshot(invalidCommit)).rejects.toBeInstanceOf(
+      InvalidSnapshotError,
+    );
+    await expect(service.pruneInvalidSnapshots()).resolves.toMatchObject({
+      outcome: "confirmation-required",
+      confirmation: { phrase: "DELETE INVALID" },
+    });
+    await expect(service.pruneInvalidSnapshots("DELETE INVALID")).resolves.toMatchObject({
+      outcome: "synced",
+    });
+
+    const after = await gitOutput(fixture.projectRoot, ["log", "--format=%s|%an|%aI", "HEAD"]);
+    expect(after.split("\n")).toEqual(
+      before.split("\n").filter((line) => !line.startsWith("Outdated format")),
+    );
+    expect(await gitOutput(fixture.projectRoot, ["log", "-1", "--format=%b"])).toBe("Kept note");
+    expect(
+      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+    ).toBe(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]));
+    expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
+    await expect(service.pruneInvalidSnapshots()).resolves.toMatchObject({
+      outcome: "up-to-date",
+    });
   });
 
   it("combines independent local and GitHub canvas changes into one published snapshot", async () => {

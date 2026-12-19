@@ -195,6 +195,58 @@ export class GitRepository {
     return withNote({ timestamp, author, message }, body);
   }
 
+  /** Lists the first-parent line ending at `head`, oldest first. */
+  async firstParentLine(head: string): Promise<readonly string[]> {
+    const output = await this.run(["rev-list", "--first-parent", "--reverse", head]);
+    return output.stdout.split("\n").filter((line) => line.length > 0);
+  }
+
+  /** Reads what is needed to recreate a commit on another parent with its identity and message. */
+  async commitSource(commit: string): Promise<{
+    readonly tree: string;
+    readonly message: string;
+    readonly environment: Environment;
+  }> {
+    const output = await this.required(
+      ["show", "--no-patch", "--format=%T%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%B", commit],
+      "Git snapshot metadata is missing",
+    );
+    const [
+      tree,
+      authorName,
+      authorEmail,
+      authorDate,
+      committerName,
+      committerEmail,
+      committerDate,
+      message,
+    ] = output.split("\u001f");
+    if (
+      tree === undefined ||
+      authorName === undefined ||
+      authorEmail === undefined ||
+      authorDate === undefined ||
+      committerName === undefined ||
+      committerEmail === undefined ||
+      committerDate === undefined ||
+      message === undefined
+    ) {
+      throw new Error("Git returned malformed snapshot metadata");
+    }
+    return {
+      tree,
+      message: message.trim(),
+      environment: {
+        GIT_AUTHOR_NAME: authorName,
+        GIT_AUTHOR_EMAIL: authorEmail,
+        GIT_AUTHOR_DATE: authorDate,
+        GIT_COMMITTER_NAME: committerName,
+        GIT_COMMITTER_EMAIL: committerEmail,
+        GIT_COMMITTER_DATE: committerDate,
+      },
+    };
+  }
+
   /** Returns commits reachable from HEAD in topological order with their metadata. */
   async log(limit: number): Promise<readonly (GitCommitMetadata & { commit: string })[]> {
     const output = await this.run([

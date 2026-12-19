@@ -53,6 +53,30 @@ export type { RepositoryMergePageOverride } from "./repository-snapshot-content.
 const REMOTE_NAME = "squillpad-sync";
 const LOCAL_EXCLUDES = ["/trash/"] as const;
 const SYNC_BRANCH_KEY = "squillpad.syncBranch";
+const FORCE_PUSH_PHRASE = "FORCE PUSH";
+const PRUNE_PHRASE = "DELETE INVALID";
+
+/** A historical snapshot that fails current project validation. */
+export class InvalidSnapshotError extends Error {
+  readonly commit: string;
+
+  constructor(cause: unknown, commit: string) {
+    super(`This snapshot is not in the current project format. ${errorMessage(cause)}`);
+    this.name = "InvalidSnapshotError";
+    this.commit = commit;
+  }
+}
+
+/** The GitHub snapshot fails current validation while the local project passes it. */
+export class RemoteSnapshotFormatError extends Error {
+  readonly remoteCommit: string;
+
+  constructor(cause: unknown, remoteCommit: string) {
+    super(`The GitHub snapshot is not in the current project format. ${errorMessage(cause)}`);
+    this.name = "RemoteSnapshotFormatError";
+    this.remoteCommit = remoteCommit;
+  }
+}
 
 export interface RepositorySynchronizationOptions {
   readonly projectRoot: string;
@@ -147,12 +171,12 @@ export class RepositorySynchronizationService {
   }
 
   check(): Promise<RepositorySynchronizationCheck> {
-    return this.#serialize(() => this.#mutate(() => this.#check()));
+    return this.#serialize(() => this.#inspect(() => this.#check()));
   }
 
   comparison(): Promise<RepositorySynchronizationComparison> {
     return this.#serialize(() =>
-      this.#mutate(async () => {
+      this.#inspect(async () => {
         await this.#assertConfigured();
         await this.#assertCleanGitOperation();
         await this.#assertDedicatedLocalRoot();
@@ -163,7 +187,7 @@ export class RepositorySynchronizationService {
         }
         await this.#fetchBranch(branch);
         const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, branch);
-        await loadSnapshotHierarchy(this.#git, remoteHead);
+        await this.#loadRemoteSnapshot(remoteHead);
         const localHead = await this.#git.required(
           ["rev-parse", "--verify", "HEAD"],
           "Git could not inspect the local snapshot",
@@ -236,7 +260,7 @@ export class RepositorySynchronizationService {
         await this.#git.run(["config", SYNC_BRANCH_KEY, remote.branch]);
         await this.#fetchBranch(remote.branch);
         const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, remote.branch);
-        await loadSnapshotHierarchy(this.#git, remoteHead);
+        await this.#loadRemoteSnapshot(remoteHead);
         return this.#synchronizeHeads(localHead, remoteHead, remote.branch, confirmation);
       }),
     );
@@ -262,7 +286,7 @@ export class RepositorySynchronizationService {
         }
         await this.#fetchBranch(branch);
         const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, branch);
-        await loadSnapshotHierarchy(this.#git, remoteHead);
+        await this.#loadRemoteSnapshot(remoteHead);
         return this.#synchronizeHeads(localHead, remoteHead, branch, confirmation);
       }),
     );
@@ -534,6 +558,56 @@ export class RepositorySynchronizationService {
     );
   }
 
+  /**
+   * Replaces a GitHub snapshot that fails current validation with the local snapshot, using a
+   * lease so a branch that changed after the error was reported is never overwritten.
+   */
+  forcePublishLocal(
+    expectedRemote: string,
+    confirmation?: string,
+  ): Promise<RepositorySynchronizationResult> {
+    return this.#serialize(() =>
+      this.#mutate(async () => {
+        assertCommit(expectedRemote);
+        await this.#assertConfigured();
+        await this.#assertCleanGitOperation();
+        const branch = await this.#configuredBranch();
+        const localHead = await this.#commitCanonicalSnapshot();
+        const remote = await this.#git.remoteHead(REMOTE_NAME);
+        if (remote === undefined || remote.branch !== branch) {
+          throw new Error("The configured GitHub branch is unavailable. Nothing was pushed.");
+        }
+        await this.#fetchBranch(branch);
+        const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, branch);
+        if (remoteHead !== expectedRemote) {
+          throw new Error(
+            "The GitHub snapshot changed after its format error was reported. Nothing was pushed; sync again to recheck it.",
+          );
+        }
+        if (await this.#snapshotValid(remoteHead)) {
+          throw new Error(
+            "The GitHub snapshot now passes validation. Nothing was pushed; sync normally instead.",
+          );
+        }
+        if (confirmation !== FORCE_PUSH_PHRASE) {
+          return {
+            outcome: "confirmation-required",
+            message: `Type ${FORCE_PUSH_PHRASE} to replace the GitHub snapshot with this host's project. GitHub commits that this host does not have are dropped from the branch.`,
+            confirmation: {
+              phrase: FORCE_PUSH_PHRASE,
+              deletedPaths: await this.#git.deletedPaths(remoteHead, localHead),
+            },
+          };
+        }
+        await this.#forcePush(localHead, branch, remoteHead);
+        return {
+          outcome: "synced",
+          message: "Replaced the GitHub snapshot with this host's project.",
+        };
+      }),
+    );
+  }
+
   history(limit = 100): Promise<readonly RepositoryCommitSummary[]> {
     return this.#serialize(async () => {
       await this.#assertConfigured();
@@ -565,7 +639,7 @@ export class RepositorySynchronizationService {
       if (compareTo !== undefined) await this.#assertPreviewReachable(compareTo);
       return {
         commit,
-        hierarchy: await loadSnapshotHierarchy(this.#git, commit),
+        hierarchy: await this.#loadHistoricalSnapshot(commit),
         changes:
           compareTo === undefined
             ? await this.#git.workingTreeLineChanges(commit)
@@ -594,13 +668,95 @@ export class RepositorySynchronizationService {
       assertId(pageId, "page ID");
       const preview = this.#workingTreePreviews.get(commit);
       if (preview === undefined) await this.#assertPreviewReachable(commit);
-      const hierarchy = preview?.hierarchy ?? (await loadSnapshotHierarchy(this.#git, commit));
+      const hierarchy = preview?.hierarchy ?? (await this.#loadHistoricalSnapshot(commit));
       const section = hierarchy.sections.find((entry) => entry.manifest.id === sectionId);
       if (!section?.manifest.pageIds.includes(pageId)) {
         throw new Error("That page does not exist in the selected historical snapshot");
       }
       return loadSnapshotPage(this.#git, commit, sectionId, pageId);
     });
+  }
+
+  /**
+   * Removes snapshots that fail current validation from the first-parent history on this host and
+   * GitHub. Kept snapshots are recreated with their original authors, dates and messages; merged
+   * side histories are flattened, and the current project content is unchanged.
+   */
+  pruneInvalidSnapshots(confirmation?: string): Promise<RepositorySynchronizationResult> {
+    return this.#serialize(() =>
+      this.#mutate(async () => {
+        await this.#assertConfigured();
+        await this.#assertCleanGitOperation();
+        const branch = await this.#configuredBranch();
+        const localHead = await this.#commitCanonicalSnapshot();
+        const remote = await this.#git.remoteHead(REMOTE_NAME);
+        if (remote === undefined || remote.branch !== branch) {
+          throw new Error("The configured GitHub branch is unavailable. No snapshot was deleted.");
+        }
+        await this.#fetchBranch(branch);
+        const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, branch);
+        if (!(await this.#git.isAncestor(remoteHead, localHead))) {
+          throw new Error(
+            "GitHub has snapshots that this host does not have. Sync with GitHub first, then try again. No snapshot was deleted.",
+          );
+        }
+
+        const line = await this.#git.firstParentLine(localHead);
+        const validTrees = new Map<string, boolean>();
+        const kept: string[] = [];
+        for (const commit of line) {
+          const tree = await this.#git.tree(commit);
+          let valid = validTrees.get(tree);
+          if (valid === undefined) {
+            valid = await this.#snapshotValid(tree);
+            validTrees.set(tree, valid);
+          }
+          if (valid) kept.push(commit);
+        }
+        const removed = line.length - kept.length;
+        if (removed === 0) {
+          return {
+            outcome: "up-to-date",
+            message: "Every snapshot passes validation. Snapshot history was not changed.",
+          };
+        }
+        if (confirmation !== PRUNE_PHRASE) {
+          return {
+            outcome: "confirmation-required",
+            message: `Type ${PRUNE_PHRASE} to delete ${snapshotCount(removed)} that fail validation from this host and GitHub. Later snapshots get new IDs, merged side histories are flattened, and other hosts must resolve a conflict on their next sync.`,
+            confirmation: { phrase: PRUNE_PHRASE, deletedPaths: [] },
+          };
+        }
+
+        await this.#assertCommitIdentity();
+        let rewritten: string | undefined;
+        for (const commit of kept) {
+          const source = await this.#git.commitSource(commit);
+          rewritten = await this.#git.commitTree(
+            source.tree,
+            rewritten === undefined ? [] : [rewritten],
+            source.message,
+            "Git could not recreate a kept snapshot",
+            source.environment,
+          );
+        }
+        // The current snapshot passed validation, so it is always the last kept commit.
+        if (
+          rewritten === undefined ||
+          (await this.#git.tree(rewritten)) !== (await this.#git.tree(localHead))
+        ) {
+          throw new Error(
+            "The rewritten history does not end at the current snapshot. Nothing was pushed.",
+          );
+        }
+        await this.#forcePush(rewritten, branch, remoteHead);
+        await this.#adoptRemoteHead(rewritten);
+        return {
+          outcome: "synced",
+          message: `Deleted ${snapshotCount(removed)} that failed validation from this host and GitHub.`,
+        };
+      }),
+    );
   }
 
   restore(
@@ -664,6 +820,17 @@ export class RepositorySynchronizationService {
     const result = this.#pending.then(run, run);
     this.#pending = result.catch(() => undefined);
     return result;
+  }
+
+  /**
+   * Runs read-only repository work against saved project files. It does not pause project routes,
+   * so notebook requests keep working during the GitHub fetch; operations that later act on a
+   * reviewed working tree check that it is still current.
+   */
+  async #inspect<T>(operation: () => Promise<T>): Promise<T> {
+    await this.#options.flushCanonical();
+    await this.#options.flushProfileSettings?.();
+    return operation();
   }
 
   async #mutate<T>(operation: () => Promise<T>): Promise<T> {
@@ -854,7 +1021,7 @@ export class RepositorySynchronizationService {
     }
     await this.#fetchBranch(branch);
     const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, branch);
-    await loadSnapshotHierarchy(this.#git, remoteHead);
+    await this.#loadRemoteSnapshot(remoteHead);
     const localHead = await this.#git.optional(["rev-parse", "--verify", "HEAD"]);
     const sameTree =
       localHead !== undefined &&
@@ -916,6 +1083,41 @@ export class RepositorySynchronizationService {
       message: "Local and GitHub both changed; review the synchronization conflict.",
       remoteUpdateAvailable: false,
     };
+  }
+
+  /** Validates a fetched GitHub snapshot, marking failures the local project does not share. */
+  async #loadRemoteSnapshot(remoteHead: string): Promise<NotebookHierarchy> {
+    try {
+      return await loadSnapshotHierarchy(this.#git, remoteHead);
+    } catch (error) {
+      let localValid = false;
+      try {
+        localValid = await this.#snapshotValid(
+          await this.#git.writeTree(await this.#workingTreeFiles()),
+        );
+      } catch {
+        // An unreadable working tree leaves the original remote error as the reported cause.
+      }
+      if (!localValid) throw error;
+      throw new RemoteSnapshotFormatError(error, remoteHead);
+    }
+  }
+
+  async #loadHistoricalSnapshot(commit: string): Promise<NotebookHierarchy> {
+    try {
+      return await loadSnapshotHierarchy(this.#git, commit);
+    } catch (error) {
+      throw new InvalidSnapshotError(error, commit);
+    }
+  }
+
+  async #snapshotValid(treeish: string): Promise<boolean> {
+    try {
+      await loadSnapshotHierarchy(this.#git, treeish);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async #ensureRepository(): Promise<void> {
@@ -1217,6 +1419,10 @@ function snapshotMessage(note: string | undefined): string {
     throw new Error("Snapshot notes must be 200 characters or fewer");
   const base = `SquillPad snapshot ${new Date().toISOString()}`;
   return suffix === undefined || suffix.length === 0 ? base : `${base}\n\n${suffix}`;
+}
+
+function snapshotCount(count: number): string {
+  return count === 1 ? "1 snapshot" : `${count} snapshots`;
 }
 
 function invertLineChanges(changes: RepositoryLineChanges): RepositoryLineChanges {
