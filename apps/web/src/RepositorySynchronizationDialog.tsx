@@ -112,8 +112,10 @@ export function RepositorySynchronizationDialogs({
                     <ol>
                       <li>Use an empty repository or one that already holds this project.</li>
                       <li>
-                        Use an SSH URL such as <code>git@github.com:owner/repository.git</code>;
-                        HTTPS URLs are not supported.
+                        Use an SSH URL such as <code>git@github.com:owner/repository.git</code>{" "}
+                        or, for GitHub Enterprise,{" "}
+                        <code>git@github.company.com:owner/repository.git</code>; HTTPS URLs are
+                        not supported.
                       </li>
                       <li>Set up SSH keys or an SSH agent on this computer first.</li>
                       <li>

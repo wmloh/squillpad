@@ -17,6 +17,12 @@ test("personal To-Do switches panes, archives, reopens and persists task history
     await contextPage.getByRole("button", { name: "To-Do", exact: true }).click();
   };
   await register(page, "todo-owner");
+  const lightTheme = page.getByRole("button", { name: "Switch to light mode" });
+  if (await lightTheme.isVisible()) await lightTheme.click();
+  const saved = page.getByRole("button", { name: "Save status: Saved" });
+  const synced = page.getByRole("status", { name: "Sync status: Synced" });
+  await expect(saved).toBeVisible();
+  await expect(synced).toBeVisible();
   await page.getByRole("textbox", { name: "New group name" }).fill("Personal");
   await page.getByRole("button", { name: "Add group" }).click();
   await expect(page.getByRole("button", { name: "Personal" })).toHaveAttribute(
@@ -27,6 +33,9 @@ test("personal To-Do switches panes, archives, reopens and persists task history
   await page.getByRole("button", { name: "Description", exact: true }).click();
   await page.getByRole("textbox", { name: "Task description" }).fill("Check the introduction.");
   await page.getByRole("button", { name: "Add task" }).click();
+  await expect(page.getByRole("textbox", { name: "New task title" })).toBeFocused();
+  await expect(saved).toBeVisible();
+  await expect(synced).toBeVisible();
   await page.getByRole("button", { name: "Needs attention: Review draft" }).click();
   await expect(page.getByRole("button", { name: "Needs attention: Review draft" })).toHaveAttribute(
     "aria-pressed",
@@ -85,6 +94,8 @@ test("personal To-Do switches panes, archives, reopens and persists task history
     if (await theme.isVisible()) await theme.click();
     await other.getByRole("textbox", { name: "New group name" }).fill("Errands");
     await other.getByRole("button", { name: "Add group" }).click();
+    await expect(other.getByRole("button", { name: "Save status: Saved" })).toBeVisible();
+    await expect(other.getByRole("status", { name: "Sync status: Synced" })).toBeVisible();
     await other.getByText("Group settings", { exact: true }).click();
     await expect(other.getByRole("group", { name: "Group settings" })).toBeVisible();
     // The opening motion starts from the trigger, which needs the full panel measured.
@@ -145,6 +156,56 @@ test("refreshes same-profile tasks from events and stays quiet when unchanged", 
     await page.getByRole("textbox", { name: "New group name" }).fill("Shared profile");
     await page.getByRole("button", { name: "Add group" }).click();
     await expect(peer.getByRole("button", { name: "Shared profile" })).toBeVisible();
+
+    const title = page.getByRole("textbox", { name: "New task title" });
+    const saved = page.getByRole("button", { name: "Save status: Saved" });
+    const synced = page.getByRole("status", { name: "Sync status: Synced" });
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    const todoRoute = `${base}/api/profile/todo`;
+    await page.route(todoRoute, async (route) => {
+      await saveGate;
+      await route.continue();
+    });
+    try {
+      await title.fill("First task");
+      await title.press("Enter");
+      await expect(page.getByRole("button", { name: "Save status: Saving…" })).toBeVisible();
+      await expect(saved).toHaveCount(0);
+    } finally {
+      releaseSave();
+    }
+    await expect(title).toHaveValue("");
+    await expect(title).toBeFocused();
+    await expect(saved).toBeVisible();
+    await expect(synced).toBeVisible();
+    await page.unroute(todoRoute);
+    await page.keyboard.type("Second task");
+    await page.keyboard.press("Enter");
+    await expect(title).toHaveValue("");
+    await expect(title).toBeFocused();
+    await expect(saved).toBeVisible();
+    await expect(synced).toBeVisible();
+    await expect(peer.getByRole("heading", { name: "First task" })).toBeVisible();
+    await expect(peer.getByRole("heading", { name: "Second task" })).toBeVisible();
+
+    await page.route(
+      todoRoute,
+      (route) => route.fulfill({ status: 500, json: { error: "Injected task save failure" } }),
+      { times: 1 },
+    );
+    await title.fill("Retry task");
+    await title.press("Enter");
+    await expect(page.getByRole("button", { name: "Save status: Save failed" })).toBeVisible();
+    await expect(title).toHaveValue("Retry task");
+    await expect(synced).toBeVisible();
+    await expect(saved).toHaveCount(0);
+    await page.getByRole("button", { name: "Add task" }).click();
+    await expect(title).toBeFocused();
+    await expect(saved).toBeVisible();
+    await expect(peer.getByRole("heading", { name: "Retry task" })).toBeVisible();
   } finally {
     await peer.close();
   }

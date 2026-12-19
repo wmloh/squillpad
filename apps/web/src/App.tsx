@@ -107,6 +107,7 @@ import type {
   SaveStatus,
   SynchronizationStatusResponse,
   TagRewriteFailures,
+  TodoWorkspaceStatus,
 } from "./app-types";
 
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
@@ -225,6 +226,7 @@ export function App() {
   const notebookHealthRef = useRef<HTMLDetailsElement>(null);
   const saveStagesRef = useRef<HTMLDetailsElement>(null);
   const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
+  const [todoStatus, setTodoStatus] = useState<TodoWorkspaceStatus>();
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
   const navigationOverlay = useNavigationOverlay();
   // Docked and overlay navigation keep separate open states, so a phone session never inherits
@@ -1418,6 +1420,52 @@ export function App() {
       ? `${selectedSaveSnapshot.error}\n${saveTooltip}`
       : saveTooltip;
   const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus, lanSharingEnabled);
+  const todoActive = selection.todo === true && authenticatedUsername !== undefined;
+  const todoSaveStatus: SaveStatus = todoStatus?.saving
+    ? "saving"
+    : todoStatus?.saveError || (!todoStatus?.loaded && (todoStatus?.refreshError || clientReadOnly))
+      ? "error"
+      : todoStatus?.loaded
+        ? "saved"
+        : "saving";
+  const todoSaveLabel =
+    !todoStatus?.loaded && !todoStatus?.saving
+      ? todoStatus?.refreshError || clientReadOnly
+        ? "Unavailable"
+        : "Loading…"
+      : saveStatusLabel(todoSaveStatus);
+  const todoSaveTooltip = todoStatus?.saveError
+    ? `Unable to save task changes. Retry the task action.\n${todoStatus.saveError}`
+    : !todoStatus?.loaded
+      ? (todoStatus?.refreshError ??
+        (clientReadOnly
+          ? "Personal tasks are unavailable."
+          : "Loading personal tasks from the host."))
+      : todoStatus.saving
+        ? "Saving task changes to disk."
+        : "All task changes saved to disk. Tasks are saved automatically when submitted.";
+  const todoSyncStatus: SynchronizationStatus = clientHostingStopped
+    ? "host-stopped"
+    : clientReadOnly || (currentPresenceId === undefined && todoStatus?.loaded)
+      ? "offline"
+      : todoStatus?.refreshError
+        ? "error"
+        : currentPresenceId === undefined ||
+            !todoStatus?.loaded ||
+            todoStatus.refreshing ||
+            todoStatus.saving
+          ? "connecting"
+          : "synchronized";
+  const todoSyncTooltip =
+    todoSyncStatus === "synchronized"
+      ? "Personal tasks are synchronized with the host. Changes sync automatically for this profile."
+      : todoSyncStatus === "offline"
+        ? "Connection lost. Task changes require a connection to the host."
+        : todoSyncStatus === "error"
+          ? `Unable to refresh personal tasks from the host.\n${todoStatus?.refreshError}`
+          : todoSyncStatus === "host-stopped"
+            ? "The host has stopped."
+            : "Connecting to the host and refreshing personal tasks.";
   const stepSelectedPage = (step: -1 | 1) => {
     if (selectedSection === undefined || selectedPage === undefined) return false;
     if (navigationDisabled) return true;
@@ -1430,6 +1478,8 @@ export function App() {
   };
   appShortcutHandlersRef.current = {
     "page.save": () => {
+      // Submitted personal tasks are already saved by the host.
+      if (todoActive) return true;
       if (selectedPage === undefined) return false;
       // The browser's own Save page dialog never applies inside a notebook page.
       if (manualSaveActive && hostSession && !clientReadOnly) void saveCurrentPage(selectedPage.id);
@@ -1465,14 +1515,15 @@ export function App() {
         projectPresence={projectPresence}
         currentPresenceId={currentPresenceId}
         selectedPageId={selectedPage?.id}
+        todoActive={todoActive}
         busy={busy}
-        selectedSaveLabel={selectedSaveLabel}
-        selectedSaveStatus={selectedSaveStatus}
-        selectedSaveDirty={selectedSaveDirty}
-        saveInProgress={savingPageId !== undefined}
-        selectedSyncStatus={selectedSyncStatus}
-        selectedSaveTooltip={selectedSaveTooltip}
-        selectedSyncTooltip={selectedSyncTooltip}
+        selectedSaveLabel={todoActive ? todoSaveLabel : selectedSaveLabel}
+        selectedSaveStatus={todoActive ? todoSaveStatus : selectedSaveStatus}
+        selectedSaveDirty={todoActive ? false : selectedSaveDirty}
+        saveInProgress={todoActive ? !!todoStatus?.saving : savingPageId !== undefined}
+        selectedSyncStatus={todoActive ? todoSyncStatus : selectedSyncStatus}
+        selectedSaveTooltip={todoActive ? todoSaveTooltip : selectedSaveTooltip}
+        selectedSyncTooltip={todoActive ? todoSyncTooltip : selectedSyncTooltip}
         selectedSectionId={selectedSection?.manifest.id}
         selectedSaveProgress={
           selectedPage === undefined ? undefined : saveProgressByPage[selectedPage.id]
@@ -1648,6 +1699,7 @@ export function App() {
                         username={authenticatedUsername}
                         disabled={clientReadOnly}
                         refreshRevision={eventRevisions.todo}
+                        onStatusChange={setTodoStatus}
                       />
                     </TagReferenceContext.Provider>
                   ) : selectedPage === undefined ? (

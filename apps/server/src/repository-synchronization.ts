@@ -1403,14 +1403,18 @@ function validateGitHubUrl(value: string): string {
   const url = value.trim();
   if (!isGitHubSshUrl(url)) {
     throw new Error(
-      "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git.",
+      "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git or git@github.company.com:owner/repository.git.",
     );
   }
   return url;
 }
 
+// Accepts github.com and GitHub Enterprise hosts such as github.company.com.
+const GITHUB_SSH_URL =
+  /^git@github(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/;
+
 function isGitHubSshUrl(value: string): boolean {
-  return /^git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/.test(value.trim());
+  return GITHUB_SSH_URL.test(value.trim());
 }
 
 function snapshotMessage(note: string | undefined): string {

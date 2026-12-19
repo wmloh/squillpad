@@ -39,18 +39,45 @@ const execute = promisify(execFile);
 afterEach(releaseTestResources);
 
 describe("repository synchronization", () => {
-  it("requires the exact SSH GitHub repository format", async () => {
+  it("requires an SSH GitHub repository format", async () => {
     const fixture = await createFixture();
     const service = fixture.service({
       allowNonGitHubRemoteForTests: false,
     });
 
-    await expect(service.configure("https://github.com/example/notebook.git")).rejects.toThrow(
-      "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git.",
-    );
-    await expect(service.configure("git@github.com:example/notebook")).rejects.toThrow(
-      "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git.",
-    );
+    for (const url of [
+      "https://github.com/example/notebook.git",
+      "git@github.com:example/notebook",
+      "git@gitlab.com:example/notebook.git",
+      "git@github:example/notebook.git",
+      "git@github.-company.com:example/notebook.git",
+    ]) {
+      await expect(service.configure(url)).rejects.toThrow(
+        "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git or git@github.company.com:owner/repository.git.",
+      );
+    }
+  });
+
+  it("recognizes GitHub and GitHub Enterprise SSH remotes", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service({ allowNonGitHubRemoteForTests: false });
+    await git(fixture.projectRoot, ["remote", "add", "squillpad-sync", "git@github.com:a/b.git"]);
+
+    for (const url of [
+      "git@github.com:example/notebook.git",
+      "git@github.company.com:example-user/notebook.repo.git",
+      "git@github.corp.example.co.uk:example/notebook.git",
+    ]) {
+      await git(fixture.projectRoot, ["remote", "set-url", "squillpad-sync", url]);
+      expect((await service.status()).remoteUrl).toBe(url);
+    }
+    await git(fixture.projectRoot, [
+      "remote",
+      "set-url",
+      "squillpad-sync",
+      "git@bitbucket.company.com:example/notebook.git",
+    ]);
+    expect((await service.status()).remoteUrl).toBeUndefined();
   });
 
   it("replaces the configured remote and preserves local history", async () => {

@@ -32,6 +32,7 @@ export interface AppChromeProps {
   readonly projectPresence: readonly ProjectPresenceMember[];
   readonly currentPresenceId: string | undefined;
   readonly selectedPageId: string | undefined;
+  readonly todoActive?: boolean;
   readonly selectedSectionId: string | undefined;
   readonly busy: boolean;
   readonly selectedSaveLabel: string;
@@ -91,6 +92,7 @@ export function AppChrome({
   projectPresence,
   currentPresenceId,
   selectedPageId,
+  todoActive = false,
   selectedSectionId,
   busy,
   selectedSaveLabel,
@@ -156,7 +158,7 @@ export function AppChrome({
             aria-label="Notebook status"
             aria-live="polite"
           >
-            {selectedPageId !== undefined && !busy && (
+            {(selectedPageId !== undefined || todoActive) && !busy && (
               <>
                 <div className="status-control">
                   <button
@@ -165,13 +167,16 @@ export function AppChrome({
                     aria-label={`Save status: ${selectedSaveLabel}`}
                     aria-describedby="save-status-tooltip"
                     disabled={
+                      selectedPageId === undefined ||
                       lanSharingEnabled === true ||
                       !hostSession ||
                       !selectedSaveDirty ||
                       saveInProgress ||
                       clientReadOnly
                     }
-                    onClick={() => void saveCurrentPage(selectedPageId)}
+                    onClick={() => {
+                      if (selectedPageId !== undefined) void saveCurrentPage(selectedPageId);
+                    }}
                   >
                     {selectedSaveLabel}
                   </button>
@@ -181,7 +186,7 @@ export function AppChrome({
                       : selectedSaveTooltip}
                   </div>
                 </div>
-                {selectedSectionId !== undefined && (
+                {selectedSectionId !== undefined && selectedPageId !== undefined && (
                   <SaveStages
                     detailsRef={saveStagesRef}
                     sectionId={selectedSectionId}

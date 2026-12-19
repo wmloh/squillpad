@@ -2180,7 +2180,9 @@
               author information and an SSH key or agent outside SquillPad. Create or choose a
               dedicated GitHub repository that is empty or already contains a valid SquillPad
               project at its root. SquillPad requires the SSH remote format
-              <code>git@github.com:owner/repository.git</code>; HTTPS remotes are not supported
+              <code>git@github.com:owner/repository.git</code>, or
+              <code>git@github.company.com:owner/repository.git</code> for GitHub Enterprise
+              hosts; HTTPS remotes are not supported
               because the web app cannot prompt for GitHub usernames or passwords.
             </p>
             <p>
@@ -2194,8 +2196,9 @@
             <p>
               <strong>Open GitHub snapshots on the host.</strong> Choose the circular-arrow
               <strong>GitHub snapshots</strong> button in the top bar. Connected clients do not see
-              this control. Enter the GitHub SSH repository URL
-              <code>git@github.com:owner/repository.git</code> and, if useful, an optional first
+              this control. Enter the GitHub SSH repository URL, such as
+              <code>git@github.com:owner/repository.git</code> or
+              <code>git@github.company.com:owner/repository.git</code>, and, if useful, an optional first
               snapshot note.
             </p>
           </li>
@@ -2553,7 +2556,9 @@ pnpm build
               <p>
                 Git must be installed on the host, Git author information must be set, and an SSH
                 key or agent must work outside SquillPad. Check that the remote uses the form
-                <code>git@github.com:owner/repository.git</code>, is dedicated to SquillPad, and is
+                <code>git@github.com:owner/repository.git</code> (or
+                <code>git@github.company.com:owner/repository.git</code> for GitHub Enterprise), is
+                dedicated to SquillPad, and is
                 empty or has a valid SquillPad project at its root. If both the host and GitHub
                 changed, use the review rather than starting a second sync. SquillPad does not
                 intentionally overwrite remote history when an operation stops; correct the problem

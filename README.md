@@ -195,7 +195,8 @@ restores as new snapshots, and choices to combine, publish local content, or app
 
 Git must be available on the host, and Git author information plus an SSH key or agent must be
 configured outside SquillPad. Enter the repository as an SSH remote in the form
-`git@github.com:owner/repository.git`; HTTPS remotes are not supported because SquillPad cannot
+`git@github.com:owner/repository.git`, or `git@github.company.com:owner/repository.git` for GitHub
+Enterprise hosts; HTTPS remotes are not supported because SquillPad cannot
 prompt for GitHub usernames or passwords. The host can edit and save the link later; local snapshot
 history is preserved while the new repository is inspected. SquillPad does not collect or persist
 GitHub tokens. The remote must be empty or contain a valid SquillPad project at its root. The local
