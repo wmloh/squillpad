@@ -24,9 +24,24 @@ export function parsePort(value) {
   return number;
 }
 
+// The launcher validates paths before there is a compiled storage package.
+function validWindowsComponents(value) {
+  return value
+    .replace(/^[a-z]:/i, "")
+    .split(/[\\/]/)
+    .every(
+      (part) =>
+        part === "." ||
+        part === ".." ||
+        (!/[<>:"|?*]|[. ]$/.test(part) &&
+          !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *(?:\.|$)/i.test(part)),
+    );
+}
+
 export function isNativeAbsolutePath(value, platform = process.platform) {
   if (typeof value !== "string" || /[\0\r\n]/.test(value)) return false;
   if (platform !== "win32") return posix.isAbsolute(value);
+  if (!validWindowsComponents(value)) return false;
   // A drive or complete UNC share is required; a bare slash depends on the current drive.
   return /^[a-z]:[\\/]/i.test(value) || /^[\\/]{2}[^\\/?.][^\\/?]*[\\/][^\\/]+/.test(value);
 }
@@ -37,6 +52,10 @@ export function resolveProjectPath(
 ) {
   if (typeof input !== "string" || input === "" || /[\0\r\n]/.test(input))
     throw new Error("Project directory must be a nonempty path without line breaks.");
+  if (platform === "win32" && !validWindowsComponents(input))
+    throw new Error(
+      "Choose an absolute location or relative path without Windows device names, invalid characters, trailing periods or spaces.",
+    );
   const path = platform === "win32" ? win32 : posix;
   const homeRelative = input.startsWith("~/") || (platform === "win32" && input.startsWith("~\\"));
   if (input === "~" || homeRelative) {

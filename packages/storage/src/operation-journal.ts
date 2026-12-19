@@ -2,6 +2,7 @@ import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { assertRegularFile, retrySharingViolation } from "./filesystem-safety.js";
 
 /** Project-relative directory holding staged data for multi-file canonical operations. */
 export const RECOVERY_DIRECTORY = ".squillpad-runtime/recovery";
@@ -191,10 +192,22 @@ export async function completeOperation(
   }
   const touched = new Set<string>();
   for (const entry of pending) {
+    const revalidate = async () => {
+      const remaining = await pendingEntries(root, prepared, "recovery");
+      if (!remaining?.includes(entry))
+        throw new OperationRecoveryError(
+          "The pending operation changed during replacement",
+          root,
+          directory,
+        );
+    };
     if (entry.type === "directory-move") {
       await options.beforeStep?.({ operation: journal.operation, phase: "apply", path: entry.to });
       await ensureRealParent(root, entry.to, directory);
-      await rename(join(root, entry.from), join(root, entry.to));
+      await retrySharingViolation(
+        () => rename(join(root, entry.from), join(root, entry.to)),
+        revalidate,
+      );
       touched.add(dirname(join(root, entry.from)));
       touched.add(dirname(join(root, entry.to)));
       continue;
@@ -202,12 +215,13 @@ export async function completeOperation(
     await options.beforeStep?.({ operation: journal.operation, phase: "apply", path: entry.path });
     const target = join(root, entry.path);
     if (entry.staged === null) {
-      await unlink(target).catch((error: unknown) => {
+      await retrySharingViolation(() => unlink(target), revalidate).catch((error: unknown) => {
         if (!isFileSystemError(error, "ENOENT")) throw error;
       });
     } else {
       await ensureRealParent(root, entry.path, directory);
-      await rename(join(directory, entry.staged), target);
+      const source = join(directory, entry.staged);
+      await retrySharingViolation(() => rename(source, target), revalidate);
     }
     touched.add(dirname(target));
   }
@@ -384,8 +398,8 @@ function isOptionalHash(value: unknown): boolean {
 
 async function ensureRecoveryDirectory(root: string): Promise<string> {
   const recoveryRoot = join(root, RECOVERY_DIRECTORY);
-  await mkdir(recoveryRoot, { recursive: true, mode: 0o700 });
   for (const path of [dirname(recoveryRoot), recoveryRoot]) {
+    await mkdir(path, { recursive: true, mode: 0o700 });
     const status = await lstat(path);
     if (status.isSymbolicLink() || !status.isDirectory()) {
       throw new Error(`Runtime recovery path must be a real directory: ${path}`);
@@ -529,6 +543,7 @@ export async function syncDirectory(directory: string): Promise<void> {
 
 async function readOptional(filePath: string): Promise<Buffer | undefined> {
   try {
+    await assertRegularFile(filePath);
     return await readFile(filePath);
   } catch (error) {
     if (isFileSystemError(error, "ENOENT")) return undefined;

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import {
   elementFitsPage,
+  isWindowsDeviceName,
   markdownSourceIds,
   serializeCanonicalJson,
   validateCanvasLines,
@@ -291,7 +292,10 @@ export async function unexpectedLocalPaths(projectRoot: string): Promise<readonl
 
 export function isAllowedProjectPath(path: string): boolean {
   if (path === ".gitignore" || path === "notebook.json") return true;
-  if (isProfileSettingsPath(path)) return true;
+  if (isProfileSettingsPath(path)) {
+    assertNativeSnapshotPath(path);
+    return true;
+  }
   if (/^assets\/(?:[0-9a-f-]{36}|[0-9a-f]{64})\.[A-Za-z0-9]+$/.test(path)) return true;
   if (/^sections\/[0-9a-f-]{36}\/section\.json$/.test(path)) return true;
   if (
@@ -322,6 +326,14 @@ function isAllowedProjectDirectory(path: string): boolean {
     /^sections\/[0-9a-f-]{36}\/pages\/[0-9a-f-]{36}$/.test(path) ||
     /^sections\/[0-9a-f-]{36}\/pages\/[0-9a-f-]{36}\/(?:markdown|assets)$/.test(path)
   );
+}
+
+function assertNativeSnapshotPath(path: string): void {
+  if (process.platform === "win32" && isWindowsDeviceName(path.slice("profiles/".length))) {
+    throw new Error(
+      "Windows reserves the profile filename " + path + ". Open this snapshot on a POSIX host.",
+    );
+  }
 }
 
 function isProfileSettingsPath(path: string): boolean {

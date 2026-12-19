@@ -1,4 +1,5 @@
 // Public storage API. Implementations live in the modules re-exported here.
+export { replaceFile, assertRegularFile } from "./filesystem-safety.js";
 export { CanonicalStorageError } from "./canonical-documents.js";
 export {
   contentDigest,

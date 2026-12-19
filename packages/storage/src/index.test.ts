@@ -515,7 +515,7 @@ describe("filesystem canonical persistence", () => {
     );
     await mkdir(dirname(markdownDirectory), { recursive: true });
     await writeFile(join(outside, `${MARKDOWN_ID}.md`), "escaped", "utf8");
-    await symlink(outside, markdownDirectory, "dir");
+    await symlink(outside, markdownDirectory, process.platform === "win32" ? "junction" : "dir");
 
     await expect(storage.loadMarkdown(SECTION_ID, PAGE_ID, MARKDOWN_ID)).rejects.toThrow(
       "Symbolic links are not allowed",
@@ -707,6 +707,11 @@ describe("project lifecycle", () => {
       }),
       "utf8",
     );
+    // A forced exit just after publication leaves the candidate and lock hard-linked.
+    await link(
+      lockPath,
+      join(dirname(lockPath), ".lock-candidate.123e4567-e89b-42d3-a456-426614174000"),
+    );
     const afterDeadProcessLock = await openProject(projectRoot);
     await afterDeadProcessLock.close();
   });
@@ -828,10 +833,21 @@ describe("project lifecycle", () => {
   });
 
   it("fails read-only project opens with an actionable permissions error", async () => {
-    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    if (process.getuid?.() === 0) return;
     const created = await createProject(projectRoot);
     await created.close();
     const runtimePath = join(projectRoot, ".squillpad-runtime");
+    if (process.platform === "win32") {
+      const run = promisify(execFileCallback);
+      // Deny file creation only on the disposable runtime directory.
+      await run("icacls.exe", [runtimePath, "/deny", "*S-1-1-0:(WD)"]);
+      try {
+        await expect(openProject(projectRoot)).rejects.toMatchObject({ code: "permissions" });
+      } finally {
+        await run("icacls.exe", [runtimePath, "/remove:d", "*S-1-1-0"]);
+      }
+      return;
+    }
     await chmod(projectRoot, 0o555);
     await chmod(runtimePath, 0o555);
     try {
@@ -1528,7 +1544,11 @@ describe("project hierarchy", () => {
     const withTarget = await hierarchy.createSection("Target");
     const targetSectionId = withTarget.sections[1]?.manifest.id as string;
     const outside = await temporaryDirectory("squillpad-move-outside-");
-    await symlink(outside, join(projectRoot, "sections", targetSectionId, "pages"), "dir");
+    await symlink(
+      outside,
+      join(projectRoot, "sections", targetSectionId, "pages"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     await expect(
       hierarchy.movePage(sourceSectionId, targetSectionId, pageId),

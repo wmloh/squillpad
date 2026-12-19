@@ -40,6 +40,7 @@ apps/:
     public/: Built-in guide with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
+    scripts/check-storage.mjs: Disposable host authentication, file watching and crash recovery checks
     scripts/prepare-project.mjs: CLI access to compiled notebook creation and validation
     src/:
       main.ts: Node host entry point with interactive port conflict recovery
@@ -87,6 +88,7 @@ packages/:
   storage/:
     src/:
       index.ts: Public storage exports
+      filesystem-safety.ts: Native project paths, file checks and bounded Windows sharing retries
       filesystem-storage.ts: Current canonical file reads and atomic or journaled writes
       "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
       project-lifecycle.ts: Project creation, writable sessions, locking, and save recovery

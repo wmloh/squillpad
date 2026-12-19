@@ -54,6 +54,17 @@ test("resolves native and foreign paths without shell expansion", () => {
   assert.equal(resolveProjectPath("~\\notes", win), "D:\\Users\\café\\notes");
   assert.equal(resolveProjectPath("D:/a/../notes/", win), "D:\\notes");
   assert.equal(resolveProjectPath("\\\\server\\share\\notes", win), "\\\\server\\share\\notes");
+  for (const path of [
+    "C:\\aux.work",
+    "C:\\x:stream",
+    "C:\\dir.\\notes",
+    "D:/notes ",
+    "LPT².txt",
+    "dir\\PRN",
+  ]) {
+    assert.equal(isNativeAbsolutePath(path, "win32"), false);
+    assert.throws(() => resolveProjectPath(path, win), /Windows device/);
+  }
   for (const path of ["C:notes", "\\notes", "/notes", "\\\\server", "\\\\?\\C:\\notes"]) {
     assert.equal(isNativeAbsolutePath(path, "win32"), false);
     assert.throws(() => resolveProjectPath(path, win), /absolute location/);

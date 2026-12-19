@@ -1,15 +1,48 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile, stat } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 
 import { DEFAULT_PROFILE_SETTINGS, type ProfileDrawingPalettes } from "@squillpad/core-model";
 import { ProfileSettingsStore } from "@squillpad/storage";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { AuthenticationService, sessionCookieHeader } from "./authentication.js";
 import { disposableProject, releaseTestResources } from "./test-support/host-fixtures.js";
 
 afterEach(releaseTestResources);
+
+it("reserves Windows device stems only at registration and keeps legacy identities", async () => {
+  const { root } = await disposableProject();
+  const profiles = await ProfileSettingsStore.open(root);
+  const auth = await AuthenticationService.open(root, undefined, profiles);
+  for (const name of ["CON", "AUX.work", "nul", "prn", "Com1", "lpt9.notes"]) {
+    await expect(auth.register(name, "test")).rejects.toThrow(/Windows reserves/);
+  }
+  await auth.register("com10", "test");
+  const path = join(root, ".squillpad-runtime", "auth", "credentials.json");
+  const legacy = (await readFile(path, "utf8")).replaceAll('"com10"', '"con.work"');
+  await writeFile(path, legacy);
+  if (process.platform === "win32") {
+    await expect(AuthenticationService.open(root)).rejects.toThrow(/con\.work/);
+    expect(await readFile(path, "utf8")).toBe(legacy);
+    return;
+  }
+  expect((await stat(path)).mode & 0o777).toBe(0o600);
+  await profiles.save("con.work", DEFAULT_PROFILE_SETTINGS);
+  const file = join(root, "profiles", "con.work.json");
+  const before = await readFile(file);
+  const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  try {
+    const store = await ProfileSettingsStore.open(root);
+    const reopened = await AuthenticationService.open(root, undefined, store);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("con.work"));
+    expect(reopened.acceptsCredential(await reopened.login("con.work", "test"))).toBe(true);
+    expect(store.get("con.work")).toEqual(DEFAULT_PROFILE_SETTINGS);
+    expect(await readFile(file)).toEqual(before);
+  } finally {
+    warning.mockRestore();
+  }
+});
 
 it("persists salted password credentials and hashed revocable sessions per project", async () => {
   const { root } = await disposableProject();

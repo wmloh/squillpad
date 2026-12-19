@@ -52,6 +52,13 @@ wrapper. Run `node --test scripts/launcher.test.mjs` to check the portable launc
 independently, or `pnpm --filter @squillpad/server test startup.test.ts` for host startup and
 shutdown checks against disposable notebooks.
 
+After `pnpm run build:shared`, run `node apps/server/scripts/check-storage.mjs` on each host.
+Use a private local temporary directory on the filesystem under test (NTFS on Windows).
+The check interrupts child processes during a page save and move, reopens a disposable
+notebook, checks file notifications, and verifies account and profile persistence.
+The Windows permission test in `packages/storage/src/index.test.ts` uses `icacls.exe`
+on its temporary runtime directory.
+
 Lint covers the maintained sources and scripts; generated output and locally excluded folders such
 as `private/` and `showcase/` are ignored.
 

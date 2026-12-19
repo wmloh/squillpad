@@ -12,12 +12,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 
 import {
   CANONICAL_SCHEMA_VERSION,
+  isWindowsDeviceName,
   serializeCanonicalJson,
   validateCanvasLines,
   validateNotebookManifest,
@@ -35,6 +36,7 @@ import {
   type TrashManifest,
 } from "@squillpad/core-model";
 
+import { isProjectRoot, retrySharingViolation, assertRegularFile } from "./filesystem-safety.js";
 import { CanonicalStorageError } from "./canonical-documents.js";
 import { FileSystemProjectStorage, type ProjectStorage } from "./filesystem-storage.js";
 import type { StoredPage, StoredPageContent, StoredTemplate } from "./page-content.js";
@@ -514,8 +516,19 @@ async function assertExistingProjectRoot(root: string): Promise<void> {
 
 async function acquireLock(root: string): Promise<HeldLock> {
   const runtimePath = join(root, RUNTIME_DIRECTORY);
-  const lockPath = join(runtimePath, LOCK_FILENAME);
   await prepareRuntimeDirectory(runtimePath);
+  return claimLock(join(runtimePath, LOCK_FILENAME), runtimePath, 0);
+}
+
+// Only the holder of the recovery claim may remove a stale lock. A crash while
+// reclaiming one leaves a normal PID-backed claim, recoverable by the next opener.
+async function claimLock(lockPath: string, runtimePath: string, depth: number): Promise<HeldLock> {
+  if (depth > 5)
+    throw new ProjectLifecycleError(
+      "project-locked",
+      "Repeated interrupted lock recovery. Inspect the project locks.",
+      lockPath,
+    );
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const record: LockRecord = {
@@ -532,14 +545,27 @@ async function acquireLock(root: string): Promise<HeldLock> {
         throw lifecycleError(error, lockPath, "acquire the project lock");
       }
       const existing = await readLock(lockPath);
-      if (existing !== undefined && !isProvablyStale(existing)) {
+      if (existing === undefined) continue;
+      if (existing !== null && !isProvablyStale(existing)) {
         throw new ProjectLifecycleError(
           "project-locked",
           `Project is already open by process ${existing.pid} on ${existing.hostname} since ${existing.createdAt}. Close that session before opening it again.`,
           lockPath,
         );
       }
-      await quarantineStaleLock(lockPath, runtimePath);
+      const guard = await claimLock(
+        join(runtimePath, ".recover-" + depth + ".lock"),
+        runtimePath,
+        depth + 1,
+      );
+      try {
+        const current = await readLock(lockPath);
+        if (current === null || (current !== undefined && isProvablyStale(current))) {
+          await quarantineStaleLock(lockPath, runtimePath);
+        }
+      } finally {
+        await releaseLock(guard);
+      }
     }
   }
   throw new ProjectLifecycleError(
@@ -575,7 +601,7 @@ async function publishLock(
 
 async function prepareRuntimeDirectory(runtimePath: string): Promise<void> {
   try {
-    await mkdir(runtimePath, { recursive: true });
+    await mkdir(runtimePath, { recursive: true, mode: 0o700 });
     const status = await lstat(runtimePath);
     if (status.isSymbolicLink() || !status.isDirectory()) {
       throw new ProjectLifecycleError(
@@ -597,21 +623,56 @@ async function prepareRuntimeDirectory(runtimePath: string): Promise<void> {
   }
 }
 
-async function readLock(lockPath: string): Promise<LockRecord | undefined> {
+// Never treat a missing lock as a malformed lock: another opener may publish it next.
+async function readLock(lockPath: string): Promise<LockRecord | null | undefined> {
   try {
     const status = await lstat(lockPath);
-    if (!status.isFile() || status.nlink !== 1) {
+    if (!status.isFile() || status.nlink > 2) {
       throw new ProjectLifecycleError(
         "invalid-path",
         "Project lock must be a regular file without links.",
         lockPath,
       );
     }
-    const parsed: unknown = JSON.parse(await readFile(lockPath, "utf8"));
-    if (!isLockRecord(parsed)) return undefined;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await readFile(lockPath, "utf8"));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (status.nlink === 2) {
+      // A crash between publication and unlink can leave our own hard link.
+      const candidate = isLockRecord(parsed)
+        ? join(dirname(lockPath), ".lock-candidate." + parsed.sessionId)
+        : undefined;
+      const other =
+        candidate &&
+        (await lstat(candidate, { bigint: true }).catch((error: unknown) => {
+          if (!isFileSystemError(error, "ENOENT")) throw error;
+          return undefined;
+        }));
+      const lock = await lstat(lockPath, { bigint: true });
+      if (lock.nlink !== 1n) {
+        if (
+          !other ||
+          other.ino === 0n ||
+          other.ino !== lock.ino ||
+          other.dev !== lock.dev ||
+          lock.nlink !== 2n
+        ) {
+          throw new ProjectLifecycleError(
+            "invalid-path",
+            "Unexpected hard link to project lock.",
+            lockPath,
+          );
+        }
+        if (candidate && isLockRecord(parsed) && isProvablyStale(parsed)) await unlink(candidate);
+      }
+    }
+    if (!isLockRecord(parsed)) return null;
     return parsed;
   } catch (error) {
-    if (isFileSystemError(error, "ENOENT") || error instanceof SyntaxError) return undefined;
+    if (isFileSystemError(error, "ENOENT")) return undefined;
     throw lifecycleError(error, lockPath, "read the existing project lock");
   }
 }
@@ -652,9 +713,9 @@ async function quarantineStaleLock(lockPath: string, runtimePath: string): Promi
   }
 }
 
-async function releaseLock(lock: HeldLock): Promise<void> {
+async function assertLockOwner(lock: HeldLock): Promise<void> {
   const existing = await readLock(lock.filePath);
-  if (existing === undefined) {
+  if (existing === undefined || existing === null) {
     throw new ProjectLifecycleError(
       "project-locked",
       "The project lock disappeared or became malformed before shutdown; it was not safe to release.",
@@ -668,7 +729,14 @@ async function releaseLock(lock: HeldLock): Promise<void> {
       lock.filePath,
     );
   }
-  await unlink(lock.filePath);
+}
+
+async function releaseLock(lock: HeldLock): Promise<void> {
+  await assertLockOwner(lock);
+  await retrySharingViolation(
+    () => unlink(lock.filePath),
+    () => assertLockOwner(lock),
+  );
 }
 
 async function recoverInterruptedWrites(root: string): Promise<void> {
@@ -695,6 +763,7 @@ async function recoverInterruptedWrites(root: string): Promise<void> {
       );
     }
     const candidate = candidates[0] as string;
+    await assertRegularFile(candidate);
     await validateTemporaryFile(candidate, targetPath, root);
     await rename(candidate, targetPath);
   }
@@ -728,6 +797,15 @@ function temporaryTargetPath(temporaryPath: string, root: string): string | unde
   if (targetName === undefined) return undefined;
   const targetPath = join(dirname(temporaryPath), targetName);
   const projectRelative = relative(root, targetPath).split(sep).join("/");
+  if (process.platform === "win32" && isWindowsDeviceName(targetName)) {
+    throw new ProjectLifecycleError(
+      "invalid-path",
+      "Windows reserves the interrupted filename " +
+        targetName +
+        ". Preserve the temporary file for recovery on a POSIX host.",
+      temporaryPath,
+    );
+  }
   const canonicalPatterns = [
     /^notebook\.json$/,
     new RegExp(`^sections/${UUID_PATTERN}/section\\.json$`),
@@ -812,7 +890,7 @@ function parseJsonLinesForRecovery(source: string): unknown[] {
 }
 
 function validateAbsoluteRoot(projectRoot: string): string {
-  if (!isAbsolute(projectRoot)) {
+  if (!isProjectRoot(projectRoot)) {
     throw new ProjectLifecycleError(
       "invalid-path",
       "Project paths must be absolute so lifecycle operations cannot target an unexpected directory.",
