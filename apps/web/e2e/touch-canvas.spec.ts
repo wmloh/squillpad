@@ -51,6 +51,45 @@ test("draws with touch in fullscreen when touch navigation is disabled", async (
   await expect(page.locator(".kind-ink")).toHaveCount(2);
 });
 
+test("moves the fullscreen floating palette in one continuous touch drag", async ({ page }) => {
+  await gotoStarterPage(page);
+  await openNewPage(page);
+  await page.getByRole("button", { name: "Pen", exact: true }).tap();
+  await page.getByRole("button", { name: "Enter fullscreen", exact: true }).tap();
+  await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
+  await page.getByRole("button", { name: "Float palette", exact: true }).tap();
+  const floating = page.getByRole("dialog", { name: "Floating color palette", exact: true });
+  await expect(floating).toHaveClass(/\bis-open\b/);
+
+  const handle = floating.getByRole("button", { name: "Move floating palette", exact: true });
+  const before = (await floating.boundingBox())!;
+  const grip = (await handle.boundingBox())!;
+  await touchStroke(page, grip.x + grip.width / 2, grip.y + grip.height / 2, 260, 120);
+  await expect.poll(async () => (await floating.boundingBox())!.x - before.x).toBeCloseTo(260, 0);
+  await expect.poll(async () => (await floating.boundingBox())!.y - before.y).toBeCloseTo(120, 0);
+
+  await floating.getByRole("button", { name: "Lay out palette horizontally", exact: true }).tap();
+  await expect(floating).toHaveClass(/is-horizontal/);
+  const horizontal = (await floating.boundingBox())!;
+  const horizontalGrip = (await handle.boundingBox())!;
+  await touchStroke(
+    page,
+    horizontalGrip.x + horizontalGrip.width / 2,
+    horizontalGrip.y + horizontalGrip.height / 2,
+    180,
+    100,
+  );
+  await expect
+    .poll(async () => (await floating.boundingBox())!.x - horizontal.x)
+    .toBeCloseTo(180, 0);
+  await expect
+    .poll(async () => (await floating.boundingBox())!.y - horizontal.y)
+    .toBeCloseTo(100, 0);
+
+  await floating.getByRole("button", { name: "Dock palette in the toolbar", exact: true }).tap();
+  await expect(floating).toBeHidden();
+});
+
 test.describe("two-finger double tap", () => {
   test.use({ hasTouch: true, isMobile: false, viewport: { width: 2560, height: 1440 } });
 

@@ -1240,7 +1240,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
   cursor: grab;
-  touch-action: none;
   user-select: none;
 }
 /* Until moved, the palette sits beside the open layers panel on its side nearer the center. */
@@ -1270,7 +1269,9 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .canvas-floating-palette:active {
   cursor: grabbing;
 }
+/* Override the shared overlay editor styles so touch drags keep their pointer events. */
 .canvas-screen-overlay .canvas-floating-palette[data-canvas-editor] {
+  touch-action: none;
   -webkit-user-select: none;
   user-select: none;
 }

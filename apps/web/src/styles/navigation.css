@@ -850,6 +850,7 @@
   white-space: nowrap;
 }
 /* The page heading's favorite star: quiet at rest, filled with the accent when on. */
+.page-heading__icon-button,
 .page-favorite-toggle {
   display: inline-grid;
   width: 1.9rem;
@@ -872,6 +873,12 @@
   fill: transparent;
   transition: fill var(--ui-motion-feedback) ease;
 }
+.page-heading__icon-button .page-heading__icon {
+  color: inherit;
+}
+.page-heading__icon-button:not(:disabled):hover,
+.page-heading__icon-button[aria-expanded="true"],
+.page-heading__icon-button:focus-visible,
 .page-favorite-toggle:not(:disabled):hover,
 .page-favorite-toggle:focus-visible {
   border-color: var(--app-accent-border);
@@ -884,6 +891,7 @@
 .page-favorite-toggle[aria-pressed="true"] svg {
   fill: currentColor;
 }
+.page-heading__icon-button:disabled,
 .page-favorite-toggle:disabled {
   opacity: 0.5;
 }

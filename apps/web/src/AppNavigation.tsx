@@ -1,5 +1,6 @@
 import {
   Fragment,
+  createContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -142,6 +143,7 @@ type ContextMenuState =
   | {
       readonly key: string;
       readonly kind: "page";
+      readonly iconOnly?: boolean;
       readonly sectionId: string;
       readonly pageId: string;
       readonly index: number;
@@ -165,6 +167,11 @@ type ContextMenuInput =
       Extract<ContextMenuState, { readonly kind: "page" }>,
       "left" | "top" | "originX" | "originY" | "phase"
     >;
+
+export const PageHeadingIconMenuContext = createContext<{
+  readonly expanded: boolean;
+  readonly onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+} | null>(null);
 
 export interface AppNavigationProps {
   readonly hierarchy: NotebookHierarchy;
@@ -317,6 +324,7 @@ export function AppNavigation({
   const contextMenuKey = contextMenu?.key;
   const contextMenuPhase = contextMenu?.phase;
   const contextMenuOpen = contextMenu !== undefined;
+  const headingIconMenu = contextMenu?.kind === "page" && contextMenu.iconOnly === true;
 
   const captureContextMenuReversal = useMotionSettle(
     contextMenuElementRef,
@@ -330,7 +338,11 @@ export function AppNavigation({
       }
       setContextMenu(undefined);
       const trigger = contextMenuTriggerRef.current;
-      if (trigger?.isConnected === true) trigger.focus({ preventScroll: true });
+      const restoreFocus =
+        !headingIconMenu ||
+        contextMenuElementRef.current?.contains(document.activeElement) === true ||
+        document.activeElement === document.body;
+      if (restoreFocus && trigger?.isConnected === true) trigger.focus({ preventScroll: true });
       contextMenuTriggerRef.current = undefined;
     },
     { identity: contextMenuKey },
@@ -350,7 +362,7 @@ export function AppNavigation({
       const current = contextMenuStateRef.current;
       if (current?.key === key && current.phase === "closing") captureContextMenuReversal();
       contextMenuTriggerRef.current =
-        (event.target instanceof HTMLElement
+        (event.target instanceof Element
           ? event.target.closest<HTMLElement>(
               "[data-context-menu-trigger], button, [href], [tabindex]",
             )
@@ -377,16 +389,24 @@ export function AppNavigation({
     const width = menu.offsetWidth;
     const height = menu.offsetHeight;
     const margin = 8;
+    const trigger = contextMenuTriggerRef.current;
+    if (current.kind === "page" && current.iconOnly && !trigger?.isConnected) return;
+    const triggerRect =
+      current.kind === "page" && current.iconOnly ? trigger?.getBoundingClientRect() : undefined;
+    const anchorX =
+      triggerRect === undefined ? current.anchorX : triggerRect.left + triggerRect.width / 2;
+    const anchorY =
+      triggerRect === undefined ? current.anchorY : triggerRect.top + triggerRect.height / 2;
     const left = Math.min(
-      Math.max(margin, current.anchorX),
+      Math.max(margin, triggerRect?.left ?? anchorX),
       Math.max(margin, window.innerWidth - width - margin),
     );
     const top = Math.min(
-      Math.max(margin, current.anchorY),
+      Math.max(margin, triggerRect === undefined ? anchorY : triggerRect.bottom + 4),
       Math.max(margin, window.innerHeight - height - margin),
     );
-    const originX = current.anchorX - left;
-    const originY = current.anchorY - top;
+    const originX = anchorX - left;
+    const originY = anchorY - top;
     if (
       current.left === left &&
       current.top === top &&
@@ -408,8 +428,11 @@ export function AppNavigation({
     if (menu === null || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => repositionContextMenu());
     observer.observe(menu);
+    // The heading changes width as the navigation sidebar slides open or closed.
+    const heading = headingIconMenu ? contextMenuTriggerRef.current?.parentElement : undefined;
+    if (heading !== undefined && heading !== null) observer.observe(heading);
     return () => observer.disconnect();
-  }, [contextMenuKey, repositionContextMenu]);
+  }, [contextMenuKey, headingIconMenu, repositionContextMenu]);
 
   useEffect(() => {
     if (!contextMenuOpen) return;
@@ -428,12 +451,19 @@ export function AppNavigation({
       if (event.target instanceof Node && contextMenuElementRef.current?.contains(event.target)) {
         return;
       }
+      if (
+        headingIconMenu &&
+        event.target instanceof Node &&
+        contextMenuTriggerRef.current?.contains(event.target)
+      )
+        return;
       closeContextMenu();
     };
     const handleFocusIn = (event: FocusEvent) => {
       if (event.target instanceof Node && contextMenuElementRef.current?.contains(event.target)) {
         return;
       }
+      if (headingIconMenu && event.target === contextMenuTriggerRef.current) return;
       closeContextMenu();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -449,10 +479,10 @@ export function AppNavigation({
       document.removeEventListener("focusin", handleFocusIn);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [contextMenuOpen, closeContextMenu]);
+  }, [contextMenuOpen, closeContextMenu, headingIconMenu]);
 
   useEffect(() => {
-    if (contextMenuKey === undefined) return;
+    if (contextMenuKey === undefined || contextMenuPhase === "closing") return;
     const frame = window.requestAnimationFrame(() => {
       const menu = contextMenuElementRef.current;
       // Keep focus that already moved into the menu, such as onto a submenu, while it settles.
@@ -482,8 +512,51 @@ export function AppNavigation({
         ? hierarchy.sections.some((section) => section.manifest.id === contextMenu.sectionId)
         : selectedSection?.manifest.id === contextMenu.sectionId &&
           selectedSection.pages.some((page) => page.id === contextMenu.pageId);
-    if (!targetStillExists) closeContextMenu();
-  }, [closeContextMenu, contextMenu, hierarchy.sections, selectedSection]);
+    if (
+      !targetStillExists ||
+      (contextMenu.kind === "page" &&
+        contextMenu.iconOnly &&
+        (selectedPage?.id !== contextMenu.pageId ||
+          readNotebookIcon(selectedPage.metadata) === undefined ||
+          mutationDisabled ||
+          homeActive ||
+          todoActive))
+    )
+      closeContextMenu();
+  }, [
+    closeContextMenu,
+    contextMenu,
+    hierarchy.sections,
+    selectedSection,
+    selectedPage,
+    mutationDisabled,
+    homeActive,
+    todoActive,
+  ]);
+
+  const openHeadingIconMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (mutationDisabled || selectedSection === undefined || selectedPage === undefined) return;
+    if (headingIconMenu && contextMenuPhase !== "closing") {
+      closeContextMenu();
+      return;
+    }
+    const anchor = event.currentTarget.getBoundingClientRect();
+    openContextMenu(
+      {
+        key: `heading-icon:${selectedPage.id}`,
+        kind: "page",
+        iconOnly: true,
+        sectionId: selectedSection.manifest.id,
+        pageId: selectedPage.id,
+        index: visiblePages.findIndex((page) => page.id === selectedPage.id),
+        realIndex: selectedSection.manifest.pageIds.indexOf(selectedPage.id),
+        title: selectedPage.title,
+        anchorX: anchor.left + anchor.width / 2,
+        anchorY: anchor.top + anchor.height / 2,
+      },
+      event,
+    );
+  };
 
   useEffect(
     () => () => {
@@ -1557,7 +1630,14 @@ export function AppNavigation({
             }}
           />
         )}
-        {children}
+        <PageHeadingIconMenuContext.Provider
+          value={{
+            expanded: headingIconMenu && contextMenuPhase !== "closing",
+            onClick: openHeadingIconMenu,
+          }}
+        >
+          {children}
+        </PageHeadingIconMenuContext.Provider>
       </div>
       {contextMenu !== undefined && (
         <NavigationContextMenu
@@ -1757,13 +1837,14 @@ const NavigationContextMenu = (props: {
   const moveMenuCloseTimerRef = useRef<number | undefined>(undefined);
   const moveMenuRestoreFocusRef = useRef(false);
   const moveMenuFocusFrameRef = useRef<number | undefined>(undefined);
-  const [view, setView] = useState<"actions" | "icon">("actions");
+  const iconOnly = target.kind === "page" && target.iconOnly === true;
+  const [view, setView] = useState<"actions" | "icon">(iconOnly ? "icon" : "actions");
   const iconTriggerRef = useRef<HTMLButtonElement>(null);
   const returnToIconTriggerRef = useRef(false);
   // Reopening a closing menu reverses its motion, so start again from the actions.
   useLayoutEffect(() => {
-    if (target.phase === "opening") setView("actions");
-  }, [target.phase]);
+    if (target.phase === "opening") setView(iconOnly ? "icon" : "actions");
+  }, [target.phase, iconOnly]);
   useLayoutEffect(() => {
     if (view !== "actions" || !returnToIconTriggerRef.current) return;
     returnToIconTriggerRef.current = false;
@@ -1953,7 +2034,7 @@ const NavigationContextMenu = (props: {
       className="hierarchy-context-menu"
       data-context-menu-phase={target.phase}
       role="menu"
-      aria-label={`${target.title} ${itemLabel} actions`}
+      aria-label={iconOnly ? "Choose page icon" : `${target.title} ${itemLabel} actions`}
       style={style}
       onContextMenu={(event) => event.preventDefault()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -1968,10 +2049,14 @@ const NavigationContextMenu = (props: {
             icon={icon}
             disabled={mutationDisabled}
             onChoose={onIconChange}
-            onBack={() => {
-              returnToIconTriggerRef.current = true;
-              setView("actions");
-            }}
+            onBack={
+              iconOnly
+                ? undefined
+                : () => {
+                    returnToIconTriggerRef.current = true;
+                    setView("actions");
+                  }
+            }
           />
         ) : (
           <>
@@ -2196,7 +2281,7 @@ function NotebookIconPicker({
   readonly icon: NotebookIcon | undefined;
   readonly disabled: boolean;
   readonly onChoose: (icon: string | undefined) => void;
-  readonly onBack: () => void;
+  readonly onBack?: (() => void) | undefined;
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -2221,16 +2306,18 @@ function NotebookIconPicker({
       role="group"
       aria-label="Choose icon"
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || onBack === undefined) return;
         // Escape returns to the actions instead of closing the whole menu.
         event.preventDefault();
         event.stopPropagation();
         onBack();
       }}
     >
-      <button type="button" role="menuitem" onClick={onBack}>
-        <NavigationIcon name="back" /> Back to actions
-      </button>
+      {onBack !== undefined && (
+        <button type="button" role="menuitem" onClick={onBack}>
+          <NavigationIcon name="back" /> Back to actions
+        </button>
+      )}
       <input
         ref={searchRef}
         className="notebook-icon-picker__search"

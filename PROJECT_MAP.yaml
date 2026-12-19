@@ -25,7 +25,7 @@ apps/:
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
-      PageWorkspace.tsx: Selected page and shared canvas integration
+      PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
       BoundedPageDialog.tsx: Page size picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs

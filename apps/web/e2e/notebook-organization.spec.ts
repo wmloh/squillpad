@@ -48,7 +48,9 @@ async function openMenu(page: Page, row: ReturnType<typeof pageRow>) {
   return menu;
 }
 
-test("picks, types and clears section and page icons from the menus at FHD", async ({ page }) => {
+test("picks, types and clears section and page icons from the menus at FHD", async ({
+  page,
+}, testInfo) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openNavigation(page);
@@ -65,7 +67,7 @@ test("picks, types and clears section and page icons from the menus at FHD", asy
   await expect(search).toBeFocused();
   await search.fill("experiment");
   await expect(menu.getByRole("menuitemradio")).toHaveCount(1);
-  await page.screenshot({ path: "test-results/notebook-icon-picker-light.png" });
+  await page.screenshot({ path: testInfo.outputPath("notebook-icon-picker-light.png") });
   await menu.getByRole("menuitemradio", { name: "Science", exact: true }).click();
   await expect(page.locator(".hierarchy-context-menu")).toHaveCount(0);
   await expect(row.locator('svg[data-notebook-icon="flask"]')).toBeVisible();
@@ -98,7 +100,7 @@ test("picks, types and clears section and page icons from the menus at FHD", asy
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   menu = await openMenu(page, section);
   await menu.getByRole("menuitem", { name: "Icon: 📚", exact: true }).click();
-  await page.screenshot({ path: "test-results/notebook-icon-picker-dark.png" });
+  await page.screenshot({ path: testInfo.outputPath("notebook-icon-picker-dark.png") });
   await menu.getByRole("menuitem", { name: "Remove icon", exact: true }).click();
   await expect(section.locator("svg.section-bookmark")).toBeVisible();
   await expect
@@ -122,6 +124,109 @@ test("picks, types and clears section and page icons from the menus at FHD", asy
   await expect
     .poll(() => title.evaluate((element) => element.scrollWidth > element.clientWidth))
     .toBe(true);
+});
+
+test("edits the page icon directly from the page heading at QHD", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNavigation(page);
+  const initial = await hierarchy(page);
+  const firstPage = initial.sections[0]?.pages[0];
+  if (firstPage === undefined) throw new Error("Missing starter page");
+  const row = pageRow(page, firstPage.title);
+  const menu = await openMenu(page, row);
+  await menu.getByRole("menuitem", { name: "Choose icon" }).click();
+  await menu.getByRole("menuitemradio", { name: "Science" }).click();
+  await expect(menu).toHaveCount(0);
+
+  const trigger = page.getByRole("button", { name: "Change page icon" });
+  const picker = page.getByRole("menu", { name: "Choose page icon" });
+  const search = picker.getByRole("searchbox");
+  await expect(trigger.locator('svg[data-notebook-icon="flask"]')).toBeVisible();
+  await trigger.click();
+  await expect(picker).toHaveAttribute("data-context-menu-phase", "open");
+  await expect(search).toBeFocused();
+  await expect(picker.getByRole("menuitemradio", { name: "Science" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.screenshot({ path: testInfo.outputPath("heading-icon-light.png") });
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.getByRole("button", { name: "Hide sections and pages" }).click();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveAttribute("data-context-menu-phase", "open");
+  // Opening during the sidebar's closing transition must keep the picker attached to the icon.
+  await expect
+    .poll(async () => {
+      const [iconBounds, pickerBounds] = await Promise.all([
+        trigger.boundingBox(),
+        picker.boundingBox(),
+      ]);
+      if (iconBounds === null || pickerBounds === null) return Infinity;
+      return Math.abs(iconBounds.x - pickerBounds.x);
+    })
+    .toBeLessThan(1);
+  await page.screenshot({ path: testInfo.outputPath("heading-icon-dark.png") });
+  await search.fill("🧪");
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(trigger.locator(".notebook-icon--emoji")).toHaveText("🧪");
+  await openNavigation(page);
+  await expect(row.locator(".notebook-icon--emoji")).toHaveText("🧪");
+
+  await trigger.click();
+  await expect(picker).toHaveAttribute("data-context-menu-phase", "open");
+  const titleInput = page.getByRole("textbox", { name: "Page title" });
+  await titleInput.click();
+  await expect(picker).toHaveCount(0);
+  await expect(titleInput).toBeFocused();
+  await trigger.click();
+  await expect(picker).toHaveAttribute("data-context-menu-phase", "open");
+  await picker.getByRole("menuitemradio", { name: "Star" }).click();
+  await expect(trigger.locator('svg[data-notebook-icon="star"]')).toBeVisible();
+  await expect(row.locator('svg[data-notebook-icon="star"]')).toBeVisible();
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await trigger.click();
+  await picker.getByRole("menuitem", { name: "Remove icon" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toHaveCount(0);
+  await expect(row.locator(".page-icon")).toHaveCount(0);
+  await expect
+    .poll(
+      async () => (await hierarchy(page)).sections[0]?.pages[0]?.metadata["squillpad:icon"] ?? null,
+    )
+    .toBeNull();
+
+  // The title still displays an existing icon when the notebook is read-only.
+  await command(page, {
+    action: "set-icon",
+    sectionId: initial.sections[0]?.manifest.id,
+    pageId: firstPage.id,
+    icon: "star",
+  });
+  await page.route("**/api/auth/status", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      status: 200,
+      json: {
+        ...(await response.json()),
+        authenticated: true,
+        hostAuthorized: true,
+        readOnly: true,
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByLabel("Read-only page canvas")).toBeVisible();
+  await expect(trigger.locator('svg[data-notebook-icon="star"]')).toBeVisible();
+  await expect(trigger).toBeDisabled();
 });
 
 test("archives and unarchives pages and sections through the Archived filter at UWQHD", async ({

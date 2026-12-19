@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useContext, type RefObject } from "react";
 
 import type {
   CanvasElement,
@@ -30,6 +30,7 @@ import {
 } from "@squillpad/ui";
 
 import { EditableTitle } from "./AppChrome";
+import { PageHeadingIconMenuContext } from "./AppNavigation";
 import type { PageData } from "./app-types";
 import { isPageHidden } from "./hierarchy-visibility";
 import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph } from "./notebook-icons";
@@ -178,6 +179,7 @@ export function PageWorkspace({
   templates,
   onSavePageAsTemplate,
 }: PageWorkspaceProps) {
+  const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
   const pageKey = selectedPage === undefined ? undefined : readPageKey(selectedPage.metadata);
   const pageArchived =
@@ -190,7 +192,19 @@ export function PageWorkspace({
         <>
           <div className="page-heading">
             {pageIcon !== undefined && (
-              <NotebookIconGlyph icon={pageIcon} className="page-heading__icon" />
+              <button
+                key={selectedPage.id}
+                className="page-heading__icon-button"
+                type="button"
+                aria-label="Change page icon"
+                title="Change page icon"
+                aria-haspopup="menu"
+                aria-expanded={iconMenu?.expanded ?? false}
+                disabled={mutationDisabled || iconMenu === null}
+                onClick={iconMenu?.onClick}
+              >
+                <NotebookIconGlyph icon={pageIcon} className="page-heading__icon" />
+              </button>
             )}
             {pageArchived && (
               <span className="page-heading__archived" title="Hidden from normal navigation">
