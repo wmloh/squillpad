@@ -32,7 +32,8 @@ You need:
 
 - Node.js 22.12 or newer. Node.js 24.20.0 is recommended.
 - pnpm 11. The repository package manager is pnpm 11.25.0.
-- Bash for the included scripts (Windows users can use WSL or Git Bash).
+- Bash for the shell scripts on Linux, macOS, or WSL. Native Windows uses Command Prompt or
+  PowerShell with the included `.cmd` scripts and does not require WSL.
 - A recent Chromium browser. Firefox and Safari/WebKit should work, but are not thoroughly tested.
 
 From the repository root, install the workspace dependencies:
@@ -54,13 +55,20 @@ Open the local project chooser from the repository root:
 
 On native Windows, run `start-squillpad.cmd` from Command Prompt or `.\start-squillpad.cmd`
 from PowerShell. The direct command `node scripts/project-manager.mjs` works in either shell.
-Native Windows launcher verification is still pending.
+See [native Windows verification status](CONTRIBUTING.md#native-windows-verification-status)
+for the tested configurations and remaining checks.
 
 The chooser opens only on this host. It lists projects recorded under `launchers/`, reports moved
 or invalid project folders, and can create a project using the same name, directory, and port
 settings as the command-line creation script. Opening a project replaces the chooser in the
 current browser tab and hands the terminal to that project's launcher. If its saved port is
 unavailable, the chooser selects an available port for that run.
+
+In **Project directory**, enter an absolute path, a path relative to the repository, or a
+home-relative path (`~/squillpad-notes` on Unix and `~\squillpad-notes` on native Windows).
+The folder button opens the host's system directory picker and fills in the selected absolute
+path. On Linux it uses Zenity or KDialog when available. On WSL it uses the Windows picker and
+translates the result to a WSL path. Manual entry works on hosts without a desktop folder picker.
 
 You can also create a project and its persistent launcher directly from the command line. The
 command below creates a project named `Personal Notes` outside the checkout, uses port `4173`,
@@ -96,9 +104,23 @@ be opened automatically, use the `SquillPad host:` URL printed by the launcher. 
 remains on disk after the host stops, so run the same launcher whenever you want to open it again.
 
 The project directory must be empty or absent when creating a new project. If you move an existing
-project, regenerate its launcher with `--launcher-only --replace-launcher` and the new directory;
+project, stop the host gracefully, copy the entire notebook to the new local directory, then
+regenerate its launcher with `--launcher-only --replace-launcher` and the new directory;
 the launcher metadata records an absolute project path. The chooser requires valid launcher
 metadata. If it is missing or invalid, regenerate the launcher with the same options.
+
+The following registration command works in both Windows shells and on Unix:
+
+```sh
+node scripts/create-new-project.mjs --launcher-only --replace-launcher --name "Personal Notes" --directory "../moved-notes" --port 4173
+```
+
+Use a private local filesystem with reliable atomic replacement and locking (local NTFS on
+Windows, or a local Unix filesystem such as ext4). Network shares, removable filesystems and
+cloud-synchronized folders have not been verified. Keep portable names across hosts, avoiding
+Windows device names such as `CON` and `AUX`, case-only differences, and trailing periods or spaces.
+Copy the whole stopped notebook to preserve local accounts and settings, and allow any interrupted
+save to recover on the original host before copying it.
 
 After code changes, rebuild before running a generated launcher; launchers use the compiled runtime
 and do not rebuild it:
@@ -159,6 +181,10 @@ Current browser replicas retain their offline edits across reloads.
 LAN hosting uses unencrypted HTTP, including password login. Do not expose the host port to the
 public internet or an untrusted network. See [SECURITY.md](SECURITY.md).
 
+On native Windows, set the trusted LAN's network profile to **Private** and allow inbound TCP
+traffic for the host port on that profile in Windows Firewall. Limit the rule to your local
+network. WSL 2 may also require Hyper-V firewall configuration or port forwarding under NAT.
+
 ## Optional GitHub snapshots
 
 The host can synchronize a project with a dedicated GitHub repository from the Sync control. This
@@ -175,6 +201,11 @@ history is preserved while the new repository is inspected. SquillPad does not c
 GitHub tokens. The remote must be empty or contain a valid SquillPad project at its root. The local
 recycle bin is excluded from Git snapshots. Snapshot synchronization is separate from live
 collaboration.
+
+On Windows, configure Git for Windows and ensure `git` and the selected SSH client or agent are
+available to the same terminal that launches SquillPad. SquillPad disables Git's automatic line
+ending conversion and enables long paths for its own Git commands to preserve notebook bytes.
+For a manual notebook clone, use `git -c core.autocrlf=false clone <repository>`.
 
 ## Project format and architecture
 

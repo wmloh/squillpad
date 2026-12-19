@@ -22,6 +22,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { launcherId } from "./launcher-metadata.mjs";
 import { launcherWrappers, publishLauncher } from "./launcher-publication.mjs";
+import { selectProjectDirectory } from "./project-directory-picker.mjs";
 
 import {
   chooseLaunchPort,
@@ -31,6 +32,42 @@ import {
 } from "./project-manager.mjs";
 
 const runFile = promisify(execFile);
+
+test("folder selection returns native absolute paths and preserves cancellation", async () => {
+  for (const [platform, osRelease, selected, expected, command] of [
+    [
+      "win32",
+      "",
+      "C:\\Users\\Test\\Café & notes",
+      "C:\\Users\\Test\\Café & notes",
+      "powershell.exe",
+    ],
+    [
+      "linux",
+      "Microsoft WSL",
+      "\\\\wsl.localhost\\Ubuntu\\home\\test\\notes",
+      "/home/test/notes",
+      "powershell.exe",
+    ],
+    ["linux", "Linux", "/home/test/notes\n", "/home/test/notes", "zenity"],
+    ["darwin", "Darwin", "/Users/test/notes/\n", "/Users/test/notes", "osascript"],
+  ]) {
+    const directory = await selectProjectDirectory({
+      platform,
+      osRelease,
+      distroName: "Ubuntu",
+      execute: async (actualCommand) => {
+        assert.equal(actualCommand, command);
+        return { stdout: selected };
+      },
+    });
+    assert.equal(directory, expected);
+  }
+  assert.equal(
+    await selectProjectDirectory({ platform: "win32", execute: async () => ({ stdout: "" }) }),
+    null,
+  );
+});
 
 async function creationFixture(context) {
   const root = await mkdtemp(join(tmpdir(), "SquillPad creation café & (fixture) "));
@@ -57,6 +94,7 @@ async function creationFixture(context) {
     "launch-project.mjs",
     "start-host.mjs",
     "project-manager.mjs",
+    "project-directory-picker.mjs",
     "network-hosts.mjs",
     "launcher-paths.mjs",
     "launcher-process.mjs",
@@ -469,6 +507,18 @@ async function launchManager(context, manager, env) {
 test("project manager validates access choices and passes default and explicit flags", async (context) => {
   const { root, manager, env } = await creationFixture(context);
   const { url, token } = await launchManager(context, manager, env);
+  const directoryFormat = await fetch(new URL("/api/project-directory", url), {
+    headers: { "X-SquillPad-Manager-Token": token },
+  });
+  const homePrefix = process.platform === "win32" ? "~\\" : "~/";
+  assert.deepEqual(await directoryFormat.json(), {
+    homePrefix,
+    example: `${homePrefix}squillpad-notes`,
+  });
+  assert.equal(
+    (await fetch(new URL("/api/project-directory", url), { method: "POST" })).status,
+    403,
+  );
   {
     const create = (name, choices = {}) =>
       fetch(new URL("/api/create", url), {

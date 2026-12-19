@@ -22,6 +22,7 @@ import {
   startProjectLauncher,
 } from "./launcher-process.mjs";
 import { openBrowser } from "./open-browser.mjs";
+import { projectDirectoryFormat, selectProjectDirectory } from "./project-directory-picker.mjs";
 import { launcherId, readLauncherMetadata } from "./launcher-metadata.mjs";
 
 export { validateLauncherMetadata } from "./launcher-metadata.mjs";
@@ -189,6 +190,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
   const token = randomBytes(24).toString("base64url");
   let handoffStarted = false;
   let creationInProgress = false;
+  let directoryPickerOpen = false;
   let pendingLaunch;
   let stopping = false;
   const shutdown = new AbortController();
@@ -224,13 +226,32 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         sendJson(response, 200, { projects: await listProjects() });
         return;
       }
+      if (requestUrl.pathname === "/api/project-directory") {
+        if (request.method === "GET") {
+          sendJson(response, 200, projectDirectoryFormat());
+          return;
+        }
+        if (request.method === "POST") {
+          if (directoryPickerOpen || creationInProgress || handoffStarted || stopping)
+            throw new Error("Another project operation is already in progress.");
+          directoryPickerOpen = true;
+          try {
+            sendJson(response, 200, {
+              directory: await selectProjectDirectory({ signal: shutdown.signal }),
+            });
+          } finally {
+            directoryPickerOpen = false;
+          }
+          return;
+        }
+      }
       if (requestUrl.pathname.startsWith("/api/network-hosts")) {
         await handleNetworkHostRequest(request, response, requestUrl.pathname, networkHosts);
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/create") {
         const details = validateCreateRequest(await readJson(request));
-        if (creationInProgress || handoffStarted || stopping)
+        if (directoryPickerOpen || creationInProgress || handoffStarted || stopping)
           throw new Error("Another project operation is already in progress.");
         creationInProgress = true;
         try {
@@ -267,7 +288,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         const body = await readJson(request);
         if (body === null || typeof body.id !== "string")
           throw new Error("Project id is required.");
-        if (creationInProgress || handoffStarted || stopping)
+        if (directoryPickerOpen || creationInProgress || handoffStarted || stopping)
           throw new Error("Another project operation is already in progress.");
         handoffStarted = true;
         try {

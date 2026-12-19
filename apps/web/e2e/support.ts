@@ -34,7 +34,7 @@ export const test = base.extend<{ notebook: void; lightThemeSeed: boolean }>({
     },
     { auto: true },
   ],
-  context: async ({ context, lightThemeSeed }, use) => {
+  context: async ({ context, lightThemeSeed }, runContext) => {
     if (lightThemeSeed) {
       await context.addInitScript(() => {
         const key = "squillpad:application-preferences:v1";
@@ -43,7 +43,7 @@ export const test = base.extend<{ notebook: void; lightThemeSeed: boolean }>({
         }
       });
     }
-    await use(context);
+    await runContext(context);
   },
 });
 

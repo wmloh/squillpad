@@ -18,6 +18,7 @@ import {
   formatValidationIssues,
   fromShared,
   layerMap,
+  layerTakeKey,
   markdown,
   objects,
   recordFromShared,
@@ -166,7 +167,9 @@ function projectPage(
     return fromShared(shared);
   });
   const canvasLayers =
-    layers === previous?.layers ? previous.content.layers : validateLayers(layers);
+    layers === previous?.layers
+      ? previous.content.layers
+      : validateLayers(layers, previous?.content.layers, changes?.layerIds);
   const sourceKinds =
     records === previous?.records ? previous.sourceKinds : collectSourceKinds(records);
 
@@ -230,11 +233,21 @@ function projectEntries<Value>(
 
 function validateLayers(
   layers: ReadonlyMap<string, JsonValue>,
+  previous: readonly CanvasLayer[] | undefined,
+  changed: ReadonlySet<string> | undefined,
 ): readonly CanvasLayer[] | undefined {
   const assembled = assembleLayers(layers);
   const valid = validateCanvasContent([], assembled.length === 0 ? undefined : assembled);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
-  return valid.data.layers;
+  if (previous === undefined || changed === undefined) return valid.data.layers;
+  const prior = new Map(previous.map((layer) => [layer.id, layer]));
+  // Assembly copies every layer to attach separately stored ink replay takes.
+  return valid.data.layers?.map((layer) => {
+    const affected = [...changed].some(
+      (key) => key === layer.id || key.startsWith(layerTakeKey(layer.id, "")),
+    );
+    return affected ? layer : (prior.get(layer.id) ?? layer);
+  });
 }
 
 function sameLayerIds(

@@ -197,7 +197,12 @@ function parseHostAnnouncement(line) {
 export function startProjectLauncher(command, args, options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
-  const diagnostics = createTextTail(launcherDiagnosticLimit);
+  // Output from the two pipes can arrive in different orders on different hosts.
+  const diagnostics = [
+    createTextTail(launcherDiagnosticLimit / 2),
+    createTextTail(launcherDiagnosticLimit / 2),
+  ];
+  const clearDiagnostics = () => diagnostics.forEach((tail) => tail.clear());
   let hostUrl;
   let exited = false;
   let resolveHostUrl;
@@ -206,18 +211,20 @@ export function startProjectLauncher(command, args, options = {}) {
     resolveHostUrl = resolve;
     rejectHostUrl = reject;
   });
-  const observeLine = (line, truncated) => {
+  const observeLine = (tail, line, truncated) => {
     if (hostUrl !== undefined) return;
-    diagnostics.append(`${redactCredentials(line)}${truncated ? "…" : ""}\n`);
+    tail.append(`${redactCredentials(line)}${truncated ? "…" : ""}\n`);
     // An unterminated final line may be cut short, and its host is gone.
     if (truncated || exited) return;
     const url = parseHostAnnouncement(line);
     if (url === undefined) return;
     hostUrl = url;
-    diagnostics.clear();
+    clearDiagnostics();
     resolveHostUrl(url);
   };
-  const framers = [createLineFramer(observeLine), createLineFramer(observeLine)];
+  const framers = diagnostics.map((tail) =>
+    createLineFramer((line, truncated) => observeLine(tail, line, truncated)),
+  );
   const forward = (target, framer) => (text) => {
     target.write(text);
     if (hostUrl === undefined) framer.push(text);
@@ -242,8 +249,11 @@ export function startProjectLauncher(command, args, options = {}) {
       exited = true;
       for (const framer of framers) framer.end();
       if (hostUrl !== undefined) return;
-      const details = diagnostics.toString().trim();
-      diagnostics.clear();
+      const details = [diagnostics[1], diagnostics[0]]
+        .map((tail) => tail.toString().trim())
+        .filter(Boolean)
+        .join("\n");
+      clearDiagnostics();
       rejectHostUrl(
         new Error(
           details === ""
@@ -253,14 +263,14 @@ export function startProjectLauncher(command, args, options = {}) {
       );
     })
     .catch((error) => {
-      diagnostics.clear();
+      clearDiagnostics();
       rejectHostUrl(error);
     });
   return {
     command: result,
     hostUrlReady,
     get retainedDiagnosticLength() {
-      return diagnostics.length;
+      return diagnostics.reduce((length, tail) => length + tail.length, 0);
     },
   };
 }

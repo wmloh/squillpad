@@ -695,6 +695,7 @@
         <ul>
           <li>Node.js 22.12 or newer. Node.js 24.20.0 is recommended.</li>
           <li>pnpm 11. The repository uses pnpm 11.25.0.</li>
+          <li>Bash on Linux, macOS or WSL, or PowerShell or Command Prompt on native Windows.</li>
           <li>A recent Chromium, Firefox, or Safari/WebKit browser.</li>
         </ul>
         <ol class="steps">
@@ -717,8 +718,15 @@
               This example requires profile passwords and accepts connections on this device only.
               Omit the last two flags to choose interactively. New projects default to passwords off
               and LAN hosting on. You can also choose both settings in the project manager opened by
-              <code>./start-squillpad.sh</code>.
+              <code>./start-squillpad.sh</code> on Unix or <code>start-squillpad.cmd</code> on
+              Windows. The folder button in the creation form opens the host's directory picker. You
+              can also type a path starting with <code>~/</code> on Unix or <code>~\</code>
+              on native Windows. WSL uses Unix paths.
             </p>
+            <p>In either Windows shell, the equivalent creation command is:</p>
+            <pre
+              class="command"
+            ><code>node scripts/create-new-project.mjs --name "Personal Notes" --directory "..\squillpad-notes" --port 4173 --passwords --no-lan-hosting</code></pre>
           </li>
           <li>
             <p>
@@ -726,6 +734,10 @@
               The launcher starts the host and opens its authorized URL in your default browser.
             </p>
             <pre class="command"><code>./launchers/personal-notes.sh</code></pre>
+            <p>
+              On Windows, run <code>launchers\personal-notes.cmd</code> in Command Prompt or
+              <code>.\launchers\personal-notes.cmd</code> in PowerShell.
+            </p>
           </li>
         </ol>
         <p class="note">
@@ -769,8 +781,18 @@
         </ol>
         <p class="note">
           For a backup or move, copy the whole notebook folder. A single page file is not enough to
-          preserve the complete notebook and its images.
+          preserve the complete notebook and its images. Stop the host gracefully before moving it,
+          and use a private local filesystem such as NTFS on Windows or ext4 on Linux or WSL.
+          Network shares and cloud-synchronized directories have not been verified. Avoid names
+          reserved by Windows and names that differ only in letter case when moving between hosts.
         </p>
+        <p>
+          To register a moved notebook, run this command from the SquillPad checkout on the new
+          host:
+        </p>
+        <pre
+          class="command"
+        ><code>node scripts/create-new-project.mjs --launcher-only --replace-launcher --name "Personal Notes" --directory "../moved-notes" --port 4173</code></pre>
       </section>
 
       <section class="card" aria-labelledby="multi-device">
@@ -789,7 +811,8 @@
             </p>
             <p>
               If your computer has a firewall, allow the chosen port on your trusted local network
-              only. Do not forward the port to the public internet.
+              only. On Windows use a Private network profile and a local-network inbound TCP rule
+              for the selected port. Do not forward the port to the public internet.
             </p>
           </li>
           <li>
@@ -876,11 +899,12 @@
         </div>
         <h3>Keep a list of hosts on your network</h3>
         <p>
-          The project manager opened by <code>./start-squillpad.sh</code> has a
-          <strong>Network hosts</strong> list for SquillPad hosts on other computers. Enter the
-          host's IP address or hostname, such as <code>192.168.1.20</code> or
-          <code>studio.local</code>, and choose <strong>Add host</strong>. Leave the port empty to
-          try the usual SquillPad ports. Only addresses on a private or local network are accepted.
+          The project manager opened by <code>./start-squillpad.sh</code> or
+          <code>start-squillpad.cmd</code> on Windows has a <strong>Network hosts</strong> list for
+          SquillPad hosts on other computers. Enter the host's IP address or hostname, such as
+          <code>192.168.1.20</code> or <code>studio.local</code>, and choose
+          <strong>Add host</strong>. Leave the port empty to try the usual SquillPad ports. Only
+          addresses on a private or local network are accepted.
         </p>
         <p>
           Each saved host shows its project name, computer name, address, whether passwords are
@@ -2159,6 +2183,12 @@
               <code>git@github.com:owner/repository.git</code>; HTTPS remotes are not supported
               because the web app cannot prompt for GitHub usernames or passwords.
             </p>
+            <p>
+              On Windows, ensure Git for Windows and your SSH client or agent are available to the
+              same terminal as SquillPad. Its Git commands preserve notebook line endings. When
+              cloning a notebook manually, use <code>git -c core.autocrlf=false clone</code>
+              followed by the repository address to preserve the saved bytes.
+            </p>
           </li>
           <li>
             <p>
@@ -2364,8 +2394,8 @@
               <p>
                 Stop the old host with <kbd>Ctrl</kbd>+<kbd>C</kbd>. From the repository root,
                 install dependencies if the package files changed, rebuild the application, and
-                regenerate the launcher with the same project name, folder, and port. The old
-                launcher contains the recreate command in its comments.
+                regenerate the launcher if the project path changed or its metadata is missing.
+                Supply the same project name, folder, and port.
               </p>
               <pre class="command"><code>pnpm install  # when dependencies or the lockfile changed
 pnpm build

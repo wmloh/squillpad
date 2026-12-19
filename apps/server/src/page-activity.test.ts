@@ -30,6 +30,7 @@ describe("page activity index", () => {
       await utimes(join(pageDirectory(pageId), name), old, old);
       await utimes(join(pageDirectory(otherId), name), old, old);
     }
+    await utimes(join(pageDirectory(otherId), "markdown"), old, old);
     await utimes(join(pageDirectory(otherId), "markdown", `${MARKDOWN_ID}.md`), newer, newer);
 
     const index = new PageActivityIndex(fixture.root);

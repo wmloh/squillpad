@@ -40,8 +40,10 @@ apps/:
     public/: Built-in guide with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
-    scripts/check-storage.mjs: Disposable host authentication, file watching and crash recovery checks
-    scripts/prepare-project.mjs: CLI access to compiled notebook creation and validation
+    scripts/:
+      check-storage.mjs: Disposable host authentication, file watching and crash recovery checks
+      check-launcher.mjs: Real project creation, launcher, saving, interruption, relocation and shutdown smoke check
+      prepare-project.mjs: CLI access to compiled notebook creation and validation
     src/:
       main.ts: Node host entry point with interactive port conflict recovery
       index.ts: Host service public exports
@@ -137,6 +139,7 @@ packages/:
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
   project-manager.mjs: Local metadata-first chooser discovery, creation, host handoff, and network host routes
+  project-directory-picker.mjs: Host-native folder dialog, path formatting and WSL path conversion
   launcher-paths.mjs: Shared toolchain prerequisites, repository and project paths, and port validation
   launcher-process.mjs: Shared build invocation, launch port selection, host readiness, diagnostics, and cooperative shutdown
   open-browser.mjs: Platform-specific default browser opening with manual URL fallback

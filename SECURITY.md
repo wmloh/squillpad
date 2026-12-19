@@ -43,6 +43,9 @@ There is no response-time or remediation SLA.
   directory’s ACL. Check the Security tab for the notebook and any existing
   `.squillpad-runtime` directory before starting the host. Limit access to your account,
   system services and trusted administrators. SquillPad does not tighten Windows ACLs.
+- For LAN use on native Windows, allow the selected TCP port only on a trusted Private network
+  profile and restrict the firewall rule to the local network. With WSL 2, check the Windows and
+  Hyper-V firewall configuration as well. Keep the project manager and notebook directories local.
 - New usernames cannot start with a Windows device name such as `con`, `aux` or `lpt1`
   followed by a dot, or equal one. A POSIX host warns about existing affected accounts or
   profiles. Keep those notebooks on a POSIX host and preserve the original files together.
