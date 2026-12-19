@@ -89,6 +89,13 @@ export const SHORTCUT_COMMANDS = [
     defaults: ["Enter"],
   },
   {
+    id: "edit.tableEditor",
+    label: "Open the table editor in a text box",
+    group: "Edit",
+    scope: "canvas",
+    defaults: ["Mod+Alt+T"],
+  },
+  {
     id: "view.search",
     label: "Search the page",
     group: "View",

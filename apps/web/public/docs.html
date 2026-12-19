@@ -693,7 +693,7 @@
           installer. From the repository root, you need:
         </p>
         <ul>
-          <li>Node.js 22.12 or newer. CI uses Node.js 24.20.0.</li>
+          <li>Node.js 22.12 or newer. Node.js 24.20.0 is recommended.</li>
           <li>pnpm 11. The repository uses pnpm 11.25.0.</li>
           <li>A recent Chromium, Firefox, or Safari/WebKit browser.</li>
         </ul>
@@ -1282,10 +1282,46 @@
             Choose headings, lists, a quote, divider, code block, table, or callout. Type a size
             such as <code>/table4x3</code> for a table with four rows below the header and three
             columns. Press <kbd>Escape</kbd> or space to close the menu and keep the slash as text.
-            Everything is inserted at the caret in the box you are editing.
+            Everything is inserted at the caret in the box you are editing, except tables, which
+            open the <a href="#table-editor">table editor</a>.
             Callouts also work when written directly: start a quote with, for example,
             <code>&gt; [!NOTE]</code>, then put the message on following quoted lines. Note, Tip,
             Important, Warning, and Caution callouts appear with a title and color in the preview.
+          </li>
+          <li id="table-editor">
+            <strong>Table editor:</strong> <code>/table</code> opens a large, movable spreadsheet
+            for building the table; Markdown tables are its only output. Drag its title bar to move
+            it, or focus the title bar and use the arrow keys. Click or use the arrow
+            keys to move between cells and type to replace a cell; <kbd>F2</kbd> or a double-click
+            edits it in place. <kbd>Tab</kbd> and <kbd>Enter</kbd> move on;
+            <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd> and
+            <kbd>Ctrl</kbd>+<kbd>Z</kbd> copy, paste and undo, and ranges copied from other
+            spreadsheets paste as cells. <kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>Ctrl</kbd>+<kbd>I</kbd>,
+            <kbd>Ctrl</kbd>+<kbd>5</kbd> and <kbd>Ctrl</kbd>+<kbd>`</kbd> make whole cells bold, italic, struck through or code, and the toolbar aligns columns
+            and adds or removes rows and columns. Cells starting with <code>=</code> are formulas
+            such as <code>=SUM(B2:B5)</code>, with <code>+ - * / ^</code>, references, and SUM,
+            AVERAGE, MIN, MAX, COUNT, ROUND, ABS and IF. Typing <code>=</code> suggests all functions;
+            typing a name filters the list (<kbd>Tab</kbd> or <kbd>Enter</kbd> picks one). The open
+            function's arguments are shown. After <code>=</code> or an operator, click a cell or use
+            the arrow keys to insert its reference. Hold <kbd>Shift</kbd> with the arrows to extend
+            the reference into a range. <kbd>Enter</kbd> commits the cell and <kbd>Escape</kbd> cancels
+            the cell edit. The table in the note holds the results; the formulas and resized column
+            widths are stored in the <strong>Table metadata</strong> indicator above the table.
+            Copy or cut that indicator along with the table to preserve the metadata. In other
+            text fields the indicator pastes as an HTML comment. A result you later change by hand in
+            the Markdown keeps your value and drops that cell's formula. In ordinary cells,
+            typing <code>{{tag:</code> suggests tag references and <code>[[</code> suggests pages,
+            and the toolbar's <strong>Insert tag reference</strong> and
+            <strong>Insert link</strong> buttons add a reference or a link to the active cell. Drag the square at a selection's corner to fill: numbers, dates written as
+            <code>2026-01-31</code>, text ending in a number, and weekday or month names continue
+            their series, and anything else repeats; hold <kbd>Ctrl</kbd> to switch between a
+            series and copies. <strong>Import CSV</strong> (or dropping a CSV or TSV file) replaces
+            the cells, and <strong>Export CSV</strong> downloads them. <strong>Insert table</strong>
+            or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> writes the table into the note in one step;
+            <strong>Cancel</strong> or <kbd>Escape</kbd> leaves the note unchanged. To edit an
+            existing table, click the grid button beside it in the editor, or put the caret in it
+            and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> (changeable in Keyboard
+            shortcuts). Tables hold up to 100 rows below the header and 20 columns.
           </li>
           <li>
             <strong>Markdown templates:</strong> choose <strong>Templates…</strong> in the editor

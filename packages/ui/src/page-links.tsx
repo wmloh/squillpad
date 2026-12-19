@@ -109,52 +109,77 @@ function pageLinkTitle(target: string, resolution: PageLinkResolution): string {
 
 const MAX_PAGE_LINK_COMPLETIONS = 50;
 
+/** One page suggested for a `[[` link. */
+export interface PageLinkSuggestion {
+  /** What goes between the brackets: the title, or `Section/Title` when the title is shared. */
+  readonly target: string;
+  readonly title: string;
+  readonly detail: string;
+}
+
 /**
- * Suggests pages after `[[`, inserting `[[Title]]`, or `[[Section/Title]]` when the title is shared.
- * Archived pages are listed after active ones; recycle bin items are not suggested.
+ * Pages matching the text typed after `[[`, best first: title prefixes, then other matches, with
+ * archived pages after active ones. Recycle bin items are not suggested.
  */
+export function pageLinkSuggestions(
+  index: PageLinkIndex,
+  text: string,
+): readonly PageLinkSuggestion[] {
+  const query = normalizeLinkTitle(text);
+  const matches: { suggestion: PageLinkSuggestion; boost: number; order: number }[] = [];
+  for (const page of index.pages) {
+    if (!isLinkableTitle(page.title)) continue;
+    const target = index.linkTarget(page.pageId);
+    if (target === undefined) continue;
+    const title = normalizeLinkTitle(page.title);
+    const qualified = normalizeLinkTitle(`${page.sectionTitle}/${page.title}`);
+    const rank = title.startsWith(query)
+      ? 0
+      : title.includes(query) || (query.includes("/") && qualified.includes(query))
+        ? 1
+        : undefined;
+    if (rank === undefined) continue;
+    matches.push({
+      suggestion: {
+        target,
+        title: page.title,
+        detail: page.sectionTitle + (page.archived ? " · archived" : ""),
+      },
+      boost: (rank === 0 ? 20 : 0) - (page.archived ? 40 : 0),
+      order: matches.length,
+    });
+  }
+  return matches
+    .sort((a, b) => b.boost - a.boost || a.order - b.order)
+    .slice(0, MAX_PAGE_LINK_COMPLETIONS)
+    .map(({ suggestion }) => suggestion);
+}
+
+/** Suggests pages after `[[`, inserting `[[Title]]`, or `[[Section/Title]]` when the title is shared. */
 export function pageLinkCompletionSource(getIndex: () => PageLinkIndex | undefined) {
   return (context: CompletionContext): CompletionResult | null => {
     const index = getIndex();
     if (index === undefined) return null;
     const before = context.matchBefore(/\[\[[^[\]\n]*/u);
     if (before === null) return null;
-    const query = normalizeLinkTitle(before.text.slice(2));
     const closing = context.state.sliceDoc(context.pos, context.pos + 2) === "]]";
-    const options: Completion[] = [];
-    for (const page of index.pages) {
-      if (!isLinkableTitle(page.title)) continue;
-      const target = index.linkTarget(page.pageId);
-      if (target === undefined) continue;
-      const title = normalizeLinkTitle(page.title);
-      const qualified = normalizeLinkTitle(`${page.sectionTitle}/${page.title}`);
-      const rank = title.startsWith(query)
-        ? 0
-        : title.includes(query) || (query.includes("/") && qualified.includes(query))
-          ? 1
-          : undefined;
-      if (rank === undefined) continue;
-      options.push({
-        label: page.title,
-        detail: page.sectionTitle + (page.archived ? " · archived" : ""),
+    const options = pageLinkSuggestions(index, before.text.slice(2)).map(
+      (suggestion, order): Completion => ({
+        label: suggestion.title,
+        detail: suggestion.detail,
         type: "page-link",
-        boost: (rank === 0 ? 20 : 0) - (page.archived ? 40 : 0),
+        boost: -order,
         apply: (view, _completion, from, to) => {
-          const insert = `[[${target}]]`;
+          const insert = `[[${suggestion.target}]]`;
           view.dispatch({
             changes: { from, to: closing ? to + 2 : to, insert },
             selection: { anchor: from + insert.length },
             userEvent: "input.complete",
           });
         },
-      });
-    }
+      }),
+    );
     // Ranking is ours, so CodeMirror keeps this order instead of refiltering the bracketed text.
-    const ranked = options
-      .map((option, order) => ({ option, order }))
-      .sort((a, b) => (b.option.boost ?? 0) - (a.option.boost ?? 0) || a.order - b.order)
-      .slice(0, MAX_PAGE_LINK_COMPLETIONS)
-      .map(({ option }) => option);
-    return { from: before.from, options: ranked, filter: false };
+    return { from: before.from, options, filter: false };
   };
 }

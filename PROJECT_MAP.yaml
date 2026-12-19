@@ -107,6 +107,7 @@ packages/:
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Colored source pills with adjustable width, reference pills, tag services and animated camera travel
       "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
+      "{TableGridEditor.tsx,TableGridCompletions.tsx,table-grid-*.ts,markdown-table-*.ts}": Floating spreadsheet-style Markdown table editor with formulas, keyboard and pointer reference picking, cell suggestions, links, fill series, CSV, saved placement, and atomic metadata indicators over HTML comments
       "{CanvasFloatingPalette.tsx,floating-palette-layout.ts}": Fullscreen floating, draggable color palette with its saved placement and orientation
       "Kanban{Board,BoardFilter,CardDetails,Menu}.tsx": Kanban boards with inline editing, card dragging to and from the canvas, filters, docked card details and chips, label reordering and editing, template cards and rule checks, menus with board duplication, and page links
       KanbanTimeline.tsx: Card comment timeline and Markdown editing with profile mentions
@@ -123,7 +124,7 @@ packages/:
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
       tag-registry.ts: Tag registry context, resolution hook and reference target completions
       tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
-      "markdown-*.ts": Markdown formatting, slash commands with sized tables, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
+      "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer

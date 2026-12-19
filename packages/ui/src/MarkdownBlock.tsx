@@ -19,6 +19,9 @@ import {
 } from "./useMarkdownEditor";
 import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
 import { MOTION_LAYOUT_MS } from "./motion";
+import { TemplateIcon } from "./canvas-tool-icons";
+import { TableGridEditor } from "./TableGridEditor";
+import { ToolIcon } from "./ToolIcon";
 
 const MARKDOWN_EDITOR_ENTER_DURATION_MS = MOTION_LAYOUT_MS;
 const MARKDOWN_EDITOR_EXIT_DURATION_MS = MOTION_LAYOUT_MS;
@@ -486,6 +489,7 @@ export function MarkdownBlock({
         onMovePointerMove={moveEditorDrag}
         onMovePointerUp={finishEditorDrag}
         source={source}
+        tableEditorPortalTarget={editorPortalTarget ?? null}
         onChange={onChange}
         onCommit={onCommit}
         onFinishEditing={onFinishEditing}
@@ -673,6 +677,25 @@ function MarkdownIssueArrowIcon({ direction }: { readonly direction: "up" | "dow
   );
 }
 
+function MarkdownCheckIcon() {
+  return (
+    <ToolIcon>
+      <path d="M10 20H5V3h10l4 4v5M15 3v4h4M8 10h7M8 14h3" />
+      <path d="m13 17 3 3 5-6" />
+    </ToolIcon>
+  );
+}
+
+function CreateTextGroupIcon() {
+  return (
+    <ToolIcon>
+      <rect x="7" y="3.5" width="14" height="6.5" rx="1" />
+      <rect x="7" y="14" width="14" height="6.5" rx="1" />
+      <path d="M10 6.75h8M10 17.25h8M5 3.5H3v17h2" />
+    </ToolIcon>
+  );
+}
+
 function markdownCheckLabel(check: MarkdownCheckStatus | undefined): string {
   if (check === undefined) return "";
   if (check.found === 0) return "No issues";
@@ -693,11 +716,13 @@ function CodeMirrorEditor({
   onCreateTextGroup,
   onDetachTextGroupBlock,
   source,
+  tableEditorPortalTarget,
   textGroupId,
   colorStyles,
   markdownStyleId,
   onMarkdownStyleChange,
 }: {
+  readonly tableEditorPortalTarget: HTMLElement | null;
   readonly initialCaretOffset?: number;
   readonly editorPhase: MarkdownEditorPhase;
   readonly onMovePointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
@@ -726,6 +751,9 @@ function CodeMirrorEditor({
     runTextGroupAction,
     keepEditorOpenForFooterInteraction,
     manageMarkdownTemplates,
+    tableEditor,
+    finishTableEditor,
+    closeTableEditor,
     undo,
     redo,
   } = useMarkdownEditor({
@@ -737,8 +765,36 @@ function CodeMirrorEditor({
     source,
   });
 
+  // The source editor stays locked, and out of the tab order, while the table editor is open.
+  const tableEditorOpen = tableEditor !== undefined && !tableEditor.closing;
+  useEffect(() => {
+    const popover = hostRef.current?.closest(".markdown-editor-popover");
+    if (!(popover instanceof HTMLElement)) return;
+    popover.inert = tableEditorOpen;
+    popover.classList.toggle("is-table-editor-open", tableEditorOpen);
+    return () => {
+      popover.inert = false;
+      popover.classList.remove("is-table-editor-open");
+    };
+  }, [hostRef, tableEditorOpen]);
+
   return (
     <>
+      {tableEditor !== undefined && (
+        <TableGridEditor
+          key={tableEditor.key}
+          initialGrid={tableEditor.request.grid}
+          {...(tableEditor.request.columnWidths === undefined
+            ? {}
+            : { initialColumnWidths: tableEditor.request.columnWidths })}
+          mode={tableEditor.request.mode}
+          origin={tableEditor.request.origin}
+          portalTarget={tableEditorPortalTarget}
+          onFinish={finishTableEditor}
+          onClosed={closeTableEditor}
+          returnFocus={() => hostRef.current?.querySelector<HTMLElement>(".cm-content")}
+        />
+      )}
       <div className="markdown-editor-heading">
         <button
           className="markdown-editor-move-handle"
@@ -807,12 +863,14 @@ function CodeMirrorEditor({
         </label>
         <div className="markdown-editor-check" role="group" aria-label="Markdown checks">
           <button
+            className="markdown-editor-icon-button"
             type="button"
-            title="Check this text box for Markdown issues"
+            aria-label="Check Markdown"
+            title="Check Markdown for issues in this text box"
             onMouseDown={(event) => event.preventDefault()}
             onClick={checkMarkdown}
           >
-            Check Markdown
+            <MarkdownCheckIcon />
           </button>
           <span
             className={`markdown-editor-check-status${
@@ -823,7 +881,7 @@ function CodeMirrorEditor({
             {markdownCheckLabel(markdownCheck)}
           </span>
           <button
-            className="markdown-editor-issue-button"
+            className="markdown-editor-icon-button"
             type="button"
             aria-keyshortcuts="Shift+Alt+F8"
             aria-label="Previous Markdown issue"
@@ -835,7 +893,7 @@ function CodeMirrorEditor({
             <MarkdownIssueArrowIcon direction="up" />
           </button>
           <button
-            className="markdown-editor-issue-button"
+            className="markdown-editor-icon-button"
             type="button"
             aria-keyshortcuts="Alt+F8"
             aria-label="Next Markdown issue"
@@ -849,22 +907,26 @@ function CodeMirrorEditor({
         </div>
         {manageMarkdownTemplates !== undefined && (
           <button
-            className="markdown-editor-templates-button"
+            className="markdown-editor-icon-button"
             type="button"
-            title="Create, edit or delete the Markdown templates offered after typing /"
+            aria-label="Templates…"
+            title="Manage Markdown templates for the / menu"
             onMouseDown={(event) => event.preventDefault()}
             onClick={manageMarkdownTemplates}
           >
-            Templates…
+            <TemplateIcon />
           </button>
         )}
         {textGroupId === undefined ? (
           <button
+            className="markdown-editor-icon-button"
             type="button"
+            aria-label="Create text box group"
+            title="Create text box group"
             disabled={onCreateTextGroup === undefined}
             onClick={() => runTextGroupAction(onCreateTextGroup)}
           >
-            Create text box group
+            <CreateTextGroupIcon />
           </button>
         ) : (
           <>

@@ -10,7 +10,7 @@ import {
 } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -19,8 +19,8 @@ import {
   tooltips,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { localDateString } from "@squillpad/core-model";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { chordFromKeyEvent, localDateString } from "@squillpad/core-model";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   indentMarkdownLines,
@@ -40,7 +40,16 @@ import {
   createSlashCommandCompletionSource,
   type SlashTemplateSource,
 } from "./markdown-slash-commands";
+import {
+  tableEditorChange,
+  tableEditorGutter,
+  tableEditorRequestAtCaret,
+  tableEditorRequestForSlash,
+  tableMetadataIndicator,
+  type TableEditorRequest,
+} from "./markdown-table-editor";
 import { tagCompletionSource, type TagCompletionSource } from "./markdown-tag-completion";
+import { shortcutHint, useShortcutBindings } from "./keyboard-shortcut-context";
 import { useMarkdownTemplates } from "./markdown-template-context";
 import { pageLinkCompletionSource, usePageLinks } from "./page-links";
 import { TagRegistryContext, tagTokenQuery } from "./tag-registry";
@@ -132,6 +141,31 @@ export function useMarkdownEditor({
           templates: markdownTemplates.templates,
           values: () => ({ date: localDateString(), title: markdownTemplates.pageTitle }),
         };
+  const shortcutBindings = useShortcutBindings();
+  const shortcutBindingsRef = useRef(shortcutBindings);
+  shortcutBindingsRef.current = shortcutBindings;
+  // The floating table editor: open while a request is set; the source editor is locked meanwhile.
+  const [tableEditor, setTableEditor] = useState<
+    | { readonly key: number; readonly request: TableEditorRequest; readonly closing: boolean }
+    | undefined
+  >(undefined);
+  const tableEditorOpenRef = useRef(false);
+  const tableEditorKeyRef = useRef(0);
+  const lockCompartmentRef = useRef(new Compartment());
+  const openTableEditor = useCallback((request: TableEditorRequest) => {
+    if (tableEditorOpenRef.current) return;
+    tableEditorOpenRef.current = true;
+    tableEditorKeyRef.current += 1;
+    setTableEditor({ key: tableEditorKeyRef.current, request, closing: false });
+    viewRef.current?.dispatch({
+      effects: lockCompartmentRef.current.reconfigure([
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+      ]),
+    });
+  }, []);
+  const openTableEditorRef = useRef(openTableEditor);
+  openTableEditorRef.current = openTableEditor;
   const contextPageId = useTagReferences()?.contextPageId;
   const tagRegistry = useContext(TagRegistryContext);
   // The registry loads once a `{{tag:` token is typed, then stays loaded while the editor is open.
@@ -186,6 +220,17 @@ export function useMarkdownEditor({
         extensions: [
           MARKDOWN_EDITOR_SETUP,
           markdown(),
+          tableMetadataIndicator,
+          lockCompartmentRef.current.of([]),
+          tableEditorGutter({
+            title: () => {
+              const hint = shortcutHint(shortcutBindingsRef.current, "edit.tableEditor");
+              return hint === undefined
+                ? "Edit table in the table editor"
+                : `Edit table in the table editor (${hint})`;
+            },
+            open: (request) => openTableEditorRef.current(request),
+          }),
           // Ahead of the completion keymap, which would otherwise spend Escape on cancelling a
           // suggestion query that has not shown a menu yet, leaving the editor open.
           Prec.highest(
@@ -204,7 +249,13 @@ export function useMarkdownEditor({
           autocompletion({
             override: [
               pageLinkCompletionSource(() => pageLinksRef.current?.index),
-              createSlashCommandCompletionSource(() => slashTemplatesRef.current),
+              createSlashCommandCompletionSource(
+                () => slashTemplatesRef.current,
+                () => (currentView, from, to, prefix, size) =>
+                  openTableEditorRef.current(
+                    tableEditorRequestForSlash(currentView, from, to, prefix, size),
+                  ),
+              ),
               tagCompletionSource(() => tagSourceRef.current),
             ],
             icons: false,
@@ -241,7 +292,7 @@ export function useMarkdownEditor({
           }),
           EditorView.domEventHandlers({
             blur: (event, currentView) => {
-              if (destroyingRef.current) return false;
+              if (destroyingRef.current || tableEditorOpenRef.current) return false;
               const editor = currentView.dom.closest(".markdown-editor-popover");
               if (
                 footerPointerDownRef.current ||
@@ -256,6 +307,16 @@ export function useMarkdownEditor({
               return false;
             },
             keydown: (event, currentView) => {
+              const chord = chordFromKeyEvent(event);
+              if (
+                chord !== undefined &&
+                shortcutBindingsRef.current["edit.tableEditor"].includes(chord)
+              ) {
+                event.preventDefault();
+                const request = tableEditorRequestAtCaret(currentView);
+                if (request !== undefined) openTableEditorRef.current(request);
+                return true;
+              }
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
                 callbacksRef.current.onCommit(currentView.state.doc.toString());
@@ -334,6 +395,25 @@ export function useMarkdownEditor({
     return () => window.cancelAnimationFrame(frame);
   }, [editorPhase, initialCaretOffset]);
 
+  /** Writes the table editor's result (or removes its `/table` query), then unlocks the source. */
+  const finishTableEditor = (lines: readonly string[] | undefined) => {
+    const view = viewRef.current;
+    const current = tableEditor;
+    if (current === undefined) return;
+    setTableEditor({ ...current, closing: true });
+    tableEditorOpenRef.current = false;
+    if (view === undefined) return;
+    view.dispatch({ effects: lockCompartmentRef.current.reconfigure([]) });
+    // Unlock now rather than after the next render, so the caret can return at once.
+    const popover = view.dom.closest(".markdown-editor-popover");
+    if (popover instanceof HTMLElement) popover.inert = false;
+    const change = tableEditorChange(view.state, current.request, lines);
+    if (change !== undefined) view.dispatch(change);
+    view.focus();
+  };
+  const closeTableEditor = () =>
+    setTableEditor((current) => (current?.closing === true ? undefined : current));
+
   const finishEditing = () => {
     onCommit(viewRef.current?.state.doc.toString() ?? source);
     onFinishEditing();
@@ -386,6 +466,9 @@ export function useMarkdownEditor({
     runTextGroupAction,
     keepEditorOpenForFooterInteraction,
     manageMarkdownTemplates: markdownTemplates?.manage,
+    tableEditor,
+    finishTableEditor,
+    closeTableEditor,
     undo: () => runHistoryCommand(undo),
     redo: () => runHistoryCommand(redo),
   };

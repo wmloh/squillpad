@@ -7,8 +7,8 @@ may be the most practical option.
 
 ## Local setup
 
-The repository uses a pnpm workspace. Use Node.js 22.12 or newer and pnpm 11; CI uses Node.js
-24.20.0 and the repository declares pnpm 11.25.0 in `package.json`.
+The repository uses a pnpm workspace. Use Node.js 22.12 or newer and pnpm 11. Node.js 24.20.0
+is recommended, and the repository declares pnpm 11.25.0 in `package.json`.
 
 ```sh
 pnpm install
@@ -34,8 +34,8 @@ pnpm check
 pnpm test:e2e
 ```
 
-`pnpm check` matches the CI quality job: it builds the shared packages once, then runs ESLint, type
-checking, package boundary checks, the project-manager script tests, and the package unit tests.
+`pnpm check` builds the shared packages once, then runs ESLint, type checking, package boundary
+checks, the project-manager script tests, and the package unit tests.
 Each part is also available on its own, and builds the shared packages first:
 
 ```sh

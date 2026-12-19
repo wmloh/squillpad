@@ -48,6 +48,8 @@ interface SlashCommand {
   readonly ownLine?: boolean;
   /** Opens the next completion menu after inserting, such as tag targets. */
   readonly continues?: boolean;
+  /** Opens the floating table editor at this size when one is available. */
+  readonly tableEditor?: { readonly rows: number; readonly columns: number };
   readonly build: (continuation: string) => SlashInsertion;
 }
 
@@ -69,14 +71,18 @@ const TABLE_SIZE_QUERY = /^table(\d{1,3})x(\d{1,3})$/iu;
 /** A table query still being typed, such as `table3` or `table3x`. */
 const TABLE_PARTIAL_QUERY = /^table\d{0,3}x?$/iu;
 
-/** A Markdown table with numbered headers, the first header selected. */
+/**
+ * A table of this size: the floating table editor where the editor offers one, otherwise a
+ * Markdown table with numbered headers, the first header selected.
+ */
 function tableCommand(columns: number, rows: number, label: string, detail: string): SlashCommand {
   return {
     label,
     detail,
-    keywords: ["grid"],
+    keywords: ["grid", "spreadsheet", "excel"],
     blankLineBefore: true,
     ownLine: true,
+    tableEditor: { rows, columns },
     build: (continuation) => {
       const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
       const count = Array.from({ length: columns }, (_value, index) => index);
@@ -311,6 +317,15 @@ export function applySlashCommand(
   };
 }
 
+/** Opens the floating table editor for a slash command's `/query` range. */
+export type SlashTableEditorOpener = (
+  view: EditorView,
+  from: number,
+  to: number,
+  prefix: string,
+  size: { readonly rows: number; readonly columns: number },
+) => void;
+
 /** Project Markdown templates the slash menu offers after its built-in entries. */
 export interface SlashTemplateSource {
   readonly templates: readonly Pick<MarkdownTemplate, "id" | "name" | "body">[];
@@ -354,11 +369,13 @@ function builtinCommands(query: string): readonly SlashCommand[] {
 
 /**
  * Offers Markdown blocks after a `/` typed at the start of a line, after indentation or a list or
- * quote marker, followed by the project's Markdown templates. Everything is inserted inline.
+ * quote marker, followed by the project's Markdown templates. Everything is inserted inline,
+ * except tables, which open the floating table editor when `getTableEditor` provides one.
  * Space, Escape or moving the caret closes the menu and keeps the `/`.
  */
 export function createSlashCommandCompletionSource(
   getTemplates: () => SlashTemplateSource | undefined,
+  getTableEditor: () => SlashTableEditorOpener | undefined = () => undefined,
 ): (context: CompletionContext) => CompletionResult | null {
   return (context) => {
     const trigger = slashCommandTrigger(context.state, context.pos);
@@ -371,6 +388,11 @@ export function createSlashCommandCompletionSource(
       // The sized table and a table query still being typed always match their table entry.
       forced: command === DEFAULT_TABLE ? partialTable : command.label.startsWith("Table "),
       apply: (view: EditorView, from: number, to: number) => {
+        const openTableEditor = getTableEditor();
+        if (command.tableEditor !== undefined && openTableEditor !== undefined) {
+          openTableEditor(view, from, to, trigger.prefix, command.tableEditor);
+          return;
+        }
         view.dispatch(applySlashCommand(view.state, command, from, to, trigger.prefix));
         if (command.continues === true) startCompletion(view);
       },

@@ -43,7 +43,7 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
   await page.keyboard.type("Title");
   await page.keyboard.press("Enter");
 
-  // Moving the caret closes the menu; typing reopens it, and Tab inserts a table.
+  // Moving the caret closes the menu; typing reopens it, and Tab opens the table editor.
   await page.keyboard.type("/ta");
   await expect(list).toBeVisible();
   await page.keyboard.press("ArrowLeft");
@@ -52,7 +52,11 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
   await page.keyboard.type("b");
   await expect(list.locator("li")).toHaveText([/Table/u]);
   await pressAfterCompletion(page, "Tab");
+  await expect(page.getByRole("dialog", { name: "New table" })).toBeVisible();
   await page.keyboard.type("Name");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog", { name: "New table" })).toHaveCount(0);
+  await expect(content).toBeFocused();
 
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Enter");
@@ -66,8 +70,8 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
     "## Title",
     "",
     "| Name | Column 2 |",
-    "| --- | --- |",
-    "|  |  |",
+    "| ---- | -------- |",
+    "|      |          |",
     "",
     "> [!WARNING]",
     "> Careful",
@@ -87,7 +91,7 @@ test("inserts Markdown from slash commands and keeps ordinary slashes at UWQHD",
   );
   await expectSaved(page, (canonical) =>
     Object.values(canonical.markdown).includes(
-      "/ and/or\n## Title\n\n| Name | Column 2 |\n| --- | --- |\n|  |  |\n\n> [!WARNING]\n> Careful",
+      "/ and/or\n## Title\n\n| Name | Column 2 |\n| ---- | -------- |\n|      |          |\n\n> [!WARNING]\n> Careful",
     ),
   );
 });
@@ -146,6 +150,7 @@ test("manages Markdown templates from the editor and inserts them and sized tabl
   await page.keyboard.type("/table2x3");
   await expect(list.locator("li")).toHaveText([/Table 2×3/u]);
   await pressAfterCompletion(page, "Enter");
+  await page.getByRole("button", { name: "Insert table" }).click();
   await expect(content.locator(".cm-line")).toHaveText([
     "Intro",
     "## Weekly standup",
@@ -154,9 +159,9 @@ test("manages Markdown templates from the editor and inserts them and sized tabl
     "- Today:",
     "",
     "| Column 1 | Column 2 | Column 3 |",
-    "| --- | --- | --- |",
-    "|  |  |  |",
-    "|  |  |  |",
+    "| -------- | -------- | -------- |",
+    "|          |          |          |",
+    "|          |          |          |",
   ]);
   await pressAfterCompletion(page, "Escape");
   await expect(editor).toHaveCount(0);

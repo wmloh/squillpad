@@ -1418,11 +1418,25 @@
 .markdown-editor-check-status.has-issues {
   color: var(--markdown-callout-warning);
 }
-.markdown-editor-group-bar .markdown-editor-issue-button {
+.markdown-editor-group-bar .markdown-editor-icon-button {
   display: inline-grid;
   width: 1.75rem;
+  height: 1.75rem;
   padding: 0;
+  border-color: transparent;
+  background: transparent;
   place-items: center;
+}
+.markdown-editor-group-bar .markdown-editor-icon-button:disabled {
+  border-color: transparent;
+}
+.markdown-editor-group-bar .markdown-editor-icon-button:not(:disabled):active {
+  border-color: var(--app-accent-strong);
+  background: color-mix(in srgb, var(--app-accent) 18%, var(--app-accent-soft));
+}
+.markdown-editor-icon-button .tool-icon {
+  width: 1.15rem;
+  height: 1.15rem;
 }
 .markdown-editor-heading button:not(:disabled):hover,
 .markdown-editor-heading button:focus-visible {
