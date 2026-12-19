@@ -18,9 +18,9 @@ import {
 import {
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
-  LEGACY_PAGE_SYNC_SUBPROTOCOL,
+  CLIENT_LIMIT_CLOSE_CODE,
+  PAGE_SYNC_SUBPROTOCOL,
   PAGE_UNAVAILABLE_CLOSE_CODE,
-  PROJECT_RELOADED_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_REASON,
   type PageSyncClient,
@@ -60,7 +60,7 @@ import {
 } from "./test-support/host-fixtures.js";
 
 const synchronizationGenerations = new Map<string, string>();
-const LEGACY_INK_ID = "823e4567-e89b-42d3-a456-426614174008";
+const FALLBACK_INK_ID = "823e4567-e89b-42d3-a456-426614174008";
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -197,7 +197,10 @@ describe("host synchronization", () => {
     });
 
     const room = `${fixture.url}/${fixture.synchronization.status().synchronizationGeneration}:${fixture.projectId}:${fixture.pageId}`;
-    expect(await rejectedSocket(room)).toBe(429);
+    const denied = new WebSocket(room, [PAGE_SYNC_SUBPROTOCOL]);
+    expect(await new Promise<number>((resolve) => denied.once("close", resolve))).toBe(
+      CLIENT_LIMIT_CLOSE_CODE,
+    );
 
     fixture.synchronization.setClientLimit(1);
     expect(fixture.synchronization.status()).toMatchObject({
@@ -205,7 +208,10 @@ describe("host synchronization", () => {
       connectedClients: 2,
       clientSlotsUsed: 2,
     });
-    expect(await rejectedSocket(room)).toBe(429);
+    const deniedAfterReduction = new WebSocket(room, [PAGE_SYNC_SUBPROTOCOL]);
+    expect(
+      await new Promise<number>((resolve) => deniedAfterReduction.once("close", resolve)),
+    ).toBe(CLIENT_LIMIT_CLOSE_CODE);
     expect(host.provider.wsconnected).toBe(true);
     expect(collaborator.provider.wsconnected).toBe(true);
   });
@@ -214,6 +220,7 @@ describe("host synchronization", () => {
     const fixture = await startHost();
     const socket = new WebSocket(
       `${fixture.url}/${fixture.synchronization.status().synchronizationGeneration}:00000000-0000-4000-8000-000000000000:${fixture.pageId}`,
+      [PAGE_SYNC_SUBPROTOCOL],
     );
     const closeCode = await new Promise<number>((resolve, reject) => {
       const timeout = setTimeout(
@@ -1081,20 +1088,11 @@ describe("host synchronization", () => {
     await access(join(fixture.root, ".squillpad-runtime", ".gitignore"));
   });
 
-  it("refuses version 1 clients and recovers mixed legacy and packed runtime ink", async () => {
+  it("refuses version 1 clients and recovers packed and fallback runtime ink", async () => {
     const fixture = await startHost();
     const generation = fixture.synchronization.status().synchronizationGeneration;
-    const legacySocket = new WebSocket(
-      `${fixture.url}/${generation}:${fixture.projectId}:${fixture.pageId}`,
-      [LEGACY_PAGE_SYNC_SUBPROTOCOL],
-    );
-    let legacyMessages = 0;
-    legacySocket.on("message", () => (legacyMessages += 1));
-    const legacyClose = await new Promise<number>((resolve) =>
-      legacySocket.once("close", (code) => resolve(code)),
-    );
-    expect(legacyClose).toBe(PROJECT_RELOADED_CLOSE_CODE);
-    expect(legacyMessages).toBe(0);
+    const room = `${fixture.url}/${generation}:${fixture.projectId}:${fixture.pageId}`;
+    expect(await rejectedSocket(room, {}, ["squillpad"])).toBe(403);
 
     const first = client(fixture.url, fixture.projectId, fixture.pageId);
     await synced(first);
@@ -1108,32 +1106,17 @@ describe("host synchronization", () => {
     replacePageContent(first.document, { canvas: [packed], markdown: {} });
     const objects = first.document.getMap<Y.Map<unknown>>("objects");
     expect(objects.get(INK_ID)!.get("points")).toBeInstanceOf(Uint8Array);
-    // A version 1 replica imported by this client contributes nested point arrays.
-    const legacy = inkRecord({
-      id: LEGACY_INK_ID,
+    const fallback = inkRecord({
+      id: FALLBACK_INK_ID,
       z: 2,
       points: [
         [1, 1],
-        [2, 3],
+        [2 ** 41, 3],
       ],
     });
-    first.document.transact(() => {
-      const shared = new Y.Map<unknown>();
-      for (const [key, value] of Object.entries(legacy)) {
-        shared.set(
-          key,
-          key === "points"
-            ? Y.Array.from(legacy.points.map((point) => Y.Array.from([...point])))
-            : key === "style"
-              ? new Y.Map(Object.entries(legacy.style))
-              : key === "position"
-                ? Y.Array.from([...legacy.position])
-                : value,
-        );
-      }
-      objects.set(LEGACY_INK_ID, shared);
-    });
-    const expected = [packed, legacy];
+    const expected = [packed, fallback];
+    replacePageContent(first.document, { canvas: expected, markdown: {} });
+    expect(objects.get(FALLBACK_INK_ID)!.get("points")).toBeInstanceOf(Y.Array);
     await eventually(async () => {
       try {
         const canonical = await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId);
@@ -1150,7 +1133,7 @@ describe("host synchronization", () => {
     await synced(second);
     expect(materializePageDocument(second.document).canvas).toEqual(expected);
     replacePageContent(second.document, {
-      canvas: [packed, { ...legacy, position: [5, 6] }],
+      canvas: [packed, { ...fallback, position: [5, 6] }],
       markdown: {},
     });
     await eventually(
@@ -1158,9 +1141,9 @@ describe("host synchronization", () => {
         (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).canvas[1]
           ?.position[0] === 5,
     );
-    // Moving the legacy stroke leaves its nested points in place.
+    // Moving the fallback stroke leaves its nested points in place.
     expect(
-      second.document.getMap<Y.Map<unknown>>("objects").get(LEGACY_INK_ID)!.get("points"),
+      second.document.getMap<Y.Map<unknown>>("objects").get(FALLBACK_INK_ID)!.get("points"),
     ).toBeInstanceOf(Y.Array);
     second.destroy();
     await restarted.stop();
@@ -1171,8 +1154,7 @@ describe("host synchronization", () => {
     const legacyHost = new WebSocketServer({
       port: 0,
       host: "127.0.0.1",
-      handleProtocols: (protocols) =>
-        protocols.has(LEGACY_PAGE_SYNC_SUBPROTOCOL) ? LEGACY_PAGE_SYNC_SUBPROTOCOL : false,
+      handleProtocols: (protocols) => (protocols.has("squillpad") ? "squillpad" : false),
     });
     onTestCleanup(() => new Promise<void>((resolve) => legacyHost.close(() => resolve())));
     // The first byte is the message type: 0 carries document state, 1 awareness.
@@ -1191,7 +1173,7 @@ describe("host synchronization", () => {
       synchronizationGeneration: "a23e4567-e89b-42d3-a456-426614174009",
     });
     replacePageContent(value.document, { canvas: [inkRecord()], markdown: {} });
-    await eventually(() => value.status === "version-mismatch");
+    await eventually(() => value.status === "host-disconnected");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(received).toBe(0);
     expect(value.provider.wsconnected).toBe(false);

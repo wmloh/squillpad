@@ -12,14 +12,12 @@ import * as Y from "yjs";
 import {
   applyPageMutation,
   createPageDocument,
-  importLegacyBrowserReplica,
-  legacyBrowserReplicaName,
   materializePageDocument,
   observePageProjection,
   replacePageContent,
   type SynchronizedPageContent,
 } from "./index";
-import { objects, sharedPoints } from "./shared-page";
+import { objects, sharedPoints, toShared } from "./shared-page";
 
 const INK_ID = "423e4567-e89b-42d3-a456-426614174003";
 const OTHER_ID = "723e4567-e89b-42d3-a456-426614174007";
@@ -42,20 +40,6 @@ const stroke = (count: number, offset = 0): InkPoint[] =>
   ]);
 
 const page = (...canvas: InkCanvasRecord[]): SynchronizedPageContent => ({ canvas, markdown: {} });
-
-/** Writes a record the way version 1 clients did: points as nested Y.Arrays of pairs. */
-function writeLegacyRecord(document: Y.Doc, record: InkCanvasRecord): void {
-  const nested = (value: unknown): unknown => {
-    if (Array.isArray(value)) return Y.Array.from(value.map(nested) as never[]);
-    if (typeof value === "object" && value !== null) {
-      const map = new Y.Map<unknown>();
-      for (const [key, item] of Object.entries(value)) map.set(key, nested(item));
-      return map;
-    }
-    return value;
-  };
-  objects(document).set(record.id, nested(record) as Y.Map<unknown>);
-}
 
 function sync(...documents: Y.Doc[]): void {
   for (const from of documents) {
@@ -119,10 +103,10 @@ describe("packed live ink", () => {
     expect(stored).toBeInstanceOf(Uint8Array);
     expect(stored).toEqual(packInkPoints(points));
     expect(materializePageDocument(document).canvas[0]).toEqual(ink(INK_ID, points));
-    const legacy = new Y.Doc();
-    writeLegacyRecord(legacy, ink(INK_ID, points));
+    const unpacked = new Y.Doc();
+    objects(unpacked).set(INK_ID, toShared(ink(INK_ID, points)) as Y.Map<unknown>);
     expect(Y.encodeStateAsUpdate(document).length).toBeLessThan(
-      Y.encodeStateAsUpdate(legacy).length * 0.4,
+      Y.encodeStateAsUpdate(unpacked).length * 0.4,
     );
 
     // Coordinates the codec cannot represent exactly keep the nested form.
@@ -133,10 +117,12 @@ describe("packed live ink", () => {
     expect(sharedPoints(unsupported)).toBeInstanceOf(Y.Array);
   });
 
-  it("reads legacy arrays and replaces them only when points change", () => {
-    const points = stroke(50);
-    const document = new Y.Doc();
-    writeLegacyRecord(document, ink(INK_ID, points));
+  it("keeps exact fallback points until the point sequence changes", () => {
+    const points: InkPoint[] = [
+      [0, 0],
+      [2 ** 41, 2],
+    ];
+    const document = createPageDocument(page(ink(INK_ID, points)));
     const content = materializePageDocument(document);
     expect(content.canvas[0]).toEqual(ink(INK_ID, points));
 
@@ -179,14 +165,14 @@ describe("packed live ink", () => {
     expect((payload as Uint8Array).length).toBeGreaterThan(2000);
   });
 
-  it("converges after offline and concurrent edits from current and legacy writers", () => {
+  it("converges after offline and concurrent edits from current writers", () => {
     const base = ink(INK_ID, stroke(80));
     const current = createPageDocument(page(base));
     const offline = new Y.Doc();
-    const legacy = new Y.Doc();
-    sync(current, offline, legacy);
+    const peer = new Y.Doc();
+    sync(current, offline, peer);
 
-    // Concurrent: a move, a recolor, a new point sequence and a legacy-format insertion.
+    // Concurrent: a move, a recolor, a new point sequence and an insertion.
     applyPageMutation(current, {
       kind: "batch",
       operations: [{ type: "patch", id: INK_ID, set: { position: [99, 98] } }],
@@ -201,12 +187,12 @@ describe("packed live ink", () => {
       kind: "batch",
       operations: [{ type: "patch", id: INK_ID, set: { points: stroke(90, 5) } }],
     });
-    writeLegacyRecord(legacy, ink(OTHER_ID, stroke(30, 7), 1));
-    sync(current, offline, legacy);
+    replacePageContent(peer, page(base, ink(OTHER_ID, stroke(30, 7), 1)));
+    sync(current, offline, peer);
 
     const merged = materializePageDocument(current);
     expect(materializePageDocument(offline)).toEqual(merged);
-    expect(materializePageDocument(legacy)).toEqual(merged);
+    expect(materializePageDocument(peer)).toEqual(merged);
     expect(merged.canvas).toEqual([
       {
         ...base,
@@ -222,11 +208,14 @@ describe("packed live ink", () => {
       kind: "batch",
       operations: [{ type: "patch", id: INK_ID, set: { points: stroke(10, 1) } }],
     });
-    writeLegacyRecord(legacy, { ...(merged.canvas[0] as InkCanvasRecord), points: stroke(12, 2) });
-    sync(current, offline, legacy);
+    applyPageMutation(peer, {
+      kind: "batch",
+      operations: [{ type: "patch", id: INK_ID, set: { points: stroke(12, 2) } }],
+    });
+    sync(current, offline, peer);
     const resolved = materializePageDocument(current).canvas[0] as InkCanvasRecord;
     expect([stroke(10, 1), stroke(12, 2)]).toContainEqual(resolved.points);
-    expect(materializePageDocument(legacy)).toEqual(materializePageDocument(current));
+    expect(materializePageDocument(peer)).toEqual(materializePageDocument(current));
   });
 
   it("keeps the last valid view when a packed payload is malformed", () => {
@@ -247,82 +236,3 @@ describe("packed live ink", () => {
     view.dispose();
   });
 });
-
-describe("legacy browser replica import", () => {
-  it("imports both older replica versions once without modifying them", async () => {
-    const roomId = "a";
-    const legacy = new Y.Doc();
-    const stored: Uint8Array[] = [];
-    legacy.on("update", (update: Uint8Array) => stored.push(update));
-    writeLegacyRecord(legacy, ink(INK_ID, stroke(20)));
-    const newerId = "123e4567-e89b-42d3-a456-426614174001";
-    const packed = createPageDocument(page(ink(newerId, stroke(25), 2)));
-    const storedPacked = [Y.encodeStateAsUpdate(packed)];
-    const factory = fakeIndexedDb({
-      [legacyBrowserReplicaName(roomId)]: stored,
-      [`squillpad.2:${roomId}`]: storedPacked,
-    });
-    const markers = new Map<string, unknown>();
-    const store = {
-      get: async (key: string) => markers.get(key),
-      set: async (key: string, value: number) => markers.set(key, value),
-    };
-
-    const document = createPageDocument();
-    expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(2);
-    expect(materializePageDocument(document).canvas).toEqual([
-      ink(INK_ID, stroke(20)),
-      ink(newerId, stroke(25), 2),
-    ]);
-    expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(0);
-
-    writeLegacyRecord(legacy, ink(OTHER_ID, stroke(3), 1));
-    expect(await importLegacyBrowserReplica(roomId, document, store, factory)).toBe(1);
-    expect(materializePageDocument(document).canvas).toHaveLength(3);
-    expect(stored).toHaveLength(2);
-    expect(storedPacked).toHaveLength(1);
-
-    expect(await importLegacyBrowserReplica("missing", document, store, factory)).toBe(0);
-    expect(factory.created).toEqual([]);
-  });
-});
-
-/** The subset of IndexedDB the import uses, over in-memory y-indexeddb update stores. */
-function fakeIndexedDb(databases: Record<string, Uint8Array[]>) {
-  const created: string[] = [];
-  const later = (run: () => void) => setTimeout(run, 0);
-  const factory = {
-    created,
-    open(name: string) {
-      const request: Record<string, unknown> & { result?: unknown } = {};
-      later(() => {
-        const updates = databases[name];
-        if (updates === undefined) {
-          let aborted = false;
-          request.transaction = { abort: () => (aborted = true) };
-          (request.onupgradeneeded as () => void)();
-          if (!aborted) created.push(name);
-          (request.onerror as (event: { preventDefault(): void }) => void)({
-            preventDefault: () => undefined,
-          });
-          return;
-        }
-        request.result = {
-          objectStoreNames: { contains: (store: string) => store === "updates" },
-          close: () => undefined,
-          transaction: () => {
-            const transaction: Record<string, unknown> = {};
-            const keys = { result: updates.map((_, index) => index + 1) };
-            const values = { result: [...updates] };
-            transaction.objectStore = () => ({ getAllKeys: () => keys, getAll: () => values });
-            later(() => (transaction.oncomplete as () => void)());
-            return transaction;
-          },
-        };
-        (request.onsuccess as () => void)();
-      });
-      return request;
-    },
-  };
-  return factory as typeof factory & IDBFactory;
-}

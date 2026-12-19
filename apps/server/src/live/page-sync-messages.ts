@@ -84,9 +84,3 @@ export function roomFromUrl(url: string | undefined): string | undefined {
     return undefined;
   }
 }
-
-export function rejectClientLimitUpgrade(socket: NodeJS.ReadWriteStream): void {
-  socket.end(
-    "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n",
-  );
-}

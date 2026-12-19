@@ -83,59 +83,33 @@ test("two browser clients converge text, ink, and offline canvas edits", async (
   }
 });
 
-// A Yjs update from a version 1 client that stored ink points as nested arrays. It inserts
-// ink 923e4567-e89b-42d3-a456-426614174010 at [160, 140] with points
-// [[0, 0], [30, 12.5], [60, -4], [90, 20]] (Yjs 13.6.27, client ID 1).
-const LEGACY_INK_ID = "923e4567-e89b-42d3-a456-426614174010";
-const LEGACY_INK_UPDATE =
-  "ARQBACcBB29iamVjdHMkOTIzZTQ1NjctZTg5Yi00MmQzLWE0NTYtNDI2NjE0MTc0MDEwASgAAQACaWQBdyQ5MjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMTAoAAEABGtpbmQBdwNpbmsnAAEACHBvc2l0aW9uAAgAAQMCfaACfYwCKAABAAF6AX2oDycAAQAGcG9pbnRzAAcAAQcACAABCAJ9AH0AhwEIAAgAAQsCfR58QUgAAIcBCwAIAAEOAn08fUSHAQ4ACAABEQJ9mgF9FCcAAQAFc3R5bGUBKAABFAVjb2xvcgF3ByMxZjZmZWIoAAEUBXdpZHRoAX0EKAABFAdvcGFjaXR5AX0BKAABFAtoaWdobGlnaHRlcgF5AA==";
-
-test("syncs offline ink a version 1 client left in this browser", async ({ page }) => {
+test("recovers offline ink from the current browser replica", async ({ context, page }) => {
   await gotoStarterPage(page);
-  await openNewPage(page);
+  const canvas = await openNewPage(page);
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
-  const pageId = new URL(page.url()).hash.split("/")[6]!;
-  await page.evaluate(
-    async ({ pageId, update }) => {
-      const names = (await indexedDB.databases()).map(({ name }) => name ?? "");
-      const current = names.find(
-        (name) => name.startsWith("squillpad.3:") && name.endsWith(pageId),
-      );
-      if (current === undefined) throw new Error("Missing current page replica");
-      const opened = indexedDB.open(`squillpad:${current.slice("squillpad.3:".length)}`);
-      opened.onupgradeneeded = () => {
-        opened.result.createObjectStore("updates", { autoIncrement: true });
-        opened.result.createObjectStore("custom");
-      };
-      const database = await new Promise<IDBDatabase>((resolve, reject) => {
-        opened.onsuccess = () => resolve(opened.result);
-        opened.onerror = () => reject(opened.error);
-      });
-      const bytes = Uint8Array.from(atob(update), (character) => character.charCodeAt(0));
-      const transaction = database.transaction("updates", "readwrite");
-      transaction.objectStore("updates").add(bytes);
-      await new Promise((resolve, reject) => {
-        transaction.oncomplete = resolve;
-        transaction.onerror = () => reject(transaction.error);
-      });
-      database.close();
-    },
-    { pageId, update: LEGACY_INK_UPDATE },
-  );
+  const url = page.url();
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  const bounds = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Pen", exact: true }).click();
+  await drag(page, bounds.x + 160, bounds.y + 140, 100, 20);
+  await expect(page.locator(".kind-ink")).toHaveCount(1);
+  await expect(page.locator("button.save-status")).toHaveClass(/has-browser-only-changes/);
+  await page
+    .getByRole("group", { name: "Notebook status" })
+    .locator("summary", {
+      has: page.locator(".save-stages__caret"),
+    })
+    .click();
+  await expect(
+    page.locator(".save-stages__stage").filter({ hasText: "In this browser" }),
+  ).toHaveAttribute("data-state", "reached");
 
-  await page.reload();
-  await expect(page.locator(`[data-canvas-element-id="${LEGACY_INK_ID}"]`)).toBeVisible();
-  await expectSaved(page, ({ canvas }) =>
-    canvas.some(
-      (record) =>
-        record.id === LEGACY_INK_ID &&
-        JSON.stringify((record as { points?: unknown }).points) ===
-          JSON.stringify([
-            [0, 0],
-            [30, 12.5],
-            [60, -4],
-            [90, 20],
-          ]),
-    ),
-  );
+  await page.close();
+  await context.setOffline(false);
+  const reopened = await context.newPage();
+  await reopened.goto(url);
+  await expect(reopened.getByText("Synced", { exact: true })).toBeVisible();
+  await expect(reopened.locator(".kind-ink")).toHaveCount(1);
+  await expectSaved(reopened, ({ canvas }) => canvas.some((record) => record.kind === "ink"));
 });

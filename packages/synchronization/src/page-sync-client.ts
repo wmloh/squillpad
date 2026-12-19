@@ -2,14 +2,8 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
 
-import {
-  CLIENT_LIMIT_CLOSE_CODE,
-  LEGACY_PAGE_SYNC_SUBPROTOCOL,
-  PACKED_INK_PAGE_SYNC_SUBPROTOCOL,
-  PAGE_SYNC_SUBPROTOCOL,
-  pageRoomId,
-} from "./index.js";
-import { browserReplicaName, importLegacyBrowserReplica } from "./legacy-browser-replica.js";
+import { CLIENT_LIMIT_CLOSE_CODE, PAGE_SYNC_SUBPROTOCOL, pageRoomId } from "./index.js";
+import { browserReplicaName } from "./browser-replica.js";
 import {
   decodePagePersistencePayload,
   encodePagePersistenceMessage,
@@ -101,13 +95,7 @@ export class PageSyncClient {
       ? undefined
       : new IndexeddbPersistence(browserReplicaName(roomId), options.document);
     this.#saveProgress = initialSaveProgress(this.persistence !== undefined);
-    // Older subprotocols are offered only so an older host completes the handshake and
-    // this client can stop before any document state is exchanged.
-    const protocols = [
-      PAGE_SYNC_SUBPROTOCOL,
-      PACKED_INK_PAGE_SYNC_SUBPROTOCOL,
-      LEGACY_PAGE_SYNC_SUBPROTOCOL,
-    ];
+    const protocols = [PAGE_SYNC_SUBPROTOCOL];
     if (options.accessToken !== undefined) protocols.push(`squillpad-token.${options.accessToken}`);
     this.provider = new WebsocketProvider(options.serverUrl, roomId, options.document, {
       connect: false,
@@ -117,7 +105,7 @@ export class PageSyncClient {
         ? {}
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
     });
-    // Same-browser tabs of older versions share the unsuffixed channel.
+    // Keep same-browser synchronization scoped to the current protocol.
     this.provider.bcChannel = `${this.provider.bcChannel}#${PAGE_SYNC_SUBPROTOCOL}`;
     this.provider.connect();
     this.provider.messageHandlers[PAGE_PERSISTENCE_MESSAGE] = (_encoder, decoder) => {
@@ -164,11 +152,7 @@ export class PageSyncClient {
       this.#scheduleHostConfirmation(SAVE_CONFIRMATION_DELAY_MS);
     };
     options.document.on("update", this.#documentUpdateHandler);
-    void this.persistence?.whenSynced.then(async (persistence) => {
-      // A failed import leaves the legacy replica untouched for the next attempt.
-      await importLegacyBrowserReplica(roomId, options.document, persistence).catch(() => 0);
-      await this.#confirmBrowserRetention();
-    });
+    void this.persistence?.whenSynced.then(() => this.#confirmBrowserRetention());
     this.provider.on("connection-error", () => {
       if (!this.#stopped) {
         this.#hostDisconnected = true;

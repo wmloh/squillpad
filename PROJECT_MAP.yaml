@@ -97,7 +97,7 @@ packages/:
     src/:
       index.ts: Shared Yjs page documents and synchronization types
       project-events.ts: Versioned project event protocol and resource domains
-      page-sync-client.ts: Client page synchronization and persistence requests
+      "{page-sync-client,browser-replica}.ts": Client page synchronization, offline replicas, and persistence requests
       save-stages.ts: Per-page save stage tracking and derivation
       page-persistence.ts: Ordered persistence request and response messages
   ui/:

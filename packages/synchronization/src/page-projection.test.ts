@@ -211,21 +211,26 @@ it("holds the last valid publication through partial state and repairs it on upd
   layerMap(document).set(layer.id, toShared(layer) as Y.Map<unknown>);
   expect(view.read()!.canvas[1]).toBe(before.canvas[1]);
 
-  // Nested points written by a version 1 replica can arrive partially.
-  objects(document)
-    .get(ink.id)!
-    .set("points", toShared(ink.points) as Y.Array<unknown>);
-  const legacy = view.read()!.canvas[1];
-  expect(legacy).toEqual(before.canvas[1]);
+  // The lossless fallback also holds the last valid projection through malformed points.
+  const fallbackPoints = [
+    [0, 0],
+    [2 ** 41, 9],
+  ] as const;
+  applyPageMutation(document, {
+    kind: "batch",
+    operations: [{ type: "patch", id: ink.id, set: { points: fallbackPoints } }],
+  });
+  const fallback = view.read()!.canvas[1];
+  expect(fallback).toMatchObject({ points: fallbackPoints });
   const points = objects(document).get(ink.id)!.get("points") as Y.Array<Y.Array<number>>;
   const point = points.get(1);
   point.delete(0, 2);
-  expect(view.read()!.canvas[1]).toBe(legacy);
-  point.insert(0, [20, 30]);
+  expect(view.read()!.canvas[1]).toBe(fallback);
+  point.insert(0, [2 ** 42, 30]);
   expect(view.read()!.canvas[1]).toMatchObject({
     points: [
       [0, 0],
-      [20, 30],
+      [2 ** 42, 30],
     ],
   });
   expect(view.read()).toEqual(materializePageDocument(document));

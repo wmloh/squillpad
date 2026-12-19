@@ -10,9 +10,8 @@ import * as Y from "yjs";
 // Shared Yjs structure helpers for whole-page and per-record page updates.
 //
 // Ink points are stored as one immutable packed binary value (see ink-point-codec.ts) under
-// the record's `points` key. Older replicas hold nested Y.Arrays of [x, y] pairs there, and
-// points the codec cannot represent exactly keep that form, so readers accept both. Packed
-// values are only exchanged with peers that negotiated PAGE_SYNC_SUBPROTOCOL.
+// the record's `points` key. Points the codec cannot represent exactly use nested Y.Arrays
+// of [x, y] pairs to preserve their original coordinates.
 
 const OBJECTS_KEY = "objects";
 const MARKDOWN_KEY = "markdown";
@@ -108,8 +107,7 @@ function reconcileFields(
   }
 }
 
-// Unchanged points are left in place in either form, so a legacy array is only replaced
-// (by a packed value) when its points change.
+// Leave unchanged point sequences in place, including the lossless array fallback.
 function reconcilePoints(
   target: Y.Map<unknown>,
   current: unknown,

@@ -28,8 +28,6 @@ import {
   PAGE_DELETED_CLOSE_CODE,
   PAGE_UNAVAILABLE_CLOSE_CODE,
   PAGE_PERSISTENCE_MESSAGE,
-  LEGACY_PAGE_SYNC_SUBPROTOCOL,
-  PACKED_INK_PAGE_SYNC_SUBPROTOCOL,
   PAGE_SYNC_SUBPROTOCOL,
   CLIENT_LIMIT_CLOSE_CODE,
   CLIENT_LIMIT_CLOSE_REASON,
@@ -87,7 +85,6 @@ import {
   awarenessMessage,
   closeWithReason,
   rawBytes,
-  rejectClientLimitUpgrade,
   roomFromUrl,
   send,
   sendAwareness,
@@ -177,11 +174,8 @@ export class HostSynchronizationService {
     noServer: true,
     maxPayload: 8 * 1024 * 1024,
     perMessageDeflate: false,
-    // Legacy clients complete the handshake only to be closed and reload.
     handleProtocols: (protocols) =>
-      [PAGE_SYNC_SUBPROTOCOL, PACKED_INK_PAGE_SYNC_SUBPROTOCOL, LEGACY_PAGE_SYNC_SUBPROTOCOL].find(
-        (protocol) => protocols.has(protocol),
-      ) ?? false,
+      protocols.has(PAGE_SYNC_SUBPROTOCOL) ? PAGE_SYNC_SUBPROTOCOL : false,
   });
   readonly #watcher: CanonicalFileWatcher;
   readonly #persistence: PagePersistenceScheduler;
@@ -299,13 +293,10 @@ export class HostSynchronizationService {
           client.close(code, reason);
         });
       const offered = request.headers["sec-websocket-protocol"]?.split(/\s*,\s*/) ?? [];
-      if (
-        !offered.includes(PAGE_SYNC_SUBPROTOCOL) &&
-        (offered.includes(PACKED_INK_PAGE_SYNC_SUBPROTOCOL) ||
-          offered.includes(LEGACY_PAGE_SYNC_SUBPROTOCOL))
-      ) {
-        // Reload older clients before they join the room so they can read the current records.
-        closeAfterUpgrade(PROJECT_RELOADED_CLOSE_CODE, "Synchronization version changed");
+      if (!offered.includes(PAGE_SYNC_SUBPROTOCOL)) {
+        socket.end(
+          "HTTP/1.1 403 Incompatible synchronization version\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
         return;
       }
       if (this.#repositoryOperationActive) {
@@ -329,12 +320,9 @@ export class HostSynchronizationService {
       const localClient = isLoopbackAddress(request.socket.remoteAddress);
       if (this.#connectionLimitReached(localClient)) {
         // Browsers cannot read the status of a rejected WebSocket handshake.
-        const protocols = request.headers["sec-websocket-protocol"]?.split(/\s*,\s*/);
-        if (protocols?.includes(PAGE_SYNC_SUBPROTOCOL)) {
-          this.#webSockets.handleUpgrade(request, socket, head, (client) =>
-            closeAtClientLimit(client),
-          );
-        } else rejectClientLimitUpgrade(socket);
+        this.#webSockets.handleUpgrade(request, socket, head, (client) =>
+          closeAtClientLimit(client),
+        );
         return;
       }
       this.#webSockets.handleUpgrade(request, socket, head, (client) => {

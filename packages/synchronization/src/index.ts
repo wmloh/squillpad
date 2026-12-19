@@ -43,9 +43,6 @@ export const MIN_CLIENT_LIMIT = 1;
 export const MAX_CLIENT_LIMIT = 20;
 /** Version 3 adds ink replay takes and fragment ancestry. */
 export const PAGE_SYNC_SUBPROTOCOL = "squillpad.3";
-export const PACKED_INK_PAGE_SYNC_SUBPROTOCOL = "squillpad.2";
-/** The subprotocol of clients and hosts that store ink points only as nested arrays. */
-export const LEGACY_PAGE_SYNC_SUBPROTOCOL = "squillpad";
 /** Close code used when no client slot is available. */
 export const CLIENT_LIMIT_CLOSE_CODE = 4429;
 export const CLIENT_LIMIT_CLOSE_REASON = "Client limit reached";
@@ -349,12 +346,7 @@ function reconcileLayers(
 export * from "./page-mutation.js";
 export * from "./page-projection.js";
 export * from "./page-sync-client.js";
-export {
-  browserReplicaName,
-  importLegacyBrowserReplica,
-  legacyBrowserReplicaName,
-  LEGACY_REPLICA_ORIGIN,
-} from "./legacy-browser-replica.js";
+export { browserReplicaName } from "./browser-replica.js";
 export * from "./page-persistence.js";
 export * from "./save-stages.js";
 

@@ -123,6 +123,12 @@ Open the same page on both devices to exchange edits in real time. If the networ
 can continue editing locally and synchronize again when it reconnects. Disabling sharing keeps the
 host usable locally and stops remote clients.
 
+Live collaboration requires the current synchronization protocol (`squillpad.3`) on both the
+host and browser. Update the host and reload browser tabs when switching versions. Incompatible
+connections may appear as a disconnected host in the browser. Offline edits stored solely in
+replicas from protocols 1 or 2 require a compatible release to synchronize before upgrading.
+Current browser replicas retain their offline edits across reloads.
+
 LAN hosting uses unencrypted HTTP, including password login. Do not expose the host port to the
 public internet or an untrusted network. See [SECURITY.md](SECURITY.md).
 
