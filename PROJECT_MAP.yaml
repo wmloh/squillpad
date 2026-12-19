@@ -64,7 +64,7 @@ packages/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
       todo.ts: Personal task records, lifecycle commands and calendar clearing
-      kanban-board.ts: Kanban board layout, order keys, Done column and WIP limits, card details and chips, edits and Markdown rendering
+      kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
@@ -109,7 +109,7 @@ packages/:
       "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Colored source pills with adjustable width, reference pills, tag services and animated camera travel
       "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
       "{CanvasFloatingPalette.tsx,floating-palette-layout.ts}": Fullscreen floating, draggable color palette with its saved placement and orientation
-      "Kanban{Board,BoardFilter,CardDetails,Menu}.tsx": Kanban boards with inline editing, card dragging to and from the canvas, filters, docked card details and chips, template cards and rule checks, menus and page links
+      "Kanban{Board,BoardFilter,CardDetails,Menu}.tsx": Kanban boards with inline editing, card dragging to and from the canvas, filters, docked card details and chips, label reordering and editing, template cards and rule checks, menus with board duplication, and page links
       KanbanTimeline.tsx: Card comment timeline and Markdown editing with profile mentions
       "{useCanvasCamera,canvas-camera}.ts": Camera state, transforms, and keyboard panning
       "canvas-{navigation-gesture,two-finger-tap,radial-hold,selection-gesture}.ts": Pointer navigation, two-finger undo tap, long press, and grouped selection

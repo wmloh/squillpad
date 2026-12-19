@@ -90,6 +90,11 @@ export interface KanbanCanvasServices {
     client: { readonly x: number; readonly y: number },
     grab: { readonly x: number; readonly y: number },
   ) => void;
+  /**
+   * Places a copy of the board beside it, with or without its cards, as one undo step. Card
+   * descriptions are copied with their cards.
+   */
+  readonly duplicateBoard?: (boardId: string, empty: boolean) => void;
   /** Creates cards from text dropped on a column, as one undo step. */
   readonly dropTextOnBoard?: (
     boardId: string,
@@ -165,6 +170,8 @@ export function KanbanBoard(props: KanbanBoardProps) {
       latest.current.canvas?.dropTextOnBoard?.(...args)) as NonNullable<
       KanbanCanvasServices["dropTextOnBoard"]
     >,
+    duplicateBoard: (boardId: string, empty: boolean) =>
+      latest.current.canvas?.duplicateBoard?.(boardId, empty),
   }));
   const { board, canvas } = props;
   return (
@@ -187,6 +194,7 @@ export function KanbanBoard(props: KanbanBoardProps) {
       onNoteChange={props.onNoteChange === undefined ? undefined : stable.onNoteChange}
       moveCardToNote={canvas?.moveCardToNote === undefined ? undefined : stable.moveCardToNote}
       dropTextOnBoard={canvas?.dropTextOnBoard === undefined ? undefined : stable.dropTextOnBoard}
+      duplicateBoard={canvas?.duplicateBoard === undefined ? undefined : stable.duplicateBoard}
     />
   );
 }
@@ -206,6 +214,7 @@ interface KanbanBoardViewProps {
   readonly onNoteChange: ((cardId: string, source: string) => void) | undefined;
   readonly moveCardToNote: KanbanCanvasServices["moveCardToNote"];
   readonly dropTextOnBoard: KanbanCanvasServices["dropTextOnBoard"];
+  readonly duplicateBoard: KanbanCanvasServices["duplicateBoard"];
 }
 
 const KanbanBoardView = memo(function KanbanBoardView({
@@ -223,6 +232,7 @@ const KanbanBoardView = memo(function KanbanBoardView({
   selectCard,
   moveCardToNote,
   dropTextOnBoard,
+  duplicateBoard,
 }: KanbanBoardViewProps) {
   const links = usePageLinks();
   const {
@@ -549,34 +559,55 @@ const KanbanBoardView = memo(function KanbanBoardView({
             <span>Detailed</span>
           </button>
         )}
-        {interactive && (manageCardTemplates !== undefined || toggleHomePin !== undefined) && (
-          <KanbanMenu label="Board actions" className="kanban-board__menu">
-            <button type="button" onClick={() => setEditing({ kind: "board" })}>
-              Rename board
-            </button>
-            {toggleHomePin !== undefined && (
-              <button
-                type="button"
-                disabled={!pinned && (board.title.trim().length === 0 || homePinsFull)}
-                title={
-                  !pinned && board.title.trim().length === 0
-                    ? "Name this board first"
-                    : !pinned && homePinsFull
-                      ? "Home has reached its pinned board limit"
-                      : undefined
-                }
-                onClick={() => toggleHomePin(board.id)}
-              >
-                {pinned ? "Unpin from Home" : "Pin to Home"}
+        {interactive &&
+          (manageCardTemplates !== undefined ||
+            toggleHomePin !== undefined ||
+            duplicateBoard !== undefined) && (
+            <KanbanMenu label="Board actions" className="kanban-board__menu">
+              <button type="button" onClick={() => setEditing({ kind: "board" })}>
+                Rename board
               </button>
-            )}
-            {manageCardTemplates !== undefined && (
-              <button type="button" onClick={() => manageCardTemplates()}>
-                Card templates…
-              </button>
-            )}
-          </KanbanMenu>
-        )}
+              {toggleHomePin !== undefined && (
+                <button
+                  type="button"
+                  disabled={!pinned && (board.title.trim().length === 0 || homePinsFull)}
+                  title={
+                    !pinned && board.title.trim().length === 0
+                      ? "Name this board first"
+                      : !pinned && homePinsFull
+                        ? "Home has reached its pinned board limit"
+                        : undefined
+                  }
+                  onClick={() => toggleHomePin(board.id)}
+                >
+                  {pinned ? "Unpin from Home" : "Pin to Home"}
+                </button>
+              )}
+              {manageCardTemplates !== undefined && (
+                <button type="button" onClick={() => manageCardTemplates()}>
+                  Card templates…
+                </button>
+              )}
+              {duplicateBoard !== undefined && (
+                <>
+                  <button
+                    type="button"
+                    title="Copy this board with its cards beside it"
+                    onClick={() => duplicateBoard(board.id, false)}
+                  >
+                    Duplicate board
+                  </button>
+                  <button
+                    type="button"
+                    title="Copy this board's columns, labels and settings beside it, without cards"
+                    onClick={() => duplicateBoard(board.id, true)}
+                  >
+                    Duplicate empty board
+                  </button>
+                </>
+              )}
+            </KanbanMenu>
+          )}
         {interactive && (
           <button
             type="button"
@@ -869,22 +900,6 @@ const KanbanBoardView = memo(function KanbanBoardView({
                   }
                 />
               )}
-              {(interactive || navigable) && selectCard !== undefined && !isEditing && (
-                <button
-                  type="button"
-                  className="kanban-button kanban-details__trigger"
-                  aria-label={`Card details: ${card.card.title || "Untitled"}`}
-                  aria-expanded={selectedCardId === card.id}
-                  title="Card details"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  onClick={(event) => selectCard(card.id, event.currentTarget)}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5" />
-                  </svg>
-                </button>
-              )}
               {interactive && !isEditing && (
                 <KanbanMenu label={`Card actions: ${card.card.title || "Untitled"}`}>
                   <button type="button" onClick={() => setEditing({ kind: "card", id: card.id })}>
@@ -893,10 +908,8 @@ const KanbanBoardView = memo(function KanbanBoardView({
                   <button
                     type="button"
                     onClick={(event) => {
-                      const trigger = event.currentTarget
-                        .closest("article")
-                        ?.querySelector<HTMLElement>(".kanban-details__trigger");
-                      if (trigger !== null && trigger !== undefined) selectCard?.(card.id, trigger);
+                      const article = event.currentTarget.closest("article");
+                      if (article !== null) selectCard?.(card.id, article);
                     }}
                   >
                     Edit details…

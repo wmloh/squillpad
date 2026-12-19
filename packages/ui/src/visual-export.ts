@@ -400,26 +400,35 @@ function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): strin
         const top = chipTop + rowIndex * BOARD_CHIP_ROW_HEIGHT + BOARD_CHIP_GAP;
         for (const chip of row) {
           const left = card.x + 13 + chip.x;
-          const state =
-            chip.due === undefined || done ? "" : ` is-${boardDueState(chip.due, today)}`;
-          parts.push(
-            `<rect class="board-export-chip${state}" x="${numberValue(left)}" y="${numberValue(top)}" width="${numberValue(chip.width)}" height="${BOARD_CHIP_HEIGHT}" rx="4"/>`,
-          );
+          const dueState =
+            chip.due === undefined || done ? undefined : boardDueState(chip.due, today);
+          const state = dueState === undefined ? "" : ` is-${dueState}`;
+          // Like the card face: priority, labels and urgent due dates are filled, the rest plain.
+          const filled =
+            chip.kind === "priority" ||
+            chip.color !== undefined ||
+            dueState === "soon" ||
+            dueState === "overdue";
+          if (chip.kind === "assignee") {
+            parts.push(
+              `<circle class="board-export-chip" cx="${numberValue(left + chip.width / 2)}" cy="${numberValue(top + BOARD_CHIP_HEIGHT / 2)}" r="${numberValue(BOARD_CHIP_HEIGHT / 2)}"/>`,
+            );
+          } else if (filled) {
+            parts.push(
+              `<rect class="board-export-chip${state}" x="${numberValue(left)}" y="${numberValue(top)}" width="${numberValue(chip.width)}" height="${BOARD_CHIP_HEIGHT}" rx="4"/>`,
+            );
+          }
+          const dotOnly = chip.color !== undefined && chip.text.length === 0;
           if (chip.color !== undefined) {
             parts.push(
-              `<circle cx="${numberValue(left + 10)}" cy="${numberValue(top + BOARD_CHIP_HEIGHT / 2)}" r="4" fill="${chip.color}"/>`,
+              `<circle cx="${numberValue(dotOnly ? left + chip.width / 2 : left + 9)}" cy="${numberValue(top + BOARD_CHIP_HEIGHT / 2)}" r="4" fill="${chip.color}"/>`,
             );
           }
           const label = chip.text || (chip.kind === "notes" ? "✎" : "");
           if (label.length > 0) {
-            parts.push(
-              text(
-                "board-export-chip-text",
-                left + (chip.color === undefined ? 6 : 17),
-                top + 13,
-                label,
-              ),
-            );
+            const centered = chip.kind === "priority" || chip.kind === "assignee";
+            const x = centered ? left + 3 : left + (chip.color !== undefined ? 17 : filled ? 4 : 2);
+            parts.push(text("board-export-chip-text", x, top + 13, label));
           }
         }
       });

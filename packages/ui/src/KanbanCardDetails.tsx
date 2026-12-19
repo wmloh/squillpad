@@ -24,6 +24,8 @@ import {
   type CardTemplateField,
   deleteBoardChecklistItem,
   deleteBoardLabel,
+  moveBoardLabel,
+  updateBoardLabel,
   isBoardDate,
   orderedBoardChecklist,
   orderedBoardLabels,
@@ -33,6 +35,7 @@ import {
   updateBoardChecklistItem,
   type BoardCanvasRecord,
   type BoardCard,
+  type BoardLabel,
   type BoardCardChip,
   type BoardCardDetailField,
   type BoardCardPriority,
@@ -46,6 +49,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
@@ -53,7 +57,13 @@ import { Dropdown } from "./Dropdown";
 import { KanbanMenu } from "./KanbanMenu";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { KanbanMarkdownInput, KanbanTimeline } from "./KanbanTimeline";
-import { closeAnimatedMenu, dismissAnimatedMenuFromInteraction } from "./animated-menu";
+import {
+  closeAnimatedMenu,
+  dismissAnimatedMenuFromInteraction,
+  finishAnimatedMenu,
+  prepareAnimatedMenu,
+  refreshAnimatedMenuOrigin,
+} from "./animated-menu";
 
 /** What a board asks the host for when a card is added from a template. */
 export interface KanbanCardTemplateRequest {
@@ -172,6 +182,7 @@ function chipClassName(chip: BoardCardChip, today: string | undefined): string {
     classes.push(`is-${boardDueState(chip.due, today)}`);
   if (chip.priority !== undefined) classes.push(`is-${chip.priority}`);
   if (chip.complete === true) classes.push("is-complete");
+  if (chip.color !== undefined) classes.push("has-color");
   return classes.join(" ");
 }
 
@@ -193,7 +204,6 @@ function ChipIcon({ chip }: { readonly chip: BoardCardChip }) {
   const paths: Partial<Record<BoardCardChip["kind"], string>> = {
     due: "M7 3v3M17 3v3M4 9h16M5 5h14v15H5z",
     checklist: "M4 12l5 5L20 6",
-    assignee: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
     notes: "M5 4h14v16H5zM8 9h8M8 13h8M8 17h5",
   };
   const path = paths[kind];
@@ -284,6 +294,12 @@ export function KanbanCardDetails({
       if (cardTemplateEditBlock(cardTemplates, latest, next, cardId) !== undefined) return latest;
       return withBoardTemplateSnapshot(next, live);
     });
+  };
+  const startDescription = () => {
+    if (card.notes !== true) {
+      update((latest) => setBoardCardDetail(latest, cardId, "notes", true));
+    }
+    setEditingNotes(true);
   };
 
   useEffect(() => {
@@ -438,9 +454,20 @@ export function KanbanCardDetails({
         {shown.map((field) => (
           <section
             key={field}
-            className="kanban-detail"
+            className={`kanban-detail${field === "notes" && editable && !editingNotes ? " is-click-to-edit" : ""}`}
             data-detail-field={field}
             aria-label={FIELD_NAMES[field]}
+            onClick={
+              field === "notes" && editable && !editingNotes
+                ? (event) => {
+                    // Links and the remove button keep working; any other click edits it.
+                    if (event.target instanceof Element && event.target.closest("a, button"))
+                      return;
+                    if (window.getSelection()?.isCollapsed === false) return;
+                    startDescription();
+                  }
+                : undefined
+            }
           >
             {field !== "priority" && field !== "estimate" && (
               <header className="kanban-detail__header">
@@ -470,12 +497,7 @@ export function KanbanCardDetails({
               notes={notes}
               editingNotes={editingNotes}
               onEditingNotesChange={setEditingNotes}
-              onStartDescription={() => {
-                if (card.notes !== true) {
-                  update((latest) => setBoardCardDetail(latest, cardId, "notes", true));
-                }
-                setEditingNotes(true);
-              }}
+              onStartDescription={startDescription}
               onNotesChange={onNotesChange}
               update={update}
               createId={createId}
@@ -700,18 +722,224 @@ function DetailEditor({
       ) : (
         <div className="kanban-detail__notes">
           {notes.trim().length === 0 ? (
-            <p className="kanban-details__empty">No description yet.</p>
+            <p className="kanban-details__empty">
+              {editable ? "Add a description…" : "No description yet."}
+            </p>
           ) : (
             <MarkdownPreview source={notes} profileMentions />
           )}
           {editable && (
-            <button type="button" className="kanban-button" onClick={onStartDescription}>
+            <button type="button" className="visually-hidden" onClick={onStartDescription}>
               Edit description
             </button>
           )}
         </div>
       );
   }
+}
+
+/**
+ * The right-click menu for renaming and recoloring a board label. It is a board disclosure menu
+ * whose hidden summary covers the label, so it opens from and closes back to that label.
+ */
+function LabelEditMenu({
+  label,
+  open,
+  onClose,
+  onSave,
+}: {
+  readonly label: BoardLabel;
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly onSave: (label: Pick<BoardLabel, "name" | "color">) => void;
+}) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const [name, setName] = useState(label.name);
+  const [color, setColor] = useState(label.color);
+  // Shifts the menu left as needed so it stays inside the Labels box.
+  function keepInside(details: HTMLDetailsElement) {
+    const menu = details.lastElementChild;
+    const box = details.closest(".kanban-detail");
+    if (!(menu instanceof HTMLElement) || box === null) return;
+    const anchor = menu.offsetParent;
+    if (!(anchor instanceof HTMLElement)) return;
+    // Layout offsets ignore the opening animation, which scales the menu down.
+    const right = anchor.getBoundingClientRect().left + menu.offsetWidth;
+    const overflow = right - box.getBoundingClientRect().right;
+    if (overflow > 0) menu.style.setProperty("--label-edit-left", `${-Math.ceil(overflow)}px`);
+    else menu.style.removeProperty("--label-edit-left");
+  }
+  useEffect(() => {
+    const details = ref.current;
+    if (details === null) return;
+    if (open && !details.open) {
+      setName(label.name);
+      setColor(label.color);
+      details.open = true;
+      // Measured once the opened form has laid out, then the motion origin follows the shift.
+      const frame = requestAnimationFrame(() => {
+        keepInside(details);
+        refreshAnimatedMenuOrigin(details);
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    if (!open) closeAnimatedMenu(details);
+    return undefined;
+    // Drafts restart from the label only when the menu opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const close = (returnFocus: boolean) => {
+    const details = ref.current;
+    if (details !== null) closeAnimatedMenu(details);
+    if (returnFocus) {
+      details?.parentElement
+        ?.querySelector<HTMLElement>(".kanban-label-option__toggle")
+        ?.focus({ preventScroll: true });
+    }
+  };
+  const trimmed = name.trim().slice(0, BOARD_LABEL_NAME_MAX);
+  return (
+    <details
+      ref={ref}
+      className="kanban-menu kanban-label-edit"
+      onToggle={(event) => {
+        const details = event.currentTarget;
+        prepareAnimatedMenu(details);
+        if (!details.open) onClose();
+      }}
+      onAnimationEnd={(event) => {
+        const details = event.currentTarget;
+        finishAnimatedMenu(details, event.animationName, event.target);
+        if (details.dataset.menuPhase === "open" && event.target === details.lastElementChild) {
+          details.querySelector<HTMLInputElement>("input")?.select();
+        }
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      // The browser's own menu stays available inside, for pasting a name.
+      onContextMenu={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      }}
+    >
+      <summary className="kanban-label-edit__origin" tabIndex={-1} aria-hidden="true" />
+      <div
+        className="kanban-menu__content"
+        data-animated-menu
+        role="group"
+        aria-label={`Edit label ${label.name || "Label"}`}
+      >
+        {open && (
+          <form
+            className="kanban-detail__add-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (trimmed.length === 0) return;
+              onSave({ name: trimmed, color });
+              close(true);
+            }}
+          >
+            <input
+              type="text"
+              className="kanban-input"
+              aria-label="Label name"
+              maxLength={BOARD_LABEL_NAME_MAX}
+              value={name}
+              onChange={(event) => setName(event.currentTarget.value)}
+            />
+            <ColorChoices label="Label color" value={color} onChoose={setColor} />
+            <button type="submit" className="kanban-button" disabled={trimmed.length === 0}>
+              Save label
+            </button>
+          </form>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** Pointer distance before a press on a label becomes a drag rather than a toggle. */
+const LABEL_DRAG_THRESHOLD = 4;
+
+/**
+ * Drag-to-rearrange for the pane's label pills. A press that moves past the threshold captures
+ * the pointer and shows a drop position; releasing moves the label in the board's label order.
+ */
+function useLabelReorder(
+  ids: readonly string[],
+  onMove: (id: string, anchor: { readonly before: string } | { readonly after: string }) => void,
+) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const press = useRef<{ id: string; pointerId: number; x: number; y: number }>(undefined);
+  const suppressClick = useRef(false);
+  const [drag, setDrag] = useState<{ id: string; dropIndex: number }>();
+
+  // The visible slot the pointer is over: before the first pill whose center lies past it.
+  const dropIndexAt = (x: number, y: number) => {
+    const pills = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-label-id]") ?? [])];
+    const index = pills.findIndex((pill) => {
+      const rect = pill.getBoundingClientRect();
+      return y < rect.top || (y <= rect.bottom && x < rect.left + rect.width / 2);
+    });
+    return index < 0 ? pills.length : index;
+  };
+
+  const finish = (commit: boolean) => {
+    const current = drag;
+    press.current = undefined;
+    setDrag(undefined);
+    if (!commit || current === undefined) return;
+    const from = ids.indexOf(current.id);
+    // Slots count the dragged pill; dropping beside it changes nothing.
+    if (current.dropIndex === from || current.dropIndex === from + 1) return;
+    const before = ids[current.dropIndex];
+    if (before !== undefined) onMove(current.id, { before });
+    else onMove(current.id, { after: ids.at(-1)! });
+  };
+
+  return {
+    listRef,
+    dragging: drag?.id,
+    dropIndex: drag?.dropIndex,
+    consumeClick: () => {
+      const suppressed = suppressClick.current;
+      suppressClick.current = false;
+      return suppressed;
+    },
+    handlers: (id: string) => ({
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        // A captured drag does not always end in a click, so a new press clears the suppression.
+        suppressClick.current = false;
+        if (event.target instanceof Element && event.target.closest(".kanban-label-option__delete"))
+          return;
+        press.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+        const current = press.current;
+        if (current === undefined || current.pointerId !== event.pointerId) return;
+        if (drag === undefined) {
+          const moved = Math.hypot(event.clientX - current.x, event.clientY - current.y);
+          if (moved < LABEL_DRAG_THRESHOLD) return;
+          // Captured only once dragging, so a plain press still clicks the toggle.
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        event.preventDefault();
+        setDrag({ id: current.id, dropIndex: dropIndexAt(event.clientX, event.clientY) });
+      },
+      onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+        if (press.current?.pointerId !== event.pointerId) return;
+        if (drag !== undefined) suppressClick.current = true;
+        finish(true);
+      },
+      onPointerCancel: () => finish(false),
+      onLostPointerCapture: () => {
+        if (drag !== undefined) finish(false);
+      },
+    }),
+  };
 }
 
 function AddDetailMenu({
@@ -766,6 +994,7 @@ function LabelEditor({
 }) {
   const [name, setName] = useState("");
   const [color, setColor] = useState<string>(BOARD_COLOR_PALETTE[4]);
+  const [editingLabel, setEditingLabel] = useState<string>();
   const options = template?.builtins.labels?.options ?? [];
   const restrict = template?.builtins.labels?.restrict === true;
   const sameName = (left: string, right: string) =>
@@ -777,6 +1006,21 @@ function LabelEditor({
       options.some((option) => sameName(option.name, label.name)),
   );
   const visible = editable ? labels : labels.filter(([id]) => card.labels?.[id] === true);
+  const reorder = useLabelReorder(
+    visible.map(([id]) => id),
+    (id, anchor) =>
+      update((latest) => {
+        // Resolved against the latest board, whose labels may include ones this card hides.
+        const others = orderedBoardLabels(latest)
+          .map(([labelId]) => labelId)
+          .filter((labelId) => labelId !== id);
+        const index =
+          "before" in anchor ? others.indexOf(anchor.before) : others.indexOf(anchor.after) + 1;
+        return index < 0 || ("after" in anchor && index === 0)
+          ? latest
+          : moveBoardLabel(latest, id, index);
+      }),
+  );
   // Template labels the board does not have yet are created when first chosen.
   const missing = editable
     ? options.filter((option) => boardLabelIdByName(board, option.name) === undefined)
@@ -793,19 +1037,37 @@ function LabelEditor({
   return (
     <div className="kanban-detail__labels">
       {visible.length > 0 && (
-        <div className="kanban-detail__label-list">
-          {visible.map(([id, label]) => (
+        <div className="kanban-detail__label-list" ref={reorder.listRef}>
+          {visible.map(([id, label], index) => (
             <span
               key={id}
-              className="kanban-label-option"
+              className={`kanban-label-option${editable ? " is-draggable" : ""}${reorder.dragging === id ? " is-dragging" : ""}${reorder.dropIndex === index ? " is-drop-before" : ""}${reorder.dropIndex === visible.length && index === visible.length - 1 ? " is-drop-after" : ""}`}
+              data-label-id={id}
               style={{ "--kanban-chip-color": label.color } as CSSProperties}
+              {...(editable ? reorder.handlers(id) : {})}
+              onContextMenu={
+                editable
+                  ? (event) => {
+                      event.preventDefault();
+                      setEditingLabel(id);
+                    }
+                  : undefined
+              }
             >
               <button
                 type="button"
                 className="kanban-label-option__toggle"
                 aria-pressed={card.labels?.[id] === true}
                 disabled={!editable}
-                onClick={() => update((latest) => toggleBoardCardLabel(latest, cardId, id))}
+                title={
+                  editable
+                    ? "Drag to rearrange labels on this board; right-click to rename or recolor"
+                    : undefined
+                }
+                onClick={() => {
+                  if (reorder.consumeClick()) return;
+                  update((latest) => toggleBoardCardLabel(latest, cardId, id));
+                }}
               >
                 <span className="kanban-chip__dot" aria-hidden="true" />
                 <span>{label.name || "Label"}</span>
@@ -820,6 +1082,16 @@ function LabelEditor({
                 >
                   ×
                 </button>
+              )}
+              {editable && (
+                <LabelEditMenu
+                  label={label}
+                  open={editingLabel === id}
+                  onClose={() =>
+                    setEditingLabel((current) => (current === id ? undefined : current))
+                  }
+                  onSave={(next) => update((latest) => updateBoardLabel(latest, id, next))}
+                />
               )}
             </span>
           ))}
@@ -902,14 +1174,8 @@ function ChecklistEditor({
 }) {
   const [draft, setDraft] = useState("");
   const items = orderedBoardChecklist(card);
-  const done = items.filter(([, item]) => item.done).length;
   return (
     <div className="kanban-detail__checklist">
-      {items.length > 0 && (
-        <p className="kanban-detail__progress">
-          {done} of {items.length} done
-        </p>
-      )}
       <ul>
         {items.map(([id, item]) => (
           <li key={id} className={item.done ? "is-done" : undefined}>
@@ -932,30 +1198,6 @@ function ChecklistEditor({
                 update((latest) => updateBoardChecklistItem(latest, cardId, id, { text }))
               }
             />
-            <div className="kanban-subtask__scores">
-              <ScoreControl
-                label="Priority"
-                subtask={item.text || "subtask"}
-                value={item.priority}
-                editable={editable}
-                onChange={(priority) =>
-                  update((latest) => updateBoardChecklistItem(latest, cardId, id, { priority }))
-                }
-              />
-              <ScoreControl
-                label="Effort"
-                subtask={item.text || "subtask"}
-                value={item.effort}
-                editable={editable}
-                onChange={(value) =>
-                  update((latest) =>
-                    updateBoardChecklistItem(latest, cardId, id, {
-                      effort: value === undefined ? undefined : Number(value),
-                    }),
-                  )
-                }
-              />
-            </div>
             {editable && (
               <button
                 type="button"
@@ -1005,7 +1247,6 @@ function ChecklistEditor({
 
 function ScoreControl({
   label,
-  subtask,
   value,
   editable,
   onChange,
@@ -1013,7 +1254,6 @@ function ScoreControl({
   required = false,
 }: {
   readonly label: "Priority" | "Effort";
-  readonly subtask?: string;
   readonly value: string | number | undefined;
   readonly editable: boolean;
   readonly onChange: (value: BoardCardPriority | undefined) => void;
@@ -1036,7 +1276,7 @@ function ScoreControl({
       </span>
       <input
         type="range"
-        aria-label={subtask === undefined ? label : `${label} for ${subtask}`}
+        aria-label={label}
         aria-valuetext={displayValue}
         min={canClear ? 0 : 1}
         max={scores.length}

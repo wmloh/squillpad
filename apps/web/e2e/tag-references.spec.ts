@@ -187,7 +187,7 @@ test("resolves board card descriptions and comments on the board's page at FHD",
   await page.reload();
   await openPage(page, initial.notebook.projectId, sectionId, pageId);
 
-  await page.getByRole("button", { name: "Card details: Ship" }).click();
+  await page.getByRole("article", { name: "Card Ship" }).click();
   const panel = page.getByRole("complementary", { name: "Details for Ship" });
   const chips = panel.locator(".tag-reference-chip");
   await expect(chips).toHaveText(["Goal", "Goal", "missing"]);

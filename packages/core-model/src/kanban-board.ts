@@ -3,6 +3,7 @@ import {
   BOARD_CHECKLIST_MAX,
   BOARD_LABEL_MAX,
   BOARD_ORDER_KEY_MAX,
+  BOARD_TEXT_MAX,
   BOARD_WIP_LIMIT_MAX,
   canonicalCoordinate,
   type BoardCanvasRecord,
@@ -36,8 +37,18 @@ export const BOARD_CHIP_ROW_HEIGHT = BOARD_CHIP_HEIGHT + BOARD_CHIP_GAP;
 const BOARD_CHIP_ROWS_DETAILED = 4;
 /** Conservative width of one chip character, so estimated chips rarely clip their text. */
 const BOARD_CHIP_CHARACTER_WIDTH = 7;
-const BOARD_CHIP_PADDING_X = 6;
+/** Plain details use regular-weight text, which runs narrower than bold label names. */
+const BOARD_CHIP_PLAIN_CHARACTER_WIDTH = 6.5;
+/** Horizontal padding of filled chips (labels) and of plain icon-and-text details. */
+const BOARD_CHIP_PADDING_X = 5;
+const BOARD_CHIP_PLAIN_PADDING_X = 1;
 const BOARD_CHIP_ICON_WIDTH = 11;
+const BOARD_CHIP_DOT_WIDTH = 8;
+/** Square-ish priority badge and the assignee's round initials avatar. */
+const BOARD_CHIP_PRIORITY_WIDTH = 22;
+const BOARD_CHIP_AVATAR_WIDTH = BOARD_CHIP_HEIGHT;
+/** A label without its name is a small square around its color dot. */
+const BOARD_CHIP_DOT_ONLY_WIDTH = 16;
 /** Usable card width inside its padding and border. */
 export const BOARD_CARD_CONTENT_WIDTH = 190;
 /** Conservative characters per wrapped card line, so the estimate rarely undercounts lines. */
@@ -226,12 +237,14 @@ export function boardDensity(board: BoardCanvasRecord): BoardDensity {
   return board.density ?? "compact";
 }
 
-/** Board labels sorted by name, then ID. */
+/** Board labels in display order: unordered labels by name, then ordered labels by key. */
 export function orderedBoardLabels(
   board: BoardCanvasRecord,
 ): readonly (readonly [string, BoardLabel])[] {
   return Object.entries(board.labels ?? {}).sort(
     ([leftId, left], [rightId, right]) =>
+      Number(left.order !== undefined) - Number(right.order !== undefined) ||
+      compareCodeUnits(left.order ?? "", right.order ?? "") ||
       compareCodeUnits(left.name.toLocaleLowerCase("en"), right.name.toLocaleLowerCase("en")) ||
       compareCodeUnits(leftId, rightId),
   );
@@ -316,7 +329,7 @@ export function boardCardChips(board: BoardCanvasRecord, card: BoardCard): Board
     const name = card.assignee.trim();
     chips.push({
       kind: "assignee",
-      text: detailed ? truncate(name, 24) : initials(name),
+      text: initials(name),
       description: `Assigned to ${name}`,
     });
   }
@@ -366,48 +379,73 @@ export function boardCardFieldValues(
   });
 }
 
+/** Labels and colored custom fields share the bottom label row; the rest are task metadata. */
+function isLabelChip(chip: BoardCardChip): boolean {
+  return chip.kind === "label" || (chip.kind === "field" && chip.color !== undefined);
+}
+
 /**
- * Task scores and progress occupy the first row. Metadata occupies one more row on compact
- * boards and can wrap on detailed boards. A final `+n` chip counts remaining metadata.
+ * Task metadata comes first, with the assignee's avatar pinned to the right of its first row,
+ * and labels come last. Compact boards give each part one row; detailed boards wrap within a
+ * shared row limit. A final `+n` chip counts what does not fit in a part.
  */
 export function boardCardChipRows(
   board: BoardCanvasRecord,
   card: BoardCard,
 ): readonly (readonly PlacedBoardCardChip[])[] {
   const chips = boardCardChips(board, card);
-  const taskChip = (chip: BoardCardChip) =>
-    chip.kind === "priority" || chip.kind === "estimate" || chip.kind === "checklist";
-  const taskChips = chips.filter(taskChip);
-  const metadata = chips.filter((chip) => !taskChip(chip));
+  const assignee = chips.find((chip) => chip.kind === "assignee");
+  const meta = chips.filter((chip) => chip.kind !== "assignee" && !isLabelChip(chip));
+  const labels = chips.filter(isLabelChip);
+  const detailed = boardDensity(board) === "detailed";
   const rows: PlacedBoardCardChip[][] = [];
-  if (taskChips.length > 0) {
-    let x = 0;
-    rows.push(
-      taskChips.map((chip) => {
-        const width = boardChipWidth(chip);
-        const placed = { ...chip, x, width };
-        x += width + BOARD_CHIP_GAP;
-        return placed;
-      }),
-    );
+  if (meta.length > 0 || assignee !== undefined) {
+    const reserve = assignee === undefined ? 0 : BOARD_CHIP_AVATAR_WIDTH + BOARD_CHIP_GAP;
+    const metaRows = detailed ? BOARD_CHIP_ROWS_DETAILED - (labels.length > 0 ? 1 : 0) : 1;
+    const placed = flowBoardChips(meta, metaRows, BOARD_CARD_CONTENT_WIDTH - reserve);
+    if (assignee !== undefined) {
+      const avatar = {
+        ...assignee,
+        x: BOARD_CARD_CONTENT_WIDTH - BOARD_CHIP_AVATAR_WIDTH,
+        width: BOARD_CHIP_AVATAR_WIDTH,
+      };
+      if (placed.length === 0) placed.push([avatar]);
+      else placed[0]!.push(avatar);
+    }
+    rows.push(...placed);
   }
-  if (metadata.length === 0) return rows;
-  const maximumRows =
-    boardDensity(board) === "detailed" ? BOARD_CHIP_ROWS_DETAILED : rows.length + 1;
+  if (labels.length > 0) {
+    const labelRows = detailed ? BOARD_CHIP_ROWS_DETAILED - rows.length : 1;
+    rows.push(...flowBoardChips(labels, labelRows, BOARD_CARD_CONTENT_WIDTH));
+  }
+  return rows;
+}
+
+/** Wraps chips into at most `maximumRows` rows; the first row may be narrower than the rest. */
+function flowBoardChips(
+  chips: readonly BoardCardChip[],
+  maximumRows: number,
+  firstRowWidth: number,
+): PlacedBoardCardChip[][] {
+  if (chips.length === 0) return [];
+  const rows: PlacedBoardCardChip[][] = [];
   let row: PlacedBoardCardChip[] = [];
   let x = 0;
-  for (let index = 0; index < metadata.length; index += 1) {
-    const chip = metadata[index]!;
+  let limit = firstRowWidth;
+  for (let index = 0; index < chips.length; index += 1) {
+    const chip = chips[index]!;
     const width = boardChipWidth(chip);
-    if (row.length > 0 && x + width > BOARD_CARD_CONTENT_WIDTH) {
+    if (row.length > 0 && x + width > limit) {
       if (rows.length + 1 >= maximumRows) {
-        return [...rows, withOverflowChip(row, metadata.length - index)];
+        rows.push(withOverflowChip(row, chips.length - index, limit));
+        return rows;
       }
       rows.push(row);
       row = [];
       x = 0;
+      limit = BOARD_CARD_CONTENT_WIDTH;
     }
-    row.push({ ...chip, x, width });
+    row.push({ ...chip, x, width: Math.min(width, limit) });
     x += width + BOARD_CHIP_GAP;
   }
   rows.push(row);
@@ -417,6 +455,7 @@ export function boardCardChipRows(
 function withOverflowChip(
   row: readonly PlacedBoardCardChip[],
   hidden: number,
+  limit: number,
 ): PlacedBoardCardChip[] {
   const placed = [...row];
   let count = hidden;
@@ -429,7 +468,7 @@ function withOverflowChip(
     const width = boardChipWidth(more);
     const last = placed.at(-1);
     const x = last === undefined ? 0 : last.x + last.width + BOARD_CHIP_GAP;
-    if (last === undefined || x + width <= BOARD_CARD_CONTENT_WIDTH) {
+    if (last === undefined || x + width <= limit) {
       placed.push({ ...more, x, width });
       return placed;
     }
@@ -439,21 +478,30 @@ function withOverflowChip(
 }
 
 function boardChipWidth(chip: BoardCardChip): number {
+  if (chip.kind === "priority") return BOARD_CHIP_PRIORITY_WIDTH;
+  if (chip.kind === "assignee") return BOARD_CHIP_AVATAR_WIDTH;
+  if (isLabelChip(chip)) {
+    if (chip.text.length === 0) return BOARD_CHIP_DOT_ONLY_WIDTH;
+    // Slack for font differences, so text rarely clips.
+    const width =
+      BOARD_CHIP_PADDING_X * 2 +
+      BOARD_CHIP_DOT_WIDTH +
+      4 +
+      chip.text.length * BOARD_CHIP_CHARACTER_WIDTH +
+      2;
+    return Math.min(BOARD_CARD_CONTENT_WIDTH, Math.ceil(width));
+  }
   const icon =
-    chip.kind === "priority" ||
-    chip.kind === "estimate" ||
-    chip.kind === "more" ||
-    (chip.kind === "field" && chip.color === undefined)
+    chip.kind === "estimate" || chip.kind === "more" || chip.kind === "field"
       ? 0
-      : 1;
-  const padding = chip.text.length === 0 ? 4 : BOARD_CHIP_PADDING_X;
+      : BOARD_CHIP_ICON_WIDTH + (chip.text.length > 0 ? 3 : 0);
   const width =
-    padding * 2 +
-    icon * BOARD_CHIP_ICON_WIDTH +
-    (icon && chip.text.length > 0 ? 3 : 0) +
-    chip.text.length * BOARD_CHIP_CHARACTER_WIDTH +
-    // Slack for bold text and font differences, so text rarely clips.
-    4;
+    BOARD_CHIP_PLAIN_PADDING_X * 2 +
+    icon +
+    // Slack for font differences, so short text such as "E2" rarely clips.
+    (chip.text.length === 0 ? 0 : chip.text.length * BOARD_CHIP_PLAIN_CHARACTER_WIDTH + 2) +
+    // Urgent due dates gain a fill with a little more padding.
+    (chip.kind === "due" ? 2 : 0);
   return Math.min(BOARD_CARD_CONTENT_WIDTH, Math.ceil(width));
 }
 
@@ -546,6 +594,19 @@ export function createBoardRecord(
 export function renameBoard(board: BoardCanvasRecord, title: string): BoardCanvasRecord {
   const name = title.trim();
   return name.length === 0 || board.title === name ? board : { ...board, title: name };
+}
+
+/**
+ * The board to copy when duplicating it: named as a copy and, for an empty copy, without cards.
+ * Columns, labels, card templates and board settings are kept either way.
+ */
+export function boardDuplicateSource(board: BoardCanvasRecord, empty: boolean): BoardCanvasRecord {
+  const title = board.title.trim().length === 0 ? board.title : `${board.title} copy`;
+  return {
+    ...board,
+    title: title.slice(0, BOARD_TEXT_MAX),
+    ...(empty ? { cards: {} } : {}),
+  };
 }
 
 /** Appends a column; returns the board unchanged at the column limit. */
@@ -750,27 +811,72 @@ export function toggleBoardCardLabel(
   });
 }
 
-/** Defines a board label; returns the board unchanged at the label limit. */
+/** Defines a board label after the others; returns the board unchanged at the label limit. */
 export function addBoardLabel(
   board: BoardCanvasRecord,
   id: string,
-  label: BoardLabel,
+  label: Pick<BoardLabel, "name" | "color">,
 ): BoardCanvasRecord {
   const labels = board.labels ?? {};
   if (labels[id] !== undefined || Object.keys(labels).length >= BOARD_LABEL_MAX) return board;
-  return { ...board, labels: { ...labels, [id]: label } };
+  const ordered = orderedBoardLabels(board);
+  const last = ordered.at(-1)?.[1].order;
+  if (last !== undefined && last.length < ORDER_KEY_REBALANCE_LENGTH) {
+    return { ...board, labels: { ...labels, [id]: { ...label, order: orderKeyBetween(last) } } };
+  }
+  // Unordered or crowded keys: give every label a fresh key so the new one lands last.
+  const keys = spreadOrderKeys(ordered.length + 1);
+  return {
+    ...board,
+    labels: {
+      ...Object.fromEntries(
+        ordered.map(([labelId, item], index) => [labelId, { ...item, order: keys[index]! }]),
+      ),
+      [id]: { ...label, order: keys.at(-1)! },
+    },
+  };
 }
 
 export function updateBoardLabel(
   board: BoardCanvasRecord,
   id: string,
-  label: BoardLabel,
+  label: Pick<BoardLabel, "name" | "color">,
 ): BoardCanvasRecord {
   const current = board.labels?.[id];
   if (current === undefined || (current.name === label.name && current.color === label.color)) {
     return board;
   }
-  return { ...board, labels: { ...board.labels, [id]: label } };
+  return { ...board, labels: { ...board.labels, [id]: { ...current, ...label } } };
+}
+
+/** Moves a label to `index` in the board's label order, shared by every card. */
+export function moveBoardLabel(
+  board: BoardCanvasRecord,
+  id: string,
+  index: number,
+): BoardCanvasRecord {
+  const labels = board.labels;
+  if (labels?.[id] === undefined) return board;
+  const ids = orderedBoardLabels(board).map(([labelId]) => labelId);
+  const from = ids.indexOf(id);
+  const target = Math.max(0, Math.min(ids.length - 1, Math.trunc(index)));
+  if (from === target) return board;
+  ids.splice(from, 1);
+  ids.splice(target, 0, id);
+  const allOrdered = ids.every((labelId) => labels[labelId]!.order !== undefined);
+  const order = allOrdered
+    ? placeKey(ids, target, (labelId) => labels[labelId]!.order!)
+    : undefined;
+  if (order === undefined) {
+    const keys = spreadOrderKeys(ids.length);
+    return {
+      ...board,
+      labels: Object.fromEntries(
+        ids.map((labelId, position) => [labelId, { ...labels[labelId]!, order: keys[position]! }]),
+      ),
+    };
+  }
+  return { ...board, labels: { ...labels, [id]: { ...labels[id], order } } };
 }
 
 /** Deletes a board label and removes it from every card. */
@@ -836,29 +942,16 @@ export function updateBoardChecklistItem(
   board: BoardCanvasRecord,
   cardId: string,
   itemId: string,
-  change: Partial<Pick<BoardChecklistItem, "text" | "done">> & {
-    readonly priority?: BoardCardPriority | undefined;
-    readonly effort?: number | undefined;
-  },
+  change: Partial<Pick<BoardChecklistItem, "text" | "done">>,
 ): BoardCanvasRecord {
   return updateCard(board, cardId, (card) => {
     const item = card.checklist?.[itemId];
     if (item === undefined) return card;
     const next = { ...item, ...change };
-    if (
-      next.text === item.text &&
-      next.done === item.done &&
-      next.priority === item.priority &&
-      next.effort === item.effort
-    )
-      return card;
-    const { priority, effort, ...rest } = next;
-    const updated = {
-      ...rest,
-      ...(priority === undefined ? {} : { priority }),
-      ...(effort === undefined ? {} : { effort }),
-    };
-    return { ...card, checklist: { ...card.checklist, [itemId]: updated } };
+    if (next.text === item.text && next.done === item.done) return card;
+    // Scores from older files are dropped once the subtask changes.
+    const { text, done, order } = next;
+    return { ...card, checklist: { ...card.checklist, [itemId]: { text, done, order } } };
   });
 }
 

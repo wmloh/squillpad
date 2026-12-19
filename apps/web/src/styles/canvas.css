@@ -2088,7 +2088,7 @@
   box-sizing: border-box;
   width: 100%;
   padding: 4px 6px;
-  border: 1px solid var(--app-accent-border);
+  border: 1px solid var(--app-control-border);
   border-radius: 6px;
   color: var(--app-text);
   background: var(--app-surface);
@@ -2098,6 +2098,9 @@
   resize: none;
   -webkit-user-select: text;
   user-select: text;
+}
+.kanban-input:focus {
+  border-color: var(--app-accent-border);
 }
 .kanban-input:focus-visible {
   outline: 2px solid var(--app-accent-border);
@@ -2160,11 +2163,10 @@
   top: 0;
   box-sizing: border-box;
   height: 100%;
-  padding: 0 6px;
+  padding: 0 1px;
   overflow: hidden;
   border-radius: 4px;
   color: var(--app-muted);
-  background: color-mix(in srgb, var(--app-text) 7%, transparent);
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
@@ -2198,23 +2200,43 @@
   border-radius: 50%;
   background: var(--kanban-chip-color);
 }
-.kanban-chip.is-label {
+/* Only priority, labels and urgent due dates are filled; other details stay plain. */
+.kanban-chip:is(.is-label, .has-color) {
+  padding: 0 5px;
   color: var(--app-text);
   background: color-mix(in srgb, var(--kanban-chip-color) 16%, transparent);
 }
-.kanban-chip.is-label .kanban-chip__dot {
-  margin-left: -1px;
+.kanban-chip:is(.is-label, .has-color) .kanban-chip__content {
+  gap: 4px;
+}
+.kanban-chip:is(.is-priority, .is-assignee, .is-label:not(:has(.kanban-chip__text))) {
+  padding: 0;
+}
+.kanban-chip:is(.is-priority, .is-assignee, .is-label) .kanban-chip__content {
+  justify-content: center;
+}
+.kanban-chip.is-assignee {
+  border-radius: 50%;
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-text) 12%, transparent);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
 }
 .kanban-chip.is-soon {
+  padding: 0 3px;
   color: var(--app-text);
   background: color-mix(in srgb, var(--app-status-warning) 26%, transparent);
 }
 .kanban-chip.is-overdue {
+  padding: 0 3px;
   color: var(--app-danger);
   background: var(--app-danger-background);
-  font-weight: 600;
 }
-/* Priority is a semantic palette, with contrast kept consistent across themes. */
+/*
+ * Priority is a semantic palette, the same in both themes: an OKLCH ramp from pale blue (P1)
+ * to muted red (P5), with text contrast of at least 4.5:1 on every step.
+ */
 .kanban-chip.is-priority {
   font-weight: 700;
 }
@@ -2223,45 +2245,23 @@
   background: #c8e7fb;
 }
 .kanban-chip.is-priority.is-2 {
-  color: #21594e;
-  background: #cdece4;
+  color: #26386f;
+  background: #b2c1f2;
 }
 .kanban-chip.is-priority.is-3 {
-  color: #553880;
-  background: #e2d5fa;
+  color: #3a1d5c;
+  background: #b594d5;
 }
 .kanban-chip.is-priority.is-4 {
-  color: #843e0e;
-  background: #ffd7ac;
+  color: #fff;
+  background: #b0548b;
 }
 .kanban-chip.is-priority.is-5 {
   color: #fff;
-  background: #a50e25;
-}
-.kanban-chip.is-notes,
-.kanban-chip.is-label:not(:has(.kanban-chip__text)) {
-  padding-inline: 4px;
+  background: #b33a48;
 }
 .kanban-chip.is-complete {
-  color: var(--app-text);
-  background: var(--app-positive-soft);
-}
-.kanban-card > .kanban-details__trigger {
-  position: absolute;
-  top: 4px;
-  right: 30px;
-  min-height: 22px;
-  padding: 0 3px;
-  background: var(--app-surface);
-}
-.kanban-details__trigger svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  color: var(--app-positive);
 }
 .kanban-card.is-details-selected {
   border-color: var(--app-accent-border);
@@ -2331,7 +2331,7 @@
 .kanban-details.kanban-card-pane :is(.kanban-input, .kanban-button, .kanban-label-option__toggle) {
   font-size: inherit;
 }
-.kanban-card-pane :is(.kanban-menu__content button, .kanban-detail__progress, .kanban-dropdown) {
+.kanban-card-pane :is(.kanban-menu__content button, .kanban-dropdown) {
   font-size: var(--type-label-size);
 }
 .kanban-score {
@@ -2405,8 +2405,7 @@
 }
 .kanban-timeline__entry > header,
 .kanban-timeline__actions,
-.kanban-mention-options,
-.kanban-subtask__scores {
+.kanban-mention-options {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
@@ -2425,12 +2424,6 @@
 .kanban-card-pane .kanban-detail__checklist li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-}
-.kanban-card-pane .kanban-subtask__scores {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-column: 2;
-  grid-row: 2;
 }
 .kanban-details__heading {
   position: relative;
@@ -2476,7 +2469,30 @@
   min-width: 0;
 }
 .kanban-card-pane__body > :is([data-detail-field="priority"], [data-detail-field="estimate"]) {
-  padding: 7px 11px;
+  padding: 2px 4px;
+  border-color: transparent;
+  background: transparent;
+}
+/* Text fields in the pane read as plain text until hovered or focused. */
+.kanban-card-pane__body .kanban-detail input.kanban-input:not(:focus, .kanban-menu__content *) {
+  border-color: transparent;
+  background: transparent;
+}
+.kanban-card-pane__body
+  .kanban-detail
+  input.kanban-input:enabled:not(:focus, .kanban-menu__content *):hover {
+  border-color: var(--app-control-border);
+}
+.kanban-card-pane__body > .kanban-detail.is-click-to-edit {
+  cursor: text;
+  transition: border-color var(--ui-motion-feedback) var(--ui-motion-snappy);
+}
+.kanban-card-pane__body > .kanban-detail.is-click-to-edit:hover {
+  border-color: var(--app-control-border);
+}
+.kanban-card-pane__body > .kanban-detail.is-click-to-edit:has(.visually-hidden:focus-visible) {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 1px;
 }
 .kanban-card-pane .kanban-detail__checklist ul:empty {
   display: none;
@@ -2509,7 +2525,7 @@
   min-width: 0;
   padding: 12px;
 }
-.kanban-card-pane .kanban-pane-add .kanban-color-choice {
+.kanban-card-pane :is(.kanban-pane-add, .kanban-label-edit) .kanban-color-choice {
   width: 22px;
   min-height: 22px;
   height: 22px;
@@ -2518,12 +2534,14 @@
   border-radius: 50%;
   background: var(--kanban-chip-color);
 }
-.kanban-card-pane .kanban-pane-add .kanban-color-choice:enabled:is(:hover, :focus-visible) {
+.kanban-card-pane
+  :is(.kanban-pane-add, .kanban-label-edit)
+  .kanban-color-choice:enabled:is(:hover, :focus-visible) {
   background: var(--kanban-chip-color);
   outline: 2px solid var(--app-accent-border);
   outline-offset: 1px;
 }
-.kanban-pane-add .kanban-button[type="submit"] {
+:is(.kanban-pane-add, .kanban-label-edit) .kanban-button[type="submit"] {
   width: auto;
   border: 1px solid var(--app-accent-border);
   background: var(--app-accent-soft);
@@ -2597,10 +2615,55 @@
   gap: 4px;
 }
 .kanban-label-option {
+  position: relative;
   display: inline-flex;
   align-items: center;
   border-radius: 6px;
   background: color-mix(in srgb, var(--kanban-chip-color) 12%, transparent);
+}
+/* Labels in the pane can be dragged to rearrange the board's label order. */
+.kanban-label-option.is-draggable {
+  touch-action: none;
+}
+.kanban-label-option.is-dragging {
+  opacity: 0.45;
+}
+.kanban-label-option:is(.is-drop-before, .is-drop-after)::before {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--app-accent);
+  content: "";
+  pointer-events: none;
+}
+.kanban-label-option.is-drop-before::before {
+  left: -3px;
+}
+.kanban-label-option.is-drop-after::before {
+  right: -3px;
+}
+.kanban-detail__label-list:has(.is-dragging) .kanban-label-option__toggle {
+  cursor: grabbing;
+}
+/* Right-click label editor: its hidden summary covers the label so motion starts there. */
+.kanban-card-pane .kanban-label-edit {
+  position: static;
+}
+.kanban-label-edit > .kanban-label-edit__origin {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.kanban-label-edit > .kanban-menu__content {
+  top: calc(100% + 4px);
+  left: var(--label-edit-left, 0);
+  width: 15rem;
+  padding: 10px;
 }
 .kanban-label-option__toggle {
   display: inline-flex;
@@ -2644,11 +2707,6 @@
 }
 .kanban-color-choice:disabled {
   cursor: default;
-}
-.kanban-detail__progress {
-  margin: 0;
-  color: var(--app-muted);
-  font-size: 12px;
 }
 .kanban-detail__checklist ul {
   display: grid;

@@ -34,7 +34,9 @@ import {
   BOARD_SCALE_MAX,
   BOARD_SCALE_MIN,
   createBoardRecord,
+  boardDuplicateSource,
   deleteBoardCard,
+  duplicateElements,
   insertBoardCardDrafts,
   matchTemplateLayers,
   type BoardCanvasRecord,
@@ -2555,6 +2557,55 @@ function SpatialCanvasImpl(
     setSelectedIds(new Set([id]));
   };
 
+  /** Gap between a board and its duplicate, in world units. */
+  const BOARD_DUPLICATE_GAP = 48;
+  const duplicateBoard: NonNullable<KanbanCanvasServices["duplicateBoard"]> = (boardId, empty) => {
+    if (readOnlyRef.current || !canInsert()) return;
+    const current = elementsRef.current;
+    const board = current.find((element) => element.id === boardId);
+    if (board?.kind !== "board") return;
+    const before = historyValues();
+    // The copy goes to the first spot to the right that no other object overlaps.
+    const bounds = elementBounds(board);
+    const step = bounds.width + BOARD_DUPLICATE_GAP;
+    const others = current.filter((element) => element.id !== boardId).map(elementBounds);
+    let shift = step;
+    while (
+      others.some(
+        (other) =>
+          other.x < bounds.x + shift + bounds.width &&
+          bounds.x + shift < other.x + other.width &&
+          other.y < bounds.y + bounds.height &&
+          bounds.y < other.y + other.height,
+      )
+    ) {
+      shift += step;
+    }
+    // Duplicating a stand-in for the board copies its card IDs and descriptions in one place.
+    const result = duplicateElements(
+      current.map((element) =>
+        element.id === boardId ? boardDuplicateSource(board, empty) : element,
+      ),
+      new Set([boardId]),
+      randomId,
+      { x: shift, y: 0 },
+    );
+    const [copyId] = result.duplicatedIds;
+    if (copyId === undefined) return;
+    const requested = result.elements.map((element) => (element.id === boardId ? board : element));
+    const next = fitAdditions(current, requested);
+    if (next === undefined || !acceptsPageGeometry(next)) return;
+    const copiedSources = [...result.sourceIds].map(
+      ([copied, original]) => [copied, sourcesRef.current[original] ?? ""] as const,
+    );
+    elementsRef.current = next;
+    sourcesRef.current = { ...sourcesRef.current, ...Object.fromEntries(copiedSources) };
+    gestureHistoryRef.current = undefined;
+    recordAndEmit(before, next);
+    for (const [id, source] of copiedSources) emitSource?.(id, source);
+    setSelectedIds(new Set([copyId]));
+  };
+
   const closeLayers = () => {
     stopInkPlayback();
     setLayersPinned(false);
@@ -2579,6 +2630,7 @@ function SpatialCanvasImpl(
     revealedCard,
     moveCardToNote,
     dropTextOnBoard,
+    ...(presentationOnly ? {} : { duplicateBoard }),
   };
 
   const changeMarkdownStyle = (markdownId: string, markdownStyleId: string | undefined) => {

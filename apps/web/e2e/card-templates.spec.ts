@@ -88,8 +88,7 @@ test("creates a card template, makes a card from it and enforces its rule", asyn
   });
 
   // Clearing the assignee would break the rule, so the edit is refused with its message.
-  await card.hover();
-  await card.getByRole("button", { name: "Card details: Crash on launch" }).click();
+  await card.click();
   const details = page.getByRole("complementary", { name: "Details for Crash on launch" });
   await expect(details.getByText("Bug", { exact: true })).toBeVisible();
   await details.getByRole("button", { name: "Remove assignee" }).click();

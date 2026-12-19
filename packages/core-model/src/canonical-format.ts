@@ -239,14 +239,16 @@ export interface BoardChecklistItem {
   readonly text: string;
   readonly done: boolean;
   readonly order: string;
-  readonly priority?: BoardCardPriority;
-  readonly effort?: number;
 }
 
-/** A board-defined colored label that cards reference by ID. */
+/**
+ * A board-defined colored label that cards reference by ID. Labels without an order key, from
+ * boards that were never rearranged, come first by name; ordered labels follow by key.
+ */
 export interface BoardLabel {
   readonly name: string;
   readonly color: string;
+  readonly order?: string;
 }
 
 /**
@@ -1152,6 +1154,7 @@ function boardChecklist(value: unknown, path: string, issues: ValidationIssue[])
   for (const [id, item] of boardEntries(value, path, BOARD_CHECKLIST_MAX, issues)) {
     if (item === undefined) continue;
     const itemPath = `${path}.${id}`;
+    // Subtasks no longer have scores; older files may still carry them, and they are ignored.
     exactKeys(item, ["done", "order", "text"], itemPath, issues, ["priority", "effort"]);
     if (
       item.priority !== undefined &&
@@ -1176,7 +1179,8 @@ function boardLabels(value: unknown, path: string, issues: ValidationIssue[]): v
   for (const [id, label] of boardEntries(value, path, BOARD_LABEL_MAX, issues)) {
     if (label === undefined) continue;
     const itemPath = `${path}.${id}`;
-    exactKeys(label, ["color", "name"], itemPath, issues);
+    exactKeys(label, ["color", "name"], itemPath, issues, ["order"]);
+    if (label.order !== undefined) boardOrderKey(label.order, `${itemPath}.order`, issues);
     if (typeof label.name !== "string" || label.name.length > BOARD_LABEL_NAME_MAX) {
       issues.push({
         path: `${itemPath}.name`,

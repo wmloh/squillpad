@@ -24,6 +24,7 @@ import {
   setBoardDensity,
   toggleBoardCardLabel,
   updateBoardChecklistItem,
+  updateBoardLabel,
   BOARD_CARD_CONTENT_WIDTH,
   BOARD_CHIP_ROW_HEIGHT,
   boardLayout,
@@ -32,7 +33,9 @@ import {
   deleteBoardColumn,
   moveBoardCard,
   moveBoardColumn,
+  moveBoardLabel,
   orderedBoardColumns,
+  orderedBoardLabels,
   orderKeyBetween,
   spreadOrderKeys,
   wrapBoardCardTitle,
@@ -257,7 +260,8 @@ describe("Kanban boards", () => {
       withCard({ notes: false }),
       withCard({ owner: "Ada" }),
       { ...detailed, density: "compact" },
-      { ...detailed, labels: { [labelId]: { name: "Bug", color: "#d94848", order: "V" } } },
+      { ...detailed, labels: { [labelId]: { name: "Bug", color: "#d94848", order: "" } } },
+      { ...detailed, labels: { [labelId]: { name: "Bug", color: "#d94848", rank: 1 } } },
     ];
     for (const record of invalid) expect(validateCanvasRecord(record).success).toBe(false);
 
@@ -308,6 +312,34 @@ describe("Kanban boards", () => {
     record = toggleBoardCardLabel(record, cardId, docs);
     record = toggleBoardCardLabel(record, other, bug);
     expect(toggleBoardCardLabel(record, cardId, nextId())).toBe(record);
+
+    // Labels keep one board-wide order: new ones go last, and moves reorder every card's chips.
+    const alpha = nextId();
+    const names = (value: BoardCanvasRecord) =>
+      orderedBoardLabels(value).map(([, label]) => label.name);
+    let ordered = addBoardLabel(record, alpha, { name: "Alpha", color: "#3f9e4d" });
+    expect(names(ordered)).toEqual(["Bug", "Docs", "Alpha"]);
+    ordered = moveBoardLabel(ordered, alpha, 0);
+    expect(names(ordered)).toEqual(["Alpha", "Bug", "Docs"]);
+    expect(moveBoardLabel(ordered, alpha, 0)).toBe(ordered);
+    expect(names(updateBoardLabel(ordered, alpha, { name: "Zed", color: "#3f9e4d" }))).toEqual([
+      "Zed",
+      "Bug",
+      "Docs",
+    ]);
+    expect(validateCanvasRecord(ordered).success).toBe(true);
+    // Boards saved before labels had an order sort by name until a label is moved.
+    const legacy = {
+      ...ordered,
+      labels: Object.fromEntries(
+        Object.entries(ordered.labels!).map(([id, { name, color }]) => [id, { name, color }]),
+      ),
+    };
+    expect(names(legacy)).toEqual(["Alpha", "Bug", "Docs"]);
+    const moved = moveBoardLabel(legacy, docs, 1);
+    expect(names(moved)).toEqual(["Alpha", "Docs", "Bug"]);
+    expect(Object.values(moved.labels!).every((label) => label.order !== undefined)).toBe(true);
+
     record = deleteBoardLabel(record, bug);
     expect(record.cards[cardId]!.labels).toEqual({ [docs]: true });
     expect(record.cards[other]!.labels).toBeUndefined();
@@ -330,7 +362,7 @@ describe("Kanban boards", () => {
     const cardId = nextId();
     let record = addBoardCard(board(), todo!, cardId, "Chips");
     const plainHeight = boardCardHeight(record.cards[cardId]!, record);
-    for (let index = 0; index < 8; index += 1) {
+    for (let index = 0; index < 14; index += 1) {
       const id = nextId();
       record = addBoardLabel(record, id, { name: `L${index}`, color: "#3f9e4d" });
       record = toggleBoardCardLabel(record, cardId, id);
@@ -340,9 +372,12 @@ describe("Kanban boards", () => {
     const card = () => record.cards[cardId]!;
 
     const compact = boardCardChipRows(record, card());
-    expect(compact).toHaveLength(1);
-    expect(compact[0]!.at(-1)?.kind).toBe("more");
-    expect(boardCardHeight(card(), record)).toBe(plainHeight + BOARD_CHIP_ROW_HEIGHT);
+    expect(compact.map((row) => row.map((chip) => chip.kind))).toEqual([
+      ["due", "assignee"],
+      expect.arrayContaining(["label", "more"]),
+    ]);
+    expect(compact[1]!.at(-1)?.kind).toBe("more");
+    expect(boardCardHeight(card(), record)).toBe(plainHeight + 2 * BOARD_CHIP_ROW_HEIGHT);
 
     record = setBoardDensity(record, "detailed");
     const detailed = boardCardChipRows(record, card());
@@ -352,7 +387,10 @@ describe("Kanban boards", () => {
       const last = row.at(-1)!;
       expect(last.x + last.width).toBeLessThanOrEqual(BOARD_CARD_CONTENT_WIDTH);
     }
-    expect(detailed.flat().some((chip) => chip.text === "Grace Hopper")).toBe(true);
+    const avatar = detailed[0]!.find((chip) => chip.kind === "assignee")!;
+    expect(avatar.text).toBe("GH");
+    expect(avatar.x + avatar.width).toBe(BOARD_CARD_CONTENT_WIDTH);
+    expect(detailed.flat().some((chip) => chip.text === "L7")).toBe(true);
     expect(boardCardHeight(card(), record)).toBe(
       plainHeight + detailed.length * BOARD_CHIP_ROW_HEIGHT,
     );
@@ -360,7 +398,7 @@ describe("Kanban boards", () => {
     expect(setBoardDensity(record, "compact").density).toBeUndefined();
   });
 
-  it("groups priority, effort and subtasks ahead of metadata and keeps description icon-only", () => {
+  it("puts task metadata first, the assignee avatar on the right and labels last", () => {
     const [todo] = columnIds(board());
     const cardId = nextId();
     const labelId = nextId();
@@ -376,10 +414,10 @@ describe("Kanban boards", () => {
 
     const rows = boardCardChipRows(record, record.cards[cardId]!);
     expect(rows.map((row) => row.map((chip) => chip.kind))).toEqual([
-      ["priority", "estimate", "checklist"],
-      ["label", "assignee", "due", "notes"],
+      ["priority", "estimate", "checklist", "due", "notes", "assignee"],
+      ["label"],
     ]);
-    expect(rows[0]?.map((chip) => chip.text)).toEqual(["P5", "E3", "0/1"]);
+    expect(rows[0]?.map((chip) => chip.text)).toEqual(["P5", "E3", "0/1", "Dec 17", "", "AL"]);
     const detailed = setBoardDensity(record, "detailed");
     const allChips = boardCardChipRows(detailed, detailed.cards[cardId]!).flat();
     expect(allChips.find((chip) => chip.kind === "notes")?.text).toBe("");

@@ -1,7 +1,10 @@
 import {
+  addBoardLabel,
   createBoardRecord,
   insertBoardCardDrafts,
   orderedBoardColumns,
+  orderedBoardLabels,
+  toggleBoardCardLabel,
   type BoardCanvasRecord,
 } from "@squillpad/core-model";
 import { randomUUID } from "node:crypto";
@@ -241,7 +244,6 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   });
   const plainHeight = (await card.boundingBox())!.height;
 
-  const trigger = card.getByRole("button", { name: "Card details: Plan" });
   const panel = page.getByRole("complementary", { name: "Details for Plan" });
   const layersButton = page.getByRole("button", { name: "Layers", exact: true });
   const layersPanel = page.getByLabel("Page layers", { exact: true });
@@ -256,7 +258,7 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(card).toBeFocused();
-  await trigger.click();
+  await card.click();
 
   const addDetail = async (name: string) => {
     await panel.locator("summary").filter({ hasText: "Add detail" }).click();
@@ -325,7 +327,8 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   ).toBe("rgb(134, 86, 201)");
   await accentField.getByRole("button", { name: "Remove accent color" }).click();
   await expect(card).not.toHaveClass(/has-accent/);
-  await panel.getByRole("button", { name: "Edit description" }).click();
+  // Clicking anywhere in the Description box starts editing it.
+  await panel.getByRole("region", { name: "Description" }).click();
   await panel.getByRole("textbox", { name: "Description in Markdown" }).fill("Ship **soon**");
   await expect(panel.locator("strong", { hasText: "soon" })).toBeVisible();
   await panel.getByRole("button", { name: "Done", exact: true }).click();
@@ -342,7 +345,7 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   const priorityChip = card.locator(".kanban-chip.is-priority");
   await priority.press("End");
   await expect(priorityChip).toContainText("P5");
-  await expect(priorityChip).toHaveCSS("background-color", "rgb(165, 14, 37)");
+  await expect(priorityChip).toHaveCSS("background-color", "rgb(179, 58, 72)");
   await priority.press("Home");
   await priority.press("ArrowRight");
   await expect(priorityChip).toContainText("P1");
@@ -350,20 +353,17 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   await priority.press("ArrowRight");
   await priority.press("ArrowRight");
   await expect(priorityChip).toContainText("P3");
-  await expect(priorityChip).toHaveCSS("background-color", "rgb(226, 213, 250)");
+  await expect(priorityChip).toHaveCSS("background-color", "rgb(181, 148, 213)");
   await priority.press("ArrowRight");
 
+  // A pointer can set a score directly; subtasks have no scores of their own.
+  const effort = panel.getByRole("slider", { name: "Effort", exact: true });
+  const sliderBounds = (await effort.boundingBox())!;
+  await effort.click({ position: { x: sliderBounds.width - 2, y: sliderBounds.height / 2 } });
+  await expect(effort).toHaveAttribute("aria-valuetext", "5 / 5");
+  await effort.press("Home");
   await chooseScore("Effort", 2);
-  await chooseScore("Priority for Draft", 5);
-  await chooseScore("Effort for Draft", 3);
-  const subtaskPriority = panel.getByRole("slider", { name: "Priority for Draft" });
-  await subtaskPriority.press("Home");
-  await expect(subtaskPriority).toHaveAttribute("aria-valuetext", "Not set");
-  const sliderBounds = (await subtaskPriority.boundingBox())!;
-  await subtaskPriority.click({
-    position: { x: sliderBounds.width - 2, y: sliderBounds.height / 2 },
-  });
-  await expect(subtaskPriority).toHaveAttribute("aria-valuetext", "5 / 5");
+  await expect(panel.getByRole("region", { name: "Subtasks" }).getByRole("slider")).toHaveCount(0);
 
   const composer = panel.getByRole("textbox", { name: "New comment" });
   const post = panel.getByRole("button", { name: "Post comment" });
@@ -415,7 +415,7 @@ test("edits card details and timeline, and keeps them after reopening", async ({
       saved.priority === "4" &&
       saved.estimate === 2 &&
       Object.values(saved.checklist ?? {}).some(
-        (item) => item.text === "Draft" && item.priority === "5" && item.effort === 3,
+        (item) => item.text === "Draft" && !("priority" in item) && !("effort" in item),
       ) &&
       Object.values(saved.comments ?? {}).some((comment) => comment.source === "Revised update") &&
       Object.values(saved.comments ?? {}).some((comment) => comment.source.includes("@{ada}")) &&
@@ -428,18 +428,26 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   });
 
   // The docked pane stays open when the viewer interacts elsewhere.
-  await page.mouse.click(40, 700);
+  const canvasBox = (await page.locator(".spatial-canvas").first().boundingBox())!;
+  await page.mouse.click(canvasBox.x + 40, canvasBox.y + canvasBox.height - 60);
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Close card details" }).click();
-  await expect(trigger).toBeFocused();
+  await expect(card).toBeFocused();
   await expect(panel).toBeHidden();
   await expect(card.locator(".kanban-chip.is-due.is-overdue")).toBeVisible();
-  // Compact cards group task indicators before metadata.
+  // Compact cards show task metadata with the assignee avatar first, then labels.
   const chipRows = card.locator(".kanban-card__chip-row");
   await expect(chipRows).toHaveCount(2);
-  await expect(chipRows.first().locator(".kanban-chip__text")).toHaveText(["P4", "E2", "1/2"]);
-  await expect(chipRows.nth(1).locator(".kanban-chip")).toHaveCount(4);
-  await expect(chipRows.nth(1).locator(".kanban-chip.is-assignee")).toContainText("AL");
+  await expect(chipRows.first().locator(".kanban-chip__text")).toHaveText([
+    "P4",
+    "E2",
+    "1/2",
+    /^[A-Z][a-z]{2} \d+$/,
+    "AL",
+  ]);
+  await expect(chipRows.first().locator(".kanban-chip").last()).toHaveClass(/is-assignee/);
+  await expect(chipRows.nth(1).locator(".kanban-chip")).toHaveCount(1);
+  await expect(chipRows.nth(1).locator(".kanban-chip.is-label")).toHaveCount(1);
   await expect(card.locator(".kanban-chip.is-more")).toHaveCount(0);
   await card.screenshot({ path: testInfo.outputPath("card-face-compact.png") });
   await expect(card.locator(".kanban-chip.is-label .kanban-chip__text")).toHaveCount(0);
@@ -450,7 +458,11 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   await board.getByRole("button", { name: "Detailed" }).click();
   await expect(card.locator(".kanban-chip.is-checklist")).toHaveText(/1\/2/);
   await expect(card.locator(".kanban-chip.is-label")).toContainText("Bug");
-  await expect(card.locator(".kanban-chip.is-assignee")).toContainText("Ada Lovelace");
+  await expect(card.locator(".kanban-chip.is-assignee")).toHaveText(/AL$/);
+  await expect(card.locator(".kanban-chip.is-assignee")).toHaveAttribute(
+    "title",
+    "Assigned to Ada Lovelace",
+  );
   await expect(card.locator(".kanban-chip.is-notes .kanban-chip__text")).toHaveCount(0);
   await card.screenshot({ path: testInfo.outputPath("card-face-detailed.png") });
   await expectSaved(page, (canonical) => savedBoard(canonical)?.density === "detailed");
@@ -465,8 +477,7 @@ test("edits card details and timeline, and keeps them after reopening", async ({
   await expect(reloaded.locator(".kanban-chip.is-label")).toContainText("Bug");
 
   // Removing notes removes their Markdown file with the flag.
-  await reloaded.hover();
-  await reloaded.getByRole("button", { name: "Card details: Plan" }).click();
+  await reloaded.click();
   await expect(comments).toHaveCount(2);
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(page.locator(".notebook-app")).toHaveAttribute("data-theme", "dark");
@@ -603,8 +614,7 @@ test("limits columns, filters cards, moves content between board and canvas and 
 
   // A pinned board lists its cards on Home and jumps back to the selected card.
   const alpha = board.getByRole("article", { name: "Card Alpha" });
-  await alpha.hover();
-  await alpha.getByRole("button", { name: "Card details: Alpha" }).click();
+  await alpha.click();
   const panel = page.getByRole("complementary", { name: "Details for Alpha" });
   await panel.locator("summary").filter({ hasText: "Add detail" }).click();
   await panel.getByRole("button", { name: "Due date", exact: true }).click();
@@ -631,6 +641,129 @@ test("limits columns, filters cards, moves content between board and canvas and 
   await page
     .locator(".canvas-element.kind-board")
     .screenshot({ path: testInfo.outputPath("kanban-board-workflow-dark.png") });
+  expect(errors).toEqual([]);
+});
+
+test("rearranges labels by dragging and duplicates a board with or without cards at QHD", async ({
+  page,
+}, testInfo) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+  const cardId = randomUUID();
+  let seeded = createBoardRecord(randomUUID(), { x: 0, y: 0 }, randomUUID);
+  seeded = insertBoardCardDrafts(seeded, orderedBoardColumns(seeded)[0]![0], 0, [
+    [cardId, { title: "Alpha", notes: "Kept **notes**" }],
+  ]);
+  for (const name of ["Bug", "Docs", "UX"]) {
+    const id = randomUUID();
+    seeded = toggleBoardCardLabel(
+      addBoardLabel(seeded, id, { name, color: "#2f80d1" }),
+      cardId,
+      id,
+    );
+  }
+  const response = await page.request.put(`${HOST}${pageApiPath(page)}`, {
+    data: { canvas: [seeded], markdown: { [cardId]: "Kept **notes**" } },
+  });
+  expect(response).toBeOK();
+  await page.reload();
+  const boards = page.locator(".canvas-element.kind-board");
+  await expect(boards).toHaveCount(1);
+  const card = boards.getByRole("article", { name: "Card Alpha" });
+  await card.click();
+  const panel = page.getByRole("complementary", { name: "Details for Alpha" });
+  const pills = panel.locator(".kanban-detail__label-list .kanban-label-option__toggle");
+  await expect(pills).toHaveText(["Bug", "Docs", "UX"]);
+
+  // Dragging UX onto the left half of Bug moves it first on the board and on the card face.
+  const ux = (await pills.nth(2).boundingBox())!;
+  const bug = (await pills.nth(0).boundingBox())!;
+  await dragTo(page, center(ux), { x: bug.x + 3, y: bug.y + bug.height / 2 });
+  await expect(pills).toHaveText(["UX", "Bug", "Docs"]);
+  await expect(pills.nth(0)).toHaveAttribute("aria-pressed", "true");
+  await panel.screenshot({ path: testInfo.outputPath("card-pane-labels-reordered.png") });
+  await expectSaved(page, (canonical) => {
+    const saved = savedBoard(canonical);
+    return (
+      saved !== undefined &&
+      orderedBoardLabels(saved)
+        .map(([, label]) => label.name)
+        .join() === "UX,Bug,Docs"
+    );
+  });
+  // A plain click still toggles the label.
+  await pills.nth(1).click();
+  await expect(pills.nth(1)).toHaveAttribute("aria-pressed", "false");
+
+  // Right-clicking a label opens a small menu that renames and recolors it on the board.
+  await pills.nth(2).click({ button: "right" });
+  const editor = panel.getByRole("group", { name: "Edit label Docs" });
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "Label name" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(pills.nth(2)).toBeFocused();
+  await pills.nth(2).click({ button: "right" });
+  await editor.getByRole("textbox", { name: "Label name" }).fill("Docs & guides");
+  await editor.getByRole("button", { name: "#8656c9" }).click();
+  await panel.screenshot({ path: testInfo.outputPath("card-pane-label-edit.png") });
+  await editor.getByRole("button", { name: "Save label" }).click();
+  await expect(editor).toBeHidden();
+  await expect(pills).toHaveText(["UX", "Bug", "Docs & guides"]);
+  await expectSaved(page, (canonical) =>
+    Object.values(savedBoard(canonical)?.labels ?? {}).some(
+      (label) => label.name === "Docs & guides" && label.color === "#8656c9",
+    ),
+  );
+  await page.keyboard.press("Escape");
+
+  const boardMenu = async (action: string) => {
+    const original = boards.first();
+    await original.locator('summary[aria-label="Board actions"]').click();
+    await original.getByRole("button", { name: action, exact: true }).click();
+  };
+  await boardMenu("Duplicate board");
+  await expect(boards).toHaveCount(2);
+  await boardMenu("Duplicate empty board");
+  // Zoom out so all three boards render; the canvas skips objects outside the view.
+  await page.keyboard.press("Escape");
+  await page.mouse.move(1400, 1300);
+  await page.keyboard.down("Control");
+  for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, 300);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(400);
+
+  await expectSaved(page, (canonical) => {
+    const saved = canonical.canvas.filter(
+      (record): record is BoardCanvasRecord => record.kind === "board",
+    );
+    const full = saved.find(
+      (board) => board.id !== seeded.id && Object.keys(board.cards).length === 1,
+    );
+    const empty = saved.find((board) => Object.keys(board.cards).length === 0);
+    const [copiedCardId] = Object.keys(full?.cards ?? {});
+    return (
+      saved.length === 3 &&
+      full?.title.endsWith(" copy") === true &&
+      full.position[0] > seeded.position[0] &&
+      canonical.markdown[copiedCardId!] === "Kept **notes**" &&
+      empty !== undefined &&
+      empty.position[0] > full.position[0] &&
+      Object.keys(empty.columns).length === Object.keys(seeded.columns).length &&
+      orderedBoardLabels(empty)
+        .map(([, label]) => label.name)
+        .join() === "UX,Bug,Docs & guides"
+    );
+  });
+  await page.screenshot({ path: testInfo.outputPath("kanban-board-duplicates.png") });
+  await page.keyboard.press("Control+z");
+  await expectSaved(
+    page,
+    (canonical) => canonical.canvas.filter((record) => record.kind === "board").length === 2,
+  );
   expect(errors).toEqual([]);
 });
 

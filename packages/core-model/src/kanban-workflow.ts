@@ -226,8 +226,7 @@ export function boardCardMarkdown(
     card.template !== undefined ||
     card.priority !== undefined ||
     card.estimate !== undefined ||
-    comments.length > 0 ||
-    subtasks.some(([, item]) => item.priority !== undefined || item.effort !== undefined)
+    comments.length > 0
   ) {
     parts.push(cardMetadataComment(board, card, details.length > 0, checklist.length > 0));
   }
@@ -258,7 +257,7 @@ function cardMetadataComment(
     ...(card.assignee === undefined ? {} : { assignee: card.assignee }),
     ...(checklist
       ? {
-          checklist: orderedBoardChecklist(card).map(([, { order: _order, ...item }]) => item),
+          checklist: orderedBoardChecklist(card).map(([, { text, done }]) => ({ text, done })),
         }
       : {}),
     ...(card.estimate === undefined ? {} : { estimate: card.estimate }),
@@ -311,18 +310,10 @@ function parseCardMetadataComment(json: string):
   const checklist = Array.isArray(raw.checklist)
     ? raw.checklist.flatMap((item: unknown) => {
         if (typeof item !== "object" || item === null) return [];
-        const { text, done, priority, effort } = item as Record<string, unknown>;
-        const validPriority = boardPriorityScore(priority);
-        const validEffort = boardEffortScore(effort);
+        // Older exports may carry subtask scores; subtasks no longer have them.
+        const { text, done } = item as Record<string, unknown>;
         return typeof text === "string" && text.length <= BOARD_TEXT_MAX
-          ? [
-              {
-                text,
-                done: done === true,
-                ...(validPriority === undefined ? {} : { priority: validPriority }),
-                ...(validEffort === undefined ? {} : { effort: validEffort }),
-              },
-            ]
+          ? [{ text, done: done === true }]
           : [];
       })
     : undefined;

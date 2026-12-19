@@ -186,7 +186,7 @@ describe("cards from templates", () => {
       due: "2026-03-17",
       fields: { [SEVERITY]: S2 },
     });
-    expect(Object.values(board.labels ?? {})).toEqual([{ name: "Bug", color: "#d94848" }]);
+    expect(Object.values(board.labels ?? {})).toMatchObject([{ name: "Bug", color: "#d94848" }]);
     expect(Object.values(card.checklist ?? {}).map((item) => item.text)).toEqual([
       "Reproduce",
       "Fix",

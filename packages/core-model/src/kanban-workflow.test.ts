@@ -171,7 +171,7 @@ describe("Kanban board workflow", () => {
     expect(validateCanvasRecord(inserted).success).toBe(true);
   });
 
-  it("migrates legacy scores and round-trips comments and subtask scores through Markdown", () => {
+  it("migrates legacy scores, round-trips comments and ignores old subtask scores", () => {
     const { record, ids, columns } = board();
     const cardId = ids["Write spec"]!;
     const pageId = nextId();
@@ -186,11 +186,25 @@ describe("Kanban board workflow", () => {
     if (!valid.success || valid.data.kind !== "board") throw new Error("Expected a valid board");
     expect(valid.data.cards[cardId]).toMatchObject({ priority: "5", estimate: 5 });
 
-    const [subtaskId] = orderedBoardChecklist(valid.data.cards[cardId]!)[0]!;
-    const withScore = updateBoardChecklistItem(valid.data, cardId, subtaskId, {
-      priority: "2",
-      effort: 4,
-    });
+    // Subtask scores from older files still load, are not exported and drop on the next edit.
+    const [subtaskId, subtask] = orderedBoardChecklist(valid.data.cards[cardId]!)[0]!;
+    const scored = {
+      ...valid.data,
+      cards: {
+        ...valid.data.cards,
+        [cardId]: {
+          ...valid.data.cards[cardId]!,
+          checklist: { [subtaskId]: { ...subtask, priority: "2", effort: 4 } },
+        },
+      },
+    };
+    const reloaded = validateCanvasRecord(scored);
+    if (!reloaded.success || reloaded.data.kind !== "board") throw new Error("Expected a board");
+    const withScore = reloaded.data;
+    expect(
+      updateBoardChecklistItem(withScore, cardId, subtaskId, { done: true }).cards[cardId]!
+        .checklist![subtaskId],
+    ).toEqual({ text: subtask.text, done: true, order: subtask.order });
     const commentId = nextId();
     const comment = {
       author: "ada",
@@ -224,10 +238,9 @@ describe("Kanban board workflow", () => {
       pageId,
       comments: { [commentId]: comment },
     });
-    expect(orderedBoardChecklist(restored.cards[restoredId]!)[0]?.[1]).toMatchObject({
-      priority: "2",
-      effort: 4,
-    });
+    expect(orderedBoardChecklist(restored.cards[restoredId]!)[0]?.[1]).not.toHaveProperty(
+      "priority",
+    );
   });
 
   it("lists overdue and due-soon cards outside the Done column", () => {
