@@ -40,6 +40,15 @@ export async function loadSnapshotHierarchy(
 ): Promise<NotebookHierarchy> {
   const entries = await git.treeEntries(commit);
   const paths = new Set(entries.map((entry) => entry.path));
+  // Different asset extensions can name the same file on a case-insensitive Windows volume.
+  if (
+    process.platform === "win32" &&
+    new Set(entries.map((entry) => entry.path.toLowerCase())).size !== paths.size
+  ) {
+    throw new Error(
+      "GitHub snapshot contains paths that differ only in case and cannot be applied on Windows.",
+    );
+  }
   for (const entry of entries) {
     if (entry.type !== "blob" || entry.mode !== "100644") {
       throw new Error(`GitHub snapshot contains an unsupported link or object: ${entry.path}`);
