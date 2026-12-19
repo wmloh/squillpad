@@ -37,7 +37,14 @@ async function creationFixture(context) {
   ]) {
     await mkdir(directory, { recursive: true });
   }
-  for (const filename of ["create-new-project.sh", "project-manager.mjs", "network-hosts.mjs"]) {
+  for (const filename of [
+    "create-new-project.sh",
+    "project-manager.mjs",
+    "network-hosts.mjs",
+    "launcher-paths.mjs",
+    "launcher-process.mjs",
+    "open-browser.mjs",
+  ]) {
     await copyFile(new URL(filename, import.meta.url), join(scripts, filename));
   }
 

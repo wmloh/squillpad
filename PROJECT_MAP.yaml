@@ -134,6 +134,9 @@ packages/:
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
   project-manager.mjs: Local project discovery from launcher metadata, creation with access settings, launching, and network host routes
+  launcher-paths.mjs: Shared toolchain prerequisites, repository and project paths, and port validation
+  launcher-process.mjs: Shared build invocation, launch port selection, and host readiness and diagnostics
+  open-browser.mjs: Platform-specific default browser opening with manual URL fallback
   network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
   project-manager-ui/: Themed project manager browser interface with local projects and network hosts
   "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup

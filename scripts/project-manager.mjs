@@ -1,24 +1,30 @@
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { access, lstat, readFile, readdir } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
-import { createServer as createNetServer } from "node:net";
 
 import { createNetworkHostStore, defaultProbePorts } from "./network-hosts.mjs";
+import {
+  inspectProjectDirectory,
+  isNativeAbsolutePath,
+  isRealFile,
+  isValidPort,
+  launcherDirectory,
+  repositoryRoot,
+  scriptsDirectory,
+} from "./launcher-paths.mjs";
+import { chooseLaunchPort, runCommand, startProjectLauncher } from "./launcher-process.mjs";
+import { openBrowser } from "./open-browser.mjs";
+
+export { chooseLaunchPort, createLineFramer, startProjectLauncher } from "./launcher-process.mjs";
 
 const modulePath = fileURLToPath(import.meta.url);
-const scriptsDirectory = dirname(modulePath);
-const repositoryRoot = resolve(scriptsDirectory, "..");
-const launcherDirectory = join(repositoryRoot, "launchers");
+
 const uiDirectory = join(scriptsDirectory, "project-manager-ui");
 const createProjectScript = join(scriptsDirectory, "create-new-project.sh");
 const maximumBodyBytes = 16 * 1024;
-const maximumLineLength = 8 * 1024;
-const commandOutputLimit = 64 * 1024;
-const launcherDiagnosticLimit = 16 * 1024;
 const networkHostsFile = join(launcherDirectory, "network-hosts.json");
 
 const contentTypes = {
@@ -41,22 +47,15 @@ export function validateLauncherMetadata(value, expectedLauncher) {
   if (schemaVersion !== 1) throw new Error("Unsupported metadata version.");
   if (launcher !== expectedLauncher) throw new Error("Metadata does not match its launcher.");
   if (typeof name !== "string" || name.trim() === "") throw new Error("Project name is missing.");
-  if (typeof projectDirectory !== "string" || !isAbsolute(projectDirectory)) {
-    throw new Error("Project path must be absolute.");
+  if (!isNativeAbsolutePath(projectDirectory)) {
+    throw new Error(
+      "Project path must be absolute on this system. Regenerate this launcher to repair it.",
+    );
   }
-  if (!Number.isInteger(defaultPort) || defaultPort < 0 || defaultPort > 65535) {
+  if (!isValidPort(defaultPort)) {
     throw new Error("Default port is invalid.");
   }
   return { schemaVersion, launcher, name, projectDirectory, defaultPort };
-}
-
-async function isRealFile(path) {
-  try {
-    const stats = await lstat(path);
-    return stats.isFile() && !stats.isSymbolicLink();
-  } catch {
-    return false;
-  }
 }
 
 async function inspectProject(metadata) {
@@ -70,16 +69,8 @@ async function inspectProject(metadata) {
       problems.push("Launcher is not executable.");
     }
   }
-  try {
-    const projectStats = await lstat(metadata.projectDirectory);
-    if (!projectStats.isDirectory() || projectStats.isSymbolicLink()) {
-      problems.push("Project path is not a real directory.");
-    } else if (!(await isRealFile(join(metadata.projectDirectory, "notebook.json")))) {
-      problems.push("Project does not contain a regular notebook.json file.");
-    }
-  } catch {
-    problems.push("Project directory is missing.");
-  }
+  const projectProblem = await inspectProjectDirectory(metadata.projectDirectory);
+  if (projectProblem !== null) problems.push(projectProblem);
   return {
     id: basename(metadata.launcher, ".sh"),
     name: metadata.name,
@@ -133,34 +124,6 @@ export async function listProjects() {
   return projects.sort((left, right) => left.name.localeCompare(right.name));
 }
 
-async function portIsAvailable(port) {
-  if (port === 0) return true;
-  return new Promise((resolveAvailability) => {
-    const probe = createNetServer();
-    probe.unref();
-    probe.once("error", () => resolveAvailability(false));
-    probe.listen(port, "127.0.0.1", () => probe.close(() => resolveAvailability(true)));
-  });
-}
-
-export async function chooseLaunchPort(configuredPort) {
-  if (await portIsAvailable(configuredPort)) return { port: configuredPort, overridden: false };
-  return new Promise((resolvePort, rejectPort) => {
-    const probe = createNetServer();
-    probe.once("error", rejectPort);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      if (address === null || typeof address === "string") {
-        probe.close();
-        rejectPort(new Error("Could not allocate a launch port."));
-        return;
-      }
-      const port = address.port;
-      probe.close(() => resolvePort({ port, overridden: true }));
-    });
-  });
-}
-
 function sendJson(response, status, body) {
   response.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -185,101 +148,6 @@ async function readJson(request) {
   }
 }
 
-/**
- * Splits streamed text into complete lines without a trailing CR. A line
- * longer than `maxLength` is delivered once, cut to that length and flagged as
- * truncated; the rest of it is discarded up to the next line break.
- */
-export function createLineFramer(onLine, maxLength = maximumLineLength) {
-  let pending = "";
-  let discarding = false;
-  const emit = (line, truncated) =>
-    onLine(line.endsWith("\r") ? line.slice(0, -1) : line, truncated);
-  return {
-    push(text) {
-      let start = 0;
-      for (;;) {
-        const end = text.indexOf("\n", start);
-        if (end === -1) break;
-        if (discarding) discarding = false;
-        else emit(pending + text.slice(start, end), false);
-        pending = "";
-        start = end + 1;
-      }
-      if (discarding) return;
-      pending += text.slice(start);
-      if (pending.length > maxLength) {
-        emit(pending.slice(0, maxLength), true);
-        pending = "";
-        discarding = true;
-      }
-    },
-    end() {
-      if (!discarding && pending !== "") emit(pending, false);
-      pending = "";
-      discarding = false;
-    },
-  };
-}
-
-function createTextTail(limit) {
-  let text = "";
-  let truncated = false;
-  return {
-    append(value) {
-      text += value;
-      if (text.length > limit) {
-        text = text.slice(-limit);
-        truncated = true;
-      }
-    },
-    clear() {
-      text = "";
-      truncated = false;
-    },
-    get length() {
-      return text.length;
-    },
-    toString() {
-      return truncated ? `…${text}` : text;
-    },
-  };
-}
-
-function redactCredentials(text) {
-  return text.replace(/((?:access_)?token=)[^\s&#]+/g, "$1[redacted]");
-}
-
-function runCommand(command, args, options = {}) {
-  return new Promise((resolveCommand, rejectCommand) => {
-    const pipeOutput =
-      !options.inherit || options.onStdout !== undefined || options.onStderr !== undefined;
-    const child = spawn(command, args, {
-      cwd: repositoryRoot,
-      env: options.env ?? process.env,
-      stdio: pipeOutput ? ["ignore", "pipe", "pipe"] : "inherit",
-    });
-    const outputLimit = options.outputLimit ?? commandOutputLimit;
-    const output = createTextTail(outputLimit);
-    const observe = (stream, forward) => {
-      if (stream === null) return;
-      // Decoding on the stream keeps multibyte characters split across chunks.
-      stream.setEncoding("utf8");
-      stream.on("data", (text) => {
-        if (outputLimit > 0) output.append(text);
-        forward?.(text);
-      });
-    };
-    observe(child.stdout, options.onStdout);
-    observe(child.stderr, options.onStderr);
-    child.once("error", rejectCommand);
-    // "close" follows the end of both output streams, unlike "exit".
-    child.once("close", (code, signal) =>
-      resolveCommand({ code, signal, output: output.toString() }),
-    );
-  });
-}
-
 function validateCreateRequest(body) {
   if (body === null || typeof body !== "object" || Array.isArray(body))
     throw new Error("Invalid request.");
@@ -291,117 +159,12 @@ function validateCreateRequest(body) {
     throw new Error("Project directory is required.");
   if (directory.includes("\n") || directory.includes("\r"))
     throw new Error("Project directory cannot contain a line break.");
-  if (!Number.isInteger(port) || port < 0 || port > 65535)
-    throw new Error("Port must be from 0 through 65535.");
+  if (!isValidPort(port)) throw new Error("Port must be from 0 through 65535.");
   if (typeof passwordsRequired !== "boolean")
     throw new Error("Require profile passwords must be a boolean.");
   if (typeof lanHostingEnabled !== "boolean")
     throw new Error("Allow LAN hosting must be a boolean.");
   return { name, directory, port, passwordsRequired, lanHostingEnabled };
-}
-
-async function openBrowser(url) {
-  let command;
-  let args;
-  const isWsl = process.env.WSL_INTEROP !== undefined || process.env.WSL_DISTRO_NAME !== undefined;
-  if (isWsl) {
-    command = "powershell.exe";
-    args = ["-NoProfile", "-NonInteractive", "-Command", "Start-Process", "-FilePath", url];
-  } else if (process.platform === "darwin") {
-    command = "open";
-    args = [url];
-  } else if (process.platform === "win32") {
-    command = "cmd.exe";
-    args = ["/c", "start", "", url];
-  } else {
-    command = "xdg-open";
-    args = [url];
-  }
-  const child = spawn(command, args, { stdio: "ignore", detached: true });
-  child.once("error", () => {
-    console.error(`Could not open a browser automatically. Open this URL manually: ${url}`);
-  });
-  child.unref();
-}
-
-function parseHostAnnouncement(line) {
-  // Runners such as pnpm may prefix the host's line.
-  const match = /(?:^|\s)SquillPad host:\s+(\S+)\s*$/.exec(line);
-  if (match === null) return undefined;
-  try {
-    const url = new URL(match[1]);
-    return url.protocol === "http:" || url.protocol === "https:" ? match[1] : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Runs a project launcher, forwarding its output, and resolves `hostUrlReady`
- * with a complete host announcement.
- * Keeps only a bounded output tail for failures.
- */
-export function startProjectLauncher(command, args, options = {}) {
-  const stdout = options.stdout ?? process.stdout;
-  const stderr = options.stderr ?? process.stderr;
-  const diagnostics = createTextTail(launcherDiagnosticLimit);
-  let hostUrl;
-  let exited = false;
-  let resolveHostUrl;
-  let rejectHostUrl;
-  const hostUrlReady = new Promise((resolve, reject) => {
-    resolveHostUrl = resolve;
-    rejectHostUrl = reject;
-  });
-  const observeLine = (line, truncated) => {
-    if (hostUrl !== undefined) return;
-    diagnostics.append(`${line}${truncated ? "…" : ""}\n`);
-    // An unterminated final line may be cut short, and its host is gone.
-    if (truncated || exited) return;
-    const url = parseHostAnnouncement(line);
-    if (url === undefined) return;
-    hostUrl = url;
-    diagnostics.clear();
-    resolveHostUrl(url);
-  };
-  const framers = [createLineFramer(observeLine), createLineFramer(observeLine)];
-  const forward = (target, framer) => (text) => {
-    target.write(text);
-    if (hostUrl === undefined) framer.push(text);
-  };
-  const result = runCommand(command, args, {
-    env: {
-      ...process.env,
-      SQUILLPAD_OPEN_BROWSER: "0",
-      ...options.env,
-    },
-    outputLimit: 0,
-    onStdout: forward(stdout, framers[0]),
-    onStderr: forward(stderr, framers[1]),
-  });
-  result
-    .then(() => {
-      exited = true;
-      for (const framer of framers) framer.end();
-      if (hostUrl !== undefined) return;
-      const details = redactCredentials(diagnostics.toString().trim());
-      diagnostics.clear();
-      rejectHostUrl(
-        new Error(
-          details === ""
-            ? "The project launcher exited before reporting its authorized host URL."
-            : `The project launcher did not report its authorized host URL:\n${details}`,
-        ),
-      );
-    })
-    .catch(rejectHostUrl);
-  return {
-    command: result,
-    hostUrlReady,
-    get retainedDiagnosticLength() {
-      return diagnostics.length;
-    },
-  };
 }
 
 async function handleNetworkHostRequest(request, response, pathname, networkHosts) {
@@ -553,7 +316,7 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
     throw new Error("Project manager did not acquire a port.");
   const url = `http://127.0.0.1:${address.port}/#token=${token}`;
   console.log(`SquillPad project manager: ${url}`);
-  if (openBrowserWindow) await openBrowser(url);
+  if (openBrowserWindow) void openBrowser(url, { unref: true });
 
   await new Promise((resolveClose) => server.once("close", resolveClose));
   if (pendingLaunch !== undefined) {
