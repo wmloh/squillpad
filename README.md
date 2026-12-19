@@ -60,8 +60,8 @@ occupied, the chooser selects an available port for that run.
 
 You can also create a project and its persistent launcher directly from the command line. The
 command below creates a project named `Personal Notes` outside the checkout, uses port `4173`,
-builds the workspace once, and writes `launchers/personal-notes.sh` and its accompanying
-`launchers/personal-notes.launcher.json` metadata file:
+builds the workspace once, and writes shell and Windows command launchers alongside
+`launchers/personal-notes.launcher.json`:
 
 ```sh
 ./scripts/create-new-project.sh \
@@ -70,7 +70,9 @@ builds the workspace once, and writes `launchers/personal-notes.sh` and its acco
   --port 4173
 ```
 
-Run the generated launcher to start the host and open its authorized URL in the default browser:
+The shell creation script forwards to `node scripts/create-new-project.mjs`, which accepts the
+same options. Run the generated launcher to start the host and open its authorized URL in the
+default browser:
 
 ```sh
 ./launchers/personal-notes.sh
@@ -82,7 +84,7 @@ remains on disk after the host stops, so run the same launcher whenever you want
 
 The project directory must be empty or absent when creating a new project. If you move an existing
 project, regenerate its launcher with `--launcher-only --replace-launcher` and the new directory;
-the launcher and its metadata record an absolute project path. The chooser requires valid launcher
+the launcher metadata records an absolute project path. The chooser requires valid launcher
 metadata. If it is missing or invalid, regenerate the launcher with the same options.
 
 After code changes, rebuild before running a generated launcher; launchers use the compiled runtime

@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { createNetworkHostStore, defaultProbePorts } from "./network-hosts.mjs";
 import {
   inspectProjectDirectory,
-  isNativeAbsolutePath,
   isRealFile,
   isValidPort,
   launcherDirectory,
@@ -17,13 +16,16 @@ import {
 } from "./launcher-paths.mjs";
 import { chooseLaunchPort, runCommand, startProjectLauncher } from "./launcher-process.mjs";
 import { openBrowser } from "./open-browser.mjs";
+import { validateLauncherMetadata } from "./launcher-metadata.mjs";
+
+export { validateLauncherMetadata } from "./launcher-metadata.mjs";
 
 export { chooseLaunchPort, createLineFramer, startProjectLauncher } from "./launcher-process.mjs";
 
 const modulePath = fileURLToPath(import.meta.url);
 
 const uiDirectory = join(scriptsDirectory, "project-manager-ui");
-const createProjectScript = join(scriptsDirectory, "create-new-project.sh");
+const createProjectScript = join(scriptsDirectory, "create-new-project.mjs");
 const maximumBodyBytes = 16 * 1024;
 const networkHostsFile = join(launcherDirectory, "network-hosts.json");
 
@@ -39,27 +41,9 @@ const contentTypes = {
   "/brand/dark.svg": [join(repositoryRoot, "apps/web/public/brand/dark.svg"), "image/svg+xml"],
 };
 
-export function validateLauncherMetadata(value, expectedLauncher) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Metadata must be a JSON object.");
-  }
-  const { schemaVersion, launcher, name, projectDirectory, defaultPort } = value;
-  if (schemaVersion !== 1) throw new Error("Unsupported metadata version.");
-  if (launcher !== expectedLauncher) throw new Error("Metadata does not match its launcher.");
-  if (typeof name !== "string" || name.trim() === "") throw new Error("Project name is missing.");
-  if (!isNativeAbsolutePath(projectDirectory)) {
-    throw new Error(
-      "Project path must be absolute on this system. Regenerate this launcher to repair it.",
-    );
-  }
-  if (!isValidPort(defaultPort)) {
-    throw new Error("Default port is invalid.");
-  }
-  return { schemaVersion, launcher, name, projectDirectory, defaultPort };
-}
-
 async function inspectProject(metadata) {
-  const launcherPath = join(launcherDirectory, metadata.launcher);
+  const id = metadata.id ?? basename(metadata.launcher, ".sh");
+  const launcherPath = join(launcherDirectory, `${id}.sh`);
   const problems = [];
   if (!(await isRealFile(launcherPath))) problems.push("Launcher file is missing or unsafe.");
   else {
@@ -72,7 +56,7 @@ async function inspectProject(metadata) {
   const projectProblem = await inspectProjectDirectory(metadata.projectDirectory);
   if (projectProblem !== null) problems.push(projectProblem);
   return {
-    id: basename(metadata.launcher, ".sh"),
+    id,
     name: metadata.name,
     projectDirectory: metadata.projectDirectory,
     defaultPort: metadata.defaultPort,
@@ -239,7 +223,8 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         const details = validateCreateRequest(await readJson(request));
         creationInProgress = true;
         try {
-          const result = await runCommand(createProjectScript, [
+          const result = await runCommand(process.execPath, [
+            createProjectScript,
             "--name",
             details.name,
             "--directory",

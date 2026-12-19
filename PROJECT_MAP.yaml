@@ -40,6 +40,7 @@ apps/:
     public/: Built-in guide with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
+    scripts/prepare-project.mjs: CLI access to compiled notebook creation and validation
     src/:
       main.ts: Node host entry point with interactive port conflict recovery
       index.ts: Host service public exports
@@ -139,9 +140,12 @@ scripts/:
   open-browser.mjs: Platform-specific default browser opening with manual URL fallback
   network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
   project-manager-ui/: Themed project manager browser interface with local projects and network hosts
-  "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
+  create-new-project.mjs: Interactive or flagged notebook creation and launcher regeneration
+  "{launcher-metadata,launcher-publication}.mjs": Portable launcher IDs, metadata validation and recoverable wrapper publication
+  launch-project.mjs: Metadata-backed direct launcher using compiled runtime
+  "{create-new-project,start-browser,start-lan-host}.sh": Shell creation and host startup entry points
   check-package-boundaries.mjs: Workspace dependency and source import checks
-launchers/: Local project launchers
+launchers/: Local project metadata and shell and Windows command launchers
 start-squillpad.sh: Project chooser entry point
 package.json: Workspace commands and toolchain requirements
 pnpm-workspace.yaml: Workspace layout
