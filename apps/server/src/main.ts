@@ -42,15 +42,20 @@ async function suggestPort(port: number, host: string): Promise<number> {
   return probePort(0, host);
 }
 
-async function askForPort(port: number, host: string): Promise<number | undefined> {
-  console.error(`Port ${port} is already in use.`);
+async function askForPort(
+  port: number,
+  host: string,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  console.error(`Port ${port} is unavailable (occupied or reserved).`);
   const suggested = await suggestPort(port, host);
+  if (signal.aborted) return undefined;
   if (!process.stdin.isTTY) {
     console.error(`Run again with SQUILLPAD_PORT=${suggested} to use an available port.`);
     return undefined;
   }
 
-  const input = createInterface({ input: process.stdin });
+  const input = createInterface({ input: process.stdin, signal });
   // Startup scripts forward complete output lines while waiting for the host URL.
   const prompt = `Enter another port (0-65535, 0 for automatic), press Enter for ${suggested}, or type q to quit.`;
   try {
@@ -75,8 +80,33 @@ async function main(): Promise<void> {
   const projectPath = process.env.SQUILLPAD_PROJECT;
   const webRoot = process.env.SQUILLPAD_WEB_ROOT;
 
-  while (port !== undefined) {
-    let service;
+  let service: Awaited<ReturnType<typeof startHostService>> | undefined;
+  const shutdown = new AbortController();
+  const stop = () => {
+    shutdown.abort();
+    void service?.close().catch((error: unknown) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  if (process.connected) {
+    process.on("message", (message: unknown) => {
+      if (
+        message !== null &&
+        typeof message === "object" &&
+        "type" in message &&
+        message.type === "stop-host"
+      )
+        stop();
+    });
+    process.on("disconnect", stop);
+    // The control channel must not keep a stopped host alive.
+    process.channel?.unref();
+  }
+
+  while (port !== undefined && !shutdown.signal.aborted) {
     try {
       service = await startHostService({
         ...(projectPath === undefined ? {} : { projectPath }),
@@ -88,16 +118,21 @@ async function main(): Promise<void> {
         !(
           error instanceof Error &&
           "code" in error &&
-          error.code === "EADDRINUSE" &&
+          (error.code === "EADDRINUSE" ||
+            (process.platform === "win32" && error.code === "EACCES")) &&
           "address" in error &&
           typeof error.address === "string"
         )
       )
         throw error;
-      port = await askForPort(port, error.address);
+      port = await askForPort(port, error.address, shutdown.signal);
       continue;
     }
 
+    if (shutdown.signal.aborted) {
+      await service.close();
+      return;
+    }
     if (service.sharing().enabled) {
       for (const connection of service.sharing().connections) {
         console.log(`Client connect: ${connection.url}`);
@@ -105,14 +140,6 @@ async function main(): Promise<void> {
     }
     console.log(`SquillPad host: ${service.authorizedUrl}`);
 
-    const stop = () => {
-      void service.close().catch((error: unknown) => {
-        console.error(error);
-        process.exitCode = 1;
-      });
-    };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
     return;
   }
   if (!process.stdin.isTTY) process.exitCode = 1;

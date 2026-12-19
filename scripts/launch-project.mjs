@@ -4,6 +4,10 @@ import { startCompiledHost } from "./launcher-process.mjs";
 
 async function main() {
   const [id, ...args] = process.argv.slice(2);
+  if (id === "--help" || id === "-h") {
+    console.log("Usage: node scripts/launch-project.mjs ID [--port PORT] [--] [server options]");
+    return;
+  }
   let port = process.env.SQUILLPAD_PORT || undefined;
   const forwarded = [];
   for (let index = 0; index < args.length; index++) {

@@ -188,6 +188,46 @@ process.exitCode = 5;`,
   });
 });
 
+test("cooperative host shutdown waits for the child to finish", async (context) => {
+  const root = await fixture(context);
+  const { serverEntry, webRoot } = runtimePaths(root);
+  const project = join(root, "notes");
+  await mkdir(project);
+  await writeFile(join(project, "notebook.json"), "{}");
+  await mkdir(join(root, "apps/server/node_modules/@squillpad/storage"), { recursive: true });
+  await mkdir(join(root, "apps/server/dist"), { recursive: true });
+  await mkdir(webRoot, { recursive: true });
+  await writeFile(join(webRoot, "index.html"), "");
+  await writeFile(
+    serverEntry,
+    `
+const timer = setInterval(() => {}, 1000);
+process.on("message", message => {
+  if (message.type !== "stop-host") return;
+  setTimeout(() => {
+    require("node:fs").writeFileSync("closed.txt", "flushed");
+    clearInterval(timer);
+    process.disconnect();
+  }, 25);
+});
+console.log("SquillPad host: http://127.0.0.1:4173/#access_token=fixture");`,
+  );
+  const controller = new AbortController();
+  context.after(() => controller.abort());
+  const launch = await startCompiledHost({
+    projectDirectory: project,
+    cwd: root,
+    openBrowserWindow: false,
+    stopSignal: controller.signal,
+    stdout: sink(),
+    stderr: sink(),
+  });
+  await launch.hostUrlReady;
+  controller.abort();
+  assert.equal((await launch.command).code, 0);
+  assert.equal(await readFile(join(root, "closed.txt"), "utf8"), "flushed");
+});
+
 test("host runner inherits stdin only for interactive launches", async () => {
   for (const interactive of [true, false]) {
     const parent = spawn(

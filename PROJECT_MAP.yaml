@@ -134,19 +134,20 @@ packages/:
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
-  project-manager.mjs: Local project discovery from launcher metadata, creation with access settings, launching, and network host routes
+  project-manager.mjs: Local metadata-first chooser discovery, creation, host handoff, and network host routes
   launcher-paths.mjs: Shared toolchain prerequisites, repository and project paths, and port validation
-  launcher-process.mjs: Shared build invocation, launch port selection, and host readiness and diagnostics
+  launcher-process.mjs: Shared build invocation, launch port selection, host readiness, diagnostics, and cooperative shutdown
   open-browser.mjs: Platform-specific default browser opening with manual URL fallback
   network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
   project-manager-ui/: Themed project manager browser interface with local projects and network hosts
   create-new-project.mjs: Interactive or flagged notebook creation and launcher regeneration
   "{launcher-metadata,launcher-publication}.mjs": Portable launcher IDs, metadata validation and recoverable wrapper publication
   launch-project.mjs: Metadata-backed direct launcher using compiled runtime
-  "{create-new-project,start-browser,start-lan-host}.sh": Shell creation and host startup entry points
+  start-host.mjs: Build-and-start host CLI with optional browser opening and starter notebook creation
+  "{create-new-project,start-browser,start-lan-host}.{sh,cmd}": Shell and Windows entry points for creation and host startup
   check-package-boundaries.mjs: Workspace dependency and source import checks
 launchers/: Local project metadata and shell and Windows command launchers
-start-squillpad.sh: Project chooser entry point
+"start-squillpad.{sh,cmd}": Shell and Windows project chooser entry points
 package.json: Workspace commands and toolchain requirements
 pnpm-workspace.yaml: Workspace layout
 pnpm-lock.yaml: Dependency lockfile

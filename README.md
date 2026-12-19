@@ -52,11 +52,15 @@ Open the local project chooser from the repository root:
 ./start-squillpad.sh
 ```
 
+On native Windows, run `start-squillpad.cmd` from Command Prompt or `.\start-squillpad.cmd`
+from PowerShell. The direct command `node scripts/project-manager.mjs` works in either shell.
+Native Windows launcher verification is still pending.
+
 The chooser opens only on this host. It lists projects recorded under `launchers/`, reports moved
 or invalid project folders, and can create a project using the same name, directory, and port
 settings as the command-line creation script. Opening a project replaces the chooser in the
 current browser tab and hands the terminal to that project's launcher. If its saved port is
-occupied, the chooser selects an available port for that run.
+unavailable, the chooser selects an available port for that run.
 
 You can also create a project and its persistent launcher directly from the command line. The
 command below creates a project named `Personal Notes` outside the checkout, uses port `4173`,
@@ -70,13 +74,22 @@ builds the workspace once, and writes shell and Windows command launchers alongs
   --port 4173
 ```
 
-The shell creation script forwards to `node scripts/create-new-project.mjs`, which accepts the
-same options. Run the generated launcher to start the host and open its authorized URL in the
-default browser:
+The shell and Windows creation scripts forward to `node scripts/create-new-project.mjs`, which
+accepts the same options. In either Windows shell, for example:
+
+```powershell
+node scripts/create-new-project.mjs --name "Personal Notes" --directory "../squillpad-notes" --port 4173
+```
+
+Run the generated launcher to start the host and open its authorized URL in the default browser:
 
 ```sh
 ./launchers/personal-notes.sh
 ```
+
+On Windows, run `launchers\personal-notes.cmd` in Command Prompt or
+`.\launchers\personal-notes.cmd` in PowerShell. The direct command
+`node scripts/launch-project.mjs personal-notes` also starts the registered project.
 
 Keep the terminal open while the host is running; press `Ctrl+C` to stop it. If the browser cannot
 be opened automatically, use the `SquillPad host:` URL printed by the launcher. The project folder
@@ -108,7 +121,11 @@ project if the path does not exist; an existing directory must contain a SquillP
 are saved to that project. Stop the host with `Ctrl+C` and rerun the command after further code
 changes to rebuild and restart it.
 
-If the host port is in use, enter another port when prompted or press Enter to accept the
+In Windows shells, use `node scripts/start-host.mjs browser ../sp-test` to build, start, and
+open the browser, or `node scripts/start-host.mjs lan ../sp-test` to build and start the host
+with a printed URL. The corresponding `.cmd` wrappers are under `scripts/`.
+
+If the host port is occupied or reserved, enter another port when prompted or press Enter to accept the
 suggested available port. Set `SQUILLPAD_PORT` to choose a port before starting the script.
 
 To run the development server against an existing project, set `SQUILLPAD_PROJECT` in the same
@@ -118,6 +135,9 @@ shell before running `pnpm dev`:
 export SQUILLPAD_PROJECT="$PWD/../squillpad-notes"
 pnpm dev
 ```
+
+In PowerShell, set the environment variable with `$env:SQUILLPAD_PROJECT = (Join-Path (Get-Location) "../squillpad-notes")`
+before `pnpm dev`. In Command Prompt, use `set "SQUILLPAD_PROJECT=%CD%\..\squillpad-notes"`.
 
 ## LAN collaboration
 

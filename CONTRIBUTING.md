@@ -47,8 +47,10 @@ pnpm test
 After a shared build, `pnpm check:lint`, `pnpm check:types`, and `pnpm check:test` rerun one part
 without rebuilding. `pnpm test:scripts` runs the launcher, project manager, and network host
 script tests with temporary fixtures. The launcher helper tests require only Node.js, while the
-existing creation tests also require Bash. Run `node --test scripts/launcher.test.mjs` to check the
-portable launcher helpers independently.
+project manager tests run portable Node fixtures and exercise the platform's generated launcher
+wrapper. Run `node --test scripts/launcher.test.mjs` to check the portable launcher helpers
+independently, or `pnpm --filter @squillpad/server test startup.test.ts` for host startup and
+shutdown checks against disposable notebooks.
 
 Lint covers the maintained sources and scripts; generated output and locally excluded folders such
 as `private/` and `showcase/` are ignored.

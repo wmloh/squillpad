@@ -121,13 +121,41 @@ function redactCredentials(text) {
 export function runCommand(command, args, options = {}) {
   return new Promise((resolveCommand, rejectCommand) => {
     const pipeOutput =
-      !options.inherit || options.onStdout !== undefined || options.onStderr !== undefined;
+      options.cooperativeShutdown ||
+      !options.inherit ||
+      options.onStdout !== undefined ||
+      options.onStderr !== undefined;
+    const stdio = pipeOutput
+      ? [options.interactive ? "inherit" : "ignore", "pipe", "pipe"]
+      : "inherit";
     const child = spawn(command, args, {
       cwd: options.cwd ?? repositoryRoot,
       env: options.env ?? process.env,
-      stdio: pipeOutput ? [options.interactive ? "inherit" : "ignore", "pipe", "pipe"] : "inherit",
+      stdio: options.cooperativeShutdown ? [...stdio, "ipc"] : stdio,
       windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
     });
+    // The Windows console delivers Ctrl+C to the host as well as its launcher.
+    // Keep the launcher alive until the host finishes flushing and releases its lock.
+    const stop = (signal) => {
+      if (options.cooperativeShutdown) {
+        if (child.connected) child.send({ type: "stop-host" }, () => {});
+      } else if (options.forwardSignals && process.platform !== "win32") {
+        child.kill(signal);
+      }
+    };
+    if (options.cooperativeShutdown || options.forwardSignals) {
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      const cleanup = () => {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+        options.stopSignal?.removeEventListener("abort", abort);
+      };
+      const abort = () => stop("SIGTERM");
+      child.once("close", cleanup);
+      if (options.stopSignal?.aborted) abort();
+      else options.stopSignal?.addEventListener("abort", abort, { once: true });
+    }
     const outputLimit = options.outputLimit ?? commandOutputLimit;
     const output = createTextTail(outputLimit);
     const observe = (stream, forward) => {
@@ -202,6 +230,9 @@ export function startProjectLauncher(command, args, options = {}) {
     },
     cwd: options.cwd,
     interactive: options.interactive,
+    cooperativeShutdown: options.cooperativeShutdown,
+    forwardSignals: options.forwardSignals,
+    stopSignal: options.stopSignal,
     outputLimit: 0,
     onStdout: forward(stdout, framers[0]),
     onStderr: forward(stderr, framers[1]),
@@ -307,6 +338,7 @@ export async function startCompiledHost({
     env.SQUILLPAD_OPEN_BROWSER === "1",
   stdout,
   stderr,
+  stopSignal,
 }) {
   assertNodeVersion();
   const directory = resolveProjectPath(projectDirectory);
@@ -318,6 +350,8 @@ export async function startCompiledHost({
   const launch = startProjectLauncher(process.execPath, [serverEntry, ...args], {
     cwd,
     interactive,
+    cooperativeShutdown: true,
+    stopSignal,
     stdout,
     stderr,
     env: {

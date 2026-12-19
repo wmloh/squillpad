@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -9,6 +10,7 @@ import {
   readdir,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -53,6 +55,7 @@ async function creationFixture(context) {
     "launcher-metadata.mjs",
     "launcher-publication.mjs",
     "launch-project.mjs",
+    "start-host.mjs",
     "project-manager.mjs",
     "network-hosts.mjs",
     "launcher-paths.mjs",
@@ -460,7 +463,7 @@ async function launchManager(context, manager, env) {
     exited.then(() => assert.fail("Project manager exited before announcing its URL.")),
   ]);
   const url = new URL(announcement.slice("SquillPad project manager: ".length));
-  return { url, token: new URLSearchParams(url.hash.slice(1)).get("token") };
+  return { url, child, exited, token: new URLSearchParams(url.hash.slice(1)).get("token") };
 }
 
 test("project manager validates access choices and passes default and explicit flags", async (context) => {
@@ -517,6 +520,196 @@ test("project manager validates access choices and passes default and explicit f
       ],
     );
   }
+});
+
+test("chooser discovers metadata records once and flags broken or unsafe registrations", async (context) => {
+  const { root, script, manager, env } = await creationFixture(context);
+  const directory = join(root, "notes");
+  await runFile(
+    process.execPath,
+    [script, "--name", "notes", "--directory", directory, "--port", "0"],
+    { env },
+  );
+  const launchers = join(root, "launchers");
+  const record = (id, extra = {}) =>
+    JSON.stringify({
+      schemaVersion: 2,
+      id,
+      name: id,
+      projectDirectory: directory,
+      defaultPort: 0,
+      ...extra,
+    });
+  await writeFile(join(launchers, "metadata-only.launcher.json"), record("metadata-only"));
+  await writeFile(join(launchers, "orphan.cmd"), "orphan wrapper");
+  await writeFile(join(launchers, "wrong-id.launcher.json"), record("other"));
+  await writeFile(
+    join(launchers, "moved.launcher.json"),
+    record("moved", { projectDirectory: join(root, "missing") }),
+  );
+  await writeFile(join(launchers, "malformed.launcher.json"), "{");
+  await writeFile(join(launchers, "alias.launcher.json"), record("alias"));
+  await writeFile(join(launchers, "ALIAS.CMD"), "conflicting wrapper");
+  await symlink(
+    directory,
+    join(launchers, "unsafe.launcher.json"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await writeFile(
+    join(launchers, "legacy.launcher.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      launcher: "legacy.sh",
+      name: "legacy",
+      projectDirectory: directory,
+      defaultPort: 0,
+    }),
+  );
+  await writeFile(join(launchers, "legacy.sh"), "#!/bin/sh\n");
+  if (process.platform !== "win32") await chmod(join(launchers, "legacy.sh"), 0o755);
+  const { url, token } = await launchManager(context, manager, env);
+  const response = await fetch(new URL("/api/projects", url), {
+    headers: { "X-SquillPad-Manager-Token": token },
+  });
+  const { projects } = await response.json();
+  assert.deepEqual(
+    projects
+      .filter((project) => project.available)
+      .map(({ id }) => id)
+      .sort(),
+    ["legacy", "metadata-only", "notes"],
+  );
+  assert.equal(projects.length, 9);
+  for (const id of ["alias", "malformed", "moved", "orphan", "unsafe", "wrong-id"]) {
+    assert.ok(projects.find((project) => project.id === id).problem, id);
+  }
+});
+
+test("chooser retries a failed launch, hands off the authorized URL and waits for host shutdown", async (context) => {
+  const { root, script, manager, env } = await creationFixture(context);
+  const occupied = createServer();
+  occupied.listen(0, "127.0.0.1");
+  await once(occupied, "listening");
+  context.after(() => occupied.close());
+  const port = occupied.address().port;
+  const directory = join(root, "notes");
+  await runFile(
+    process.execPath,
+    [script, "--name", "notes", "--directory", directory, "--port", String(port)],
+    { env },
+  );
+  const serverEntry = join(root, "apps/server/dist/main.js");
+  await writeFile(
+    serverEntry,
+    'console.error("startup failed access_token=secret"); process.exitCode = 3;',
+  );
+  const { url, token, exited } = await launchManager(context, manager, env);
+  const open = (authorized = true) =>
+    fetch(new URL("/api/open", url), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(authorized ? { "X-SquillPad-Manager-Token": token } : {}),
+      },
+      body: JSON.stringify({ id: "notes" }),
+    });
+  assert.equal((await open(false)).status, 403);
+  const failed = await open();
+  assert.equal(failed.status, 400);
+  const failure = (await failed.json()).error;
+  assert.match(failure, /startup failed access_token=\[redacted\]/);
+  assert.doesNotMatch(failure, /secret/);
+  // No wrapper is needed for portable metadata, and the chooser never opens another browser.
+  await writeFile(join(root, "launchers/notes.sh"), "invalid shell launcher");
+  await writeFile(
+    serverEntry,
+    `
+const { createServer } = require("node:http");
+const server = createServer((request, response) => {
+  response.end(process.env.SQUILLPAD_OPEN_BROWSER);
+  if (request.url === "/stop") server.close();
+});
+server.listen(Number(process.env.SQUILLPAD_PORT), "127.0.0.1", () => {
+  console.log("SquillPad host: http://127.0.0.1:" + server.address().port + "/#access_token=fixture");
+});
+process.on("message", message => { if (message.type === "stop-host") server.close(); });
+process.on("disconnect", () => server.close());
+process.channel?.unref();`,
+  );
+  const opened = await open();
+  assert.equal(opened.status, 202);
+  const handoff = await opened.json();
+  assert.equal(handoff.overridden, true);
+  assert.notEqual(handoff.port, port);
+  assert.equal(handoff.url, `http://127.0.0.1:${handoff.port}/#access_token=fixture`);
+  assert.equal(await (await fetch(handoff.url)).text(), "0");
+  assert.equal(await (await fetch(new URL("/stop", handoff.url))).text(), "0");
+  assert.deepEqual(await exited, [0, null]);
+});
+
+test("chooser retains legacy shell launchers on POSIX and uses metadata on Windows", async (context) => {
+  const { root, script, manager, env } = await creationFixture(context);
+  const directory = join(root, "notes");
+  await runFile(
+    process.execPath,
+    [script, "--name", "notes", "--directory", directory, "--port", "0"],
+    { env },
+  );
+  await writeFile(
+    join(root, "launchers/notes.launcher.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      launcher: "notes.sh",
+      name: "notes",
+      projectDirectory: directory,
+      defaultPort: 0,
+    }),
+  );
+  const wrapper = join(root, "launchers/notes.sh");
+  await writeFile(
+    wrapper,
+    '#!/bin/sh\nprintf "SquillPad host: http://127.0.0.1:12345/#access_token=legacy\\n"\n',
+  );
+  if (process.platform !== "win32") await chmod(wrapper, 0o755);
+  const { url, token, exited } = await launchManager(context, manager, env);
+  const response = await fetch(new URL("/api/open", url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-SquillPad-Manager-Token": token },
+    body: JSON.stringify({ id: "notes" }),
+  });
+  assert.equal(response.status, 202);
+  const handoff = await response.json();
+  assert.equal(
+    handoff.url,
+    process.platform === "win32"
+      ? "http://127.0.0.1:4173/#access_token=fixture"
+      : "http://127.0.0.1:12345/#access_token=legacy",
+  );
+  assert.deepEqual(await exited, [0, null]);
+});
+
+test("build-and-start CLI creates a starter and reopens without altering its contents", async (context) => {
+  const { root, env } = await creationFixture(context);
+  const script = join(root, "scripts/start-host.mjs");
+  const directory = join(root, "starter café & notes");
+  const launch = () =>
+    runFile(process.execPath, [script, "lan", directory], { env: { ...env, SQUILLPAD_PORT: "0" } });
+  const first = await launch();
+  assert.match(first.stdout, /creating a starter project/);
+  assert.match(first.stdout, /SquillPad host:/);
+  const content = await readFile(join(directory, "notebook.json"));
+  assert.equal(JSON.parse(content).title, "Untitled Project");
+  const second = await launch();
+  assert.doesNotMatch(second.stdout, /creating a starter project/);
+  assert.deepEqual(await readFile(join(directory, "notebook.json")), content);
+  await assert.rejects(
+    runFile(process.execPath, [script, "lan", join(root, "scripts")], { env }),
+    /notebook.json/,
+  );
+  await assert.rejects(
+    runFile(process.execPath, [script, "lan", directory], { env: { ...env, FAIL_BUILD: "1" } }),
+    /pnpm build failed/,
+  );
 });
 
 test("project manager adds, refreshes, opens and removes a network host", async (context) => {
