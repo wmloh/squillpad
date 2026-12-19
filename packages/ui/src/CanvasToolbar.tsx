@@ -85,6 +85,7 @@ const SHAPE_TOOL_LABELS: Readonly<Record<ShapeToolName, string>> = {
 };
 
 import { canvasToolAction, type CanvasTool } from "./canvas-tool-actions";
+import { StampIcon } from "./CanvasStampsPanel";
 import {
   paletteSwatchShortcutProps,
   shortcutAria,
@@ -154,6 +155,8 @@ export interface CanvasToolbarProps {
   /** Selected objects that are not locked, which edit commands change. */
   readonly editableSelectedCount: number;
   readonly layersOpen: boolean;
+  readonly stampsOpen?: boolean;
+  readonly onStamps?: (() => void) | undefined;
   readonly layersToggleDisabled?: boolean;
   readonly onLayers: () => void;
   /** Places a new Kanban board at the center of the view. */
@@ -261,6 +264,8 @@ export function CanvasToolbar({
   hasGroupedSelection,
   editableSelectedCount,
   layersOpen,
+  stampsOpen,
+  onStamps,
   layersToggleDisabled,
   onLayers,
   onInsertBoard,
@@ -426,6 +431,19 @@ export function CanvasToolbar({
           shortcut={shortcutHint(shortcuts, "tool.select")}
           icon={<SelectToolIcon />}
         />
+        <ToolButton
+          action={{ ...getToolAction("pan"), active: tool === "pan" }}
+          label="Hand"
+          shortcut={shortcutHint(shortcuts, "tool.pan")}
+          icon={<HandToolIcon />}
+        />
+      </div>
+      <div
+        className="tool-group canvas-toolbar-group"
+        role="group"
+        aria-label="Layer and stamp tools"
+        data-toolbar-primary
+      >
         <button
           type="button"
           data-layer-trigger=""
@@ -441,12 +459,20 @@ export function CanvasToolbar({
           <span className="canvas-toolbar-label">Layers</span>
           <ToolbarTooltip label="Layers" />
         </button>
-        <ToolButton
-          action={{ ...getToolAction("pan"), active: tool === "pan" }}
-          label="Hand"
-          shortcut={shortcutHint(shortcuts, "tool.pan")}
-          icon={<HandToolIcon />}
-        />
+        {onStamps !== undefined && !readOnly && (
+          <button
+            type="button"
+            data-stamp-trigger=""
+            className={stampsOpen ? "canvas-toolbar-button is-active" : "canvas-toolbar-button"}
+            aria-label="Stamps"
+            aria-pressed={stampsOpen === true}
+            onClick={onStamps}
+          >
+            <StampIcon />
+            <span className="canvas-toolbar-label">Stamps</span>
+            <ToolbarTooltip label="Stamps" />
+          </button>
+        )}
       </div>
       <div
         className="tool-group canvas-toolbar-group"
@@ -455,22 +481,16 @@ export function CanvasToolbar({
         data-toolbar-primary
       >
         <ToolButton
-          action={getToolAction("text")}
-          label="Text"
-          shortcut={shortcutHint(shortcuts, "tool.text")}
-          icon={<TextToolIcon />}
-        />
-        <ToolButton
           action={getToolAction("pen")}
           label="Pen"
           shortcut={shortcutHint(shortcuts, "tool.pen")}
           icon={<PenToolIcon />}
         />
         <ToolButton
-          action={getToolAction("highlighter")}
-          label="Highlighter"
-          shortcut={shortcutHint(shortcuts, "tool.highlighter")}
-          icon={<HighlighterToolIcon />}
+          action={getToolAction("text")}
+          label="Text"
+          shortcut={shortcutHint(shortcuts, "tool.text")}
+          icon={<TextToolIcon />}
         />
         <ToolButton
           action={getToolAction("eraser")}
@@ -478,6 +498,19 @@ export function CanvasToolbar({
           shortcut={shortcutHint(shortcuts, "tool.eraser")}
           icon={<EraserToolIcon />}
         />
+        <ToolButton
+          action={getToolAction("highlighter")}
+          label="Highlighter"
+          shortcut={shortcutHint(shortcuts, "tool.highlighter")}
+          icon={<HighlighterToolIcon />}
+        />
+      </div>
+      <div
+        className="tool-group canvas-toolbar-group canvas-toolbar-menus"
+        role="group"
+        aria-label="Tool and edit menus"
+        data-toolbar-primary
+      >
         <details
           className="tool-group canvas-tool-menu canvas-shape-menu"
           ref={shapeMenuRef}
@@ -525,13 +558,6 @@ export function CanvasToolbar({
             {shapeToolButtons}
           </div>
         </details>
-      </div>
-      <div
-        className="tool-group canvas-toolbar-group canvas-toolbar-menus"
-        role="group"
-        aria-label="Tool and edit menus"
-        data-toolbar-primary
-      >
         <details
           className="canvas-tool-menu canvas-more-tools-menu"
           ref={miscellaneousMenuRef}

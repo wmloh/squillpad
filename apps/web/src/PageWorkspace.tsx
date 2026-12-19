@@ -14,6 +14,7 @@ import {
   CanvasFileMenu,
   type CanvasSession,
   type CanvasTemplateServices,
+  type CanvasStampServices,
   type CanvasView,
   MarkdownSearchControl,
   SpatialCanvas,
@@ -111,6 +112,7 @@ export interface PageWorkspaceProps {
   readonly onOperationError: (failure: CanvasOperationFailure) => void;
   /** Shared template picker and saver used by the canvas commands. */
   readonly templates: CanvasTemplateServices;
+  readonly stamps: CanvasStampServices;
   readonly onSavePageAsTemplate: () => void;
 }
 
@@ -177,6 +179,7 @@ export function PageWorkspace({
   loadPictureInPictureImageAsset,
   onOperationError,
   templates,
+  stamps,
   onSavePageAsTemplate,
 }: PageWorkspaceProps) {
   const iconMenu = useContext(PageHeadingIconMenuContext);
@@ -316,6 +319,7 @@ export function PageWorkspace({
               onFullscreenChange={onFullscreenChange}
               onSelectionChange={onSelectionChange}
               templates={templates}
+              stamps={stamps}
               onPictureInPictureCapture={onPictureInPictureCapture}
               elements={selectedPageData.canvas}
               layers={selectedPageData.layers}

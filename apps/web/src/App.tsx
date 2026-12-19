@@ -71,6 +71,7 @@ import { pageStatusKey, useLivePages } from "./useLivePages";
 import { WARM_LIVE_PAGE_LIMIT } from "./live-page-retention";
 import { useBrowserActivity } from "./useBrowserActivity";
 import { useProjectEvents } from "./useProjectEvents";
+import { useCanvasStamps } from "./useCanvasStamps";
 import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
 import { usePageShortcuts } from "./usePageShortcuts";
 import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./PageLinks";
@@ -506,6 +507,7 @@ export function App() {
     efficiencyMode,
     updateEfficiencyMode,
   } = useProjectPreferences(hierarchy, command, clientReadOnlyRef, hostSessionRef);
+  const stampServices = useCanvasStamps(hierarchy, command, setError);
   const browserActivity = useBrowserActivity(efficiencyMode);
   /** The camera and selection of a page suspended while hidden, restored when it is shown. */
   const [suspendedCanvasView, setSuspendedCanvasView] = useState<{
@@ -1801,6 +1803,7 @@ export function App() {
                       }
                       onOperationError={handleCanvasOperationError}
                       templates={templateServices}
+                      stamps={stampServices}
                       onSavePageAsTemplate={() => {
                         const target = templateTargetRef.current;
                         if (target === undefined || selectedPageData === undefined) return;

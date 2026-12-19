@@ -47,6 +47,9 @@ import {
   bringForward,
   bringToFront,
   canonicalCoordinate,
+  captureCanvasStamp,
+  isStampElement,
+  stampElementsAt,
   CanvasSpatialIndex,
   deleteElements,
   withUniqueSourceTagIds,
@@ -190,6 +193,7 @@ import {
 } from "./performance-instrumentation";
 import {
   CanvasElementLayer,
+  CanvasStampPlacementPreview,
   type ShapeEditDrag,
   InkToolCursor as CanvasInkToolCursor,
   pointsToSvgPath as canvasPointsToSvgPath,
@@ -234,6 +238,7 @@ import {
   onLayer,
 } from "./canvas-layers";
 import { LayersPanel } from "./LayersPanel";
+import { CanvasStampsPanel, StampIcon, type CanvasStampServices } from "./CanvasStampsPanel";
 import { canvasControlSide } from "./layers-panel-layout";
 import { ActiveLayerPicker } from "./ActiveLayerPicker";
 import { CanvasMinimap } from "./CanvasMinimap";
@@ -322,6 +327,7 @@ export interface SpatialCanvasProps {
   readonly onSelectionChange?: (selectedCount: number) => void;
   /** Shared template picker and saver; template commands are hidden when omitted. */
   readonly templates?: CanvasTemplateServices;
+  readonly stamps?: CanvasStampServices;
   readonly onPictureInPictureCapture?: (capture: PictureInPictureCapture) => void;
   readonly onPerformanceMetrics?: (metrics: CanvasPerformanceSnapshot) => void;
   /**
@@ -517,6 +523,7 @@ function SpatialCanvasImpl(
     allowLaserPointer = false,
     onSelectionChange,
     templates,
+    stamps,
     onPictureInPictureCapture,
     toolbarHeight = DEFAULT_CANVAS_TOOLBAR_HEIGHT,
     pageId,
@@ -819,6 +826,27 @@ function SpatialCanvasImpl(
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [hoveredId, setHoveredId] = useState<string>();
+  const [activeStampId, setActiveStampId] = useState<string>();
+  const [stampTouchPoint, setStampTouchPoint] = useState<Point>();
+  const pendingStampTapRef = useRef<{ pointerId: number; point: Point; world: Point }>(undefined);
+  const activeStamp = [...(stamps?.permanent ?? []), ...(stamps?.temporary ?? [])].find(
+    ({ id }) => id === activeStampId,
+  );
+  useEffect(() => {
+    setActiveStampId(undefined);
+    pendingStampTapRef.current = undefined;
+    setStampTouchPoint(undefined);
+  }, [pageId, readOnly]);
+  useEffect(() => {
+    if (
+      activeStampId !== undefined &&
+      (activeStamp === undefined || !stamps?.open || tool !== "select")
+    ) {
+      setActiveStampId(undefined);
+      pendingStampTapRef.current = undefined;
+      setStampTouchPoint(undefined);
+    }
+  }, [activeStamp, activeStampId, stamps?.open, tool]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const lastSourceTagPressRef = useRef<{ id: string; time: number; point: Point }>(undefined);
   // A key press or a press elsewhere, such as in a dialog, ends a source tag double press.
@@ -863,7 +891,10 @@ function SpatialCanvasImpl(
   const [activeSpace, setActiveSpace] = useState<ActiveSpace>();
   const [radialMenu, setRadialMenu] = useState<RadialMenuState>();
   const [contextMenu, setContextMenu] = useState<
-    CanvasContextMenuState & { readonly key: number }
+    CanvasContextMenuState & {
+      readonly key: number;
+      readonly selectionHit?: boolean;
+    }
   >();
   const [undoRipples, setUndoRipples] = useState<
     readonly { readonly id: string; readonly point: Point }[]
@@ -952,6 +983,9 @@ function SpatialCanvasImpl(
   const effectiveMarkdownColorStyles = markdownColorStyles;
   const setTool = useCallback(
     (next: Tool) => {
+      setActiveStampId(undefined);
+      pendingStampTapRef.current = undefined;
+      setStampTouchPoint(undefined);
       if (next === "picture-in-picture") {
         if (tool !== "picture-in-picture") previousDrawingToolRef.current = tool;
         setToolState(next);
@@ -1900,6 +1934,13 @@ function SpatialCanvasImpl(
       if (event.key === "Escape" && curvedArrowDraftRef.current !== undefined) {
         event.preventDefault();
         cancelActiveShape();
+        return;
+      }
+      if (event.key === "Escape" && activeStampId !== undefined) {
+        event.preventDefault();
+        setActiveStampId(undefined);
+        pendingStampTapRef.current = undefined;
+        setStampTouchPoint(undefined);
         return;
       }
       if (event.key === "Escape" && fullscreen) {
@@ -2910,6 +2951,10 @@ function SpatialCanvasImpl(
   /** Drops work a pointer began but has not committed, leaving navigation alone. */
   const cancelPointerEditing = (pointerId: number) => {
     clearRadialHold(pointerId);
+    if (pendingStampTapRef.current?.pointerId === pointerId) {
+      pendingStampTapRef.current = undefined;
+      setStampTouchPoint(undefined);
+    }
     inkShapeGesture.cancel(pointerId);
     if (activeInkRef.current?.pointerId === pointerId) {
       activeInkRef.current = undefined;
@@ -3039,6 +3084,7 @@ function SpatialCanvasImpl(
     if (isEditableTarget(event.target)) return;
     const point = localPoint(event.clientX, event.clientY);
     updateCursor(point, event.pointerType);
+    if (event.pointerType === "touch" && activeStamp !== undefined) setCursorVisible(false);
     const joined =
       event.pointerType === "touch" &&
       !presentationOnly &&
@@ -3111,6 +3157,16 @@ function SpatialCanvasImpl(
         return;
       }
 
+      if (
+        activeStamp !== undefined &&
+        (element === undefined || !effectiveSelectedIds.has(element.id))
+      ) {
+        if (!canInsert()) return;
+        beginCapturedPointer(event);
+        pendingStampTapRef.current = { pointerId: event.pointerId, point, world };
+        setStampTouchPoint(event.pointerType === "touch" ? point : undefined);
+        return;
+      }
       if (element !== undefined) {
         if (!(event.shiftKey || event.ctrlKey || event.metaKey)) {
           if (sourceTagDoublePress(element, event, point)) return;
@@ -3330,6 +3386,17 @@ function SpatialCanvasImpl(
     }
     const point = localPoint(event.clientX, event.clientY);
     if (handleRadialPointerMove(event, point)) return;
+    const pendingStampTap = pendingStampTapRef.current;
+    if (pendingStampTap?.pointerId === event.pointerId) {
+      if (
+        Math.hypot(point.x - pendingStampTap.point.x, point.y - pendingStampTap.point.y) >
+        ELEMENT_DRAG_THRESHOLD_SCREEN_PX
+      ) {
+        pendingStampTapRef.current = undefined;
+        setStampTouchPoint(undefined);
+      }
+      return;
+    }
     const pendingTextTap = pendingTextTapRef.current;
     if (pendingTextTap?.pointerId === event.pointerId) {
       const distance = Math.hypot(
@@ -3614,6 +3681,29 @@ function SpatialCanvasImpl(
       endNavigationPointer(event);
       return;
     }
+    const pendingStampTap = pendingStampTapRef.current;
+    if (pendingStampTap?.pointerId === event.pointerId) {
+      pendingStampTapRef.current = undefined;
+      setStampTouchPoint(undefined);
+      if (activeStamp !== undefined && !readOnlyRef.current && canInsert()) {
+        const copies = stampElementsAt(
+          activeStamp,
+          pendingStampTap.world,
+          stamps?.grouped === true,
+          randomId,
+        );
+        const next = copies.reduce<readonly CanvasElement[]>(
+          (records, copy) => insertElement(records, copy),
+          elementsRef.current,
+        );
+        if (onElementsChange(next)) {
+          setSelectedTextGroupId(undefined);
+          setSelectedIds(new Set(copies.map(({ id }) => id)));
+        }
+      }
+      endNavigationPointer(event);
+      return;
+    }
     const pendingTextTap = pendingTextTapRef.current;
     if (pendingTextTap?.pointerId === event.pointerId) {
       pendingTextTapRef.current = undefined;
@@ -3831,6 +3921,10 @@ function SpatialCanvasImpl(
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
     twoFingerTap.cancel(event.pointerId);
+    if (pendingStampTapRef.current?.pointerId === event.pointerId) {
+      pendingStampTapRef.current = undefined;
+      setStampTouchPoint(undefined);
+    }
     inkShapeGesture.cancel(event.pointerId);
     if (radialMenuRef.current?.pointerId === event.pointerId) {
       if (radialMenuPointerReleasedRef.current === event.pointerId) return;
@@ -5021,10 +5115,13 @@ function SpatialCanvasImpl(
     if (anchor.x < 0 || anchor.y < 0 || anchor.x > size.width || anchor.y > size.height) {
       anchor = { x: size.width / 2, y: size.height / 2 };
     }
+    const world = viewportToWorld(anchor, cameraRef.current);
+    const hit = tool === "select" ? selectionElementAt(world) : undefined;
     setContextMenu({
       anchor,
-      world: viewportToWorld(anchor, cameraRef.current),
+      world,
       key: event.timeStamp,
+      selectionHit: hit !== undefined && effectiveSelectedIds.has(hit.id),
     });
   };
   const editableSourceTagId = (() => {
@@ -5033,6 +5130,68 @@ function SpatialCanvasImpl(
     const element = elementsRef.current.find((candidate) => candidate.id === id);
     return element?.kind === "source-tag" && !isLockedElement(element) ? element.id : undefined;
   })();
+  const selectedStampElements = selectedElements.filter(isStampElement);
+  const recolorableElements = selectedStampElements.filter((element) =>
+    editableSelectedIds.has(element.id),
+  );
+  // Follow the palette currently shown for this selection in the drawing toolbar.
+  const selectionPalette =
+    combinedStyleSelection || (selectedInk.length === 0 && selectedShapes.length > 0)
+      ? shapePaletteForControls
+      : selectedInk.length > 0
+        ? inkPaletteForControls
+        : profileDrawingPalettes.pen;
+  const selectionColors = [...new Set(selectionPalette.slots.map((slot) => slot.color))];
+  const selectionMenuItems: readonly CanvasContextMenuItem[] = [
+    {
+      id: "create-stamp",
+      label: "Create temporary stamp",
+      title: "Save the selected drawings and shapes for this browser session",
+      icon: <StampIcon />,
+      disabled: selectedStampElements.length === 0 || stamps === undefined,
+      select: () => {
+        const stamp = captureCanvasStamp(
+          view.display(elementsRef.current),
+          effectiveSelectedIds,
+          randomId(),
+        );
+        if (stamp !== undefined) stamps?.capture(stamp);
+      },
+    },
+    {
+      id: "change-color",
+      label: "Change color",
+      title: "Change selected ink and shape outlines",
+      icon: (
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          aria-hidden="true"
+        >
+          <path d="m4 16 12-12 4 4L8 20H4zM12 8l4 4" />
+        </svg>
+      ),
+      disabled: recolorableElements.length === 0,
+      color: {
+        colors: selectionColors,
+        apply: (color) =>
+          onElementsChange(
+            elementsRef.current.map((element) => {
+              if (!editableSelectedIds.has(element.id)) return element;
+              if (element.kind === "ink") return { ...element, style: { ...element.style, color } };
+              if (element.kind === "shape")
+                return { ...element, style: { ...element.style, strokeColor: color } };
+              return element;
+            }),
+            false,
+          ),
+      },
+    },
+  ];
   const contextMenuItems = (world: Point): readonly CanvasContextMenuItem[] => [
     {
       id: "markdown",
@@ -5100,13 +5259,40 @@ function SpatialCanvasImpl(
           },
         ]),
   ];
+  const stampPointer =
+    pendingStampTapRef.current !== undefined && stampTouchPoint !== undefined
+      ? stampTouchPoint
+      : cursorVisible
+        ? cursorViewport
+        : undefined;
+  const stampPreviewWorld =
+    stampPointer === undefined ? undefined : viewportToWorld(stampPointer, camera);
+  const stampPreviewHit =
+    activeStamp !== undefined && stampPreviewWorld !== undefined && effectiveSelectedIds.size > 0
+      ? selectionElementAt(stampPreviewWorld)
+      : undefined;
+  const showStampPreview =
+    activeStamp !== undefined &&
+    stampPreviewWorld !== undefined &&
+    !readOnly &&
+    !isPanning &&
+    !spaceHeldRef.current &&
+    radialMenu === undefined &&
+    contextMenu === undefined &&
+    activeLayer.visible &&
+    !activeLayer.locked &&
+    elementDragRef.current === undefined &&
+    resizeDragRef.current === undefined &&
+    shapeEditDragRef.current === undefined &&
+    (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
   const contextMenuOverlay = contextMenu !== undefined && (
     <CanvasContextMenu
       key={contextMenu.key}
       menu={contextMenu}
       surfaceSize={effectiveViewportSize}
       zIndex={laserZIndex + 3}
-      items={contextMenuItems(contextMenu.world)}
+      label={contextMenu.selectionHit ? "Selected canvas elements" : "Add to canvas"}
+      items={contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)}
       onClosed={() =>
         setContextMenu((current) => (current?.key === contextMenu.key ? undefined : current))
       }
@@ -5185,6 +5371,15 @@ function SpatialCanvasImpl(
           hasGroupedSelection={hasGroupedSelection}
           editableSelectedCount={editableSelectedIds.size}
           layersOpen={layersOpen}
+          stampsOpen={stamps?.open === true}
+          onStamps={
+            stamps === undefined
+              ? undefined
+              : () => {
+                  if (stamps.open) setActiveStampId(undefined);
+                  stamps.setOpen(!stamps.open);
+                }
+          }
           layersToggleDisabled={layersOpen && recording.layerId !== undefined}
           onInsertBoard={() => insertBoard()}
           onInsertTemplate={templates === undefined ? undefined : () => requestTemplateInsert()}
@@ -5252,10 +5447,13 @@ function SpatialCanvasImpl(
           onFullscreenChange={(next) => onFullscreenChange?.(next)}
         />
       )}
-      <div className="canvas-viewport">
+      <div
+        className="canvas-viewport"
+        data-stamps-open={!presentationOnly && !readOnly && stamps?.open ? "true" : undefined}
+      >
         <div
           ref={surfaceRef}
-          className={`spatial-canvas ${pageSize === undefined ? `page-background-${pageBackground}` : "has-page-boundary"} ${fullscreen ? "is-fullscreen" : ""} ${isPanning ? "is-panning" : ""} ${radialMenu !== undefined ? "is-radial-menu-open" : ""} ${palmRejectionActive ? "is-palm-rejection" : ""} ${palmRejectionActive && touchOverrideHeld ? "is-touch-unlocked" : ""} ${readOnly ? `read-only ${tool === "laser" ? "tool-laser" : "tool-pan"}` : `tool-${tool}`}`}
+          className={`spatial-canvas ${activeStamp !== undefined ? "is-stamping" : ""} ${pageSize === undefined ? `page-background-${pageBackground}` : "has-page-boundary"} ${fullscreen ? "is-fullscreen" : ""} ${isPanning ? "is-panning" : ""} ${radialMenu !== undefined ? "is-radial-menu-open" : ""} ${palmRejectionActive ? "is-palm-rejection" : ""} ${palmRejectionActive && touchOverrideHeld ? "is-touch-unlocked" : ""} ${readOnly ? `read-only ${tool === "laser" ? "tool-laser" : "tool-pan"}` : `tool-${tool}`}`}
           style={{
             backgroundPosition:
               pageBackground === "ruled" ? `0 ${camera.y}px` : `${camera.x}px ${camera.y}px`,
@@ -5486,6 +5684,15 @@ function SpatialCanvasImpl(
             laserZIndex={laserZIndex}
           >
             {children}
+            {showStampPreview && activeStamp !== undefined && stampPreviewWorld !== undefined && (
+              <CanvasStampPlacementPreview
+                stamp={activeStamp}
+                point={stampPreviewWorld}
+                pageSize={pageSize}
+                zIndex={selectionZIndex}
+                cameraZoom={camera.zoom}
+              />
+            )}
           </CanvasElementLayer>
           {activePath?.kind === "eraser" && (
             <svg
@@ -5715,6 +5922,31 @@ function SpatialCanvasImpl(
               }}
             />
           )}
+        {!presentationOnly && !readOnly && stamps?.open && (
+          <CanvasStampsPanel
+            services={stamps}
+            activeId={activeStamp?.id}
+            theme={theme}
+            canPlace={activeLayer.visible && !activeLayer.locked}
+            onSelect={(id) => {
+              setTool("select");
+              setActiveStampId(id === activeStampId ? undefined : id);
+              if (id !== activeStampId) {
+                setSelectedIds(new Set());
+                setSelectedTextGroupId(undefined);
+              }
+              surfaceRef.current?.focus({ preventScroll: true });
+            }}
+            onClose={() => {
+              stamps.setOpen(false);
+              setActiveStampId(undefined);
+              surfaceRef.current
+                ?.closest(".spatial-canvas-frame")
+                ?.querySelector<HTMLElement>("[data-stamp-trigger]")
+                ?.focus({ preventScroll: true });
+            }}
+          />
+        )}
       </div>
     </div>
   );

@@ -226,3 +226,5 @@ export {
   type MotionSettleOptions,
   type MotionTransitionPhase,
 } from "./useMotionSettle";
+
+export type { CanvasStampServices } from "./CanvasStampsPanel";

@@ -6,6 +6,7 @@ import {
   createProjectSettingsExport,
   isAutosaveIntervalSeconds,
   isCardTemplate,
+  isCanvasStamp,
   isMarkdownTemplate,
   isLaserPointerSettings,
   isMarkdownBoxAppearance,
@@ -611,6 +612,15 @@ async function executeHierarchyCommand(
       return hierarchy.updateMarkdownBoxAppearance(requiredMarkdownBoxAppearance(body));
     case "update-markdown-color-styles":
       return hierarchy.updateMarkdownColorStyles(requiredMarkdownColorStyles(body));
+    case "save-canvas-stamp": {
+      if (!isCanvasStamp(body.stamp)) throw new Error("Invalid canvas stamp");
+      return hierarchy.saveCanvasStamp(body.stamp);
+    }
+    case "delete-canvas-stamp": {
+      const id = requiredString(body, "stampId");
+      assertId(id);
+      return hierarchy.deleteCanvasStamp(id);
+    }
     case "save-card-template":
       return hierarchy.saveCardTemplate(requiredCardTemplate(body));
     case "delete-card-template": {

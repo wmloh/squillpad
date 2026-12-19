@@ -38,6 +38,9 @@ import {
   type TrashManifest,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
+  withCanvasStamp,
+  withoutCanvasStamp,
+  type CanvasStamp,
   withCardTemplate,
   withoutCardTemplate,
   withMarkdownTemplate,
@@ -255,6 +258,32 @@ export class ProjectHierarchyService {
         settings: {
           ...notebook.settings,
           metadata: withoutMarkdownTemplate(notebook.settings.metadata, templateId),
+        },
+      });
+    });
+  }
+
+  saveCanvasStamp(stamp: CanvasStamp): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withCanvasStamp(notebook.settings.metadata, stamp),
+        },
+      });
+    });
+  }
+
+  deleteCanvasStamp(id: string): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const notebook = await this.#session.loadNotebook();
+      await this.#session.saveNotebook({
+        ...notebook,
+        settings: {
+          ...notebook.settings,
+          metadata: withoutCanvasStamp(notebook.settings.metadata, id),
         },
       });
     });

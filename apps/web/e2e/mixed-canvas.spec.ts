@@ -368,6 +368,18 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
   await page.getByRole("button", { name: "Text", exact: true }).click();
   const toolbar = page.locator(".canvas-toolbar:not(.is-fullscreen)");
   await expect(toolbar).toHaveAttribute("data-density", "full");
+  const primaryGroups = await toolbar.locator("> .canvas-toolbar-group").evaluateAll((groups) =>
+    groups.map((group) =>
+      [...group.querySelectorAll(".canvas-toolbar-label")].map((label) => label.textContent),
+    ),
+  );
+  expect(primaryGroups).toEqual([
+    ["Select", "Hand"],
+    ["Layers", "Stamps"],
+    ["Pen", "Text", "Erase", "Highlighter"],
+    ["Shapes", "More tools", "Edit"],
+    ["Undo", "Redo"],
+  ]);
   // Docked groups and the fullscreen button share one row, so their centers line up.
   const primaryCenters = await toolbar.evaluate((element) =>
     [...element.querySelectorAll<HTMLElement>(":scope > [data-toolbar-primary]")].map((item) => {

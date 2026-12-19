@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -14,6 +15,9 @@ import {
 import type {
   CanvasBounds,
   CanvasElement,
+  CanvasPageSize,
+  CanvasStamp,
+  StampElement,
   InkCanvasRecord,
   InkStyle,
   MarkdownCanvasRecord,
@@ -26,6 +30,8 @@ import {
   arrowCurve,
   countCanvasWork,
   boundsContainPoint,
+  canonicalCoordinate,
+  fitElementsOnPage,
   boxShapeCenter,
   elementBounds,
   isBoxShape,
@@ -1098,9 +1104,11 @@ export function curvedArrowSvgPath(
 function CanvasElementPreview({
   element,
   className,
+  renderTolerance = 0,
 }: {
-  readonly element: ShapeCanvasRecord;
+  readonly element: StampElement;
   readonly className: string;
+  readonly renderTolerance?: number;
 }) {
   const bounds = elementBounds(element);
   return (
@@ -1115,7 +1123,66 @@ function CanvasElementPreview({
       }}
       aria-hidden="true"
     >
-      <CanvasElementView element={element} bounds={bounds} />
+      <CanvasElementView element={element} bounds={bounds} renderTolerance={renderTolerance} />
+    </div>
+  );
+}
+
+/** Draw the saved geometry once and translate it with the current placement point. */
+const StampPlacementContents = memo(function StampPlacementContents({
+  stamp,
+  renderTolerance,
+}: {
+  readonly stamp: CanvasStamp;
+  readonly renderTolerance: number;
+}) {
+  return stamp.elements.map((element) => (
+    <CanvasElementPreview
+      key={element.id}
+      element={{ ...element, id: `stamp-preview-${stamp.id}-${element.id}` }}
+      className="canvas-stamp-placement-element"
+      renderTolerance={renderTolerance}
+    />
+  ));
+});
+
+export function CanvasStampPlacementPreview({
+  stamp,
+  point,
+  pageSize,
+  zIndex,
+  cameraZoom,
+}: {
+  readonly stamp: CanvasStamp;
+  readonly point: Point;
+  readonly pageSize: CanvasPageSize | undefined;
+  readonly zIndex: number;
+  readonly cameraZoom: number;
+}) {
+  const origin = { x: canonicalCoordinate(point.x), y: canonicalCoordinate(point.y) };
+  if (pageSize !== undefined) {
+    // Use the same common translation as the eventual paste near bounded page edges.
+    const translated = stamp.elements.map((element) => ({
+      ...element,
+      position: [
+        canonicalCoordinate(element.position[0] + origin.x),
+        canonicalCoordinate(element.position[1] + origin.y),
+      ] as const,
+    }));
+    const fitted = fitElementsOnPage(translated, pageSize);
+    const first = stamp.elements[0];
+    const placed = fitted?.[0];
+    if (first === undefined || placed === undefined) return null;
+    origin.x = placed.position[0] - first.position[0];
+    origin.y = placed.position[1] - first.position[1];
+  }
+  return (
+    <div
+      className="canvas-stamp-placement-preview"
+      aria-hidden="true"
+      style={{ transform: `translate(${origin.x}px, ${origin.y}px)`, zIndex }}
+    >
+      <StampPlacementContents stamp={stamp} renderTolerance={0.15 / Math.max(0.1, cameraZoom)} />
     </div>
   );
 }

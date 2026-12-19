@@ -876,12 +876,12 @@ describe("App canvas", () => {
     ].map(accessibleText);
     expect(docked).toEqual([
       "Select",
-      "Layers",
       "Hand",
-      "Text",
+      "Layers",
       "Pen",
-      "Highlighter",
+      "Text",
       "Erase",
+      "Highlighter",
       "Shapes",
       "More tools",
       "Edit",

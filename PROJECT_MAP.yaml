@@ -12,6 +12,7 @@ apps/:
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
+      useCanvasStamps.ts: Temporary browser-session stamps and permanent project stamp commands
       CanvasTags.tsx: Source tag add and edit, reference tag dialogs, tag jump arrivals and the Back history
       "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
       "CardTemplate{s,sDialog,FormDialog,Controls}.tsx": Project card template manager, new-card-from-template form and their board services
@@ -67,6 +68,7 @@ packages/:
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
+      canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
       bounded-canvas.ts: Page-size presets and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
@@ -101,6 +103,7 @@ packages/:
       page-persistence.ts: Ordered persistence request and response messages
   ui/:
     src/:
+      CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
       SpatialCanvas.tsx: Canvas event adapters, history integration, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
