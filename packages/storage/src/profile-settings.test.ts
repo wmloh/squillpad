@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -119,21 +119,5 @@ describe("profile settings store", () => {
       reopened.get(username)?.todo?.groups[groupId]?.tasks["00000000-0000-4000-8000-000000000002"];
     expect(task("alice")?.description).toBe("See {{tag:handbook/intro}}");
     expect(task("bob")?.description).toBe("Nothing to change");
-  });
-
-  it("loads legacy profile files with the default arrow-key pan speed", async () => {
-    const root = await temporaryDirectory("squillpad-profile-settings-");
-    await mkdir(join(root, "profiles"));
-    const legacySettings = { ...DEFAULT_PROFILE_SETTINGS };
-    delete legacySettings.keyboardPanSpeedMultiplier;
-    await writeFile(
-      join(root, "profiles", "alice.json"),
-      JSON.stringify({ schemaVersion: 1, username: "alice", settings: legacySettings }),
-      "utf8",
-    );
-
-    const store = await ProfileSettingsStore.open(root);
-
-    expect(store.get("alice")).toEqual(DEFAULT_PROFILE_SETTINGS);
   });
 });

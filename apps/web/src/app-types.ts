@@ -4,7 +4,6 @@ import type {
   CanvasLayer,
   NotebookHierarchy,
   PageManifest,
-  ProfileDrawingPalettes,
   ProfileSettings,
 } from "@squillpad/core-model";
 import type { createPageDocument, PageSyncClient } from "@squillpad/synchronization";
@@ -72,10 +71,7 @@ export interface AuthenticationStatusResponse {
   readonly projectId?: string;
   readonly profileSettingsAvailable?: boolean;
   readonly profileSettings?: ProfileSettings;
-  readonly palmRejection?: boolean;
-  readonly drawingPalettes?: ProfileDrawingPalettes;
   readonly username?: string;
-  readonly toolbarHeight?: number;
 }
 
 export type { ProjectPresenceMember } from "@squillpad/synchronization";

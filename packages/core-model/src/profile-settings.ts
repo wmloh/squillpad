@@ -102,32 +102,27 @@ export interface ProfileDrawingPreferences {
   readonly highlighter: InkStyle;
   readonly penDrawsTouchNavigates: boolean;
   readonly radialToolbarEnabled: boolean;
-  /** Shows the fullscreen canvas minimap; optional while reading settings written before it. */
-  readonly minimapEnabled?: boolean;
-  /**
-   * Moves the canvas layers panel default, minimap, touch release and layer picker to the right;
-   * optional while reading settings written before it.
-   */
-  readonly leftHandedMode?: boolean;
+  /** Shows the fullscreen canvas minimap. */
+  readonly minimapEnabled: boolean;
+  /** Moves the canvas layers panel default, minimap, touch release and layer picker to the right. */
+  readonly leftHandedMode: boolean;
   readonly eraserMode: ProfileEraserMode;
   readonly eraserWidth: number;
   readonly shape: ShapeStyle;
-  /** Optional while reading settings written before the table tool existed. */
-  readonly table?: ProfileTablePreferences;
+  readonly table: ProfileTablePreferences;
 }
 
 /** Complete profile preferences that may be synchronized and exported. */
 export interface ProfileSettings {
   readonly application: ProfileApplicationPreferences;
   readonly drawing: ProfileDrawingPreferences;
-  /** Optional while reading schema-v1 records written before this setting existed. */
-  readonly keyboardPanSpeedMultiplier?: number;
+  readonly keyboardPanSpeedMultiplier: number;
   readonly toolbarHeight: number;
   readonly palmRejection: boolean;
   readonly drawingPalettes: ProfileDrawingPalettes;
   /**
-   * The profile's favorite pages in this project, in the order they were added. Optional while
-   * reading older records; exports leave it out because page IDs belong to one project.
+   * The profile's favorite pages in this project, in the order they were added. Exports leave it
+   * out because page IDs belong to one project.
    */
   readonly favoritePageIds?: readonly string[];
   readonly homeBoardPins?: readonly HomeBoardPin[];
@@ -150,7 +145,7 @@ export interface ProfileSettingsExport {
   readonly settings: ProfileSettings;
 }
 
-/** Defaults used when migrating an existing account or initializing a new profile record. */
+/** Defaults used when initializing a new profile record. */
 export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   application: {
     theme: "dark",
@@ -168,6 +163,8 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
     },
     penDrawsTouchNavigates: true,
     radialToolbarEnabled: true,
+    minimapEnabled: false,
+    leftHandedMode: false,
     eraserMode: "stroke",
     eraserWidth: 14,
     shape: { strokeColor: "#38245f", strokeWidth: 3, fillColor: null, opacity: 1 },
@@ -226,10 +223,17 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
 
   exactKeys(
     value,
-    ["application", "drawing", "drawingPalettes", "palmRejection", "toolbarHeight"],
+    [
+      "application",
+      "drawing",
+      "drawingPalettes",
+      "palmRejection",
+      "toolbarHeight",
+      "keyboardPanSpeedMultiplier",
+    ],
     "$",
     issues,
-    ["favoritePageIds", "homeBoardPins", "keyboardPanSpeedMultiplier", "keyboardShortcuts", "todo"],
+    ["favoritePageIds", "homeBoardPins", "keyboardShortcuts", "todo"],
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -245,18 +249,16 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
   ) {
     issues.push({ path: "$.toolbarHeight", message: "must be an integer between 24 and 120" });
   }
-  if (value.keyboardPanSpeedMultiplier !== undefined) {
-    if (
-      typeof value.keyboardPanSpeedMultiplier !== "number" ||
-      !Number.isFinite(value.keyboardPanSpeedMultiplier) ||
-      value.keyboardPanSpeedMultiplier < KEYBOARD_PAN_SPEED_MULTIPLIER_MIN ||
-      value.keyboardPanSpeedMultiplier > KEYBOARD_PAN_SPEED_MULTIPLIER_MAX
-    ) {
-      issues.push({
-        path: "$.keyboardPanSpeedMultiplier",
-        message: `must be between ${KEYBOARD_PAN_SPEED_MULTIPLIER_MIN} and ${KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}`,
-      });
-    }
+  if (
+    typeof value.keyboardPanSpeedMultiplier !== "number" ||
+    !Number.isFinite(value.keyboardPanSpeedMultiplier) ||
+    value.keyboardPanSpeedMultiplier < KEYBOARD_PAN_SPEED_MULTIPLIER_MIN ||
+    value.keyboardPanSpeedMultiplier > KEYBOARD_PAN_SPEED_MULTIPLIER_MAX
+  ) {
+    issues.push({
+      path: "$.keyboardPanSpeedMultiplier",
+      message: `must be between ${KEYBOARD_PAN_SPEED_MULTIPLIER_MIN} and ${KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}`,
+    });
   }
   if (value.keyboardShortcuts !== undefined) {
     validateShortcutOverrides(value.keyboardShortcuts, "$.keyboardShortcuts", issues);
@@ -359,7 +361,7 @@ export function readFavoritePageIds(value: unknown): readonly string[] {
   return [...ids];
 }
 
-/** Resolves the arrow-key pan multiplier, including the default for older profiles. */
+/** Resolves the arrow-key pan multiplier, using the default for invalid or missing values. */
 export function readKeyboardPanSpeedMultiplier(value: unknown): number {
   if (
     typeof value !== "number" ||
@@ -452,8 +454,7 @@ function validateApplication(value: unknown, path: string, issues: ValidationIss
     issues.push({ path, message: "must be an object" });
     return;
   }
-  // Settings written while the app text scale existed may still carry it; it is ignored.
-  exactKeys(value, ["pageBackground", "theme"], path, issues, ["textScalePercent"]);
+  exactKeys(value, ["pageBackground", "theme"], path, issues);
   if (value.theme !== "light" && value.theme !== "dark") {
     issues.push({ path: `${path}.theme`, message: "must be light or dark" });
   }
@@ -482,10 +483,12 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
       "penDrawsTouchNavigates",
       "radialToolbarEnabled",
       "shape",
+      "leftHandedMode",
+      "minimapEnabled",
+      "table",
     ],
     path,
     issues,
-    ["leftHandedMode", "minimapEnabled", "table"],
   );
   if (!isDrawingTool(value.lastTool)) {
     issues.push({ path: `${path}.lastTool`, message: "must be a supported drawing tool" });
@@ -498,10 +501,10 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
   if (typeof value.radialToolbarEnabled !== "boolean") {
     issues.push({ path: `${path}.radialToolbarEnabled`, message: "must be a boolean" });
   }
-  if (value.minimapEnabled !== undefined && typeof value.minimapEnabled !== "boolean") {
+  if (typeof value.minimapEnabled !== "boolean") {
     issues.push({ path: `${path}.minimapEnabled`, message: "must be a boolean" });
   }
-  if (value.leftHandedMode !== undefined && typeof value.leftHandedMode !== "boolean") {
+  if (typeof value.leftHandedMode !== "boolean") {
     issues.push({ path: `${path}.leftHandedMode`, message: "must be a boolean" });
   }
   if (value.eraserMode !== "stroke" && value.eraserMode !== "segment") {
@@ -515,7 +518,7 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
     issues.push({ path: `${path}.eraserWidth`, message: "must be a positive finite number" });
   }
   validateShapeStyle(value.shape, `${path}.shape`, issues);
-  if (value.table !== undefined) validateTable(value.table, `${path}.table`, issues);
+  validateTable(value.table, `${path}.table`, issues);
 }
 
 function validateTable(value: unknown, path: string, issues: ValidationIssue[]): void {
@@ -619,11 +622,7 @@ function validatePalette(value: unknown, path: string, issues: ValidationIssue[]
     issues.push({ path, message: "must be a palette" });
     return;
   }
-  // `custom` is the legacy Default/Custom switch, still accepted from older profiles.
-  exactKeys(value, ["selectedIndex", "slots"], path, issues, ["custom"]);
-  if (value.custom !== undefined && typeof value.custom !== "boolean") {
-    issues.push({ path: `${path}.custom`, message: "must be a boolean" });
-  }
+  exactKeys(value, ["selectedIndex", "slots"], path, issues);
   if (
     !Array.isArray(value.slots) ||
     value.slots.length < DRAWING_PALETTE_MIN_SLOTS ||

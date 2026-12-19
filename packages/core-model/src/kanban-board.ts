@@ -949,9 +949,7 @@ export function updateBoardChecklistItem(
     if (item === undefined) return card;
     const next = { ...item, ...change };
     if (next.text === item.text && next.done === item.done) return card;
-    // Scores from older files are dropped once the subtask changes.
-    const { text, done, order } = next;
-    return { ...card, checklist: { ...card.checklist, [itemId]: { text, done, order } } };
+    return { ...card, checklist: { ...card.checklist, [itemId]: next } };
   });
 }
 

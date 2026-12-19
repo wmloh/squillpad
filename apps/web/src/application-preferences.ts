@@ -5,7 +5,6 @@ import type {
 } from "@squillpad/core-model";
 
 export const APPLICATION_PREFERENCES_KEY = "squillpad:application-preferences:v1";
-const APPLICATION_PREFERENCES_OWNER_KEY = "squillpad:application-preferences-owner:v1";
 
 export type ApplicationTheme = ProfileApplicationTheme;
 export type PageBackground = ProfilePageBackground;
@@ -25,29 +24,12 @@ export function loadApplicationPreferences(
   return loadStoredApplicationPreferences(storage, applicationPreferencesKey(profileUsername));
 }
 
-/** Loads one account's cache, migrating the legacy unscoped cache only once. */
+/** Loads one account's browser cache. */
 export function loadProfileApplicationPreferences(
-  storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+  storage: Pick<Storage, "getItem"> | undefined,
   profileUsername: string,
 ): ApplicationPreferences {
-  if (storage === undefined) return DEFAULT_APPLICATION_PREFERENCES;
-  const profileKey = applicationPreferencesKey(profileUsername);
-  try {
-    if (storage.getItem(profileKey) !== null) {
-      if (storage.getItem(APPLICATION_PREFERENCES_OWNER_KEY) === null) {
-        storage.setItem(APPLICATION_PREFERENCES_OWNER_KEY, profileUsername);
-      }
-      return loadStoredApplicationPreferences(storage, profileKey);
-    }
-    const owner = storage.getItem(APPLICATION_PREFERENCES_OWNER_KEY);
-    if (owner !== null && owner !== profileUsername) return DEFAULT_APPLICATION_PREFERENCES;
-    const legacy = loadStoredApplicationPreferences(storage, APPLICATION_PREFERENCES_KEY);
-    storage.setItem(APPLICATION_PREFERENCES_OWNER_KEY, profileUsername);
-    storage.setItem(profileKey, JSON.stringify(legacy));
-    return legacy;
-  } catch {
-    return DEFAULT_APPLICATION_PREFERENCES;
-  }
+  return loadApplicationPreferences(storage, profileUsername);
 }
 
 /** Stores application preferences in the optional account-specific browser cache. */

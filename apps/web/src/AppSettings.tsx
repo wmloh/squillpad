@@ -15,6 +15,7 @@ import {
   type AutosaveIntervalSeconds,
   type LaserPointerSettings,
   type MarkdownBoxAppearance,
+  type ProfileApplicationTheme,
 } from "@squillpad/core-model";
 import {
   ANIMATED_MENU_CLOSE,
@@ -39,8 +40,7 @@ const PAGE_BACKGROUND_OPTIONS = [
   { value: "ruled", label: "Ruled" },
   { value: "grid", label: "Grid" },
 ] as const;
-const AUTOSAVE_NOTE =
-  "Used only while LAN sharing is off. With sharing on, changes save at once.";
+const AUTOSAVE_NOTE = "Used only while LAN sharing is off. With sharing on, changes save at once.";
 
 export interface AppSettingsProps {
   readonly detailsRef: RefObject<HTMLDetailsElement | null>;
@@ -53,6 +53,7 @@ export interface AppSettingsProps {
   readonly palmRejection: boolean;
   readonly canvasToolbarHeightDraft: string;
   readonly authenticatedUsername: string | undefined;
+  readonly applicationTheme: ProfileApplicationTheme;
   readonly applicationPageBackground: "blank" | "ruled" | "grid";
   readonly hostSession: boolean;
   readonly lanHostingEnabled: boolean;
@@ -93,6 +94,7 @@ export function AppSettings({
   palmRejection,
   canvasToolbarHeightDraft,
   authenticatedUsername,
+  applicationTheme,
   applicationPageBackground,
   hostSession,
   lanHostingEnabled,
@@ -455,7 +457,7 @@ export function AppSettings({
           )}
         </section>
         <footer className="settings-help">
-          <HelpGuides />
+          <HelpGuides theme={applicationTheme} />
         </footer>
       </div>
     </details>
@@ -550,11 +552,11 @@ function SettingsGroup({
   );
 }
 
-export function HelpGuides() {
+export function HelpGuides({ theme }: { readonly theme: ProfileApplicationTheme }) {
   return (
     <a
       className="settings-guide-link"
-      href="./docs.html"
+      href={`./docs.html?theme=${theme}`}
       target="_blank"
       rel="noopener noreferrer"
       title="Open the full guide in a new tab"

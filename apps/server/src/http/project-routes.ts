@@ -24,7 +24,7 @@ import {
   type CanvasRecord,
   type CanvasLayer,
   type LaserPointerSettings,
-  type MarkdownBoxAppearanceInput,
+  type MarkdownBoxAppearance,
   type MarkdownColorStyleLibrary,
   type NotebookHierarchy,
   type ProjectSettingsExport,
@@ -673,10 +673,10 @@ function requiredProjectSettingsExport(body: JsonBody): ProjectSettingsExport {
   return body.export;
 }
 
-function requiredMarkdownBoxAppearance(body: JsonBody): MarkdownBoxAppearanceInput {
+function requiredMarkdownBoxAppearance(body: JsonBody): MarkdownBoxAppearance {
   const appearance = {
     opacity: body.opacity,
-    ...(body.fontSize === undefined ? {} : { fontSize: body.fontSize }),
+    fontSize: body.fontSize,
   };
   if (!isMarkdownBoxAppearance(appearance)) {
     throw new Error(

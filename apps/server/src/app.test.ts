@@ -370,9 +370,9 @@ describe("host server", () => {
     const response = await fetch(`${base}/api/hierarchy`);
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual(conflict);
-    const legacyPreferences = await fetch(`${base}/api/auth/preferences`, { method: "POST" });
-    expect(legacyPreferences.status).toBe(409);
-    expect(await legacyPreferences.json()).toEqual(conflict);
+    const profilePreferences = await fetch(`${base}/api/profile/settings`, { method: "PUT" });
+    expect(profilePreferences.status).toBe(409);
+    expect(await profilePreferences.json()).toEqual(conflict);
   });
 
   it("authorizes a manual save only for the local host connection", async () => {
@@ -406,7 +406,11 @@ describe("host server", () => {
   it("registers with the host token and later authenticates with username and password", async () => {
     const project = await disposableProject();
     const token = "t".repeat(43);
-    const authentication = await AuthenticationService.open(project.root, token);
+    const authentication = await AuthenticationService.open(
+      project.root,
+      token,
+      await ProfileSettingsStore.open(project.root),
+    );
     const base = await startServer({
       authentication,
       authenticate: (credential) => authentication.acceptsCredential(credential),
@@ -437,11 +441,6 @@ describe("host server", () => {
     const cookie = await registerProfile(base, token, "reader");
     expect(cookie).toMatch(/^squillpad_session=/);
     const profile = { cookie };
-    const savePreference = async (preference: Record<string, unknown>) => {
-      const response = await postJson(`${base}/api/auth/preferences`, preference, profile);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(preference);
-    };
     const slots = (widths: readonly number[], opacities: readonly number[]) =>
       widths.map((width, index) => ({
         color: `#${String(index + 1).repeat(6)}`,
@@ -450,31 +449,35 @@ describe("host server", () => {
       }));
     const drawingPalettes = {
       pen: {
-        custom: true,
         selectedIndex: 1,
         slots: slots([2, 3, 4, 5, 6, 7], [1, 0.9, 0.8, 0.7, 0.6, 0.5]),
       },
       highlighter: {
-        custom: false,
         selectedIndex: 0,
         slots: slots([10, 10, 10, 10, 10, 10], Array<number>(6).fill(0.35)),
       },
       shape: {
-        custom: false,
         selectedIndex: 0,
         slots: slots([3, 3, 3, 3, 3, 3], Array<number>(6).fill(1)),
       },
     };
-    await savePreference({ toolbarHeight: 68 });
-    await savePreference({ palmRejection: true });
-    await savePreference({ drawingPalettes });
+    const settings = {
+      ...DEFAULT_PROFILE_SETTINGS,
+      toolbarHeight: 68,
+      palmRejection: true,
+      drawingPalettes,
+    };
+    const response = await fetch(`${base}/api/profile/settings`, {
+      method: "PUT",
+      headers: { ...profile, "content-type": "application/json" },
+      body: JSON.stringify({ settings }),
+    });
+    expect(response.status).toBe(200);
     expect(
       await (await fetch(`${base}/api/auth/status`, { headers: profile })).json(),
     ).toMatchObject({
       username: "reader",
-      toolbarHeight: 68,
-      palmRejection: true,
-      drawingPalettes,
+      profileSettings: settings,
     });
     expect((await fetch(`${base}/api/hierarchy`, { headers: profile })).status).toBe(200);
     expect(await (await fetch(`${base}/api/notebook-health`, { headers: profile })).json()).toEqual(

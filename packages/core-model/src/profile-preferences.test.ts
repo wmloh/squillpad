@@ -15,14 +15,13 @@ function palettes(): ProfileDrawingPalettes {
   }));
   return {
     pen: { selectedIndex: 0, slots },
-    // Profiles saved before palettes became editable lists still carry the legacy switch.
-    highlighter: { custom: true, selectedIndex: 2, slots },
+    highlighter: { selectedIndex: 2, slots },
     shape: { selectedIndex: 0, slots: slots.slice(0, 1) },
   };
 }
 
 describe("profile drawing palettes", () => {
-  it("accepts palettes of one to the maximum number of slots, with or without the legacy switch", () => {
+  it("accepts palettes of one to the maximum number of slots", () => {
     const value = palettes();
     const full = Array.from({ length: DRAWING_PALETTE_MAX_SLOTS }, () => value.pen.slots[0]!);
     expect(isProfileDrawingPalettes(value)).toBe(true);

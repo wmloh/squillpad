@@ -11,7 +11,6 @@ import {
   type TodoData,
   isProfileSettings,
   isProfileUsername,
-  readKeyboardPanSpeedMultiplier,
   PROFILE_SETTINGS_SCHEMA_VERSION,
   serializeCanonicalJson,
   validateProfileSettingsRecord,
@@ -340,7 +339,7 @@ function mergeProfileSettings(
       pen: { ...current.drawing.pen, ...imported.drawing.pen },
       highlighter: { ...current.drawing.highlighter, ...imported.drawing.highlighter },
       shape: { ...current.drawing.shape, ...imported.drawing.shape },
-      ...optionalTable(imported.drawing.table ?? current.drawing.table),
+      table: { ...imported.drawing.table },
     },
     drawingPalettes: {
       ...current.drawingPalettes,
@@ -360,12 +359,6 @@ function optionalFavorites(
   return favoritePageIds === undefined ? {} : { favoritePageIds: [...favoritePageIds] };
 }
 
-function optionalTable(
-  table: ProfileSettings["drawing"]["table"],
-): Pick<ProfileSettings["drawing"], "table"> {
-  return table === undefined ? {} : { table: { ...table } };
-}
-
 function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
   return {
     ...settings,
@@ -375,14 +368,13 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       pen: { ...settings.drawing.pen },
       highlighter: { ...settings.drawing.highlighter },
       shape: { ...settings.drawing.shape },
-      ...optionalTable(settings.drawing.table),
+      table: { ...settings.drawing.table },
     },
     drawingPalettes: {
       pen: clonePalette(settings.drawingPalettes.pen),
       highlighter: clonePalette(settings.drawingPalettes.highlighter),
       shape: clonePalette(settings.drawingPalettes.shape),
     },
-    keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
     ...optionalFavorites(settings.favoritePageIds),
     ...(settings.todo === undefined ? {} : { todo: structuredClone(settings.todo) }),
     ...(settings.homeBoardPins === undefined

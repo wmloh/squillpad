@@ -260,6 +260,7 @@ function appSettingsProps(hostSession: boolean): AppSettingsProps {
     palmRejection: false,
     canvasToolbarHeightDraft: "44",
     authenticatedUsername: "owner",
+    applicationTheme: "dark",
     applicationPageBackground: "grid",
     hostSession,
     passwordsRequired: true,
@@ -482,11 +483,11 @@ describe("App session and chrome", () => {
   });
 
   it("links Guide to the full guide in a new tab without opener access", () => {
-    const link = [...staticDom(<HelpGuides />).querySelectorAll("a")].find(
+    const link = [...staticDom(<HelpGuides theme="dark" />).querySelectorAll("a")].find(
       (anchor) => anchor.textContent === "Guide",
     );
 
-    expect(link?.getAttribute("href")).toBe("./docs.html");
+    expect(link?.getAttribute("href")).toBe("./docs.html?theme=dark");
     expect(link?.target).toBe("_blank");
     expect(link?.rel).toBe("noopener noreferrer");
   });
@@ -1100,8 +1101,6 @@ describe("App canvas", () => {
         selectedIndex: 8,
         slots: [...DEFAULT_PROFILE_DRAWING_PALETTES.pen.slots, extra, extra, extra],
       },
-      // A profile saved before palettes became lists still loads.
-      shape: { ...DEFAULT_PROFILE_DRAWING_PALETTES.shape, custom: true },
     };
     const canvas = (
       <SpatialCanvas pageId={PAGE_ID} profileDrawingPalettes={palettes} elements={[]} />

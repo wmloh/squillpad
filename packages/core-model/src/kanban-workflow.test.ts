@@ -15,7 +15,6 @@ import {
   setBoardDoneColumn,
   toggleBoardCardLabel,
   updateBoardCardComment,
-  updateBoardChecklistItem,
   orderedBoardChecklist,
 } from "./kanban-board.js";
 import {
@@ -171,40 +170,21 @@ describe("Kanban board workflow", () => {
     expect(validateCanvasRecord(inserted).success).toBe(true);
   });
 
-  it("migrates legacy scores, round-trips comments and ignores old subtask scores", () => {
+  it("round-trips current card scores, checklist and comments", () => {
     const { record, ids, columns } = board();
     const cardId = ids["Write spec"]!;
     const pageId = nextId();
-    const legacy = {
+    const scored = {
       ...record,
       cards: {
         ...record.cards,
-        [cardId]: { ...record.cards[cardId], estimate: 12.5, priority: "high", pageId },
+        [cardId]: { ...record.cards[cardId], estimate: 5, priority: "5", pageId },
       },
     };
-    const valid = validateCanvasRecord(legacy);
+    const valid = validateCanvasRecord(scored);
     if (!valid.success || valid.data.kind !== "board") throw new Error("Expected a valid board");
     expect(valid.data.cards[cardId]).toMatchObject({ priority: "5", estimate: 5 });
 
-    // Subtask scores from older files still load, are not exported and drop on the next edit.
-    const [subtaskId, subtask] = orderedBoardChecklist(valid.data.cards[cardId]!)[0]!;
-    const scored = {
-      ...valid.data,
-      cards: {
-        ...valid.data.cards,
-        [cardId]: {
-          ...valid.data.cards[cardId]!,
-          checklist: { [subtaskId]: { ...subtask, priority: "2", effort: 4 } },
-        },
-      },
-    };
-    const reloaded = validateCanvasRecord(scored);
-    if (!reloaded.success || reloaded.data.kind !== "board") throw new Error("Expected a board");
-    const withScore = reloaded.data;
-    expect(
-      updateBoardChecklistItem(withScore, cardId, subtaskId, { done: true }).cards[cardId]!
-        .checklist![subtaskId],
-    ).toEqual({ text: subtask.text, done: true, order: subtask.order });
     const commentId = nextId();
     const comment = {
       author: "ada",
@@ -213,7 +193,7 @@ describe("Kanban board workflow", () => {
       source: "Status with **Markdown** and @{sam}",
     };
     const withComment = updateBoardCardComment(
-      withScore,
+      valid.data,
       cardId,
       commentId,
       comment.authorId,
@@ -238,8 +218,8 @@ describe("Kanban board workflow", () => {
       pageId,
       comments: { [commentId]: comment },
     });
-    expect(orderedBoardChecklist(restored.cards[restoredId]!)[0]?.[1]).not.toHaveProperty(
-      "priority",
+    expect(orderedBoardChecklist(restored.cards[restoredId]!)[0]?.[1].text).toBe(
+      orderedBoardChecklist(valid.data.cards[cardId]!)[0]?.[1].text,
     );
   });
 

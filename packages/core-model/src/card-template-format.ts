@@ -1,8 +1,4 @@
-import {
-  boardEffortScore,
-  boardPriorityScore,
-  type BoardCardPriority,
-} from "./canonical-format.js";
+import type { BoardCardPriority } from "./canonical-format.js";
 import { isHexColor } from "./value-normalization.js";
 
 /*
@@ -462,45 +458,9 @@ export function isCardRuleCondition(
   }
 }
 
-/** Reads current and legacy project templates through the same validation boundary. */
+/** Reads a validated project card template. */
 export function parseCardTemplate(value: unknown): CardTemplate | undefined {
-  if (isCardTemplate(value)) return value;
-  if (!isRecord(value) || !isRecord(value.builtins) || !Array.isArray(value.rules))
-    return undefined;
-  const builtins = { ...value.builtins };
-  if (isRecord(builtins.priority)) {
-    const priority = builtins.priority;
-    builtins.priority = {
-      ...priority,
-      ...(priority.default === undefined
-        ? {}
-        : {
-            default: boardPriorityScore(priority.default) ?? priority.default,
-          }),
-      ...(Array.isArray(priority.allowed)
-        ? {
-            allowed: priority.allowed.map((item: unknown) => boardPriorityScore(item) ?? item),
-          }
-        : {}),
-    };
-  }
-  if (isRecord(builtins.estimate) && builtins.estimate.default !== undefined) {
-    builtins.estimate = {
-      ...builtins.estimate,
-      default: boardEffortScore(builtins.estimate.default) ?? builtins.estimate.default,
-    };
-  }
-  const condition = (item: unknown) =>
-    isRecord(item) && item.subject === "priority" && item.value !== undefined
-      ? { ...item, value: boardPriorityScore(item.value) ?? item.value }
-      : item;
-  const rules = value.rules.map((rule: unknown) =>
-    isRecord(rule) && Array.isArray(rule.conditions)
-      ? { ...rule, conditions: rule.conditions.map(condition), deny: condition(rule.deny) }
-      : rule,
-  );
-  const migrated = { ...value, builtins, rules };
-  return isCardTemplate(migrated) ? migrated : undefined;
+  return isCardTemplate(value) ? value : undefined;
 }
 
 export function isCardTemplate(value: unknown): value is CardTemplate {

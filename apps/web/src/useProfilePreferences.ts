@@ -85,15 +85,9 @@ export function useProfilePreferences({
   useEffect(() => invalidateProfileSession, [invalidateProfileSession]);
 
   const applyProfileSettings = useCallback((settings: ProfileSettings) => {
-    // Copy only current fields so a retired setting in older profiles is dropped on next save.
-    setApplicationPreferences({
-      theme: settings.application.theme,
-      pageBackground: settings.application.pageBackground,
-    });
+    setApplicationPreferences(settings.application);
     setDrawingPreferences(settings.drawing);
-    setKeyboardPanSpeedMultiplier(
-      readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
-    );
+    setKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier);
     setKeyboardShortcuts(resolveShortcutBindings(settings.keyboardShortcuts));
     setPalmRejection(settings.palmRejection);
     setProfileDrawingPalettes(normalizeProfileDrawingPalettes(settings.drawingPalettes));
@@ -132,11 +126,9 @@ export function useProfilePreferences({
         setDrawingPreferences(cachedDrawing);
         setKeyboardPanSpeedMultiplier(DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER);
         setKeyboardShortcuts(resolveShortcutBindings(undefined));
-        setPalmRejection(status?.palmRejection ?? false);
-        setProfileDrawingPalettes(normalizeProfileDrawingPalettes(status?.drawingPalettes));
-        setCanvasToolbarHeight(
-          clampCanvasToolbarHeight(status?.toolbarHeight ?? DEFAULT_CANVAS_TOOLBAR_HEIGHT),
-        );
+        setPalmRejection(false);
+        setProfileDrawingPalettes(normalizeProfileDrawingPalettes(undefined));
+        setCanvasToolbarHeight(DEFAULT_CANVAS_TOOLBAR_HEIGHT);
         setFavoritePageIds([]);
         setHomeBoardPins([]);
       }

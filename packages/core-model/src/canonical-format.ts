@@ -211,17 +211,12 @@ export const BOARD_CARD_PRIORITIES = ["1", "2", "3", "4", "5"] as const;
 export type BoardCardPriority = (typeof BOARD_CARD_PRIORITIES)[number];
 
 export function boardPriorityScore(value: unknown): BoardCardPriority | undefined {
-  if (value === "low") return "1";
-  if (value === "medium") return "3";
-  if (value === "high") return "5";
   return BOARD_CARD_PRIORITIES.find((score) => score === value);
 }
 
-/** Preserves legacy estimates by rounding and clamping them to the current scale. */
+/** Reads a current effort score. */
 export function boardEffortScore(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 9999
-    ? Math.max(1, Math.min(5, Math.round(value)))
-    : undefined;
+  return isIntegerInRange(value, 1, 5) ? value : undefined;
 }
 
 export const BOARD_COMMENT_TEXT_MAX = 20_000;
@@ -270,7 +265,7 @@ export interface BoardCard {
   readonly checklist?: Readonly<Record<string, BoardChecklistItem>>;
   /** Accent color as six-digit hexadecimal. */
   readonly color?: string;
-  /** Effort score. The persisted key is retained for existing notebooks and templates. */
+  /** Effort score from 1 to 5. */
   readonly estimate?: number;
   readonly comments?: Readonly<Record<string, BoardCardComment>>;
   /** The card has Markdown notes stored like a Markdown block, under the card's ID. */
@@ -583,23 +578,6 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       path: "$.kind",
       message: "must be markdown, image, ink, shape, board, source-tag, or tag-reference",
     });
-  }
-  if (issues.length === 0 && value.kind === "board") {
-    const board = value as unknown as BoardCanvasRecord;
-    let cards: Record<string, BoardCard> | undefined;
-    for (const [id, card] of Object.entries(board.cards)) {
-      const priority = boardPriorityScore(card.priority);
-      const estimate = boardEffortScore(card.estimate);
-      if (priority === card.priority && estimate === card.estimate) continue;
-      cards ??= { ...board.cards };
-      const { priority: _priority, estimate: _estimate, ...rest } = card;
-      cards[id] = {
-        ...rest,
-        ...(priority === undefined ? {} : { priority }),
-        ...(estimate === undefined ? {} : { estimate }),
-      };
-    }
-    if (cards !== undefined) return result<CanvasRecord>({ ...board, cards }, issues);
   }
   return result<CanvasRecord>(value, issues);
 }
@@ -1134,20 +1112,7 @@ function boardChecklist(value: unknown, path: string, issues: ValidationIssue[])
   for (const [id, item] of boardEntries(value, path, BOARD_CHECKLIST_MAX, issues)) {
     if (item === undefined) continue;
     const itemPath = `${path}.${id}`;
-    // Subtasks no longer have scores; older files may still carry them, and they are ignored.
-    exactKeys(item, ["done", "order", "text"], itemPath, issues, ["priority", "effort"]);
-    if (
-      item.priority !== undefined &&
-      !BOARD_CARD_PRIORITIES.includes(item.priority as BoardCardPriority)
-    ) {
-      issues.push({
-        path: `${itemPath}.priority`,
-        message: "must be a priority score from 1 to 5",
-      });
-    }
-    if (item.effort !== undefined && !isIntegerInRange(item.effort, 1, 5)) {
-      issues.push({ path: `${itemPath}.effort`, message: "must be an integer from 1 to 5" });
-    }
+    exactKeys(item, ["done", "order", "text"], itemPath, issues);
     boardText(item.text, `${itemPath}.text`, issues);
     boardOrderKey(item.order, `${itemPath}.order`, issues);
     if (typeof item.done !== "boolean")

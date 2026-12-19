@@ -4,7 +4,6 @@ import {
   canvasControlSide,
   dropLayersPanel,
   LAYERS_PANEL_LAYOUT_KEY,
-  LEGACY_LAYERS_PANEL_LAYOUT_KEY,
   readLayersPanelLayout,
   resolveLayersPanelDock,
   writeLayersPanelLayout,
@@ -38,16 +37,6 @@ describe("layers panel layout", () => {
     expect(readLayersPanelLayout(storage)).toEqual({ dock: "default", collapsed: false });
     storage.stored.set(LAYERS_PANEL_LAYOUT_KEY, "not json");
     expect(readLayersPanelLayout(storage)).toEqual({ dock: "default", collapsed: false });
-  });
-
-  it("treats an old right dock as the default side and keeps other old placements", () => {
-    const storage = memoryStorage();
-    storage.stored.set(LEGACY_LAYERS_PANEL_LAYOUT_KEY, '{"dock":"right","collapsed":true}');
-    expect(readLayersPanelLayout(storage)).toEqual({ dock: "default", collapsed: true });
-    storage.stored.set(LEGACY_LAYERS_PANEL_LAYOUT_KEY, '{"dock":"left","collapsed":false}');
-    expect(readLayersPanelLayout(storage)).toEqual({ dock: "left", collapsed: false });
-    writeLayersPanelLayout({ dock: "right", collapsed: false }, storage);
-    expect(readLayersPanelLayout(storage)).toEqual({ dock: "right", collapsed: false });
   });
 
   it("resolves the default dock to the control side of the handedness", () => {

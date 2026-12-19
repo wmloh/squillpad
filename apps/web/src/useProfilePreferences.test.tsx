@@ -12,7 +12,8 @@ import { useProfilePreferences } from "./useProfilePreferences";
 const noop = () => undefined;
 const update = (callback: () => void) => act(() => Promise.resolve().then(callback));
 // Each distinct theme and page background pair tags one write in the sequence below.
-const tag = ({ theme, pageBackground }: ProfileApplicationPreferences) => `${theme}/${pageBackground}`;
+const tag = ({ theme, pageBackground }: ProfileApplicationPreferences) =>
+  `${theme}/${pageBackground}`;
 const LOCAL = { theme: "light", pageBackground: "blank" } as const;
 const FIRST_SIGN_IN = { theme: "light", pageBackground: "ruled" } as const;
 const FIRST_EDIT = { theme: "dark", pageBackground: "blank" } as const;
@@ -32,8 +33,6 @@ it("keeps local preferences account-scoped and drops queued writes and retries f
       settings: ProfileSettings;
       expectedUsername: string;
     };
-    // A retired setting carried by an older profile is not written back.
-    expect(settings.application).not.toHaveProperty("textScalePercent");
     const written = tag(settings.application);
     dispatched.push(written);
     expect(expectedUsername).toBe(written === tag(SECOND_SIGN_IN) ? "second" : "first");
@@ -67,7 +66,7 @@ it("keeps local preferences account-scoped and drops queued writes and retries f
         profileSettingsAvailable: true,
         profileSettings: {
           ...DEFAULT_PROFILE_SETTINGS,
-          application: { ...application, textScalePercent: 110 } as ProfileApplicationPreferences,
+          application,
         },
       });
     });

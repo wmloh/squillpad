@@ -19,7 +19,6 @@ import {
   normalizeProfileDrawingPalettes,
   SHAPE_WIDTH_MAX,
   saveDrawingPreferences,
-  tablePreferences,
 } from "./drawing-preferences";
 import { clampInkWidth, clampShapeWidth } from "./drawing-limits";
 
@@ -45,9 +44,6 @@ describe("drawing preferences", () => {
     });
     expect(switchedOn.minimapEnabled).toBe(true);
     expect(switchedOn.leftHandedMode).toBe(true);
-    const older = load({ radialToolbarEnabled: false });
-    expect(older.minimapEnabled).toBe(false);
-    expect(older.leftHandedMode).toBe(false);
   });
 
   it("enables the fullscreen radial toolbar by default", () => {
@@ -78,11 +74,6 @@ describe("drawing preferences", () => {
 
   it("falls back safely for malformed stored data", () => {
     expect(loadDrawingPreferences({ getItem: () => "not json" })).toBe(DEFAULT_DRAWING_PREFERENCES);
-  });
-
-  it("migrates the retired standalone lasso tool to Select", () => {
-    const stored = JSON.stringify({ ...DEFAULT_DRAWING_PREFERENCES, lastTool: "lasso" });
-    expect(loadDrawingPreferences({ getItem: () => stored }).lastTool).toBe("select");
   });
 
   it("clamps persisted ink widths to each tool's slider range", () => {
@@ -135,9 +126,7 @@ describe("drawing preferences", () => {
     expect(loadDrawingPreferences({ getItem: () => stored }).shape.strokeWidth).toBe(2);
   });
 
-  it("clamps saved table settings and defaults them for older profiles", () => {
-    const { table: _table, ...older } = DEFAULT_DRAWING_PREFERENCES;
-    expect(tablePreferences(older)).toEqual(DEFAULT_DRAWING_PREFERENCES.table);
+  it("clamps saved table settings", () => {
     const stored = JSON.stringify({
       ...DEFAULT_DRAWING_PREFERENCES,
       table: { rows: 99, columns: 0, gap: 12.4, border: "rounded", cornerRadius: 1, extra: 1 },
@@ -163,32 +152,19 @@ describe("drawing preferences", () => {
     expect(DEFAULT_PROFILE_DRAWING_PALETTES.shape.slots[0]?.opacity).toBe(1);
   });
 
-  it("normalizes profile palette widths and drops the legacy custom switch", () => {
-    type MutablePalette = { custom: boolean; selectedIndex: number; slots: { width: number }[] };
+  it("normalizes profile palette widths", () => {
+    type MutablePalette = { selectedIndex: number; slots: { width: number }[] };
     const stored = JSON.parse(JSON.stringify(DEFAULT_PROFILE_DRAWING_PALETTES)) as {
       pen: MutablePalette;
       highlighter: MutablePalette;
     };
-    stored.pen.custom = true;
     stored.pen.selectedIndex = 4;
     stored.pen.slots[4]!.width = 90;
     stored.highlighter.slots[2]!.width = 9;
     const normalized = normalizeProfileDrawingPalettes(stored);
-    expect(normalized.pen).not.toHaveProperty("custom");
     expect(normalized.pen.selectedIndex).toBe(4);
     expect(normalized.pen.slots[4]?.width).toBe(INK_WIDTH_MAX);
     expect(normalized.highlighter.slots[2]?.width).toBe(HIGHLIGHTER_WIDTH_MIN);
-  });
-
-  it("shows the built-in colors for palettes saved in the legacy default mode", () => {
-    const hidden = { color: "#123456", width: 7, opacity: 0.5 };
-    const stored = {
-      ...DEFAULT_PROFILE_DRAWING_PALETTES,
-      pen: { custom: false, selectedIndex: 3, slots: [hidden, hidden, hidden, hidden] },
-    };
-    const normalized = normalizeProfileDrawingPalettes(stored);
-    expect(normalized.pen.slots).toEqual(DEFAULT_PROFILE_DRAWING_PALETTES.pen.slots);
-    expect(normalized.pen.selectedIndex).toBe(3);
   });
 
   it("adds, removes and bounds palette colors while keeping a sensible selection", () => {
@@ -215,18 +191,14 @@ describe("drawing preferences", () => {
     ).toEqual(full);
   });
 
-  it("keeps account caches isolated while migrating the old cache once", () => {
-    const values = new Map<string, string>([
-      [
-        DRAWING_PREFERENCES_KEY,
-        JSON.stringify({ ...DEFAULT_DRAWING_PREFERENCES, lastTool: "pen" }),
-      ],
-    ]);
+  it("keeps account caches isolated", () => {
+    const values = new Map<string, string>();
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
     };
 
+    saveDrawingPreferences({ ...DEFAULT_DRAWING_PREFERENCES, lastTool: "pen" }, storage, "alice");
     expect(loadProfileDrawingPreferences(storage, "alice").lastTool).toBe("pen");
     expect(loadProfileDrawingPreferences(storage, "bob")).toBe(DEFAULT_DRAWING_PREFERENCES);
   });

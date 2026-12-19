@@ -366,7 +366,6 @@ describe("session canvas history", () => {
     const history = new CanvasHistory();
     const customPen = {
       ...canvasInitial.profileDrawingPalettes.pen,
-      custom: true,
       slots: canvasInitial.profileDrawingPalettes.pen.slots.map((slot, index) =>
         index === 0 ? { ...slot, color: "#ff0000" } : slot,
       ),

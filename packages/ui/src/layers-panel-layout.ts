@@ -20,9 +20,6 @@ export interface LayersPanelLayout {
 }
 
 export const LAYERS_PANEL_LAYOUT_KEY = "squillpad:layers-panel-layout:v2";
-/** Layouts saved before the panel defaulted to the control side; "right" there was the default. */
-export const LEGACY_LAYERS_PANEL_LAYOUT_KEY = "squillpad:layers-panel-layout:v1";
-
 /** A drop this close to a side edge of the canvas docks the panel to that side. */
 export const LAYERS_PANEL_DOCK_DISTANCE = 48;
 
@@ -44,7 +41,7 @@ export function resolveLayersPanelDock(
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-function parseLayout(raw: string | null, legacy: boolean): LayersPanelLayout | undefined {
+function parseLayout(raw: string | null): LayersPanelLayout | undefined {
   const value: unknown = JSON.parse(raw ?? "null");
   if (typeof value !== "object" || value === null) return undefined;
   const record = value as Record<string, unknown>;
@@ -54,7 +51,7 @@ function parseLayout(raw: string | null, legacy: boolean): LayersPanelLayout | u
   const top = position?.top;
   if (record.dock === "float" && finite(left) && finite(top))
     return { dock: "float", position: { left, top }, collapsed };
-  if (record.dock === "left" || (!legacy && record.dock === "right")) {
+  if (record.dock === "left" || record.dock === "right") {
     const edgeTop = record.top;
     return finite(edgeTop) && edgeTop >= 0
       ? { dock: record.dock, top: edgeTop, collapsed }
@@ -66,11 +63,8 @@ function parseLayout(raw: string | null, legacy: boolean): LayersPanelLayout | u
 /** Reads the saved layout, ignoring malformed or unavailable storage. */
 export function readLayersPanelLayout(storage?: Pick<Storage, "getItem">): LayersPanelLayout {
   try {
-    const current = storage?.getItem(LAYERS_PANEL_LAYOUT_KEY) ?? null;
-    if (current !== null) return parseLayout(current, false) ?? DEFAULT_LAYERS_PANEL_LAYOUT;
     return (
-      parseLayout(storage?.getItem(LEGACY_LAYERS_PANEL_LAYOUT_KEY) ?? null, true) ??
-      DEFAULT_LAYERS_PANEL_LAYOUT
+      parseLayout(storage?.getItem(LAYERS_PANEL_LAYOUT_KEY) ?? null) ?? DEFAULT_LAYERS_PANEL_LAYOUT
     );
   } catch {
     return DEFAULT_LAYERS_PANEL_LAYOUT;

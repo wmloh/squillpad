@@ -1541,6 +1541,7 @@ export function App() {
           palmRejection,
           canvasToolbarHeightDraft,
           authenticatedUsername,
+          applicationTheme: applicationPreferences.theme,
           applicationPageBackground: applicationPreferences.pageBackground,
           hostSession,
           lanHostingEnabled: readLanHostingEnabled(hierarchy.notebook.settings.metadata),

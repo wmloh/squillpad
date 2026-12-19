@@ -5,7 +5,6 @@ import type { CanonicalMetadata } from "./canonical-format.js";
 import {
   AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  DEFAULT_MARKDOWN_CODE_BACKGROUND_COLORS,
   DEFAULT_LASER_POINTER_SETTINGS,
   DEFAULT_MARKDOWN_BOX_APPEARANCE,
   DEFAULT_MARKDOWN_FONT_SIZE,
@@ -17,7 +16,6 @@ import {
   isMarkdownBoxAppearance,
   isMarkdownColorStyleLibrary,
   isSynchronizedInkColors,
-  MARKDOWN_BOX_APPEARANCE_METADATA_KEY,
   SECTION_COLOR_METADATA_KEY,
   isAutosaveIntervalSeconds,
   isSectionColor,
@@ -125,14 +123,14 @@ const validations: readonly {
     check: () => isSynchronizedInkColors({ pen: "blue", highlighter: "#60a5fa" }),
   },
   {
-    name: "Markdown appearance without a font size",
+    name: "Markdown appearance with a font size",
     valid: true,
-    check: () => isMarkdownBoxAppearance({ opacity: 0.5 }),
+    check: () => isMarkdownBoxAppearance({ opacity: 0.5, fontSize: 20 }),
   },
   {
     name: "Markdown appearance above full opacity",
     valid: false,
-    check: () => isMarkdownBoxAppearance({ opacity: 2 }),
+    check: () => isMarkdownBoxAppearance({ opacity: 2, fontSize: 20 }),
   },
   {
     name: "a complete style library",
@@ -205,69 +203,10 @@ describe("project preferences", () => {
     expect(withSectionColor(metadata, undefined)).toEqual({ existing: "yes" });
   });
 
-  it("fills the default font size into older Markdown appearance records", () => {
-    expect(DEFAULT_MARKDOWN_BOX_APPEARANCE).toEqual({ opacity: 0.4, fontSize: 16 });
-    expect(
-      readMarkdownBoxAppearance({ [MARKDOWN_BOX_APPEARANCE_METADATA_KEY]: { opacity: 0.5 } }),
-    ).toEqual({ opacity: 0.5, fontSize: DEFAULT_MARKDOWN_FONT_SIZE });
-  });
-
-  it("migrates legacy single-color Markdown styles and removes inherited elements", () => {
-    const legacyKeys = [
-      ...MARKDOWN_COLOR_KEYS,
-      "strikethrough",
-      "orderedList",
-      "unorderedList",
-      "table",
-      "highlightText",
-    ];
-    const legacyColors = Object.fromEntries(legacyKeys.map((key) => [key, "#123456"]));
-    const migrated = readMarkdownColorStyles({
-      ["squillpad:markdown-color-styles"]: {
-        styles: [{ id: STYLE_ID, name: "Legacy", colors: legacyColors }],
-      },
-    });
-
-    expect(migrated).toEqual({
-      styles: [
-        {
-          id: STYLE_ID,
-          name: "Legacy",
-          colors: Object.fromEntries(
-            MARKDOWN_COLOR_KEYS.map((key) => [key, { light: "#123456", dark: "#123456" }]),
-          ),
-        },
-      ],
-    });
-    expect(
-      isMarkdownColorStyleLibrary({
-        styles: [{ id: STYLE_ID, name: "Legacy", colors: legacyColors }],
-      }),
-    ).toBe(false);
-  });
-
-  it("adds the code background when migrating previous named Markdown styles", () => {
-    const previousColors = Object.fromEntries(
-      MARKDOWN_COLOR_KEYS.filter((key) => key !== "codeBackground").map((key) => [
-        key,
-        { light: "#123456", dark: "#654321" },
-      ]),
-    );
-
-    expect(
-      readMarkdownColorStyles({
-        ["squillpad:markdown-color-styles"]: {
-          styles: [{ id: STYLE_ID, name: "Previous", colors: previousColors }],
-        },
-      }),
-    ).toEqual({
-      styles: [
-        {
-          id: STYLE_ID,
-          name: "Previous",
-          colors: { ...previousColors, codeBackground: DEFAULT_MARKDOWN_CODE_BACKGROUND_COLORS },
-        },
-      ],
+  it("provides the current Markdown appearance defaults", () => {
+    expect(DEFAULT_MARKDOWN_BOX_APPEARANCE).toEqual({
+      opacity: 0.4,
+      fontSize: DEFAULT_MARKDOWN_FONT_SIZE,
     });
   });
 });

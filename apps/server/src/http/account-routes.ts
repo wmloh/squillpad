@@ -1,10 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
-  isProfileDrawingPalettes,
   isProfileSettings,
   isProfileSettingsExport,
-  type ProfileDrawingPalettes,
   type ProfileSettings,
   type ProfileSettingsExport,
 } from "@squillpad/core-model";
@@ -12,7 +10,6 @@ import {
 import {
   AuthenticationError,
   expiredSessionCookieHeader,
-  isCanvasToolbarHeight,
   sessionCookieHeader,
   type AuthenticationService,
 } from "../authentication.js";
@@ -30,10 +27,9 @@ import {
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_ATTEMPTS_PER_WINDOW = 5;
 
-/** Login, registration, sessions, account administration and per-account preferences. */
+/** Login, registration, sessions, account administration. */
 export const authenticationRoutes: HostRoute = {
   matches: (url) => url.startsWith("/api/auth/"),
-  pausedDuringSnapshot: (url) => url === "/api/auth/preferences",
   handle: (request, response, { options, loginAttempts }) => {
     return handleAuthenticationRequest(request, response, options.authentication, loginAttempts);
   },
@@ -106,11 +102,6 @@ async function handleAuthenticationRequest(
       sendJson(response, 200, { loggedOut: true });
       return;
     }
-    if (request.method === "POST" && request.url === "/api/auth/preferences") {
-      const body = await readJsonObject(request, 16 * 1024);
-      sendJson(response, 200, await updateAccountPreferences(authentication, request, body));
-      return;
-    }
     if (request.method === "GET" && request.url === "/api/auth/accounts") {
       requireHostAuthorization(authentication, request);
       sendJson(response, 200, { accounts: authentication.listAccounts() });
@@ -142,41 +133,6 @@ async function handleAuthenticationRequest(
         : {}),
     });
   }
-}
-
-/** Applies each supplied preference in order and echoes the ones that changed. */
-async function updateAccountPreferences(
-  authentication: AuthenticationService,
-  request: IncomingMessage,
-  body: JsonBody,
-): Promise<Record<string, unknown>> {
-  const { toolbarHeight, palmRejection, drawingPalettes } = body;
-  if (toolbarHeight !== undefined) {
-    if (!isCanvasToolbarHeight(toolbarHeight)) {
-      throw new Error("toolbarHeight must be an integer between 24 and 120 pixels");
-    }
-    await authentication.updateToolbarHeight(request, toolbarHeight);
-  }
-  if (palmRejection !== undefined) {
-    if (typeof palmRejection !== "boolean") {
-      throw new Error("palmRejection must be a boolean");
-    }
-    await authentication.updatePalmRejection(request, palmRejection);
-  }
-  if (drawingPalettes !== undefined) {
-    await authentication.updateDrawingPalettes(
-      request,
-      requiredProfileDrawingPalettes(drawingPalettes),
-    );
-  }
-  if (toolbarHeight === undefined && palmRejection === undefined && drawingPalettes === undefined) {
-    throw new Error("At least one profile preference is required");
-  }
-  return {
-    ...(toolbarHeight === undefined ? {} : { toolbarHeight }),
-    ...(palmRejection === undefined ? {} : { palmRejection }),
-    ...(drawingPalettes === undefined ? {} : { drawingPalettes }),
-  };
 }
 
 async function handleProfileSettingsRequest(
@@ -278,13 +234,6 @@ function enforceLoginRateLimit(attempts: Map<string, readonly number[]>, key: st
 
 function recordLoginFailure(attempts: Map<string, readonly number[]>, key: string): void {
   attempts.set(key, [...(attempts.get(key) ?? []), Date.now()]);
-}
-
-function requiredProfileDrawingPalettes(value: unknown): ProfileDrawingPalettes {
-  if (!isProfileDrawingPalettes(value)) {
-    throw new Error("drawingPalettes has an invalid profile palette shape");
-  }
-  return value;
 }
 
 function requiredProfileSettings(body: JsonBody): ProfileSettings {

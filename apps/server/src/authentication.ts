@@ -6,10 +6,7 @@ import { join } from "node:path";
 import {
   createProfileSettingsExport,
   DEFAULT_PROFILE_SETTINGS,
-  isProfileDrawingPalettes,
   isProfileSettings,
-  readKeyboardPanSpeedMultiplier,
-  type ProfileDrawingPalettes,
   type TodoData,
   type ProfileSettings,
   type ProfileSettingsExport,
@@ -24,21 +21,12 @@ const MAX_SESSIONS_PER_ACCOUNT = 10;
 const SCRYPT_OPTIONS = { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
 const SESSION_COOKIE_PREFIX = "squillpad_session=";
 const WEBSOCKET_TOKEN_PREFIX = "squillpad-token.";
-export const CANVAS_TOOLBAR_HEIGHT_MIN = 24;
-export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
 interface StoredAccount {
   readonly username: string;
   readonly salt?: string;
   readonly passwordHash?: string;
   readonly createdAt: string;
-  readonly preferences?: AccountPreferences;
-}
-
-interface AccountPreferences {
-  readonly toolbarHeight?: number;
-  readonly palmRejection?: boolean;
-  readonly drawingPalettes?: ProfileDrawingPalettes;
 }
 
 interface StoredSession {
@@ -68,9 +56,6 @@ export interface AuthenticationStatus {
   readonly projectId?: string;
   readonly profileSettingsAvailable?: boolean;
   readonly profileSettings?: ProfileSettings;
-  readonly palmRejection: boolean;
-  readonly toolbarHeight?: number;
-  readonly drawingPalettes?: ProfileDrawingPalettes;
   readonly username?: string;
 }
 
@@ -143,11 +128,7 @@ export class AuthenticationService {
   status(request: IncomingMessage): AuthenticationStatus {
     const hostAuthorized = this.isHostRequest(request);
     const username = this.sessionUsername(request);
-    const account = this.#document.accounts.find((candidate) => candidate.username === username);
     const profile = username === undefined ? undefined : this.#profileSettings?.get(username);
-    const toolbarHeight = profile?.toolbarHeight ?? account?.preferences?.toolbarHeight;
-    const palmRejection = profile?.palmRejection ?? account?.preferences?.palmRejection ?? false;
-    const drawingPalettes = profile?.drawingPalettes ?? account?.preferences?.drawingPalettes;
     return {
       authenticated: hostAuthorized || username !== undefined,
       canRegister: this.canRegister(request),
@@ -157,9 +138,6 @@ export class AuthenticationService {
       ...(this.#projectId === undefined ? {} : { projectId: this.#projectId }),
       ...(this.#profileSettings === undefined ? {} : { profileSettingsAvailable: true }),
       ...(profile === undefined ? {} : { profileSettings: cloneProfileSettings(profile) }),
-      palmRejection,
-      ...(toolbarHeight === undefined ? {} : { toolbarHeight }),
-      ...(drawingPalettes === undefined ? {} : { drawingPalettes }),
       ...(username === undefined ? {} : { username }),
     };
   }
@@ -322,99 +300,6 @@ export class AuthenticationService {
     });
   }
 
-  async updateToolbarHeight(request: IncomingMessage, toolbarHeight: number): Promise<void> {
-    await this.#exclusive(async () => {
-      const username = this.#sessionUsername(requestSessionCredential(request));
-      if (username === undefined) {
-        throw new AuthenticationError(403, "A signed-in profile is required for this preference");
-      }
-      if (!isCanvasToolbarHeight(toolbarHeight)) {
-        throw new Error("toolbarHeight must be an integer between 24 and 120 pixels");
-      }
-      const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      if (this.#profileSettings !== undefined) {
-        const current = this.#profileSettings.get(username) ?? this.#profileSettingsFor(account);
-        await this.#profileSettings.save(username, { ...current, toolbarHeight });
-      }
-      this.#document = {
-        ...this.#document,
-        accounts: this.#document.accounts.map((candidate) =>
-          candidate.username === username
-            ? {
-                ...candidate,
-                preferences: { ...candidate.preferences, toolbarHeight },
-              }
-            : candidate,
-        ),
-      };
-      await this.#persist();
-    });
-  }
-
-  async updatePalmRejection(request: IncomingMessage, palmRejection: boolean): Promise<void> {
-    await this.#exclusive(async () => {
-      const username = this.#sessionUsername(requestSessionCredential(request));
-      if (username === undefined) {
-        throw new AuthenticationError(403, "A signed-in profile is required for this preference");
-      }
-      if (typeof palmRejection !== "boolean") {
-        throw new Error("palmRejection must be a boolean");
-      }
-      const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      if (this.#profileSettings !== undefined) {
-        const current = this.#profileSettings.get(username) ?? this.#profileSettingsFor(account);
-        await this.#profileSettings.save(username, { ...current, palmRejection });
-      }
-      this.#document = {
-        ...this.#document,
-        accounts: this.#document.accounts.map((candidate) =>
-          candidate.username === username
-            ? {
-                ...candidate,
-                preferences: { ...candidate.preferences, palmRejection },
-              }
-            : candidate,
-        ),
-      };
-      await this.#persist();
-    });
-  }
-
-  async updateDrawingPalettes(
-    request: IncomingMessage,
-    drawingPalettes: ProfileDrawingPalettes,
-  ): Promise<void> {
-    await this.#exclusive(async () => {
-      const username = this.#sessionUsername(requestSessionCredential(request));
-      if (username === undefined) {
-        throw new AuthenticationError(403, "A signed-in profile is required for this preference");
-      }
-      if (!isProfileDrawingPalettes(drawingPalettes)) {
-        throw new Error("drawingPalettes has an invalid profile palette shape");
-      }
-      const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      if (this.#profileSettings !== undefined) {
-        const current = this.#profileSettings.get(username) ?? this.#profileSettingsFor(account);
-        await this.#profileSettings.save(username, { ...current, drawingPalettes });
-      }
-      this.#document = {
-        ...this.#document,
-        accounts: this.#document.accounts.map((candidate) =>
-          candidate.username === username
-            ? {
-                ...candidate,
-                preferences: { ...candidate.preferences, drawingPalettes },
-              }
-            : candidate,
-        ),
-      };
-      await this.#persist();
-    });
-  }
-
   listAccounts(): readonly { username: string; createdAt: string }[] {
     return this.#document.accounts.map(({ username, createdAt }) => ({ username, createdAt }));
   }
@@ -428,9 +313,7 @@ export class AuthenticationService {
     const username = this.#requireProfileUsername(request);
     const account = this.#document.accounts.find((candidate) => candidate.username === username);
     if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-    return cloneProfileSettings(
-      this.#profileSettings?.get(username) ?? this.#profileSettingsFor(account),
-    );
+    return cloneProfileSettings(this.#profileSettings?.get(username) ?? DEFAULT_PROFILE_SETTINGS);
   }
 
   /** Replaces and persists the complete settings record for the signed-in profile. */
@@ -448,7 +331,6 @@ export class AuthenticationService {
         throw new AuthenticationError(503, "Profile settings storage is unavailable");
       }
       const saved = await this.#profileSettings.save(username, settings);
-      await this.#persistLegacyProfilePreferences(username, account, saved);
       return cloneProfileSettings(saved);
     });
   }
@@ -468,7 +350,6 @@ export class AuthenticationService {
         throw new AuthenticationError(503, "Profile settings storage is unavailable");
       }
       const saved = await this.#profileSettings.merge(username, settings);
-      await this.#persistLegacyProfilePreferences(username, account, saved);
       return cloneProfileSettings(saved);
     });
   }
@@ -484,7 +365,7 @@ export class AuthenticationService {
         throw new AuthenticationError(503, "Task storage is unavailable");
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
       if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      return this.#profileSettings.updateTodo(username, command, this.#profileSettingsFor(account));
+      return this.#profileSettings.updateTodo(username, command, DEFAULT_PROFILE_SETTINGS);
     });
   }
 
@@ -569,40 +450,6 @@ export class AuthenticationService {
       throw new AuthenticationError(409, "The signed-in profile changed. Reopen the notebook.");
     }
     return username;
-  }
-
-  #profileSettingsFor(account: StoredAccount): ProfileSettings {
-    const preferences = account.preferences;
-    return cloneProfileSettings({
-      ...DEFAULT_PROFILE_SETTINGS,
-      toolbarHeight: preferences?.toolbarHeight ?? DEFAULT_PROFILE_SETTINGS.toolbarHeight,
-      palmRejection: preferences?.palmRejection ?? DEFAULT_PROFILE_SETTINGS.palmRejection,
-      drawingPalettes: preferences?.drawingPalettes ?? DEFAULT_PROFILE_SETTINGS.drawingPalettes,
-    });
-  }
-
-  async #persistLegacyProfilePreferences(
-    username: string,
-    account: StoredAccount,
-    settings: ProfileSettings,
-  ): Promise<void> {
-    this.#document = {
-      ...this.#document,
-      accounts: this.#document.accounts.map((candidate) =>
-        candidate.username === username
-          ? {
-              ...candidate,
-              preferences: {
-                ...account.preferences,
-                toolbarHeight: settings.toolbarHeight,
-                palmRejection: settings.palmRejection,
-                drawingPalettes: settings.drawingPalettes,
-              },
-            }
-          : candidate,
-      ),
-    };
-    await this.#persist();
   }
 
   #exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -816,42 +663,11 @@ function parseAccount(value: unknown): StoredAccount {
   ) {
     throw new Error("Invalid account record");
   }
-  const preferences =
-    record.preferences === undefined ? undefined : parseAccountPreferences(record.preferences);
   return {
-    ...record,
-    ...(preferences === undefined ? {} : { preferences }),
-  } as unknown as StoredAccount;
-}
-
-function parseAccountPreferences(value: unknown): AccountPreferences {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Invalid account preferences");
-  }
-  const toolbarHeight = (value as Record<string, unknown>).toolbarHeight;
-  const palmRejection = (value as Record<string, unknown>).palmRejection;
-  const drawingPalettes = (value as Record<string, unknown>).drawingPalettes;
-  if (
-    (toolbarHeight !== undefined && !isCanvasToolbarHeight(toolbarHeight)) ||
-    (palmRejection !== undefined && typeof palmRejection !== "boolean") ||
-    (drawingPalettes !== undefined && !isProfileDrawingPalettes(drawingPalettes))
-  ) {
-    throw new Error("Invalid account preferences");
-  }
-  return {
-    ...(toolbarHeight === undefined ? {} : { toolbarHeight }),
-    ...(palmRejection === undefined ? {} : { palmRejection }),
-    ...(drawingPalettes === undefined ? {} : { drawingPalettes }),
+    username,
+    createdAt,
+    ...(hasPassword ? { salt: salt as string, passwordHash: passwordHash as string } : {}),
   };
-}
-
-export function isCanvasToolbarHeight(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= CANVAS_TOOLBAR_HEIGHT_MIN &&
-    value <= CANVAS_TOOLBAR_HEIGHT_MAX
-  );
 }
 
 function parseSession(value: unknown): StoredSession {
@@ -891,13 +707,13 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       pen: { ...settings.drawing.pen },
       highlighter: { ...settings.drawing.highlighter },
       shape: { ...settings.drawing.shape },
+      table: { ...settings.drawing.table },
     },
     drawingPalettes: {
       pen: clonePalette(settings.drawingPalettes.pen),
       highlighter: clonePalette(settings.drawingPalettes.highlighter),
       shape: clonePalette(settings.drawingPalettes.shape),
     },
-    keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
     ...(settings.homeBoardPins === undefined
       ? {}
       : { homeBoardPins: structuredClone(settings.homeBoardPins) }),

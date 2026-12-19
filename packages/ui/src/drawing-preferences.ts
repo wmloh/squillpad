@@ -31,7 +31,6 @@ import {
 import { DEFAULT_INK_STYLE } from "./ink-engine";
 
 export const DRAWING_PREFERENCES_KEY = "squillpad:drawing-preferences:v1";
-const DRAWING_PREFERENCES_OWNER_KEY = "squillpad:drawing-preferences-owner:v1";
 
 export const INK_WIDTH_MIN = PEN_WIDTH_MIN;
 export const INK_WIDTH_MAX = PEN_WIDTH_MAX;
@@ -88,9 +87,9 @@ export const DEFAULT_DRAWING_PREFERENCES: DrawingPreferences = {
   },
 };
 
-const DEFAULT_TABLE_PREFERENCES = DEFAULT_DRAWING_PREFERENCES.table as ProfileTablePreferences;
+const DEFAULT_TABLE_PREFERENCES = DEFAULT_DRAWING_PREFERENCES.table;
 
-/** Resolves table-tool settings, filling in defaults for profiles saved before tables existed. */
+/** Resolves table-tool settings, clamping values to the supported tool limits. */
 export function tablePreferences(preferences: DrawingPreferences): ProfileTablePreferences {
   return normalizeTablePreferences(preferences.table);
 }
@@ -133,23 +132,18 @@ export const DEFAULT_PROFILE_DRAWING_PALETTES: ProfileDrawingPalettes = {
 };
 
 /**
- * Returns a validated, range-clamped copy of profile palettes from the auth API. A palette saved
- * with the legacy Default switch shows the built-in colors, which is what that user was seeing.
+ * Returns a validated, range-clamped copy of profile palettes.
  */
 export function normalizeProfileDrawingPalettes(value: unknown): ProfileDrawingPalettes {
   if (!isProfileDrawingPalettes(value)) return cloneProfileDrawingPalettes();
   return {
-    pen: normalizePalette(
-      migrateLegacyDefaultPalette(value.pen, "pen"),
-      DEFAULT_PROFILE_DRAWING_PALETTES.pen,
-      false,
-    ),
+    pen: normalizePalette(value.pen, DEFAULT_PROFILE_DRAWING_PALETTES.pen, false),
     highlighter: normalizePalette(
-      migrateLegacyDefaultPalette(value.highlighter, "highlighter"),
+      value.highlighter,
       DEFAULT_PROFILE_DRAWING_PALETTES.highlighter,
       true,
     ),
-    shape: normalizeShapePalette(migrateLegacyDefaultPalette(value.shape, "shape")),
+    shape: normalizeShapePalette(value.shape),
   };
 }
 
@@ -217,29 +211,12 @@ export function loadDrawingPreferences(
   return loadStoredDrawingPreferences(storage, drawingPreferencesKey(profileUsername));
 }
 
-/** Loads one account's cache, migrating the legacy unscoped cache only once. */
+/** Loads one account's browser cache. */
 export function loadProfileDrawingPreferences(
-  storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+  storage: Pick<Storage, "getItem"> | undefined,
   profileUsername: string,
 ): DrawingPreferences {
-  if (storage === undefined) return DEFAULT_DRAWING_PREFERENCES;
-  const profileKey = drawingPreferencesKey(profileUsername);
-  try {
-    if (storage.getItem(profileKey) !== null) {
-      if (storage.getItem(DRAWING_PREFERENCES_OWNER_KEY) === null) {
-        storage.setItem(DRAWING_PREFERENCES_OWNER_KEY, profileUsername);
-      }
-      return loadStoredDrawingPreferences(storage, profileKey);
-    }
-    const owner = storage.getItem(DRAWING_PREFERENCES_OWNER_KEY);
-    if (owner !== null && owner !== profileUsername) return DEFAULT_DRAWING_PREFERENCES;
-    const legacy = loadStoredDrawingPreferences(storage, DRAWING_PREFERENCES_KEY);
-    storage.setItem(DRAWING_PREFERENCES_OWNER_KEY, profileUsername);
-    storage.setItem(profileKey, JSON.stringify(legacy));
-    return legacy;
-  } catch {
-    return DEFAULT_DRAWING_PREFERENCES;
-  }
+  return loadDrawingPreferences(storage, profileUsername);
 }
 
 /** Stores drawing preferences in the optional account-specific browser cache. */
@@ -294,7 +271,6 @@ function loadStoredDrawingPreferences(
 }
 
 function drawingTool(value: unknown): DrawingTool {
-  if (value === "lasso") return "select";
   return isDrawingTool(value) ? value : DEFAULT_DRAWING_PREFERENCES.lastTool;
 }
 
@@ -332,15 +308,6 @@ function createDefaultPalette(width: number, opacity: number): DrawingPalettePre
     selectedIndex: 0,
     slots: INK_PALETTE.map((color) => ({ color, width, opacity })),
   };
-}
-
-function migrateLegacyDefaultPalette(
-  value: DrawingPalettePreferences,
-  kind: DrawingPaletteKind,
-): DrawingPalettePreferences {
-  if (value.custom !== false) return value;
-  const fallback = DEFAULT_PROFILE_DRAWING_PALETTES[kind];
-  return { selectedIndex: value.selectedIndex, slots: fallback.slots };
 }
 
 function normalizePalette(

@@ -21,19 +21,6 @@ it("persists salted password credentials and hashed revocable sessions per proje
   expect(authentication.status(request({ cookie: cookieValue(sessionToken) }))).toMatchObject({
     authenticated: true,
     username: "alice",
-    palmRejection: false,
-  });
-  await authentication.updateToolbarHeight(request({ cookie: cookieValue(sessionToken) }), 72);
-  await authentication.updatePalmRejection(request({ cookie: cookieValue(sessionToken) }), true);
-  const drawingPalettes = profileDrawingPalettes();
-  await authentication.updateDrawingPalettes(
-    request({ cookie: cookieValue(sessionToken) }),
-    drawingPalettes,
-  );
-  expect(authentication.status(request({ cookie: cookieValue(sessionToken) }))).toMatchObject({
-    toolbarHeight: 72,
-    palmRejection: true,
-    drawingPalettes,
   });
   expect(
     authentication.status(
@@ -50,17 +37,6 @@ it("persists salted password credentials and hashed revocable sessions per proje
 
   const reopened = await AuthenticationService.open(root, hostToken);
   expect(reopened.acceptsCredential(sessionToken)).toBe(true);
-  expect(reopened.status(request({ cookie: cookieValue(sessionToken) }))).toMatchObject({
-    toolbarHeight: 72,
-    palmRejection: true,
-    drawingPalettes,
-  });
-  await expect(
-    reopened.updateToolbarHeight(request({ cookie: cookieValue(sessionToken) }), 121),
-  ).rejects.toThrow("toolbarHeight must be an integer between 24 and 120 pixels");
-  await expect(
-    reopened.updatePalmRejection(request({ cookie: cookieValue(sessionToken) }), "yes" as never),
-  ).rejects.toThrow("palmRejection must be a boolean");
   await reopened.logout(request({ cookie: cookieValue(sessionToken) }));
   expect(reopened.acceptsCredential(sessionToken)).toBe(false);
   expect(
@@ -104,7 +80,12 @@ it("stores complete profile settings separately from credentials", async () => {
   await expect(authentication.saveProfileSettings(profileRequest, settings)).resolves.toEqual(
     settings,
   );
-  await authentication.updateToolbarHeight(profileRequest, 72);
+  await authentication.saveProfileSettings(profileRequest, {
+    ...settings,
+    toolbarHeight: 72,
+    palmRejection: true,
+    drawingPalettes: profileDrawingPalettes(),
+  });
   expect(authentication.profileSettings(profileRequest)).toMatchObject({
     application: settings.application,
     drawing: settings.drawing,
@@ -130,7 +111,10 @@ it("keeps passwordless profiles and settings across restart and drops their sess
   const options = { passwordsRequired: false };
   const authentication = await AuthenticationService.open(root, token, profiles, options);
   const session = await authentication.register("passwordless");
-  await authentication.updateToolbarHeight(request({ cookie: cookieValue(session) }), 72);
+  await authentication.saveProfileSettings(request({ cookie: cookieValue(session) }), {
+    ...DEFAULT_PROFILE_SETTINGS,
+    toolbarHeight: 72,
+  });
   const reopened = await AuthenticationService.open(root, token, profiles, options);
   expect(reopened.acceptsCredential(session)).toBe(true);
   const required = await AuthenticationService.open(root, token, profiles);
@@ -167,9 +151,9 @@ function profileDrawingPalettes(): ProfileDrawingPalettes {
     { color: "#666666", width: 7, opacity: 0.5 },
   ];
   return {
-    pen: { custom: true, selectedIndex: 2, slots },
-    highlighter: { custom: false, selectedIndex: 0, slots },
-    shape: { custom: true, selectedIndex: 1, slots },
+    pen: { selectedIndex: 2, slots },
+    highlighter: { selectedIndex: 0, slots },
+    shape: { selectedIndex: 1, slots },
   };
 }
 

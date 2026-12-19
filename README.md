@@ -188,6 +188,12 @@ Older manifest versions and unversioned Markdown lines are unsupported, includin
 A notebook with these records requires a compatible SquillPad version. Browser clients receive
 ordinary canvas records through the host, and live synchronization has its own version.
 
+Kanban priority and effort use scores from 1 to 5. Older named priorities, numeric estimates
+outside this scale, and retired checklist scores are unsupported. Markdown color styles require
+light and dark colors for each current style key. Profile settings files and imports require the
+current fields. Account preferences are stored in profile files, and signed-in browser caches
+are scoped to the profile. Older preferences and layouts are not imported automatically.
+
 Host-side runtime synchronization, locks, caches, and sessions live under `.squillpad-runtime/`.
 Browser offline state is kept separately. Multi-file page saves and page moves stage their files
 under `.squillpad-runtime/recovery/`. Keep pending recovery files so the current host can complete

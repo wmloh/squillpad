@@ -13,11 +13,6 @@ export interface DrawingPaletteSlot {
 }
 
 export interface DrawingPalettePreferences {
-  /**
-   * Legacy Default/Custom switch from profiles saved before palettes became editable lists.
-   * Accepted on input and dropped when the browser normalizes the palette.
-   */
-  readonly custom?: boolean;
   readonly selectedIndex: number;
   readonly slots: readonly DrawingPaletteSlot[];
 }
@@ -41,7 +36,7 @@ export function isProfileDrawingPalettes(value: unknown): value is ProfileDrawin
 
 function isDrawingPalettePreferences(value: unknown): value is DrawingPalettePreferences {
   if (!isRecord(value)) return false;
-  if (value.custom !== undefined && typeof value.custom !== "boolean") return false;
+  if (Object.keys(value).some((key) => key !== "selectedIndex" && key !== "slots")) return false;
   if (
     !Array.isArray(value.slots) ||
     value.slots.length < DRAWING_PALETTE_MIN_SLOTS ||

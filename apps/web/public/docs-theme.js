@@ -8,13 +8,12 @@
     if (guideTheme === "light" || guideTheme === "dark") {
       root.dataset.theme = guideTheme;
     } else {
-      const owner = localStorage.getItem("squillpad:application-preferences-owner:v1");
-      const stored =
-        (owner === null
-          ? null
-          : localStorage.getItem(`${key}:profile:${encodeURIComponent(owner)}`)) ??
-        localStorage.getItem(key);
-      if (JSON.parse(stored ?? "null")?.theme === "light") root.dataset.theme = "light";
+      const theme = new URLSearchParams(location.search).get("theme");
+      const appTheme =
+        theme === "light" || theme === "dark"
+          ? theme
+          : JSON.parse(localStorage.getItem(key) ?? "null")?.theme;
+      if (appTheme === "light") root.dataset.theme = "light";
     }
   } catch {
     // Restricted storage keeps the default theme.

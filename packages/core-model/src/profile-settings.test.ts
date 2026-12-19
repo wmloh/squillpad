@@ -109,23 +109,6 @@ describe("profile settings format", () => {
     expect(isProfileSettings(settings)).toBe(false);
   });
 
-  it.each([
-    {
-      name: "arrow-key pan speed",
-      settings: settingsWith((settings) => {
-        delete settings.keyboardPanSpeedMultiplier;
-      }),
-    },
-    {
-      name: "table tool",
-      settings: settingsWith((settings) => {
-        delete settings.drawing.table;
-      }),
-    },
-  ])("accepts profiles written before the $name setting existed", ({ settings }) => {
-    expect(isProfileSettings(settings)).toBe(true);
-  });
-
   it("accepts saved minimap and left-handed mode switches", () => {
     expect(
       isProfileSettings(
@@ -178,12 +161,5 @@ describe("profile settings format", () => {
   it("reads loose favorite lists as distinct page IDs", () => {
     expect(readFavoritePageIds(undefined)).toEqual([]);
     expect(readFavoritePageIds([PAGE_A, 3, "x", PAGE_A, PAGE_B])).toEqual([PAGE_A, PAGE_B]);
-  });
-
-  it("accepts and ignores the retired app text scale from older settings", () => {
-    const settings = settingsWith((settings) => {
-      settings.application.textScalePercent = 82;
-    });
-    expect(isProfileSettings(settings)).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { validateCanvasRecord, type BoardCanvasRecord } from "./canonical-format.js";
-import { isCardTemplate, parseCardTemplate, type CardTemplate } from "./card-template-format.js";
+import { isCardTemplate, type CardTemplate } from "./card-template-format.js";
 import {
   addBoardCardFromTemplate,
   type CardTemplateDraft,
@@ -116,30 +116,6 @@ function createBug(fields: CardTemplateDraft["fields"]) {
 }
 
 describe("card template validation and storage", () => {
-  it("migrates legacy priority choices, rule values and effort defaults", () => {
-    const legacy = {
-      ...BUG,
-      builtins: {
-        ...BUG.builtins,
-        priority: { requirement: "required", default: "medium", allowed: ["medium", "high"] },
-        estimate: { requirement: "optional", default: 2.5 },
-      },
-      rules: [
-        {
-          ...BUG.rules[0]!,
-          conditions: [{ subject: "priority", operator: "is", value: "high" }],
-        },
-      ],
-    };
-    expect(parseCardTemplate(legacy)).toMatchObject({
-      builtins: {
-        priority: { default: "3", allowed: ["3", "5"] },
-        estimate: { default: 3 },
-      },
-      rules: [{ conditions: [{ subject: "priority", value: "5" }] }],
-    });
-  });
-
   it("accepts a complete template and rejects rules naming unknown fields or options", () => {
     expect(isCardTemplate(BUG)).toBe(true);
     const unknownField = {

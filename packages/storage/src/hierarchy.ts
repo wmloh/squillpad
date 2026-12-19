@@ -17,7 +17,6 @@ import {
   isPageKey,
   isSectionColor,
   isSynchronizedInkColors,
-  readMarkdownBoxAppearance,
   readPageKey,
   mergePortableProjectSettings,
   serializeCanonicalJson,
@@ -27,7 +26,7 @@ import {
   type CanvasRecord,
   type AutosaveIntervalSeconds,
   type LaserPointerSettings,
-  type MarkdownBoxAppearanceInput,
+  type MarkdownBoxAppearance,
   type MarkdownColorStyleLibrary,
   type NotebookHierarchy,
   type NotebookManifest,
@@ -170,7 +169,7 @@ export class ProjectHierarchyService {
   }
 
   /** Updates the project-wide Markdown box appearance. */
-  updateMarkdownBoxAppearance(appearance: MarkdownBoxAppearanceInput): Promise<NotebookHierarchy> {
+  updateMarkdownBoxAppearance(appearance: MarkdownBoxAppearance): Promise<NotebookHierarchy> {
     return this.#mutate(async () => {
       if (!isMarkdownBoxAppearance(appearance)) {
         throw new Error(
@@ -178,15 +177,11 @@ export class ProjectHierarchyService {
         );
       }
       const notebook = await this.#session.loadNotebook();
-      const current = readMarkdownBoxAppearance(notebook.settings.metadata);
-      const fontSize = appearance.fontSize ?? current?.fontSize;
-      const nextAppearance: MarkdownBoxAppearanceInput =
-        fontSize === undefined ? { opacity: appearance.opacity } : { ...appearance, fontSize };
       await this.#session.saveNotebook({
         ...notebook,
         settings: {
           ...notebook.settings,
-          metadata: withMarkdownBoxAppearance(notebook.settings.metadata, nextAppearance),
+          metadata: withMarkdownBoxAppearance(notebook.settings.metadata, appearance),
         },
       });
     });

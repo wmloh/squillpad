@@ -35,10 +35,10 @@ describe("application preferences", () => {
     );
   });
 
-  it("defaults to dark but keeps a saved light theme and drops the retired text scale", () => {
+  it("defaults to dark but keeps a saved light theme", () => {
     expect(DEFAULT_APPLICATION_PREFERENCES.theme).toBe("dark");
     expect(loadApplicationPreferences({ getItem: () => null }).theme).toBe("dark");
-    const stored = JSON.stringify({ theme: "light", pageBackground: "grid", textScalePercent: 120 });
+    const stored = JSON.stringify({ theme: "light", pageBackground: "grid" });
     expect(loadApplicationPreferences({ getItem: () => stored })).toEqual({
       theme: "light",
       pageBackground: "grid",
@@ -55,15 +55,14 @@ describe("application preferences", () => {
     ).not.toThrow();
   });
 
-  it("keeps account caches isolated while migrating the old cache once", () => {
-    const values = new Map<string, string>([
-      [APPLICATION_PREFERENCES_KEY, JSON.stringify({ theme: "dark", pageBackground: "ruled" })],
-    ]);
+  it("keeps account caches isolated", () => {
+    const values = new Map<string, string>();
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
     };
 
+    saveApplicationPreferences({ theme: "dark", pageBackground: "ruled" }, storage, "alice");
     expect(loadProfileApplicationPreferences(storage, "alice")).toEqual({
       theme: "dark",
       pageBackground: "ruled",

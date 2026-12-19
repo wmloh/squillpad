@@ -310,7 +310,6 @@ function parseCardMetadataComment(json: string):
   const checklist = Array.isArray(raw.checklist)
     ? raw.checklist.flatMap((item: unknown) => {
         if (typeof item !== "object" || item === null) return [];
-        // Older exports may carry subtask scores; subtasks no longer have them.
         const { text, done } = item as Record<string, unknown>;
         return typeof text === "string" && text.length <= BOARD_TEXT_MAX
           ? [{ text, done: done === true }]
