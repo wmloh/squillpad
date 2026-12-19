@@ -224,7 +224,6 @@ export function App() {
   const notebookHealthRef = useRef<HTMLDetailsElement>(null);
   const saveStagesRef = useRef<HTMLDetailsElement>(null);
   const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
-  const hostStopRef = useRef<HTMLDetailsElement>(null);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
   const navigationOverlay = useNavigationOverlay();
   // Docked and overlay navigation keep separate open states, so a phone session never inherits
@@ -814,7 +813,6 @@ export function App() {
       lanSharingRef.current,
       notebookHealthRef.current,
       saveStagesRef.current,
-      hostStopRef.current,
     ],
     [],
   );
@@ -1186,20 +1184,24 @@ export function App() {
       pending.kind === "page"
         ? pending.pageId === selectedPage?.id
         : pending.sectionId === selectedSection?.manifest.id;
-    if (removesCurrentPage && canvasRef.current?.confirmLeaveInkRecording() === false) return;
-    const value: HierarchyCommand =
-      pending.kind === "section"
-        ? { action: "delete-section", sectionId: pending.sectionId, confirmed: true }
-        : {
-            action: "delete-page",
-            sectionId: pending.sectionId,
-            pageId: pending.pageId,
-            confirmed: true,
-          };
-    void command(value, () => {
-      setPendingDeletion(undefined);
-      setRecycleBinRevision((revision) => revision + 1);
-    });
+    const remove = () => {
+      if (clientReadOnlyRef.current) return;
+      const value: HierarchyCommand =
+        pending.kind === "section"
+          ? { action: "delete-section", sectionId: pending.sectionId, confirmed: true }
+          : {
+              action: "delete-page",
+              sectionId: pending.sectionId,
+              pageId: pending.pageId,
+              confirmed: true,
+            };
+      void command(value, () => {
+        setPendingDeletion(undefined);
+        setRecycleBinRevision((revision) => revision + 1);
+      });
+    };
+    if (removesCurrentPage && canvasRef.current?.confirmLeaveInkRecording(remove) === false) return;
+    remove();
   };
 
   /**
@@ -1492,7 +1494,6 @@ export function App() {
         repositorySynchronizationRef={repositorySynchronizationRef}
         authenticatedUsername={authenticatedUsername}
         onLogout={() => void logout()}
-        hostStopRef={hostStopRef}
         stoppingHost={stoppingHost}
         onStopHosting={() => void stopHosting()}
         onSyncNowBeforeStopping={syncNowBeforeStopping}

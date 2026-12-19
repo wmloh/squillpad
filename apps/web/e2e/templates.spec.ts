@@ -41,7 +41,7 @@ function templateDialog(page: Page) {
 
 test("saves a selection as a template, inserts it as one undo step and manages the library at QHD", async ({
   page,
-}) => {
+}, info) => {
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
   await page.setViewportSize({ width: 2560, height: 1440 });
@@ -68,6 +68,20 @@ test("saves a selection as a template, inserts it as one undo step and manages t
   await dialog.getByRole("button", { name: "Save template" }).click();
   await expect(dialog).toHaveCount(0);
   expect((await templates(page)).map((template) => template.name)).toEqual(["Standup"]);
+  const originalTemplate = (await templates(page))[0];
+  const replaceMenu = await openToolbarMenu(page, "Edit");
+  await replaceMenu.getByRole("button", { name: "Save as template…", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Save as" }).click();
+  await dialog.getByRole("option", { name: "Replace “Standup”" }).click();
+  const replace = page.getByRole("alertdialog", { name: "Replace template?" });
+  await dialog.getByRole("button", { name: "Replace template" }).click();
+  await replace.getByRole("button", { name: "Cancel" }).click();
+  await expect(replace).toBeHidden();
+  expect((await templates(page))[0]).toEqual(originalTemplate);
+  await dialog.getByRole("button", { name: "Replace template" }).click();
+  await replace.getByRole("button", { name: "Replace template" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await templates(page))[0]?.id).toBe(originalTemplate?.id);
   const before = await canonicalPage(page);
 
   // Insert from the More tools menu: new IDs, placeholders filled, one undo step.
@@ -79,7 +93,7 @@ test("saves a selection as a template, inserts it as one undo step and manages t
     "true",
   );
   await expect(dialog.locator(".template-dialog__preview img")).toBeVisible();
-  await dialog.screenshot({ path: "test-results/template-picker.png" });
+  await dialog.screenshot({ path: info.outputPath("template-picker.png") });
   await dialog.getByRole("button", { name: "Insert", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(pageElements(page)).toHaveCount(4);
@@ -112,11 +126,10 @@ test("saves a selection as a template, inserts it as one undo step and manages t
     "Cornell notes",
   ]);
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(dialog.getByText("Delete “Daily” for everyone?")).toBeVisible();
-  await dialog
-    .locator(".template-dialog__confirm-delete")
-    .getByRole("button", { name: "Delete" })
-    .click();
+  const deletion = page.getByRole("alertdialog", { name: "Delete “Daily”?" });
+  await expect(deletion).toBeVisible();
+  await deletion.getByRole("button", { name: "Delete template" }).click();
+  await expect(deletion).toBeHidden();
   await expect(dialog.locator(".template-dialog__title")).toHaveText([
     "Kanban board",
     "Meeting notes",
@@ -132,20 +145,20 @@ test("saves a selection as a template, inserts it as one undo step and manages t
   await expect(dialog.getByRole("button", { name: "Rename", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
   await expect(dialog.locator(".template-dialog__preview img")).toBeVisible();
-  await dialog.screenshot({ path: "test-results/template-starter.png" });
+  await dialog.screenshot({ path: info.outputPath("template-starter.png") });
   await dialog.getByRole("button", { name: "Insert", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(pageElements(page)).toHaveCount(9);
   await expectSaved(page, (canonical) =>
     Object.values(canonical.markdown).includes(`# ${title}\n\n${today()}\n`),
   );
-  await page.screenshot({ path: "test-results/template-starter-inserted.png" });
+  await page.screenshot({ path: info.outputPath("template-starter-inserted.png") });
   expect(errors).toEqual([]);
 });
 
 test("saves a page as a template and creates and fills pages from it with layers and images at FHD", async ({
   page,
-}) => {
+}, info) => {
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -206,7 +219,7 @@ test("saves a page as a template and creates and fills pages from it with layers
   await expect(dialog.getByRole("listbox")).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await dialog.getByRole("textbox", { name: "Name" }).fill("Meeting");
-  await dialog.screenshot({ path: "test-results/template-save.png" });
+  await dialog.screenshot({ path: info.outputPath("template-save.png") });
   await dialog.getByRole("button", { name: "Save template" }).click();
   await expect(dialog).toHaveCount(0);
 
@@ -217,7 +230,7 @@ test("saves a page as a template and creates and fills pages from it with layers
   await page.getByRole("button", { name: "New page from template", exact: true }).click();
   await expect(dialog).toHaveAttribute("data-confirmation-phase", "open");
   await expect(dialog.locator(".template-dialog__preview img")).toBeVisible();
-  await page.screenshot({ path: "test-results/template-new-page-dark.png" });
+  await page.screenshot({ path: info.outputPath("template-new-page-dark.png") });
   await dialog.getByRole("button", { name: "Create page", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Meeting");

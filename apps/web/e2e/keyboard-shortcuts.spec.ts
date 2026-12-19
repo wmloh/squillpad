@@ -60,15 +60,18 @@ test("rebinds, reassigns and imports keyboard shortcuts at FHD", async ({ page }
   // Taking Duplicate's chord asks first; cancelling changes nothing.
   await row(page, "Text").getByRole("button", { name: "Add a shortcut for Text" }).click();
   await page.keyboard.press("Control+d");
-  const conflict = dialog.getByRole("alert");
+  const conflict = page.getByRole("alertdialog", { name: "Reassign keyboard shortcut?" });
   await expect(conflict).toContainText("Ctrl+D is already used by Duplicate selection");
   await conflict.getByRole("button", { name: "Cancel" }).click();
+  await expect(conflict).toBeHidden();
   await expect(row(page, "Duplicate selection")).toContainText("Ctrl+D");
 
   // Reassigning moves the chord and leaves Duplicate unbound.
   await row(page, "Pen").getByRole("button", { name: "Change P for Pen" }).click();
   await page.keyboard.press("Control+d");
-  await dialog.getByRole("alert").getByRole("button", { name: "Reassign" }).click();
+  const reassignment = page.getByRole("alertdialog", { name: "Reassign keyboard shortcut?" });
+  await reassignment.getByRole("button", { name: "Reassign" }).click();
+  await expect(reassignment).toBeHidden();
   await expect(row(page, "Pen").locator("kbd")).toHaveText(["Ctrl+D"]);
   await expect(row(page, "Duplicate selection")).toContainText("Not set");
   await expect

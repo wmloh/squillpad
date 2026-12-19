@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import {
   forwardRef,
   useCallback,
@@ -363,7 +364,7 @@ export interface CanvasView {
 export interface SpatialCanvasHandle {
   /** Returns the current camera and selection for a later `initialView`. */
   readonly captureView: () => CanvasView;
-  readonly confirmLeaveInkRecording: () => boolean;
+  readonly confirmLeaveInkRecording: (confirm: () => void) => boolean;
   /** Centers an element after the page's opening fit, for example a block opened from a list. */
   /** Centers an element; for a board, `cardId` centers and briefly highlights one card. */
   readonly centerElement: (elementId: string, cardId?: string) => void;
@@ -5717,7 +5718,19 @@ function SpatialCanvasImpl(
       </div>
     </div>
   );
-  return <TagReferenceContext.Provider value={tagReferences}>{frame}</TagReferenceContext.Provider>;
+  return (
+    <TagReferenceContext.Provider value={tagReferences}>
+      {frame}
+      <ConfirmationDialog
+        open={recording.leaveRequest !== undefined}
+        title="Discard unfinished ink recording?"
+        description="Your drawn ink will stay on the page. Discard the unfinished recording and leave this page?"
+        confirmLabel="Discard recording"
+        onConfirm={() => recording.finishLeave(true)}
+        onCancel={() => recording.finishLeave(false)}
+      />
+    </TagReferenceContext.Provider>
+  );
 }
 
 function browserLocalStorage(): Storage | undefined {

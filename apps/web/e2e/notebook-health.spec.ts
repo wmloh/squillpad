@@ -1,3 +1,4 @@
+import { NOTEBOOK_HEALTH_ELEMENT_KINDS } from "@squillpad/core-model";
 import { expect, expectSaved, gotoStarterPage, test } from "./support";
 
 test.use({ viewport: { width: 2560, height: 1440 } });
@@ -34,7 +35,9 @@ test("reports a broken link, jumps to it and clears the runtime cache after conf
   const expand = panel.locator("button.notebook-health__expand").first();
   await expand.click();
   await expect(expand).toHaveAttribute("aria-expanded", "true");
-  await expect(panel.locator(".notebook-health__breakdown")).toHaveCount(5);
+  await expect(panel.locator(".notebook-health__breakdown")).toHaveCount(
+    NOTEBOOK_HEALTH_ELEMENT_KINDS.length,
+  );
   await expect(panel.locator(".notebook-health__breakdown", { hasText: "Markdown" })).toContainText(
     "1",
   );

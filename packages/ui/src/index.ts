@@ -211,3 +211,18 @@ export {
   type TagArrival,
   type TagJumpOrigin,
 } from "./canvas-tag-navigation";
+
+export { ConfirmationDialog, type ConfirmationDialogProps } from "./ConfirmationDialog";
+
+export {
+  useModalDialog,
+  type ModalDialogOptions,
+  type ModalDialogController,
+  type ModalDialogPhase,
+} from "./useModalDialog";
+
+export {
+  useMotionSettle,
+  type MotionSettleOptions,
+  type MotionTransitionPhase,
+} from "./useMotionSettle";

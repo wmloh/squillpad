@@ -12,6 +12,7 @@ import {
 } from "@squillpad/core-model";
 import type { PageLinkServices } from "@squillpad/ui";
 
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import { NotebookIconGlyph } from "./notebook-icons";
 import { pageRoute } from "./page-routing";
 import { fetchRecycleBin } from "./RecycleBin";
@@ -110,19 +111,28 @@ export function PageLinkDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
   // Keep the last prompt while the dialog animates closed.
   const [shown, setShown] = useState(prompt);
-  if (prompt !== undefined && prompt !== shown) setShown(prompt);
+  const [chosenRestore, setChosenRestore] = useState<TrashedPageLinkTarget>();
+  if (prompt !== undefined && prompt !== shown) {
+    setShown(prompt);
+    setChosenRestore(undefined);
+  }
+  const singleRestore =
+    shown?.resolution.status === "trashed" && shown.resolution.candidates.length === 1
+      ? shown.resolution.candidates[0]
+      : undefined;
+  const restore = singleRestore ?? chosenRestore;
   const modal = useModalDialog({
-    open: prompt !== undefined,
+    open: prompt !== undefined && singleRestore === undefined,
     busy,
     onDismiss: onClose,
     dismissOnBackdrop: true,
     initialFocusRef: cancelRef,
   });
-  if (!modal.visible || shown === undefined) return null;
+  if (shown === undefined) return null;
   const { target, resolution } = shown;
   const ambiguous = resolution.status === "ambiguous";
 
-  return (
+  const chooser = modal.visible && (
     <dialog
       ref={modal.dialogRef}
       className="confirmation-dialog page-link-dialog"
@@ -181,7 +191,7 @@ export function PageLinkDialog({
                     className="page-link-dialog__option"
                     disabled={busy || restoreDisabled}
                     title={restoreDisabled ? "Restoring is unavailable right now" : undefined}
-                    onClick={() => onRestore(candidate)}
+                    onClick={() => setChosenRestore(candidate)}
                   >
                     <span className="page-link-dialog__title">
                       {candidate.kind === "section"
@@ -202,6 +212,34 @@ export function PageLinkDialog({
         </button>
       </div>
     </dialog>
+  );
+  return (
+    <>
+      {chooser}
+      <ConfirmationDialog
+        open={prompt !== undefined && restore !== undefined}
+        title="Page in the recycle bin"
+        description={
+          restore?.kind === "section"
+            ? `Restore the section “${restore.sectionTitle}” and its pages to open “${target}”?`
+            : `Restore “${restore?.title ?? target}” to open it?`
+        }
+        confirmLabel={
+          restore?.kind === "section"
+            ? `Restore section ${restore.sectionTitle}`
+            : `Restore ${restore?.title ?? target}`
+        }
+        busy={busy}
+        confirmDisabled={restoreDisabled}
+        onConfirm={() => {
+          if (restore !== undefined && !restoreDisabled) onRestore(restore);
+        }}
+        onCancel={() => {
+          if (singleRestore !== undefined) onClose();
+          else setChosenRestore(undefined);
+        }}
+      />
+    </>
   );
 }
 

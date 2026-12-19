@@ -134,21 +134,19 @@ test("records explicit takes for one layer and replays surviving ink after reope
   await start.click();
   const originalUrl = page.url();
   const homeUrl = originalUrl.split("/sections/")[0] + "/home";
-  const dialogs: string[] = [];
-  page.once("dialog", async (dialog) => {
-    dialogs.push(dialog.message());
-    await dialog.dismiss();
-  });
+  const leave = page.getByRole("alertdialog", { name: "Discard unfinished ink recording?" });
   await page.evaluate((hash) => {
     location.hash = hash;
   }, new URL(homeUrl).hash);
-  await expect.poll(() => dialogs.length).toBe(1);
+  await expect(leave).toBeVisible();
   await expect(page).toHaveURL(originalUrl);
+  await leave.getByRole("button", { name: "Cancel" }).click();
+  await expect(leave).toBeHidden();
   await expect(stop).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
   await page.evaluate((hash) => {
     location.hash = hash;
   }, new URL(homeUrl).hash);
+  await leave.getByRole("button", { name: "Discard recording" }).click();
   await expect(page).toHaveURL(homeUrl);
   await expect(canvas).toBeHidden();
 });

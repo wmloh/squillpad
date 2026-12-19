@@ -219,17 +219,17 @@ describe("RepositorySynchronization", () => {
     await click(force);
     await settle();
     expect(forcePushBodies).toEqual([{ remoteCommit }]);
-    expect(view.querySelector(".repository-sync-confirmation")?.textContent).toContain(
+    await click(buttonWithText(view.querySelector("dialog[role=alertdialog]")!, "Cancel"));
+    await settle();
+    expect(forcePushBodies).toEqual([{ remoteCommit }]);
+    await click(force);
+    await settle();
+    expect(view.querySelector("dialog[role=alertdialog]")?.textContent).toContain(
       "replaces the project on GitHub",
     );
 
-    await typeInto(
-      view.querySelector<HTMLInputElement>(".repository-sync-confirmation input"),
-      "FORCE PUSH",
-    );
-    await click(
-      view.querySelector<HTMLButtonElement>(".repository-sync-confirmation button.danger"),
-    );
+    expect(view.querySelector("dialog[role=alertdialog] input")).toBeNull();
+    await click(confirmButton());
     await settle();
     expect(forcePushBodies.at(-1)).toEqual({ remoteCommit, confirmation: "FORCE PUSH" });
     expect(view.querySelector(".repository-sync-force-push-button")).toBeNull();
@@ -857,17 +857,12 @@ describe("RepositorySynchronization", () => {
     await click(prune);
     await settle(10);
     expect(pruneBodies).toEqual([{}]);
-    expect(view.querySelector(".repository-sync-confirmation")?.textContent).toContain(
+    expect(view.querySelector("dialog[role=alertdialog]")?.textContent).toContain(
       "rewrites snapshot history",
     );
 
-    await typeInto(
-      view.querySelector<HTMLInputElement>(".repository-sync-confirmation input"),
-      "DELETE INVALID",
-    );
-    await click(
-      view.querySelector<HTMLButtonElement>(".repository-sync-confirmation button.danger"),
-    );
+    expect(view.querySelector("dialog[role=alertdialog] input")).toBeNull();
+    await click(confirmButton());
     await settle();
     expect(pruneBodies.at(-1)).toEqual({ confirmation: "DELETE INVALID" });
     expect(view.querySelector(".repository-sync-message")?.textContent).toBe(
@@ -933,6 +928,9 @@ describe("RepositorySynchronization", () => {
       commit: commit.commit,
       head: commit.commit,
     });
-    expect(view.textContent).toContain(phrase);
+    expect(view.querySelector("dialog[role=alertdialog]")?.textContent).toContain(
+      "Restore snapshot?",
+    );
+    expect(view.querySelector("dialog[role=alertdialog] input")).toBeNull();
   });
 });

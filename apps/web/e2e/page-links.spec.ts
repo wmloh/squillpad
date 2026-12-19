@@ -161,7 +161,7 @@ test("shows link states and opens, chooses or restores targets at FHD", async ({
   // A trashed link offers a restore that brings the page back and opens it.
   await openPage(page, mainId, alphaId);
   await link(page, "Gone").click();
-  const restore = page.getByRole("dialog", { name: "Page in the recycle bin" });
+  const restore = page.getByRole("alertdialog", { name: "Page in the recycle bin" });
   await restore.getByRole("button", { name: /Restore Gone/u }).click();
   await expect(restore).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/pages/${goneId}$`, "u"));

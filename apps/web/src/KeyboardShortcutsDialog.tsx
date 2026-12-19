@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import {
   useEffect,
   useId,
@@ -78,6 +79,7 @@ export function KeyboardShortcutsDialog({
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<Recording>();
   const [pending, setPending] = useState<PendingReassignment>();
+  const pendingCommand = useRef<ShortcutCommandId>(undefined);
   const [notice, setNotice] = useState<Notice>();
   const apple = useMemo(() => isApplePlatform(), []);
   const modal = useModalDialog({
@@ -143,10 +145,8 @@ export function KeyboardShortcutsDialog({
     // The recorder unmounts, so return focus to the row instead of the page.
     window.requestAnimationFrame(() => {
       const row = modal.dialogRef.current?.querySelector(`[data-command="${id}"]`);
-      const pendingAction = modal.dialogRef.current?.querySelector<HTMLButtonElement>(
-        ".shortcuts-dialog__notice button",
-      );
-      (pendingAction ?? row?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus({
+      if (document.querySelector("dialog[role=alertdialog][open]")) return;
+      row?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({
         preventScroll: true,
       });
     });
@@ -177,6 +177,7 @@ export function KeyboardShortcutsDialog({
     const owner = shortcutConflict(bindings, chord, target.id);
     if (owner !== undefined) {
       setNotice(undefined);
+      pendingCommand.current = target.id;
       setPending({ ...target, chord, owner });
       return;
     }
@@ -309,36 +310,13 @@ export function KeyboardShortcutsDialog({
           onChange={(event) => void importProfile(event)}
         />
       </div>
-      {pending !== undefined ? (
-        <div className="shortcuts-dialog__notice is-warning" role="alert">
-          <span>
-            {format(pending.chord)} is already used by <strong>{label(pending.owner)}</strong>.
-            Reassign it to {label(pending.id)}?
-          </span>
-          <span className="shortcuts-dialog__notice-actions">
-            <button
-              type="button"
-              onClick={() => {
-                setPending(undefined);
-                bind(pending, pending.chord);
-              }}
-            >
-              Reassign
-            </button>
-            <button type="button" onClick={() => setPending(undefined)}>
-              Cancel
-            </button>
-          </span>
-        </div>
-      ) : (
-        notice !== undefined && (
-          <p
-            className={`shortcuts-dialog__notice is-${notice.tone}`}
-            role={notice.tone === "error" ? "alert" : "status"}
-          >
-            {notice.text}
-          </p>
-        )
+      {notice !== undefined && (
+        <p
+          className={`shortcuts-dialog__notice is-${notice.tone}`}
+          role={notice.tone === "error" ? "alert" : "status"}
+        >
+          {notice.text}
+        </p>
       )}
       <div className="shortcuts-dialog__list">
         {groups.length === 0 && <p className="shortcuts-dialog__empty">No matching commands.</p>}
@@ -469,6 +447,27 @@ export function KeyboardShortcutsDialog({
           Done
         </button>
       </div>
+      <ConfirmationDialog
+        open={pending !== undefined && !readOnly}
+        title="Reassign keyboard shortcut?"
+        description={
+          pending === undefined
+            ? ""
+            : `${format(pending.chord)} is already used by ${label(pending.owner)}. Reassign it to ${label(pending.id)}?`
+        }
+        confirmLabel="Reassign"
+        fallbackFocus={() =>
+          modal.dialogRef.current?.querySelector<HTMLButtonElement>(
+            `[data-command="${pendingCommand.current}"] button:not(:disabled)`,
+          ) ?? searchRef.current
+        }
+        onCancel={() => setPending(undefined)}
+        onConfirm={() => {
+          if (pending === undefined) return;
+          setPending(undefined);
+          bind(pending, pending.chord);
+        }}
+      />
     </dialog>
   );
 }

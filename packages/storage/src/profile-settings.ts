@@ -13,7 +13,7 @@ import {
   isProfileUsername,
   PROFILE_SETTINGS_SCHEMA_VERSION,
   serializeCanonicalJson,
-  validateProfileSettingsRecord,
+  repairProfileSettingsRecord,
   type ProfileSettings,
   type ProfileSettingsRecord,
 } from "@squillpad/core-model";
@@ -58,7 +58,7 @@ export class ProfileSettingsStore {
       }));
   }
 
-  /** Reloads all canonical profile files after an external Git tree replacement. */
+  /** Loads canonical profile files, also repairing outdated preference fields. */
   async reload(): Promise<void> {
     await this.#writeQueue;
     let entries;
@@ -77,6 +77,7 @@ export class ProfileSettingsStore {
     }
 
     const next = new Map<string, ProfileSettings>();
+    const repaired = new Map<string, ProfileSettings>();
     for (const entry of entries) {
       const username = profileUsernameFromFilename(entry.name);
       if (entry.isSymbolicLink() || !entry.isFile() || username === undefined) {
@@ -91,7 +92,7 @@ export class ProfileSettingsStore {
       } catch (error) {
         throw new Error(`Profile settings file ${path} is malformed: ${errorMessage(error)}`);
       }
-      const validation = validateProfileSettingsRecord(parsed);
+      const validation = repairProfileSettingsRecord(parsed);
       if (!validation.success) {
         throw new Error(
           `Profile settings file ${path} is invalid: ${formatIssues(validation.issues)}`,
@@ -101,7 +102,9 @@ export class ProfileSettingsStore {
         throw new Error(`Profile settings file ${path} has a mismatched profile name`);
       }
       next.set(username, cloneProfileSettings(validation.data.settings));
+      if (validation.data !== parsed) repaired.set(username, validation.data.settings);
     }
+    for (const [username, settings] of repaired) await this.#persist(username, settings);
     this.#profiles = next;
   }
 

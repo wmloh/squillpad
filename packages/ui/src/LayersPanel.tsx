@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import {
   useEffect,
   useId,
@@ -161,6 +162,9 @@ export function LayersPanel({
   const side = resolveLayersPanelDock(layout.dock, controlSide);
   const ordered = orderedLayers(layers);
   const shown = [...ordered].reverse();
+  const removedLayerIndex = ordered.findIndex((layer) => layer.id === remove);
+  const removalLayer = ordered[removedLayerIndex];
+  const removalDestination = ordered[removedLayerIndex - 1];
   const activeLayer = layers.find((layer) => layer.id === active);
   const takes = Object.entries(activeLayer?.inkReplayTakes ?? {}).sort(
     ([leftId, left], [rightId, right]) =>
@@ -472,7 +476,7 @@ export function LayersPanel({
       {GRIP}
     </button>
   );
-  return (
+  const panelContent = (
     <aside
       ref={panel}
       aria-label="Page layers"
@@ -817,6 +821,11 @@ export function LayersPanel({
                       type="button"
                       disabled={!below}
                       onClick={() => {
+                        panel.current
+                          ?.querySelector<HTMLButtonElement>(
+                            `[data-layer-menu-trigger="${CSS.escape(id)}"]`,
+                          )
+                          ?.focus({ preventScroll: true });
                         setMenu(undefined);
                         setRemove(id);
                       }}
@@ -824,20 +833,6 @@ export function LayersPanel({
                       Delete
                     </button>
                   </div>
-                </div>
-              )}
-              {remove === id && below && !readOnly && !replay.recording && (
-                <div className="layer-confirm" role="group" aria-label="Confirm layer deletion">
-                  <strong>Delete “{name}”?</strong>
-                  <button type="button" onClick={() => confirm(id, true)}>
-                    Move objects to {below.name}
-                  </button>
-                  <button type="button" onClick={() => confirm(id, false)}>
-                    Delete layer and objects
-                  </button>
-                  <button type="button" onClick={() => setRemove(undefined)}>
-                    Cancel
-                  </button>
                 </div>
               )}
             </section>
@@ -909,5 +904,39 @@ export function LayersPanel({
         </div>
       )}
     </aside>
+  );
+  return (
+    <>
+      {panelContent}
+      <ConfirmationDialog
+        open={
+          removalLayer !== undefined &&
+          removalDestination !== undefined &&
+          !readOnly &&
+          !replay.recording &&
+          open
+        }
+        title={`Delete “${removalLayer?.name ?? ""}”?`}
+        description="Choose whether to move the objects to the layer below or delete them with this layer."
+        confirmLabel="Delete layer and objects"
+        {...(removalDestination === undefined
+          ? {}
+          : {
+              alternative: {
+                label: `Move objects to ${removalDestination.name}`,
+                onSelect: () => {
+                  if (remove !== undefined) confirm(remove, true);
+                },
+              },
+            })}
+        onConfirm={() => {
+          if (remove !== undefined) confirm(remove, false);
+        }}
+        onCancel={() => setRemove(undefined)}
+        fallbackFocus={() =>
+          panel.current?.querySelector<HTMLButtonElement>("[aria-label='New layer']")
+        }
+      />
+    </>
   );
 }

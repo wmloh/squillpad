@@ -52,6 +52,7 @@ import {
   markdownElement,
   mount,
   requestUrl,
+  settle,
   staticDom,
   stubResizeObserver,
   typeInto,
@@ -233,7 +234,6 @@ function appChromeProps(hostSession: boolean): AppChromeProps {
     repositorySynchronizationRef: createRef<RepositorySynchronizationHandle>(),
     authenticatedUsername: undefined,
     onLogout: () => undefined,
-    hostStopRef: createRef<HTMLDetailsElement>(),
     stoppingHost: false,
     onStopHosting: () => undefined,
     onSyncNowBeforeStopping: () => undefined,
@@ -448,6 +448,41 @@ describe("App session and chrome", () => {
     expect(root.querySelector('label[for="account-profile"]')?.textContent).toBe("Profile");
     expect(root.querySelector('[role="combobox"]:disabled')?.textContent).toBe("Loading profiles…");
     expect(root.querySelector("input")).toBeNull();
+  });
+
+  it("only removes a profile after its shared confirmation is accepted", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      switch (requestUrl(input)) {
+        case "/api/auth/status":
+          return jsonResponse({ authenticated: false, hostAuthorized: true, canRegister: true });
+        case "/api/auth/profiles":
+          return jsonResponse({ profiles: ["owner"] });
+        case "/api/auth/remove-account":
+          return jsonResponse({});
+        default:
+          throw new Error("Unexpected request");
+      }
+    });
+    const { container } = await mount(<ConnectionScreen authentication onToggleTheme={() => {}} />);
+    await settle();
+    const remove = buttonWithText(container.querySelector(".account-management")!, "Remove");
+    await click(remove);
+    const dialog = container.querySelector("dialog[role=alertdialog]")!;
+    expect(dialog.textContent).toContain("Remove the account “owner”?");
+    await click(buttonWithText(dialog, "Cancel"));
+    expect(
+      fetchMock.mock.calls.some(([input]) => requestUrl(input) === "/api/auth/remove-account"),
+    ).toBe(false);
+    await click(remove);
+    await settle();
+    await click(
+      buttonWithText(container.querySelector("dialog[role=alertdialog]")!, "Remove account"),
+    );
+    await settle();
+    expect(
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input) === "/api/auth/remove-account"),
+    ).toHaveLength(1);
+    expect(container.querySelector(".account-management")).toBeNull();
   });
 
   it("keeps a profiled host browser authorized for host-only controls", () => {

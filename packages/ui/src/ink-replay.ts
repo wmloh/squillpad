@@ -99,22 +99,29 @@ export function useInkRecording(pageId: string) {
   const pending = useRef<Recording>(undefined);
   const [target, setTarget] = useState<Pick<Recording, "pageId" | "layerId">>();
   const layerId = target?.pageId === pageId ? target.layerId : undefined;
+  const [leaveRequest, setLeaveRequest] = useState<{ confirm: () => void }>();
   const discard = useCallback(() => {
     pending.current = undefined;
     setTarget(undefined);
+    setLeaveRequest(undefined);
   }, []);
-  const confirmLeave = useCallback(() => {
-    if (pending.current?.pageId !== pageId) return true;
-    if (
-      !window.confirm(
-        "Discard the unfinished ink recording and leave this page? Your drawn ink will stay on the page.",
-      )
-    ) {
+  const confirmLeave = useCallback(
+    (confirm: () => void) => {
+      if (pending.current?.pageId !== pageId) return true;
+      setLeaveRequest((current) => current ?? { confirm });
       return false;
+    },
+    [pageId],
+  );
+
+  const finishLeave = (confirmed: boolean) => {
+    if (leaveRequest === undefined) return;
+    setLeaveRequest(undefined);
+    if (confirmed) {
+      discard();
+      leaveRequest.confirm();
     }
-    discard();
-    return true;
-  }, [discard, pageId]);
+  };
 
   useEffect(() => {
     if (pending.current !== undefined && pending.current.pageId !== pageId) discard();
@@ -158,5 +165,7 @@ export function useInkRecording(pageId: string) {
     },
     discard,
     confirmLeave,
+    leaveRequest,
+    finishLeave,
   };
 }

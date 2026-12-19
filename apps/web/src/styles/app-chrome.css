@@ -758,7 +758,6 @@ button.topbar-status-control:not(:disabled):focus-visible,
 /* Hosting can end the session for everyone, so it sits apart from the other trailing actions. */
 .topbar-actions > .host-stop-control {
   margin-left: var(--ui-space-2);
-  padding-left: var(--ui-space-7);
 }
 .project-presence-avatar {
   display: grid;

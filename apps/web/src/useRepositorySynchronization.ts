@@ -86,7 +86,7 @@ export interface RepositorySynchronizationState {
   readonly message: string | undefined;
   readonly review: RepositorySnapshotReviewState | undefined;
   readonly confirmation: Confirmation | undefined;
-  readonly confirmationInput: string;
+  readonly confirmationTrigger: () => HTMLElement | null;
   readonly history: readonly CommitSummary[] | undefined;
   readonly olderSnapshotId: string | undefined;
   readonly newerSnapshotId: string | undefined;
@@ -122,7 +122,6 @@ export interface RepositorySynchronizationState {
   readonly setHistoryOpen: (open: boolean) => void;
   readonly setUrl: (url: string) => void;
   readonly setNote: (note: string) => void;
-  readonly setConfirmationInput: (input: string) => void;
   readonly setSelectedSectionId: (id: string | undefined) => void;
   readonly setSelectedPageId: (id: string | undefined) => void;
   readonly setLinkedCamera: (camera: Camera | undefined) => void;
@@ -136,8 +135,9 @@ export interface RepositorySynchronizationState {
   readonly forcePushInvalidRemote: () => void;
   readonly pruneInvalidSnapshots: () => void;
   readonly selectSnapshot: (side: "older" | "newer", id: string) => void;
-  readonly requestRestore: (commit: CommitSummary, typed?: string) => Promise<void>;
+  readonly requestRestore: (commit: CommitSummary) => Promise<void>;
   readonly confirmPending: () => void;
+  readonly cancelPending: () => void;
   readonly closeSynchronization: () => void;
   readonly handleResult: (result: SynchronizationResult) => void;
   readonly handleComparisonReview: (review: RepositorySnapshotReviewState) => void;
@@ -162,7 +162,8 @@ export function useRepositorySynchronization(
   const [message, setMessage] = useState<string>();
   const [review, setReview] = useState<RepositorySnapshotReviewState>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
-  const [confirmationInput, setConfirmationInput] = useState("");
+  const confirmationTriggerRef = useRef<HTMLElement | null>(null);
+  const confirmationTrigger = useCallback(() => confirmationTriggerRef.current, []);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation>();
   const [history, setHistory] = useState<readonly CommitSummary[]>();
   const [olderSnapshotId, setOlderSnapshotId] = useState<string>();
@@ -419,7 +420,6 @@ export function useRepositorySynchronization(
     if (result.outcome !== "confirmation-required") {
       setConfirmation(undefined);
       setPendingConfirmation(undefined);
-      setConfirmationInput("");
     }
     if (result.conflict !== undefined) {
       setReview({ kind: "conflict", ...result.conflict });
@@ -445,6 +445,7 @@ export function useRepositorySynchronization(
 
   const run = useCallback(
     async (path: string, body: Readonly<Record<string, unknown>>) => {
+      const trigger = document.activeElement;
       const release = beginOperation();
       setError(undefined);
       try {
@@ -453,12 +454,10 @@ export function useRepositorySynchronization(
           body: JSON.stringify(body),
         });
         if (result.outcome === "confirmation-required" && result.confirmation !== undefined) {
+          confirmationTriggerRef.current = trigger instanceof HTMLElement ? trigger : null;
           setConfirmation(result.confirmation);
           setPendingConfirmation({ kind: "request", path, body });
-          setConfirmationInput("");
-          setMessage(result.message);
-          // The confirmation is shown in the main dialog beneath the history dialog.
-          if (path === PRUNE_PATH) setHistoryOpen(false);
+          setMessage(undefined);
         } else handleResult(result);
         if (result.outcome !== "confirmation-required") {
           setInvalidRemoteCommit(undefined);
@@ -535,7 +534,8 @@ export function useRepositorySynchronization(
   }, [busy, loadHistory, reloadRequested, review]);
 
   const requestRestore = useCallback(
-    async (commit: CommitSummary, typed?: string) => {
+    async (commit: CommitSummary) => {
+      const trigger = document.activeElement;
       const head = history?.[0]?.commit;
       if (head === undefined) return;
       const release = beginOperation();
@@ -548,16 +548,14 @@ export function useRepositorySynchronization(
             body: JSON.stringify({
               commit: commit.commit,
               head,
-              ...(typed === undefined ? {} : { confirmation: typed }),
             }),
           },
         );
         if (result.outcome === "confirmation-required" && result.confirmation !== undefined) {
+          confirmationTriggerRef.current = trigger instanceof HTMLElement ? trigger : null;
           setConfirmation(result.confirmation);
           setPendingConfirmation({ kind: "restore", commit: commit.commit, head });
-          setConfirmationInput("");
-          setMessage(result.message);
-          setHistoryOpen(false);
+          setMessage(undefined);
         } else handleResult(result);
       } catch (reason) {
         setError(errorMessage(reason));
@@ -568,17 +566,29 @@ export function useRepositorySynchronization(
     [beginOperation, handleResult, history],
   );
 
+  const cancelPending = useCallback(() => {
+    setConfirmation(undefined);
+    setPendingConfirmation(undefined);
+  }, []);
+
   const confirmPending = useCallback(() => {
-    if (pendingConfirmation?.kind === "request") {
+    if (busy || confirmation === undefined || pendingConfirmation === undefined) return;
+    cancelPending();
+    if (pendingConfirmation.kind === "request") {
+      if (pendingConfirmation.path === PRUNE_PATH) setHistoryOpen(false);
       void run(pendingConfirmation.path, {
         ...pendingConfirmation.body,
-        confirmation: confirmationInput,
+        confirmation: confirmation.phrase,
       });
-    } else if (pendingConfirmation?.kind === "restore") {
-      const commit = history?.find((entry) => entry.commit === pendingConfirmation.commit);
-      if (commit !== undefined) void requestRestore(commit, confirmationInput);
+    } else {
+      setHistoryOpen(false);
+      void run("/api/repository-sync/history/restore", {
+        commit: pendingConfirmation.commit,
+        head: pendingConfirmation.head,
+        confirmation: confirmation.phrase,
+      });
     }
-  }, [confirmationInput, history, pendingConfirmation, requestRestore, run]);
+  }, [busy, cancelPending, confirmation, pendingConfirmation, run]);
 
   const closeSynchronization = useCallback(() => {
     if (busy || reloadRequested) return;
@@ -605,7 +615,7 @@ export function useRepositorySynchronization(
     message,
     review,
     confirmation,
-    confirmationInput,
+    confirmationTrigger,
     history,
     olderSnapshotId,
     newerSnapshotId,
@@ -641,7 +651,6 @@ export function useRepositorySynchronization(
     setHistoryOpen,
     setUrl,
     setNote,
-    setConfirmationInput,
     setSelectedSectionId,
     setSelectedPageId,
     setLinkedCamera,
@@ -657,6 +666,7 @@ export function useRepositorySynchronization(
     selectSnapshot,
     requestRestore,
     confirmPending,
+    cancelPending,
     closeSynchronization,
     handleResult,
     handleComparisonReview,

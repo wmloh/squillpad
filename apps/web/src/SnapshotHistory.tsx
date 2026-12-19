@@ -180,7 +180,13 @@ function SnapshotTimeline({
                       type="button"
                       role="menuitem"
                       className="danger"
-                      onClick={() => onRestore(option.commit!)}
+                      onClick={(event) => {
+                        event.currentTarget
+                          .closest(".snapshot-menu")
+                          ?.querySelector<HTMLButtonElement>(".snapshot-menu__trigger")
+                          ?.focus({ preventScroll: true });
+                        onRestore(option.commit!);
+                      }}
                     >
                       Restore this version…
                     </button>

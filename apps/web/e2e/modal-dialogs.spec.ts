@@ -143,3 +143,76 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
   await expect(main).toHaveCount(0);
   await expect(syncButton).toBeFocused();
 });
+
+test("uses one centered button-only confirmation for publishing deletions and stopping hosting", async ({
+  page,
+}, info) => {
+  const syncBodies: unknown[] = [];
+  await page.route("**/api/repository-sync/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path.endsWith("/status"))
+      return json({
+        available: true,
+        configured: true,
+        remoteUrl: "git@github.com:example/notebook.git",
+        branch: "main",
+      });
+    if (path.endsWith("/check"))
+      return json({ outcome: "up-to-date", message: "Up to date.", remoteUpdateAvailable: false });
+    if (path.endsWith("/comparison")) return json({ configured: false });
+    if (path.endsWith("/run")) {
+      const body = route.request().postDataJSON();
+      syncBodies.push(body);
+      return json(
+        body.confirmation === "PUBLISH DELETIONS"
+          ? { outcome: "synced", message: "Published deletions." }
+          : {
+              outcome: "confirmation-required",
+              message: "The local snapshot deletes content that currently exists on GitHub.",
+              confirmation: { phrase: "PUBLISH DELETIONS", deletedPaths: ["pages/deleted.json"] },
+            },
+      );
+    }
+    return route.fulfill({ status: 503 });
+  });
+  await gotoStarterPage(page);
+  await page.getByRole("button", { name: "GitHub snapshots", exact: true }).click();
+  const main = page.getByRole("dialog", { name: "GitHub snapshots" });
+  const sync = main.getByRole("button", { name: "Sync with GitHub", exact: true });
+  const confirmation = page.getByRole("alertdialog", { name: "Publish deletions?" });
+  await sync.click();
+  await expect(confirmation).toHaveAttribute("data-confirmation-phase", "open");
+  expect(await isModal(confirmation)).toBe(true);
+  await expect(confirmation.getByRole("textbox")).toHaveCount(0);
+  await expect(confirmation.getByText("pages/deleted.json")).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  const bounds = (await confirmation.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(Math.abs(bounds.x + bounds.width / 2 - viewport.width / 2)).toBeLessThan(2);
+  expect(Math.abs(bounds.y + bounds.height / 2 - viewport.height / 2)).toBeLessThan(2);
+  expect(bounds.width).toBeLessThan(520);
+  await confirmation.screenshot({ path: info.outputPath("publish-deletions.png") });
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toBeHidden();
+  expect(syncBodies).toEqual([{ note: "" }]);
+  await expect(sync).toBeFocused();
+  await sync.click();
+  await confirmation.getByRole("button", { name: "Publish deletions" }).click();
+  await expect(confirmation).toBeHidden();
+  expect(syncBodies.at(-1)).toEqual({ note: "", confirmation: "PUBLISH DELETIONS" });
+  await page.keyboard.press("Escape");
+  await expect(main).toBeHidden();
+
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  const power = page.getByRole("button", { name: "Stop hosting", exact: true });
+  await power.click();
+  const stop = page.getByRole("alertdialog", { name: "Stop hosting?" });
+  await expect(stop).toHaveAttribute("data-confirmation-phase", "open");
+  expect(await isModal(stop)).toBe(true);
+  await expect(stop.getByRole("button", { name: "Sync with GitHub" })).toBeVisible();
+  await stop.screenshot({ path: info.outputPath("stop-hosting.png") });
+  await stop.getByRole("button", { name: "Cancel" }).click();
+  await expect(stop).toBeHidden();
+  await expect(power).toBeFocused();
+});

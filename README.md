@@ -106,6 +106,9 @@ project if the path does not exist; an existing directory must contain a SquillP
 are saved to that project. Stop the host with `Ctrl+C` and rerun the command after further code
 changes to rebuild and restart it.
 
+If the host port is in use, enter another port when prompted or press Enter to accept the
+suggested available port. Set `SQUILLPAD_PORT` to choose a port before starting the script.
+
 To run the development server against an existing project, set `SQUILLPAD_PROJECT` in the same
 shell before running `pnpm dev`:
 

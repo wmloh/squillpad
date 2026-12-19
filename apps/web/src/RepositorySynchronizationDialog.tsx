@@ -4,6 +4,7 @@ import { RepositoryChangeSummary } from "./RepositoryChangeSummary";
 import { RepositorySnapshotReview } from "./RepositorySnapshotReview";
 import { SnapshotHistoryView } from "./SnapshotHistory";
 import type { RepositorySynchronizationState } from "./useRepositorySynchronization";
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import { useModalDialog } from "./useModalDialog";
 
 const FORCE_PUSH_PHRASE = "FORCE PUSH";
@@ -31,19 +32,19 @@ export function RepositorySynchronizationDialogs({
     message,
     review,
     confirmation,
-    confirmationInput,
+    confirmationTrigger,
     history,
     reloadRequested,
     setHistoryOpen,
     setUrl,
     setNote,
-    setConfirmationInput,
     beginOperation,
     run,
     openHistory,
     forcePushInvalidRemote,
     pruneInvalidSnapshots,
     confirmPending,
+    cancelPending,
     closeSynchronization,
     handleResult,
     handleComparisonReview,
@@ -289,51 +290,6 @@ export function RepositorySynchronizationDialogs({
               theme={theme}
             />
           )}
-
-          {confirmation !== undefined && (
-            <section
-              className="repository-sync-confirmation"
-              aria-label="Confirm destructive action"
-            >
-              <h3>Confirm this change</h3>
-              {confirmation.deletedPaths.length > 0 ? (
-                <>
-                  <p>This removes the following project files:</p>
-                  <ul>
-                    {confirmation.deletedPaths.map((path) => (
-                      <li key={path}>{path}</li>
-                    ))}
-                  </ul>
-                </>
-              ) : prune ? (
-                <p>
-                  This rewrites snapshot history on this host and on GitHub. The current project
-                  content stays the same.
-                </p>
-              ) : forcePush ? (
-                <p>This replaces the project on GitHub, where other hosts sync from.</p>
-              ) : (
-                <p>
-                  This replaces the project on this host and on GitHub, where other hosts sync from.
-                </p>
-              )}
-              <label>
-                Type <code>{confirmation.phrase}</code> to continue
-                <input
-                  autoComplete="off"
-                  value={confirmationInput}
-                  onChange={(event) => setConfirmationInput(event.target.value)}
-                />
-              </label>
-              <button
-                className="danger"
-                disabled={busy || confirmationInput !== confirmation.phrase}
-                onClick={confirmPending}
-              >
-                {prune ? "Delete invalid snapshots" : forcePush ? "Force push" : "Replace project"}
-              </button>
-            </section>
-          )}
         </dialog>
       )}
       {historyModal.visible && (
@@ -409,6 +365,53 @@ export function RepositorySynchronizationDialogs({
           )}
         </dialog>
       )}
+      <ConfirmationDialog
+        open={confirmation !== undefined}
+        title={
+          prune
+            ? "Delete invalid snapshots?"
+            : forcePush
+              ? "Force push to GitHub?"
+              : confirmation?.phrase === "PUBLISH DELETIONS"
+                ? "Publish deletions?"
+                : "Restore snapshot?"
+        }
+        description={
+          <>
+            {prune
+              ? "This rewrites snapshot history on this host and on GitHub. The current project content stays the same. Later snapshots receive new IDs, merged histories are flattened, and other hosts must resolve a conflict on their next sync."
+              : forcePush
+                ? "This replaces the project on GitHub, where other hosts sync from. GitHub commits missing from this host are dropped from the branch."
+                : confirmation?.phrase === "PUBLISH DELETIONS"
+                  ? "Publish the deleted project files to GitHub?"
+                  : "Restore this snapshot on this host and GitHub as a new commit?"}
+            {confirmation !== undefined && confirmation.deletedPaths.length > 0 && (
+              <>
+                <p>This removes the following project files:</p>
+                <ul className="confirmation-dialog__file-list">
+                  {confirmation.deletedPaths.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        }
+        confirmLabel={
+          prune
+            ? "Delete invalid snapshots"
+            : forcePush
+              ? "Force push"
+              : confirmation?.phrase === "PUBLISH DELETIONS"
+                ? "Publish deletions"
+                : "Restore snapshot"
+        }
+        busy={busy}
+        trigger={confirmationTrigger}
+        fallbackFocus={() => (historyOpen ? historyCloseRef.current : mainCloseRef.current)}
+        onConfirm={confirmPending}
+        onCancel={cancelPending}
+      />
     </>
   );
 }

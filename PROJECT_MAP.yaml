@@ -29,7 +29,6 @@ apps/:
       BoundedPageDialog.tsx: Page size picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
-      "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Confirmations, shared native modal dialog lifecycle, and reversible popover motion phases
       GlobalTooltips.tsx: App-wide styled tooltip that replaces native titles and shows shortcut hints
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
@@ -41,7 +40,7 @@ apps/:
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
     src/:
-      main.ts: Node host entry point
+      main.ts: Node host entry point with interactive port conflict recovery
       index.ts: Host service public exports
       host-service.ts: Host and project lifecycle, LAN access, and personal task clearing deadlines
       lan-auto-off.ts: Efficiency-mode deadline that turns off LAN sharing with no remote browsers
@@ -91,7 +90,7 @@ packages/:
       hierarchy.ts: Cached hierarchy manifests and section and page operations, including templates and recycle bin
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
-      "{profile-settings,diagnostics}.ts": Profile preferences and personal task persistence, and storage maintenance
+      "{profile-settings,diagnostics}.ts": Profile preference compatibility on open, personal task persistence, and storage maintenance
       notebook-health.ts: Incrementally cached per-page health summaries, shared images and issue detection from canonical files
   synchronization/:
     src/:
@@ -126,6 +125,7 @@ packages/:
       tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
       "markdown-*.ts": Markdown formatting, slash commands with sized tables, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
+      "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:

@@ -592,7 +592,7 @@ export class RepositorySynchronizationService {
         if (confirmation !== FORCE_PUSH_PHRASE) {
           return {
             outcome: "confirmation-required",
-            message: `Type ${FORCE_PUSH_PHRASE} to replace the GitHub snapshot with this host's project. GitHub commits that this host does not have are dropped from the branch.`,
+            message: `Confirm that you want to replace the GitHub snapshot with this host's project. GitHub commits that this host does not have are dropped from the branch.`,
             confirmation: {
               phrase: FORCE_PUSH_PHRASE,
               deletedPaths: await this.#git.deletedPaths(remoteHead, localHead),
@@ -723,7 +723,7 @@ export class RepositorySynchronizationService {
         if (confirmation !== PRUNE_PHRASE) {
           return {
             outcome: "confirmation-required",
-            message: `Type ${PRUNE_PHRASE} to delete ${snapshotCount(removed)} that fail validation from this host and GitHub. Later snapshots get new IDs, merged side histories are flattened, and other hosts must resolve a conflict on their next sync.`,
+            message: `Confirm deletion of ${snapshotCount(removed)} that fail validation from this host and GitHub. Later snapshots get new IDs, merged side histories are flattened, and other hosts must resolve a conflict on their next sync.`,
             confirmation: { phrase: PRUNE_PHRASE, deletedPaths: [] },
           };
         }
@@ -789,7 +789,7 @@ export class RepositorySynchronizationService {
         if (confirmation !== phrase) {
           return {
             outcome: "confirmation-required",
-            message: `Type ${phrase} to restore this snapshot as a new commit.`,
+            message: `Confirm restoring this snapshot as a new commit.`,
             confirmation: { phrase, deletedPaths },
           };
         }

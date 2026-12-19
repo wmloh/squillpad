@@ -32,8 +32,7 @@
   background: transparent;
 }
 .topbar-icon-button:hover,
-.topbar-icon-button:focus-visible,
-.host-stop-control[open] > .topbar-icon-button {
+.topbar-icon-button:focus-visible {
   border-color: var(--app-topbar-control-hover-border);
   background: var(--app-topbar-control-hover);
 }
@@ -45,56 +44,6 @@
   flex: 0 0 var(--ui-control-height);
   place-items: center;
   padding: 0;
-}
-.host-stop-control {
-  position: relative;
-  flex-shrink: 0;
-  color: var(--app-topbar-text);
-}
-.host-stop-control__summary {
-  cursor: pointer;
-  list-style: none;
-}
-.host-stop-control__summary::-webkit-details-marker {
-  display: none;
-}
-.host-stop-menu {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + var(--ui-space-6));
-  right: 0;
-  width: min(21rem, calc(100vw - 1rem));
-  overflow: hidden;
-  border: var(--ui-control-border-width) solid var(--app-control-border);
-  border-radius: var(--ui-radius-popover);
-  color: var(--app-text);
-  background: var(--app-frosted-surface);
-  box-shadow: var(--app-frosted-shadow);
-  -webkit-backdrop-filter: var(--app-frosted-backdrop);
-  backdrop-filter: var(--app-frosted-backdrop);
-  font-size: var(--type-label-size);
-  font-weight: var(--type-label-weight);
-  line-height: var(--type-label-leading);
-}
-.host-stop-menu__section {
-  display: grid;
-  gap: var(--ui-space-5);
-  padding: 0.85rem;
-}
-.host-stop-menu__section + .host-stop-menu__section {
-  border-top: 1px solid var(--app-border);
-}
-.host-stop-menu__section strong {
-  font-size: var(--type-secondary-size);
-  font-weight: var(--type-weight-strong);
-  line-height: var(--type-secondary-leading);
-}
-.host-stop-menu__section p {
-  margin: 0;
-  color: var(--app-muted);
-  font-size: var(--type-secondary-size);
-  font-weight: var(--type-secondary-weight);
-  line-height: var(--type-secondary-leading);
 }
 .repository-change-summary,
 .repository-sync-dialog section.repository-change-summary {
@@ -116,7 +65,7 @@
   font-weight: var(--type-weight-strong);
   line-height: var(--type-secondary-leading);
 }
-.host-stop-menu .repository-change-summary > header button,
+.confirmation-dialog .repository-change-summary > header button,
 .repository-sync-dialog .repository-change-summary > header button {
   min-height: 1.7rem;
   padding: var(--ui-control-padding-block) var(--ui-control-padding-inline);
@@ -177,7 +126,6 @@
   font-weight: var(--type-caption-weight);
   line-height: var(--type-caption-leading);
 }
-.host-stop-menu .repository-sync-run-button,
 .repository-sync-dialog .repository-sync-run-button {
   min-height: var(--ui-control-height-action);
   padding: 0.35rem 0.65rem;
@@ -189,44 +137,18 @@
   box-shadow: var(--app-accent-glow-shadow);
   font-weight: var(--type-weight-strong);
 }
-.host-stop-menu .repository-sync-run-button:hover:not(:disabled),
-.host-stop-menu .repository-sync-run-button:focus-visible,
 .repository-sync-dialog .repository-sync-run-button:hover:not(:disabled),
 .repository-sync-dialog .repository-sync-run-button:focus-visible {
   border-color: color-mix(in srgb, var(--app-accent) 88%, var(--app-accent-contrast));
   background: color-mix(in srgb, var(--app-accent) 88%, var(--app-accent-contrast));
   box-shadow: var(--app-accent-glow-shadow-hover);
 }
-.host-stop-menu .repository-sync-run-button--dark,
 .repository-sync-dialog .repository-sync-run-button--dark {
   color: var(--app-accent-contrast);
 }
-.host-stop-menu .repository-sync-run-button--dark:hover:not(:disabled),
-.host-stop-menu .repository-sync-run-button--dark:focus-visible,
 .repository-sync-dialog .repository-sync-run-button--dark:hover:not(:disabled),
 .repository-sync-dialog .repository-sync-run-button--dark:focus-visible {
   color: var(--app-accent-contrast);
-}
-.host-stop-menu__confirm {
-  display: inline-flex;
-  min-height: var(--ui-control-height-action);
-  align-items: center;
-  justify-content: center;
-  gap: var(--ui-space-5);
-  padding: var(--ui-space-4) var(--ui-space-8);
-  border: var(--ui-control-border-width) solid var(--app-danger);
-  border-radius: var(--ui-control-radius);
-  color: var(--app-danger);
-  background: transparent;
-  font-weight: var(--type-weight-strong);
-}
-.host-stop-menu__confirm:hover:not(:disabled),
-.host-stop-menu__confirm:focus-visible {
-  background: var(--app-danger-background);
-}
-.host-stop-menu__confirm .topbar-icon {
-  width: 1rem;
-  height: 1rem;
 }
 /* Modal dialogs open with showModal(); their former overlays are native backdrops. */
 .confirmation-dialog::backdrop {
@@ -248,6 +170,8 @@
   display: grid;
   width: min(31rem, calc(100vw - 2rem));
   max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+  pointer-events: auto;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--ui-space-10) var(--ui-space-9);
   margin: auto;
@@ -323,12 +247,19 @@
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
 }
+.confirmation-dialog__file-list {
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-left: 1.25rem;
+}
 .confirmation-dialog__description strong {
   color: var(--app-text);
   font-weight: var(--type-weight-strong);
 }
 .confirmation-dialog__actions {
   display: flex;
+  flex-wrap: wrap;
   grid-column: 1 / -1;
   justify-content: flex-end;
   gap: var(--ui-space-7);
@@ -706,8 +637,7 @@
   font-size: var(--type-secondary-size);
 }
 .template-dialog__manage,
-.template-dialog__rename,
-.template-dialog__confirm-delete {
+.template-dialog__rename {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -717,10 +647,6 @@
   margin: 0;
   color: var(--app-muted);
   font-size: 0.875rem;
-}
-.template-dialog__confirm-delete span {
-  flex: 1 1 100%;
-  color: var(--app-muted);
 }
 .template-dialog__rename input {
   flex: 1;
@@ -1269,7 +1195,6 @@
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-action);
 }
-.repository-sync-confirmation ul,
 .repository-sync-preview details ul {
   max-height: 9rem;
   margin: 0;

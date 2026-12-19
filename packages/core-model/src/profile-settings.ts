@@ -12,7 +12,11 @@ import {
   type ValidationResult,
 } from "./canonical-format.js";
 import type { BoardFilter } from "./kanban-workflow.js";
-import { validateShortcutOverrides, type ShortcutOverrides } from "./keyboard-shortcuts.js";
+import {
+  isShortcutCommandId,
+  validateShortcutOverrides,
+  type ShortcutOverrides,
+} from "./keyboard-shortcuts.js";
 import {
   DRAWING_PALETTE_MAX_SLOTS,
   DRAWING_PALETTE_MIN_SLOTS,
@@ -190,6 +194,13 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   },
 };
 
+const OPTIONAL_PROFILE_FIELDS = [
+  "favoritePageIds",
+  "homeBoardPins",
+  "keyboardShortcuts",
+  "todo",
+] as const;
+
 /** Creates a settings-only export document from complete profile settings. */
 export function createProfileSettingsExport(settings: ProfileSettings): ProfileSettingsExport {
   if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
@@ -233,7 +244,7 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
     ],
     "$",
     issues,
-    ["favoritePageIds", "homeBoardPins", "keyboardShortcuts", "todo"],
+    OPTIONAL_PROFILE_FIELDS,
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -402,6 +413,46 @@ export function validateProfileSettingsRecord(
       })),
     );
   return result<ProfileSettingsRecord>(value, issues);
+}
+
+/** Repairs field additions and removals in saved profiles before validating them on load. */
+export function repairProfileSettingsRecord(value: unknown): ValidationResult<ProfileSettingsRecord> {
+  const validation = validateProfileSettingsRecord(value);
+  if (validation.success || !isRecord(value)) return validation;
+
+  const settings = matchProfileDefaults(value.settings, DEFAULT_PROFILE_SETTINGS);
+  if (isRecord(settings) && isRecord(value.settings)) {
+    for (const key of OPTIONAL_PROFILE_FIELDS) {
+      if (Object.hasOwn(value.settings, key)) settings[key] = value.settings[key];
+    }
+    if (isRecord(settings.keyboardShortcuts)) {
+      settings.keyboardShortcuts = Object.fromEntries(
+        Object.entries(settings.keyboardShortcuts).filter(([id]) => isShortcutCommandId(id)),
+      );
+    }
+  }
+  return validateProfileSettingsRecord({
+    schemaVersion: value.schemaVersion,
+    username: value.username,
+    settings,
+  });
+}
+
+function matchProfileDefaults(value: unknown, defaults: unknown): unknown {
+  if (value === undefined) return structuredClone(defaults);
+  if (isRecord(value) && isRecord(defaults)) {
+    return Object.fromEntries(
+      Object.entries(defaults).map(([key, fallback]) => [
+        key,
+        matchProfileDefaults(Object.hasOwn(value, key) ? value[key] : undefined, fallback),
+      ]),
+    );
+  }
+  if (Array.isArray(value) && Array.isArray(defaults)) {
+    // Palettes may have a custom slot count. Keep every saved slot.
+    return value.map((entry, index) => matchProfileDefaults(entry, defaults[index] ?? defaults[0]));
+  }
+  return value;
 }
 
 /** Checks a settings-only export document without coercing user input. */

@@ -1,8 +1,7 @@
-import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HostStopControl } from "./HostStopControl";
-import { jsonResponse, mount, unmountAll } from "./test-support/dom";
+import { buttonWithText, click, jsonResponse, mount, settle, unmountAll } from "./test-support/dom";
 import { changeComparison } from "./test-support/snapshot-responses";
 
 afterEach(async () => {
@@ -11,30 +10,32 @@ afterEach(async () => {
 });
 
 describe("HostStopControl", () => {
-  it("measures repository changes when the stop-hosting menu opens", async () => {
+  it("measures repository changes when the stop-hosting confirmation opens", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(jsonResponse(changeComparison("publish-local", [8, 2])));
+    const stopHosting = vi.fn();
     const { container } = await mount(
-      <HostStopControl
-        onStopHosting={() => undefined}
-        onSyncNow={() => undefined}
-        stopping={false}
-        theme="light"
-      />,
+      <HostStopControl onStopHosting={stopHosting} onSyncNow={() => undefined} stopping={false} />,
     );
-    const details = container.querySelector("details")!;
-    await act(async () => {
-      details.open = true;
-      details.dispatchEvent(new Event("toggle", { bubbles: false }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    const power = container.querySelector<HTMLButtonElement>(".host-stop-control");
+    await click(power);
+    await settle();
+    const dialog = container.querySelector("dialog[role=alertdialog]")!;
+    expect(dialog.textContent).toContain("Stop hosting?");
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/repository-sync/comparison",
       expect.objectContaining({ method: "GET" }),
     );
     expect(container.textContent).toContain("Send to GitHub+8−2");
+    await click(buttonWithText(dialog, "Cancel"));
+    expect(stopHosting).not.toHaveBeenCalled();
+    await click(power);
+    await settle();
+    await click(
+      buttonWithText(container.querySelector("dialog[role=alertdialog]")!, "Stop hosting"),
+    );
+    expect(stopHosting).toHaveBeenCalledTimes(1);
   });
 });

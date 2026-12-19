@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_PROFILE_SETTINGS } from "@squillpad/core-model";
+import { DEFAULT_PROFILE_SETTINGS, PROFILE_SETTINGS_SCHEMA_VERSION } from "@squillpad/core-model";
 
 import { ProfileSettingsStore } from "./profile-settings.js";
 import { removeTemporaryDirectories, temporaryDirectory } from "./test-support.js";
@@ -29,6 +29,76 @@ describe("profile settings store", () => {
     const reopened = await ProfileSettingsStore.open(root);
     expect(reopened.get("alice")).toEqual(settings);
     expect(reopened.list()).toMatchObject([{ username: "alice", settings }]);
+  });
+
+  it("repairs missing and obsolete preference fields on open and persists the result", async () => {
+    const root = await temporaryDirectory("squillpad-profile-settings-");
+    const store = await ProfileSettingsStore.open(root);
+    await store.save("alice", DEFAULT_PROFILE_SETTINGS);
+    const path = join(root, "profiles", "alice.json");
+    const favoritePageIds = ["7d9b3c2e-4f1a-4b6c-8d2e-1a2b3c4d5e6f"];
+    const record = {
+      schemaVersion: PROFILE_SETTINGS_SCHEMA_VERSION,
+      username: "alice",
+      settings: {
+        application: { theme: "light", obsolete: true },
+        drawing: { pen: { color: "#123456", width: 7, obsolete: true } },
+        drawingPalettes: { pen: { slots: [{ color: "#abcdef", obsolete: true }] } },
+        palmRejection: true,
+        favoritePageIds,
+        keyboardShortcuts: { "tool.pen": [], "tool.obsolete": ["P"] },
+        todo: { groups: {} },
+        obsolete: true,
+      },
+      obsolete: true,
+    };
+    await writeFile(path, JSON.stringify(record));
+
+    const reopened = await ProfileSettingsStore.open(root);
+    const expected = {
+      ...DEFAULT_PROFILE_SETTINGS,
+      application: { ...DEFAULT_PROFILE_SETTINGS.application, theme: "light" },
+      drawing: {
+        ...DEFAULT_PROFILE_SETTINGS.drawing,
+        pen: { ...DEFAULT_PROFILE_SETTINGS.drawing.pen, color: "#123456", width: 7 },
+      },
+      drawingPalettes: {
+        ...DEFAULT_PROFILE_SETTINGS.drawingPalettes,
+        pen: { selectedIndex: 0, slots: [{ color: "#abcdef", width: 4, opacity: 1 }] },
+      },
+      palmRejection: true,
+      favoritePageIds,
+      keyboardShortcuts: { "tool.pen": [] },
+      todo: { groups: {} },
+    };
+    expect(reopened.get("alice")).toEqual(expected);
+    const saved = await readFile(path, "utf8");
+    expect(JSON.parse(saved)).toEqual({
+      schemaVersion: PROFILE_SETTINGS_SCHEMA_VERSION,
+      username: "alice",
+      settings: expected,
+    });
+
+    const compact = JSON.stringify(JSON.parse(saved));
+    await writeFile(path, compact);
+    expect((await ProfileSettingsStore.open(root)).get("alice")).toEqual(expected);
+    expect(await readFile(path, "utf8")).toBe(compact);
+  });
+
+  it("rejects invalid present values without rewriting the profile", async () => {
+    const root = await temporaryDirectory("squillpad-profile-settings-");
+    const store = await ProfileSettingsStore.open(root);
+    await store.save("alice", DEFAULT_PROFILE_SETTINGS);
+    const path = join(root, "profiles", "alice.json");
+    const source = JSON.stringify({
+      schemaVersion: PROFILE_SETTINGS_SCHEMA_VERSION,
+      username: "alice",
+      settings: { application: { theme: "unknown" }, obsolete: true },
+    });
+    await writeFile(path, source);
+
+    await expect(ProfileSettingsStore.open(root)).rejects.toThrow("$.settings.application.theme");
+    expect(await readFile(path, "utf8")).toBe(source);
   });
 
   it("persists favorite pages and keeps them when profile settings are imported", async () => {

@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 
 import {
@@ -277,25 +278,6 @@ function TemplatePicker({
                           Save name
                         </button>
                       </form>
-                    ) : confirmingDelete ? (
-                      <div className="template-dialog__confirm-delete" role="group">
-                        <span>Delete “{selected.name}” for everyone?</span>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setConfirmingDelete(false)}
-                        >
-                          Keep
-                        </button>
-                        <button
-                          type="button"
-                          className="is-danger"
-                          disabled={busy}
-                          onClick={confirmDelete}
-                        >
-                          Delete
-                        </button>
-                      </div>
                     ) : (
                       <>
                         <button
@@ -339,6 +321,15 @@ function TemplatePicker({
           {busy ? "Working…" : action}
         </button>
       </div>
+      <ConfirmationDialog
+        open={confirmingDelete && selected !== undefined && !readOnly}
+        title={`Delete “${selected?.name ?? ""}”?`}
+        description="Delete this shared template for everyone using the notebook?"
+        confirmLabel="Delete template"
+        busy={busy}
+        onConfirm={confirmDelete}
+        onCancel={() => setConfirmingDelete(false)}
+      />
     </>
   );
 }
@@ -405,6 +396,7 @@ function TemplateSaveForm({
   const templates = allTemplates?.filter((template) => template.builtIn !== true);
   const [name, setName] = useState(request.defaultName);
   const [replaceId, setReplaceId] = useState("");
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const normalized = normalizeTemplateName(name);
   const clash =
     replaceId === "" && normalized !== undefined
@@ -412,9 +404,8 @@ function TemplateSaveForm({
           (template) => template.name.toLocaleLowerCase() === normalized.toLocaleLowerCase(),
         )
       : undefined;
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (normalized === undefined || clash !== undefined) return;
+  const save = async () => {
+    if (normalized === undefined || clash !== undefined || readOnly || busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -424,6 +415,7 @@ function TemplateSaveForm({
         ...(replaceId === "" ? {} : { replaceId }),
       });
       onSaved?.(saved, replaceId !== "");
+      setConfirmReplace(false);
       onClose();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -432,8 +424,16 @@ function TemplateSaveForm({
     }
   };
   const objectCount = request.content.canvas.length;
-  return (
-    <form className="template-dialog__form" onSubmit={(event) => void submit(event)}>
+  const form = (
+    <form
+      className="template-dialog__form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (normalized === undefined || clash !== undefined || readOnly || busy) return;
+        if (replaceId === "") void save();
+        else setConfirmReplace(true);
+      }}
+    >
       <div className="confirmation-dialog__body">
         <p className="confirmation-dialog__eyebrow">Templates</p>
         <h2 id={titleId}>
@@ -501,6 +501,20 @@ function TemplateSaveForm({
         </button>
       </div>
     </form>
+  );
+  return (
+    <>
+      {form}
+      <ConfirmationDialog
+        open={confirmReplace && !readOnly}
+        title="Replace template?"
+        description={`Replace “${templates?.find((template) => template.id === replaceId)?.name ?? name}” for everyone using the notebook?`}
+        confirmLabel="Replace template"
+        busy={busy}
+        onConfirm={() => void save()}
+        onCancel={() => setConfirmReplace(false)}
+      />
+    </>
   );
 }
 

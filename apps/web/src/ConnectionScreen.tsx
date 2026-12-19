@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { AuthenticationStatusResponse } from "./app-types";
 import { MoonIcon, SunIcon } from "./AppChrome";
+import { ConfirmationDialog } from "./ConfirmationDialog";
 import { Dropdown } from "./Dropdown";
 import { accessHeaders, clearAccessToken, validateHostUrl } from "./host-access";
 import { requestJson } from "./host-api";
@@ -52,6 +53,7 @@ export function ConnectionScreen({
   const [hostUrl, setHostUrl] = useState("");
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<string>();
   const [selectedProfile, setSelectedProfile] = useState("");
   const [newProfileName, setNewProfileName] = useState("");
   const [password, setPassword] = useState("");
@@ -159,7 +161,6 @@ export function ConnectionScreen({
   };
 
   const manageAccount = async (action: "reset-password" | "remove-account", account: string) => {
-    if (action === "remove-account" && !confirm(`Remove the account “${account}”?`)) return;
     setBusy(true);
     setMessage(undefined);
     try {
@@ -362,7 +363,7 @@ export function ConnectionScreen({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void manageAccount("remove-account", profile)}
+                      onClick={() => setPendingRemoval(profile)}
                     >
                       Remove
                     </button>
@@ -417,6 +418,20 @@ export function ConnectionScreen({
           </p>
         )}
       </section>
+      <ConfirmationDialog
+        open={pendingRemoval !== undefined}
+        title={`Remove the account “${pendingRemoval ?? ""}”?`}
+        description="Remove this profile from the notebook?"
+        confirmLabel="Remove account"
+        busy={busy}
+        onCancel={() => setPendingRemoval(undefined)}
+        onConfirm={() => {
+          if (pendingRemoval === undefined) return;
+          void manageAccount("remove-account", pendingRemoval).finally(() =>
+            setPendingRemoval(undefined),
+          );
+        }}
+      />
     </main>
   );
 }

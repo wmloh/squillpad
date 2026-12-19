@@ -62,13 +62,17 @@ export function useNotebookHierarchy({
 
   selectionRef.current = selection;
   const setSelection = useCallback(
-    (next: Selection) => {
+    (next: Selection, onSelected?: () => void) => {
+      const select = () => {
+        setSelectionState(next);
+        onSelected?.();
+      };
       if (
         selectionRef.current.pageId !== next.pageId &&
-        canvasRef.current?.confirmLeaveInkRecording() === false
+        canvasRef.current?.confirmLeaveInkRecording(select) === false
       )
         return false;
-      setSelectionState(next);
+      select();
       return true;
     },
     [canvasRef],
@@ -149,7 +153,12 @@ export function useNotebookHierarchy({
       ) {
         return;
       }
-      if (!setSelection(resolveSelection(current, route))) {
+      const next = resolveSelection(current, route);
+      if (
+        !setSelection(next, () =>
+          history.replaceState(null, "", pageRoute(current.notebook.projectId, next)),
+        )
+      ) {
         history.replaceState(null, "", pageRoute(current.notebook.projectId, selectionRef.current));
       }
     };
@@ -219,11 +228,11 @@ export function useNotebookHierarchy({
     [clientReadOnlyRef, mutateHierarchy, setBusy, setError],
   );
 
-  const selectRoute = (projectId: string, next: Selection) => {
-    if (!setSelection(next)) return false;
-    history.replaceState(null, "", pageRoute(projectId, next));
-    return true;
-  };
+  const selectRoute = (projectId: string, next: Selection, onSelected?: () => void) =>
+    setSelection(next, () => {
+      history.replaceState(null, "", pageRoute(projectId, next));
+      onSelected?.();
+    });
 
   /** Selects the section or page a hierarchy command created and focuses its title. */
   const selectCreatedItem = (next: HierarchyCommandResult, kind: "section" | "page") => {
@@ -239,15 +248,14 @@ export function useNotebookHierarchy({
       sectionId: section.manifest.id,
       ...(pageId === undefined ? {} : { pageId }),
     };
-    pendingTitleFocusRef.current =
-      pageId === undefined
-        ? { kind: "section", id: section.manifest.id }
-        : kind === "page"
-          ? { kind: "page", id: pageId }
-          : undefined;
-    if (!selectRoute(next.notebook.projectId, nextSelection)) {
-      pendingTitleFocusRef.current = undefined;
-    }
+    selectRoute(next.notebook.projectId, nextSelection, () => {
+      pendingTitleFocusRef.current =
+        pageId === undefined
+          ? { kind: "section", id: section.manifest.id }
+          : kind === "page"
+            ? { kind: "page", id: pageId }
+            : undefined;
+    });
   };
 
   const selectedSection = hierarchy?.sections.find(

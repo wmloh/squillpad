@@ -64,7 +64,6 @@ export interface AppChromeProps {
   readonly repositorySynchronizationRef: RefObject<RepositorySynchronizationHandle | null>;
   readonly authenticatedUsername: string | undefined;
   readonly onLogout: () => void;
-  readonly hostStopRef: RefObject<HTMLDetailsElement | null>;
   readonly stoppingHost: boolean;
   readonly onStopHosting: () => void;
   readonly onSyncNowBeforeStopping: () => void;
@@ -121,7 +120,6 @@ export function AppChrome({
   repositorySynchronizationRef,
   authenticatedUsername,
   onLogout,
-  hostStopRef,
   stoppingHost,
   onStopHosting,
   onSyncNowBeforeStopping,
@@ -254,11 +252,9 @@ export function AppChrome({
           )}
           {hostSession && (
             <HostStopControl
-              detailsRef={hostStopRef}
               onStopHosting={onStopHosting}
               onSyncNow={onSyncNowBeforeStopping}
               stopping={stoppingHost}
-              theme={theme}
             />
           )}
         </div>
