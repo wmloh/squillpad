@@ -33,36 +33,6 @@ const contentTypes = {
   "/brand/dark.svg": [join(repositoryRoot, "apps/web/public/brand/dark.svg"), "image/svg+xml"],
 };
 
-export function parseLauncherHeader(source, launcherFile) {
-  const values = new Map();
-  for (const line of source.split(/\r?\n/, 24)) {
-    const match = /^# (Project name|Resolved project directory|Default host port): (.*)$/.exec(
-      line,
-    );
-    if (match !== null) values.set(match[1], match[2]);
-  }
-  const name = values.get("Project name");
-  const projectDirectory = values.get("Resolved project directory");
-  const defaultPort = Number(values.get("Default host port"));
-  if (
-    name === undefined ||
-    projectDirectory === undefined ||
-    !Number.isInteger(defaultPort) ||
-    defaultPort < 0 ||
-    defaultPort > 65535
-  ) {
-    return undefined;
-  }
-  return {
-    schemaVersion: 1,
-    launcher: launcherFile,
-    name,
-    projectDirectory,
-    defaultPort,
-    legacyMetadata: true,
-  };
-}
-
 export function validateLauncherMetadata(value, expectedLauncher) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Metadata must be a JSON object.");
@@ -115,7 +85,6 @@ async function inspectProject(metadata) {
     name: metadata.name,
     projectDirectory: metadata.projectDirectory,
     defaultPort: metadata.defaultPort,
-    legacyMetadata: metadata.legacyMetadata === true,
     available: problems.length === 0,
     problem: problems[0] ?? null,
   };
@@ -123,42 +92,27 @@ async function inspectProject(metadata) {
 
 async function loadProject(launcherFile) {
   const metadataFile = join(launcherDirectory, `${basename(launcherFile, ".sh")}.launcher.json`);
-  let metadata;
-  if (await isRealFile(metadataFile)) {
-    try {
-      metadata = validateLauncherMetadata(
-        JSON.parse(await readFile(metadataFile, "utf8")),
-        launcherFile,
+  try {
+    if (!(await isRealFile(metadataFile))) {
+      throw new Error(
+        "Launcher metadata is missing or unsafe. Regenerate this launcher to repair it.",
       );
-    } catch (error) {
-      return {
-        id: basename(launcherFile, ".sh"),
-        name: basename(launcherFile, ".sh"),
-        projectDirectory: "Unknown",
-        defaultPort: 0,
-        available: false,
-        legacyMetadata: false,
-        problem: error instanceof Error ? error.message : "Launcher metadata is invalid.",
-      };
     }
-  } else {
-    metadata = parseLauncherHeader(
-      await readFile(join(launcherDirectory, launcherFile), "utf8"),
+    const metadata = validateLauncherMetadata(
+      JSON.parse(await readFile(metadataFile, "utf8")),
       launcherFile,
     );
-    if (metadata === undefined) {
-      return {
-        id: basename(launcherFile, ".sh"),
-        name: basename(launcherFile, ".sh"),
-        projectDirectory: "Unknown",
-        defaultPort: 0,
-        available: false,
-        legacyMetadata: true,
-        problem: "Launcher metadata is missing. Regenerate this launcher to repair it.",
-      };
-    }
+    return inspectProject(metadata);
+  } catch (error) {
+    return {
+      id: basename(launcherFile, ".sh"),
+      name: basename(launcherFile, ".sh"),
+      projectDirectory: "Unknown",
+      defaultPort: 0,
+      available: false,
+      problem: error instanceof Error ? error.message : "Launcher metadata is invalid.",
+    };
   }
-  return inspectProject(metadata);
 }
 
 export async function listProjects() {

@@ -48,26 +48,6 @@ describe("repository synchronization", () => {
     );
   });
 
-  it("marks legacy HTTPS remotes as requiring SSH migration", async () => {
-    const fixture = await createFixture();
-    const legacyUrl = "https://github.com/example/notebook.git";
-    await git(fixture.projectRoot, ["remote", "add", "squillpad-sync", legacyUrl]);
-    await git(fixture.projectRoot, ["config", "squillpad.syncBranch", "main"]);
-    const service = fixture.service({
-      allowNonGitHubRemoteForTests: false,
-    });
-
-    await expect(service.status()).resolves.toEqual({
-      available: true,
-      configured: false,
-      remoteUrl: legacyUrl,
-      branch: "main",
-    });
-    await expect(service.synchronize()).rejects.toThrow(
-      "Update it to git@github.com:owner/repository.git before synchronizing.",
-    );
-  });
-
   it("replaces the configured remote and preserves local history", async () => {
     const fixture = await createFixture();
     const replacementRoot = join(fixture.root, "replacement.git");
@@ -123,7 +103,7 @@ describe("repository synchronization", () => {
     expect(published).not.toHaveProperty("sessions");
   });
 
-  it("keeps the recycle bin out of snapshots, even for projects created before it", async () => {
+  it("keeps the recycle bin out of snapshots if the project ignore rule is missing", async () => {
     const fixture = await createFixture();
     const gitignore = join(fixture.projectRoot, ".gitignore");
     await writeFile(

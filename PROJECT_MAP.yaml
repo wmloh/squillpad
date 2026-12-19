@@ -129,7 +129,7 @@ packages/:
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
-  project-manager.mjs: Local project discovery, creation with access settings, launching, and network host routes
+  project-manager.mjs: Local project discovery from launcher metadata, creation with access settings, launching, and network host routes
   network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
   project-manager-ui/: Themed project manager browser interface with local projects and network hosts
   "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup

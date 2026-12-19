@@ -48,7 +48,6 @@ function renderProjects(projects) {
     const badge = card.querySelector(".status-badge");
     badge.textContent = project.available ? "Ready" : "Unavailable";
     badge.dataset.status = project.available ? "ready" : "problem";
-    card.querySelector(".legacy-note").hidden = !project.legacyMetadata;
     const problem = card.querySelector(".project-problem");
     problem.hidden = project.available;
     problem.textContent = project.problem ?? "";

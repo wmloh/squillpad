@@ -43,9 +43,9 @@ There is no response-time or remediation SLA.
   collaboration sockets. Unrelated sessions remain connected.
 - Browser offline state and connected clients may retain notebook data after a host is stopped or a
   profile is removed. Stopping the host does not revoke copies already downloaded to a device.
-- GitHub synchronization is host-only. It relies on Git, SSH, HTTPS, or an operating-system
-  credential manager configured by the host operator; SquillPad does not store GitHub tokens. GitHub
-  synchronization is snapshot transport, not a distributed lock or a live collaboration service.
+- GitHub synchronization is host-only. It relies on Git and an SSH key or agent configured by the
+  host operator. SquillPad does not store GitHub tokens. GitHub synchronization transports snapshots
+  between hosts. Live collaboration and project locking operate on individual hosts.
 - The host includes request authentication, origin/path checks, and bounded payloads, but these are
   lightweight protections for self-hosting and trusted LAN use, not a public-internet or denial-of-
   service security boundary. Malicious local processes with filesystem access are outside the model.

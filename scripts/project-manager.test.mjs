@@ -13,7 +13,6 @@ import { promisify } from "node:util";
 import {
   chooseLaunchPort,
   createLineFramer,
-  parseLauncherHeader,
   startProjectLauncher,
   validateLauncherMetadata,
 } from "./project-manager.mjs";
@@ -171,6 +170,32 @@ test("project manager validates access choices and passes default and explicit f
     assert.equal(explicitResponse.status, 201);
     assert.equal((await explicitResponse.json()).project.name, "explicit");
     await assertCreation(root, "explicit", true, false);
+    const listed = await fetch(new URL("/api/projects", url), {
+      headers: { "X-SquillPad-Manager-Token": token },
+    });
+    assert.equal(listed.status, 200);
+    assert.deepEqual(
+      (await listed.json()).projects.map(({ name, projectDirectory, defaultPort, available }) => ({
+        name,
+        projectDirectory,
+        defaultPort,
+        available,
+      })),
+      [
+        {
+          name: "default",
+          projectDirectory: join(root, "default"),
+          defaultPort: 0,
+          available: true,
+        },
+        {
+          name: "explicit",
+          projectDirectory: join(root, "explicit"),
+          defaultPort: 0,
+          available: true,
+        },
+      ],
+    );
   }
 });
 
@@ -255,35 +280,6 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 1));
 const write = (stream, data) =>
   new Promise((resolve) => stream.write(data, resolve));
 `;
-
-test("parses metadata from a generated legacy launcher header", () => {
-  const metadata = parseLauncherHeader(
-    [
-      "#!/usr/bin/env bash",
-      "",
-      "# SquillPad project launcher",
-      "# Project name: Field Notes",
-      "# Directory entered: ~/field-notes",
-      "# Resolved project directory: /home/example/field-notes",
-      "# Host port response: 4173",
-      "# Default host port: 4173",
-    ].join("\n"),
-    "field-notes.sh",
-  );
-
-  assert.deepEqual(metadata, {
-    schemaVersion: 1,
-    launcher: "field-notes.sh",
-    name: "Field Notes",
-    projectDirectory: "/home/example/field-notes",
-    defaultPort: 4173,
-    legacyMetadata: true,
-  });
-});
-
-test("rejects incomplete launcher headers", () => {
-  assert.equal(parseLauncherHeader("# Project name: Incomplete", "incomplete.sh"), undefined);
-});
 
 test("validates machine-readable launcher metadata", () => {
   assert.deepEqual(
@@ -402,7 +398,9 @@ process.exit(3);`);
 });
 
 test("reports a failed launch when no host URL is announced", async () => {
-  const launch = simulateLauncher('console.log("SquillPad canvas migration required: 4");');
+  const launch = simulateLauncher(
+    'console.log("SquillPad host stopped before startup completed.");',
+  );
   await assert.rejects(launch.hostUrlReady, /did not report its authorized host URL/);
   assert.equal((await launch.command).code, 0);
 });

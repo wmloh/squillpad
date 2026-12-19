@@ -228,10 +228,6 @@ code {
   color: var(--muted);
   font: var(--type-secondary);
 }
-.legacy-note::before {
-  content: "·";
-  margin-right: 12px;
-}
 .status-badge {
   flex: none;
   padding: 5px 8px;

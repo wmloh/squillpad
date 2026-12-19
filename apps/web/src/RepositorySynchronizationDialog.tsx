@@ -66,7 +66,6 @@ export function RepositorySynchronizationDialogs({
 
   if (status === undefined) return null;
 
-  const needsSshMigration = !status.configured && status.remoteUrl !== undefined;
   const repositoryLinkDisabled =
     busy || review !== undefined || confirmation !== undefined || reloadRequested;
 
@@ -133,12 +132,7 @@ export function RepositorySynchronizationDialogs({
           </header>
 
           {!status.configured ? (
-            <section
-              className="repository-sync-card"
-              aria-label={
-                needsSshMigration ? "Migrate GitHub repository" : "Connect GitHub repository"
-              }
-            >
+            <section className="repository-sync-card" aria-label="Connect GitHub repository">
               <label>
                 Repository SSH URL
                 <input
@@ -152,13 +146,11 @@ export function RepositorySynchronizationDialogs({
                   onChange={(event) => setUrl(event.target.value)}
                 />
                 <small className="repository-sync-hint">
-                  {needsSshMigration
-                    ? "This project's current link isn't supported. Replace it with an SSH URL."
-                    : "SquillPad checks the repository before using it."}
+                  SquillPad checks the repository before using it.
                 </small>
               </label>
               <label>
-                {needsSshMigration ? "Snapshot note" : "First snapshot note"}
+                First snapshot note
                 <input
                   value={note}
                   maxLength={200}
@@ -174,7 +166,7 @@ export function RepositorySynchronizationDialogs({
                   disabled={repositoryLinkDisabled || url.trim().length === 0}
                   onClick={() => void run("/api/repository-sync/configure", { url, note })}
                 >
-                  {busy ? "Checking…" : needsSshMigration ? "Save link" : "Connect"}
+                  {busy ? "Checking…" : "Connect"}
                 </button>
               </div>
             </section>

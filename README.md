@@ -60,7 +60,8 @@ occupied, the chooser selects an available port for that run.
 
 You can also create a project and its persistent launcher directly from the command line. The
 command below creates a project named `Personal Notes` outside the checkout, uses port `4173`,
-builds the workspace once, and writes `launchers/personal-notes.sh`:
+builds the workspace once, and writes `launchers/personal-notes.sh` and its accompanying
+`launchers/personal-notes.launcher.json` metadata file:
 
 ```sh
 ./scripts/create-new-project.sh \
@@ -81,7 +82,8 @@ remains on disk after the host stops, so run the same launcher whenever you want
 
 The project directory must be empty or absent when creating a new project. If you move an existing
 project, regenerate its launcher with `--launcher-only --replace-launcher` and the new directory;
-the launcher records an absolute project path.
+the launcher and its metadata record an absolute project path. The chooser requires valid launcher
+metadata. If it is missing or invalid, regenerate the launcher with the same options.
 
 After code changes, rebuild before running a generated launcher; launchers use the compiled runtime
 and do not rebuild it:
@@ -145,8 +147,9 @@ configured outside SquillPad. Enter the repository as an SSH remote in the form
 `git@github.com:owner/repository.git`; HTTPS remotes are not supported because SquillPad cannot
 prompt for GitHub usernames or passwords. The host can edit and save the link later; local snapshot
 history is preserved while the new repository is inspected. SquillPad does not collect or persist
-GitHub tokens. The remote must be empty or contain a valid SquillPad project at its root; it is not
-a live collaboration server.
+GitHub tokens. The remote must be empty or contain a valid SquillPad project at its root. The local
+recycle bin is excluded from Git snapshots. Snapshot synchronization is separate from live
+collaboration.
 
 ## Project format and architecture
 

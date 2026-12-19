@@ -86,7 +86,7 @@ export function repositoryStatus(
   return {
     available: true,
     configured: true,
-    remoteUrl: "https://github.com/example/notebook.git",
+    remoteUrl: "git@github.com:example/notebook.git",
     branch: "main",
     ...overrides,
   };

@@ -75,6 +75,8 @@ describe("RepositorySynchronization", () => {
     );
     await openDialog();
     expect(view.querySelector("dialog")?.textContent).toContain("GitHub snapshots");
+    expect(view.querySelector('[aria-label="Connect GitHub repository"]')).not.toBeNull();
+    expect(buttonWithText(view, "Connect")?.disabled).toBe(true);
     const help = view.querySelector<HTMLButtonElement>(".repository-sync-help");
     expect(help?.getAttribute("aria-describedby")).toBe("repository-sync-instructions");
     expect(view.querySelector('[role="tooltip"]')?.textContent).toContain(
@@ -121,19 +123,6 @@ describe("RepositorySynchronization", () => {
     expect(view.querySelector<HTMLInputElement>(".repository-sync-repository input")?.value).toBe(
       "git@github.com:other/notebook.git",
     );
-  });
-
-  it("shows an SSH migration editor for legacy HTTPS links", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      jsonResponse(repositoryStatus({ configured: false })),
-    );
-    await renderSynchronization();
-    await openDialog();
-
-    expect(view.querySelector('[aria-label="Migrate GitHub repository"]')).not.toBeNull();
-    expect(view.textContent).toContain("current link isn't supported");
-    expect(view.textContent).toContain("Save link");
-    expect(view.querySelector(".repository-sync-actions")).toBeNull();
   });
 
   it("does not expose the button when the host rejects the capability request", async () => {

@@ -113,7 +113,7 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
   await expect(main.getByRole("button", { name: "Close GitHub snapshots" })).toBeFocused();
   await expectTabContainment(page, main, 12);
 
-  const previous = main.getByRole("button", { name: "Previous snapshots", exact: true });
+  const previous = main.getByRole("button", { name: "Snapshot history", exact: true });
   await previous.focus();
   await page.keyboard.press("Enter");
   await expect(history).toHaveAttribute("data-dialog-phase", "open");
@@ -126,11 +126,13 @@ test("layers snapshot history over synchronization with top-dialog keyboard hand
   await expect(main).toHaveCount(1);
   await expect.poll(() => releaseHistory !== undefined).toBe(true);
   releaseHistory?.();
-  await expect(history.getByText("No previous snapshots are available.")).toBeVisible();
+  await expect(
+    history.getByText("No snapshots yet. Sync with GitHub to record the first one."),
+  ).toBeVisible();
 
   // Escape closes only the top dialog and focus returns to the control that opened it.
   // With no previous snapshots nothing more loads, so the dialog can be dismissed.
-  await expect(history.getByRole("button", { name: "Close previous snapshots" })).toBeEnabled();
+  await expect(history.getByRole("button", { name: "Close snapshot history" })).toBeEnabled();
   await history.focus();
   await page.keyboard.press("Escape");
   await expect(history).toHaveCount(0);

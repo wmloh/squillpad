@@ -49,8 +49,6 @@ export type {
   RepositorySynchronizationStatus,
 } from "@squillpad/core-model";
 export type { RepositoryMergePageOverride } from "./repository-snapshot-content.js";
-/** @deprecated Use `RepositoryAffectedPage` from `@squillpad/core-model`. */
-export type AffectedPage = RepositoryAffectedPage;
 
 const REMOTE_NAME = "squillpad-sync";
 const LOCAL_EXCLUDES = ["/trash/"] as const;
@@ -109,15 +107,17 @@ export class RepositorySynchronizationService {
   async status(): Promise<RepositorySynchronizationStatus> {
     if (!(await this.#git.hasRepository())) return { available: true, configured: false };
     const remoteUrl = await this.#git.optional(["remote", "get-url", REMOTE_NAME]);
+    if (
+      remoteUrl === undefined ||
+      (this.#options.allowNonGitHubRemoteForTests !== true && !isGitHubSshUrl(remoteUrl))
+    ) {
+      return { available: true, configured: false };
+    }
     const branch = await this.#git.optional(["config", "--get", SYNC_BRANCH_KEY]);
-    const configured =
-      remoteUrl !== undefined &&
-      branch !== undefined &&
-      (this.#options.allowNonGitHubRemoteForTests === true || isGitHubSshUrl(remoteUrl));
     return {
       available: true,
-      configured,
-      ...(remoteUrl === undefined ? {} : { remoteUrl }),
+      configured: branch !== undefined,
+      remoteUrl,
       ...(branch === undefined ? {} : { branch }),
     };
   }
@@ -624,7 +624,7 @@ export class RepositorySynchronizationService {
         const remoteHead = await this.#git.fetchedHead(REMOTE_NAME, branch);
         if (remoteHead !== expectedHead || !(await this.#git.isAncestor(expectedHead, localHead))) {
           throw new Error(
-            "The project or GitHub branch changed after history was opened. No remote snapshot was changed; synchronize, reopen Previous snapshots, and try again.",
+            "The project or GitHub branch changed after history was opened. No remote snapshot was changed; synchronize, reopen Snapshot history, and try again.",
           );
         }
         await this.#assertReachable(commit);
@@ -656,7 +656,7 @@ export class RepositorySynchronizationService {
   }
 
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    // The recycle bin stays on this device, so Git must never see it, even in older projects.
+    // Keep the local recycle bin excluded independently of the snapshot's .gitignore.
     const run = async () => {
       await this.#git.ensureLocalExclude(LOCAL_EXCLUDES);
       return operation();
@@ -925,13 +925,7 @@ export class RepositorySynchronizationService {
   }
 
   async #assertConfigured(): Promise<void> {
-    const status = await this.status();
-    if (!status.configured) {
-      if (status.remoteUrl !== undefined && !isGitHubSshUrl(status.remoteUrl)) {
-        throw new Error(
-          "This project uses a legacy or unsupported Git remote. Update it to git@github.com:owner/repository.git before synchronizing.",
-        );
-      }
+    if (!(await this.status()).configured) {
       throw new Error("Connect a dedicated GitHub repository before synchronizing.");
     }
   }
