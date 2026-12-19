@@ -5,6 +5,7 @@ import {
   type CSSProperties,
   type Dispatch,
   type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
   type SetStateAction,
@@ -20,11 +21,22 @@ import type {
   MarkdownColorStyleLibrary,
   ShapeCanvasRecord,
 } from "@squillpad/core-model";
+import { useReplayStrokeProgress, type InkPlayback } from "./ink-replay";
 import {
+  arrowCurve,
+  countCanvasWork,
   boundsContainPoint,
+  boxShapeCenter,
   elementBounds,
+  isBoxShape,
+  isLockedElement,
+  shapeRotation,
+  type BoxShapeRecord,
   expandGroupedSelection,
+  isCurvedArrow,
   isResizableElement,
+  shapeEditPoints,
+  shapeOutline,
   textBoxGroupInsertionY,
   textBoxGroupMemberIds,
 } from "@squillpad/core-model";
@@ -32,10 +44,19 @@ import {
 import type { Camera, Point } from "./canvas-camera";
 import { viewportToWorld } from "./canvas-camera";
 import { MarkdownBlock } from "./MarkdownBlock";
+import {
+  BOARD_LOW_DETAIL_ZOOM,
+  KanbanBoard,
+  type BoardUpdate,
+  type KanbanCanvasServices,
+} from "./KanbanBoard";
 import { normalizeMarkdownBlockHeight } from "./markdown-layout";
 import type { MarkdownSearchBlock, MarkdownSearchMatch } from "./markdown-search";
 import { outlineToSvgPath, renderInkPath, strokeOutline } from "./ink-engine";
 import { randomId } from "./random-id";
+import { LockIcon } from "./ToolIcon";
+import { SourceTagView, TagReferenceView } from "./CanvasTagViews";
+import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import type { LaserPointer } from "./canvas-types";
 
 export type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
@@ -46,7 +67,26 @@ export interface ResizeDragShape {
   readonly handle: ResizeHandle;
   readonly pointerId: number;
   readonly point: Point;
+  /** A rotated box resizes in its own frame from this starting record. */
+  readonly rotatedShape?: BoxShapeRecord;
 }
+
+/** A select-tool rotation or triangle-vertex drag, measured from the starting record. */
+export type ShapeEditDrag =
+  | {
+      readonly kind: "rotate";
+      readonly element: ShapeCanvasRecord;
+      readonly center: Point;
+      readonly startAngle: number;
+      readonly pointerId: number;
+    }
+  | {
+      readonly kind: "vertex";
+      readonly element: ShapeCanvasRecord;
+      readonly index: number;
+      readonly point: Point;
+      readonly pointerId: number;
+    };
 
 export const RESIZE_HANDLES: readonly ResizeHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -55,6 +95,7 @@ export interface CanvasElementLayerProps {
   readonly transform: string;
   readonly visibleTextBoxGroups: readonly { readonly id: string; readonly bounds: CanvasBounds }[];
   readonly visibleElements: readonly CanvasElement[];
+  readonly inkPlayback?: InkPlayback | undefined;
   readonly visibleSelectedElements: readonly CanvasElement[];
   readonly selectedElements: readonly CanvasElement[];
   readonly displayElements: readonly CanvasElement[];
@@ -66,6 +107,8 @@ export interface CanvasElementLayerProps {
   readonly selectionZIndex: number;
   readonly readOnly: boolean;
   readonly dimmedElementIds: ReadonlySet<string> | undefined;
+  /** The opacity of an object's layer, or undefined when the layer is fully opaque. */
+  readonly layerOpacity?: (element: CanvasElement) => number | undefined;
   readonly tool: string;
   readonly hoveredId: string | undefined;
   readonly effectiveEditingMarkdownId: string | undefined;
@@ -83,6 +126,7 @@ export interface CanvasElementLayerProps {
   readonly cameraRef: MutableRefObject<Camera>;
   readonly gestureHistoryRef: MutableRefObject<string | undefined>;
   readonly resizeDragRef: MutableRefObject<ResizeDragShape | undefined>;
+  readonly shapeEditDragRef: MutableRefObject<ShapeEditDrag | undefined>;
   readonly elementDragRef: MutableRefObject<
     | {
         readonly ids: ReadonlySet<string>;
@@ -107,6 +151,10 @@ export interface CanvasElementLayerProps {
   readonly addTextGroupBlock: (elementId: string) => void;
   readonly detachTextGroupBlock: (elementId: string) => void;
   readonly changeMarkdownStyle: (elementId: string, styleId: string | undefined) => void;
+  /** Applies one board edit to the latest copy of the board as one undo step. */
+  readonly updateBoard: (boardId: string, update: BoardUpdate) => void;
+  /** Moves content between boards and the canvas, and highlights a card reached from Home. */
+  readonly boardCanvas?: KanbanCanvasServices;
   readonly onMarkdownHeightChange: (
     element: MarkdownCanvasRecord,
     bounds: CanvasBounds,
@@ -117,10 +165,14 @@ export interface CanvasElementLayerProps {
   readonly activeInkPreviewSvgRef: RefObject<SVGSVGElement | null>;
   readonly activeInkPreviewPathRef: RefObject<SVGPathElement | null>;
   readonly activeShape: ShapeCanvasRecord | undefined;
+  /** Points already placed for a point-by-point shape; shows its preview as a silhouette. */
+  readonly activeShapeGuide?: readonly Point[];
   readonly activePath:
     | { readonly kind: "eraser" | "lasso"; readonly points: readonly Point[] }
     | undefined;
-  readonly activeSpace: { readonly cutY: number; readonly distance: number } | undefined;
+  readonly activeSpace:
+    | { readonly origin: Point; readonly vector: Point; readonly remove: boolean }
+    | undefined;
   readonly visibleWorldBounds: CanvasBounds;
   readonly cameraZoom: number;
   readonly children?: ReactNode;
@@ -128,15 +180,61 @@ export interface CanvasElementLayerProps {
   readonly localLaserPointers: readonly LaserPointer[];
   readonly laserPointerDecaySeconds: number;
   readonly laserZIndex: number;
+  /** A source tag pulsing after a tag jump arrived at it. */
+  readonly arrivingTagId?: string | undefined;
+  /** Follows a reference's target; references cannot be followed without it. */
+  readonly onFollowTag?: ((target: string) => void) | undefined;
 }
 
 const LASER_POINTER_TIP_RADIUS = 5;
 
+/**
+ * Shades the band between the cut through the drag start and the cut through the pointer. Both
+ * cuts run perpendicular to the drag and span the visible canvas.
+ */
+function InsertSpacePreview({
+  space,
+  visibleWorldBounds,
+  cameraZoom,
+}: {
+  readonly space: { readonly origin: Point; readonly vector: Point; readonly remove: boolean };
+  readonly visibleWorldBounds: CanvasBounds;
+  readonly cameraZoom: number;
+}) {
+  const { origin, vector } = space;
+  const length = Math.hypot(vector.x, vector.y);
+  // A drag that has not moved yet shows a horizontal cut, as a downward drag would.
+  const angle = length === 0 ? Math.PI / 2 : Math.atan2(vector.y, vector.x);
+  const thickness = Math.max(2 / cameraZoom, length);
+  // Long enough to cross the visible canvas from any point within it at any angle.
+  const span = 2 * Math.hypot(visibleWorldBounds.width, visibleWorldBounds.height);
+  const centerX = origin.x + vector.x / 2;
+  const centerY = origin.y + vector.y / 2;
+  return (
+    <div
+      className={`canvas-insert-space-preview${space.remove ? " is-removing" : ""}`}
+      aria-hidden="true"
+      style={{
+        left: centerX - thickness / 2,
+        top: centerY - span / 2,
+        width: thickness,
+        height: span,
+        transform: `rotate(${angle}rad)`,
+      }}
+    />
+  );
+}
+const TRIANGLE_FRAME_PADDING = 14;
+const CURVED_ARROW_POINT_NAMES = ["start", "bend", "end"] as const;
+
 export function CanvasElementLayer({
   pageId,
+  arrivingTagId,
+  onFollowTag,
   transform,
   visibleTextBoxGroups,
   visibleElements,
+  inkPlayback,
   visibleSelectedElements,
   selectedElements,
   displayElements,
@@ -148,6 +246,7 @@ export function CanvasElementLayer({
   selectionZIndex,
   readOnly,
   dimmedElementIds,
+  layerOpacity,
   tool,
   hoveredId,
   effectiveEditingMarkdownId,
@@ -165,6 +264,7 @@ export function CanvasElementLayer({
   cameraRef,
   gestureHistoryRef,
   resizeDragRef,
+  shapeEditDragRef,
   elementDragRef,
   localPoint,
   setSelectedTextGroupId,
@@ -180,12 +280,15 @@ export function CanvasElementLayer({
   addTextGroupBlock,
   detachTextGroupBlock,
   changeMarkdownStyle,
+  updateBoard,
+  boardCanvas,
   onMarkdownHeightChange,
   loadImageForCanvas,
   activeInkPreviewRef,
   activeInkPreviewSvgRef,
   activeInkPreviewPathRef,
   activeShape,
+  activeShapeGuide,
   activePath,
   activeSpace,
   visibleWorldBounds,
@@ -196,6 +299,8 @@ export function CanvasElementLayer({
   laserPointerDecaySeconds,
   laserZIndex,
 }: CanvasElementLayerProps) {
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  if (work !== undefined) countCanvasWork(work, "rendering.recordsVisited", visibleElements.length);
   return (
     <div className="canvas-world" style={{ transform }}>
       {visibleTextBoxGroups.map((group) => (
@@ -264,21 +369,25 @@ export function CanvasElementLayer({
         const showElementSelection = selected && selectedTextGroupId === undefined;
         const searchBlock = markdownSearchBlocks.get(element.id);
         const isDimmed = dimmedElementIds?.has(element.id) === true;
+        const locked = isLockedElement(element);
         return (
           <div
             key={element.id}
             data-canvas-element-id={element.id}
-            className={`canvas-element kind-${element.kind} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
+            data-locked={locked ? "true" : undefined}
+            className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && shapeEditPoints(element).length > 0 ? "has-edit-points" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
             style={{
               left: bounds.x,
               top: bounds.y,
               width: Math.max(1, bounds.width),
               height: Math.max(1, bounds.height),
               zIndex: element.z,
-              opacity: isDimmed ? 0.25 : undefined,
+              opacity: elementOpacity(isDimmed, layerOpacity?.(element)),
             }}
-            aria-label={`${element.kind} element`}
-            onPointerEnter={() => setHoveredId(element.id)}
+            aria-label={`${locked ? "Locked " : ""}${element.kind} element`}
+            onPointerEnter={() => {
+              if (tool !== "select") setHoveredId(element.id);
+            }}
             onPointerLeave={() =>
               setHoveredId((current) => (current === element.id ? undefined : current))
             }
@@ -303,23 +412,11 @@ export function CanvasElementLayer({
           >
             {element.kind === "markdown" ? (
               <>
-                {effectiveEditingMarkdownId !== element.id && (
-                  <button
-                    type="button"
-                    className="canvas-markdown-drag-handle"
-                    aria-label="Move Markdown block"
-                    title={
-                      isAttachableTextBox(element)
-                        ? "Move Markdown block; drop on a text box group to attach"
-                        : "Move Markdown block"
-                    }
-                  >
-                    ⋮⋮
-                  </button>
-                )}
                 <MarkdownBlock
                   editorLayoutKey={`${pageId}:${element.id}`}
-                  captureDoubleClickCaret={!readOnly && (tool === "select" || tool === "text")}
+                  captureDoubleClickCaret={
+                    !readOnly && !locked && (tool === "select" || tool === "text")
+                  }
                   searchMatchOffset={searchBlock?.matchOffset ?? 0}
                   searchQuery={markdownSearchQuery}
                   {...(activeMarkdownSearchElementId === element.id &&
@@ -365,10 +462,32 @@ export function CanvasElementLayer({
                     : { textGroupId: element.textGroupId })}
                 />
               </>
+            ) : element.kind === "board" ? (
+              <KanbanBoard
+                board={element}
+                editable={!readOnly && !locked && tool === "select"}
+                navigable={readOnly || tool === "select"}
+                lowDetail={cameraZoom * (element.scale ?? 1) < BOARD_LOW_DETAIL_ZOOM}
+                onUpdate={(update) => updateBoard(element.id, update)}
+                createId={randomId}
+                noteSources={markdownSources}
+                onNoteChange={onMarkdownSourceChange}
+                canvas={boardCanvas}
+              />
+            ) : element.kind === "source-tag" ? (
+              <SourceTagView
+                element={element}
+                pageId={pageId}
+                arriving={arrivingTagId === element.id}
+                fontSize={effectiveMarkdownBoxAppearance.fontSize}
+              />
+            ) : element.kind === "tag-reference" ? (
+              <TagReferenceView element={element} pageId={pageId} onFollow={onFollowTag} />
             ) : (
               <CanvasElementView
                 element={element}
                 bounds={bounds}
+                inkPlayback={inkPlayback}
                 {...(loadImageForCanvas === undefined
                   ? {}
                   : { loadImageAsset: loadImageForCanvas })}
@@ -378,45 +497,162 @@ export function CanvasElementLayer({
             {!readOnly &&
               showElementSelection &&
               selectedElements.length === 1 &&
+              !locked &&
               isResizableElement(element) &&
-              RESIZE_HANDLES.map((handle) => (
-                <button
-                  key={handle}
-                  type="button"
-                  className={`canvas-resize-handle is-${handle}`}
-                  aria-label={`Resize ${element.kind} element${handle === "se" ? "" : ` from ${resizeHandleLabel(handle)}`}`}
-                  title={`Resize from ${resizeHandleLabel(handle)}`}
-                  onPointerDown={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const point = localPoint(event.clientX, event.clientY);
-                    gestureHistoryRef.current = randomId();
-                    resizeDragRef.current = {
-                      bounds,
-                      elementId: element.id,
-                      handle,
-                      pointerId: event.pointerId,
-                      point: viewportToWorld(point, cameraRef.current),
-                    };
-                    surfaceRef.current?.setPointerCapture(event.pointerId);
-                  }}
-                />
-              ))}
+              (() => {
+                const worldPoint = (event: ReactPointerEvent) =>
+                  viewportToWorld(localPoint(event.clientX, event.clientY), cameraRef.current);
+                const beginHandleDrag = (event: ReactPointerEvent) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  gestureHistoryRef.current = randomId();
+                  surfaceRef.current?.setPointerCapture(event.pointerId);
+                };
+                const rotatedShape =
+                  element.kind === "shape" &&
+                  isBoxShape(element) &&
+                  shapeRotation(element.geometry) !== 0
+                    ? element
+                    : undefined;
+                const handles: readonly ResizeHandle[] =
+                  element.kind === "source-tag" ? ["e", "w"] : RESIZE_HANDLES;
+                const resizeHandles = handles.map((handle) => (
+                  <button
+                    key={handle}
+                    type="button"
+                    className={`canvas-resize-handle is-${handle}`}
+                    aria-label={`Resize ${element.kind} element${handle === "se" ? "" : ` from ${resizeHandleLabel(handle)}`}`}
+                    title={`Resize from ${resizeHandleLabel(handle)}${element.kind === "shape" ? "; Shift keeps proportions" : ""}`}
+                    onPointerDown={(event) => {
+                      beginHandleDrag(event);
+                      resizeDragRef.current = {
+                        bounds,
+                        elementId: element.id,
+                        handle,
+                        pointerId: event.pointerId,
+                        point: worldPoint(event),
+                        ...(rotatedShape === undefined ? {} : { rotatedShape }),
+                      };
+                    }}
+                  />
+                ));
+                if (element.kind !== "shape") return resizeHandles;
+                const geometry = element.geometry;
+                const editPoints = shapeEditPoints(element);
+                const frame = isBoxShape(element)
+                  ? {
+                      left: element.position[0] - bounds.x,
+                      top: element.position[1] - bounds.y,
+                      width: (geometry as { width: number }).width,
+                      height: (geometry as { height: number }).height,
+                      transform:
+                        rotatedShape === undefined
+                          ? undefined
+                          : `rotate(${shapeRotation(geometry)}deg)`,
+                    }
+                  : editPoints.length > 0
+                    ? // Keep frame handles clear of the point handles at its edges.
+                      {
+                        left: -TRIANGLE_FRAME_PADDING,
+                        top: -TRIANGLE_FRAME_PADDING,
+                        width: bounds.width + 2 * TRIANGLE_FRAME_PADDING,
+                        height: bounds.height + 2 * TRIANGLE_FRAME_PADDING,
+                      }
+                    : { left: 0, top: 0, width: bounds.width, height: bounds.height };
+                const rotatable =
+                  geometry.kind !== "line" &&
+                  geometry.kind !== "arrow" &&
+                  geometry.kind !== "table";
+                return (
+                  <>
+                    <div className="canvas-shape-frame" style={frame}>
+                      {resizeHandles}
+                      {rotatable && (
+                        <button
+                          type="button"
+                          className="canvas-rotate-handle"
+                          aria-label={`Rotate ${geometry.kind}`}
+                          title="Rotate; Shift snaps to 15°"
+                          onPointerDown={(event) => {
+                            beginHandleDrag(event);
+                            const point = worldPoint(event);
+                            const center = isBoxShape(element)
+                              ? boxShapeCenter(element)
+                              : { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+                            shapeEditDragRef.current = {
+                              kind: "rotate",
+                              element,
+                              center,
+                              startAngle: Math.atan2(point.y - center.y, point.x - center.x),
+                              pointerId: event.pointerId,
+                            };
+                          }}
+                        />
+                      )}
+                    </div>
+                    {editPoints.map((vertex, index) => {
+                      const label =
+                        geometry.kind === "triangle"
+                          ? `Move triangle corner ${index + 1}`
+                          : `Move arrow ${CURVED_ARROW_POINT_NAMES[index] ?? "point"}`;
+                      return (
+                        <button
+                          key={`vertex-${index}`}
+                          type="button"
+                          className="canvas-vertex-handle"
+                          style={{ left: vertex.x - bounds.x, top: vertex.y - bounds.y }}
+                          aria-label={label}
+                          title={geometry.kind === "triangle" ? "Move corner" : label}
+                          onPointerDown={(event) => {
+                            beginHandleDrag(event);
+                            shapeEditDragRef.current = {
+                              kind: "vertex",
+                              element,
+                              index,
+                              point: worldPoint(event),
+                              pointerId: event.pointerId,
+                            };
+                          }}
+                        />
+                      );
+                    })}
+                  </>
+                );
+              })()}
           </div>
         );
       })}
       {(selectedTextGroupId === undefined ? visibleSelectedElements : []).map((element) => {
         const bounds = elementBounds(element);
+        const rotation =
+          element.kind === "shape" && isBoxShape(element) ? shapeRotation(element.geometry) : 0;
+        const frame =
+          element.kind === "shape" && shapeEditPoints(element).length > 0
+            ? {
+                x: bounds.x - TRIANGLE_FRAME_PADDING,
+                y: bounds.y - TRIANGLE_FRAME_PADDING,
+                width: bounds.width + 2 * TRIANGLE_FRAME_PADDING,
+                height: bounds.height + 2 * TRIANGLE_FRAME_PADDING,
+              }
+            : rotation === 0 || element.kind !== "shape"
+              ? bounds
+              : {
+                  x: element.position[0],
+                  y: element.position[1],
+                  width: (element.geometry as { width: number }).width,
+                  height: (element.geometry as { height: number }).height,
+                };
         return (
           <div
             key={`selection-${element.id}`}
             className={`canvas-selection-overlay kind-${element.kind}`}
             aria-hidden="true"
             style={{
-              left: bounds.x,
-              top: bounds.y,
-              width: bounds.width,
-              height: bounds.height,
+              left: frame.x,
+              top: frame.y,
+              width: frame.width,
+              height: frame.height,
+              transform: rotation === 0 ? undefined : `rotate(${rotation}deg)`,
               zIndex: selectionZIndex,
             }}
           >
@@ -426,6 +662,17 @@ export function CanvasElementLayer({
                 bounds={bounds}
                 renderTolerance={0.15 / Math.max(0.1, cameraZoom)}
               />
+            )}
+            {isLockedElement(element) && (
+              // Counter-scaled so the badge keeps one screen size at every zoom.
+              <span
+                className="canvas-lock-badge"
+                style={{
+                  transform: `scale(${1 / Math.max(0.1, cameraZoom)})${rotation === 0 ? "" : ` rotate(${-rotation}deg)`}`,
+                }}
+              >
+                <LockIcon />
+              </span>
             )}
           </div>
         );
@@ -446,7 +693,35 @@ export function CanvasElementLayer({
         </svg>
       </div>
       {activeShape !== undefined && (
-        <CanvasElementPreview element={activeShape} className="canvas-shape-preview" />
+        <CanvasElementPreview
+          element={activeShape}
+          className={`canvas-shape-preview${activeShapeGuide === undefined ? "" : " is-silhouette"}`}
+        />
+      )}
+      {activeShapeGuide !== undefined && activeShapeGuide.length > 0 && (
+        <svg
+          className="canvas-path-preview kind-shape-guide"
+          aria-hidden="true"
+          style={{ zIndex: (activeShape?.z ?? 0) + 1 }}
+        >
+          {activeShapeGuide.length > 1 && (
+            <path
+              d={pointsToSvgPath(activeShapeGuide, false)}
+              fill="none"
+              strokeDasharray={`${6 / Math.max(0.1, cameraZoom)} ${4 / Math.max(0.1, cameraZoom)}`}
+              strokeWidth={1.5 / Math.max(0.1, cameraZoom)}
+            />
+          )}
+          {activeShapeGuide.map((point, index) => (
+            <circle
+              key={index}
+              cx={point.x}
+              cy={point.y}
+              r={4 / Math.max(0.1, cameraZoom)}
+              strokeWidth={2 / Math.max(0.1, cameraZoom)}
+            />
+          ))}
+        </svg>
       )}
       {activePath?.kind === "lasso" && (
         <svg className="canvas-path-preview kind-lasso" aria-hidden="true">
@@ -460,15 +735,10 @@ export function CanvasElementLayer({
         </svg>
       )}
       {activeSpace !== undefined && (
-        <div
-          className="canvas-insert-space-preview"
-          aria-hidden="true"
-          style={{
-            left: visibleWorldBounds.x,
-            top: Math.min(activeSpace.cutY, activeSpace.cutY + activeSpace.distance),
-            width: visibleWorldBounds.width,
-            height: Math.max(2 / cameraZoom, Math.abs(activeSpace.distance)),
-          }}
+        <InsertSpacePreview
+          space={activeSpace}
+          visibleWorldBounds={visibleWorldBounds}
+          cameraZoom={cameraZoom}
         />
       )}
       {children}
@@ -610,13 +880,19 @@ export function CanvasElementView({
   bounds,
   loadImageAsset,
   renderTolerance = 0,
+  inkPlayback,
 }: {
   readonly element: CanvasElement;
   readonly bounds: CanvasBounds;
   readonly loadImageAsset?: (asset: string) => Promise<Blob>;
   readonly renderTolerance?: number;
+  readonly inkPlayback?: InkPlayback | undefined;
 }) {
-  if (element.kind === "markdown") return null;
+  const replayProgress = useReplayStrokeProgress(inkPlayback, element.id, element.kind !== "ink");
+  if (replayProgress === 0) return null;
+  if (element.kind === "markdown" || element.kind === "board") return null;
+  if (element.kind === "source-tag") return <SourceTagView element={element} />;
+  if (element.kind === "tag-reference") return <TagReferenceView element={element} />;
   if (element.kind === "image") {
     return (
       <LazyCanvasImage
@@ -626,7 +902,17 @@ export function CanvasElementView({
     );
   }
   if (element.kind === "ink") {
-    return <InkStrokeVector element={element} bounds={bounds} renderTolerance={renderTolerance} />;
+    const stroke =
+      replayProgress === 1
+        ? element
+        : {
+            ...element,
+            points: element.points.slice(
+              0,
+              1 + Math.floor((element.points.length - 1) * replayProgress),
+            ),
+          };
+    return <InkStrokeVector element={stroke} bounds={bounds} renderTolerance={renderTolerance} />;
   }
 
   const { geometry, style } = element;
@@ -653,19 +939,91 @@ export function CanvasElementView({
             </marker>
           </defs>
         )}
-        <line
-          x1={element.position[0] + geometry.start[0] - bounds.x}
-          y1={element.position[1] + geometry.start[1] - bounds.y}
-          x2={element.position[0] + geometry.end[0] - bounds.x}
-          y2={element.position[1] + geometry.end[1] - bounds.y}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          opacity={style.opacity}
-          markerEnd={geometry.kind === "arrow" ? `url(#${markerId})` : undefined}
+        {isCurvedArrow(element) ? (
+          <path
+            d={curvedArrowSvgPath(element, bounds)}
+            fill="none"
+            stroke={style.strokeColor}
+            strokeWidth={style.strokeWidth}
+            strokeLinecap="round"
+            opacity={style.opacity}
+            markerEnd={`url(#${markerId})`}
+          />
+        ) : (
+          <line
+            x1={element.position[0] + geometry.start[0] - bounds.x}
+            y1={element.position[1] + geometry.start[1] - bounds.y}
+            x2={element.position[0] + geometry.end[0] - bounds.x}
+            y2={element.position[1] + geometry.end[1] - bounds.y}
+            stroke={style.strokeColor}
+            strokeWidth={style.strokeWidth}
+            opacity={style.opacity}
+            markerEnd={geometry.kind === "arrow" ? `url(#${markerId})` : undefined}
+          />
+        )}
+      </svg>
+    );
+  }
+  const paint = {
+    fill: style.fillColor ?? "none",
+    stroke: style.strokeColor,
+    strokeWidth: style.strokeWidth,
+    opacity: style.opacity,
+  };
+  if (geometry.kind === "table") {
+    return (
+      <svg
+        className="canvas-vector"
+        viewBox={`0 0 ${bounds.width} ${bounds.height}`}
+        preserveAspectRatio="none"
+      >
+        {/* Group opacity keeps crossing borders from darkening where they overlap. */}
+        <g stroke={style.strokeColor} strokeWidth={style.strokeWidth} opacity={style.opacity}>
+          {tableSvgParts({ ...element, geometry }, bounds).map((part, index) =>
+            part.kind === "rect" ? (
+              <rect
+                key={index}
+                x={part.x}
+                y={part.y}
+                width={part.width}
+                height={part.height}
+                rx={part.radius > 0 ? part.radius : undefined}
+                fill={style.fillColor ?? "none"}
+                fillOpacity={TABLE_FILL_OPACITY}
+              />
+            ) : (
+              <line key={index} x1={part.x1} y1={part.y1} x2={part.x2} y2={part.y2} />
+            ),
+          )}
+        </g>
+      </svg>
+    );
+  }
+  if (geometry.kind === "triangle") {
+    return (
+      <svg
+        className="canvas-vector"
+        viewBox={`0 0 ${bounds.width} ${bounds.height}`}
+        preserveAspectRatio="none"
+      >
+        <polygon
+          points={shapeOutline(element)
+            .map((point) => `${point.x - bounds.x},${point.y - bounds.y}`)
+            .join(" ")}
+          strokeLinejoin="round"
+          {...paint}
         />
       </svg>
     );
   }
+  // Box shapes draw in their unrotated frame, offset inside the rotated bounds.
+  const left = element.position[0] - bounds.x;
+  const top = element.position[1] - bounds.y;
+  const rotation = geometry.rotation ?? 0;
+  const transform =
+    rotation === 0
+      ? undefined
+      : `rotate(${rotation} ${left + geometry.width / 2} ${top + geometry.height / 2})`;
   return (
     <svg
       className="canvas-vector"
@@ -674,25 +1032,21 @@ export function CanvasElementView({
     >
       {geometry.kind === "rectangle" ? (
         <rect
-          x={style.strokeWidth / 2}
-          y={style.strokeWidth / 2}
-          width={Math.max(0, bounds.width - style.strokeWidth)}
-          height={Math.max(0, bounds.height - style.strokeWidth)}
-          fill={style.fillColor ?? "none"}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          opacity={style.opacity}
+          x={left + style.strokeWidth / 2}
+          y={top + style.strokeWidth / 2}
+          width={Math.max(0, geometry.width - style.strokeWidth)}
+          height={Math.max(0, geometry.height - style.strokeWidth)}
+          transform={transform}
+          {...paint}
         />
       ) : (
         <ellipse
-          cx={bounds.width / 2}
-          cy={bounds.height / 2}
-          rx={Math.max(0, (bounds.width - style.strokeWidth) / 2)}
-          ry={Math.max(0, (bounds.height - style.strokeWidth) / 2)}
-          fill={style.fillColor ?? "none"}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          opacity={style.opacity}
+          cx={left + geometry.width / 2}
+          cy={top + geometry.height / 2}
+          rx={Math.max(0, (geometry.width - style.strokeWidth) / 2)}
+          ry={Math.max(0, (geometry.height - style.strokeWidth) / 2)}
+          transform={transform}
+          {...paint}
         />
       )}
     </svg>
@@ -714,17 +1068,31 @@ function LazyCanvasImage({
     if (loader === undefined) return;
     let disposed = false;
     let url: string | undefined;
-    void loader(asset).then((blob) => {
-      if (disposed) return;
-      url = URL.createObjectURL(blob);
-      setSource(url);
-    });
+    loader(asset).then(
+      (blob) => {
+        if (disposed) return;
+        url = URL.createObjectURL(blob);
+        setSource(url);
+      },
+      // An unavailable asset leaves the image empty rather than an unhandled rejection.
+      () => undefined,
+    );
     return () => {
       disposed = true;
       if (url !== undefined) URL.revokeObjectURL(url);
     };
   }, [asset]);
   return <img className="canvas-image" src={source} alt="" draggable={false} />;
+}
+
+/** An SVG path for a curved arrow's shaft, relative to `origin`. */
+export function curvedArrowSvgPath(
+  element: Parameters<typeof arrowCurve>[0],
+  origin: { readonly x: number; readonly y: number },
+): string {
+  const { start, control, end } = arrowCurve(element);
+  const point = (value: Point) => `${value.x - origin.x} ${value.y - origin.y}`;
+  return `M ${point(start)} Q ${point(control)} ${point(end)}`;
 }
 
 function CanvasElementPreview({
@@ -853,7 +1221,7 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     target.closest(
-      "input, textarea, select, [contenteditable='true'], [data-canvas-editor='active']",
+      "input, textarea, select, .dropdown, [contenteditable='true'], [data-canvas-editor='active']",
     ) !== null
   );
 }
@@ -870,10 +1238,7 @@ function pointNearBounds(point: Point, bounds: CanvasBounds, padding: number): b
   );
 }
 
-function isAttachableTextBox(element: CanvasElement | undefined): boolean {
-  return (
-    element?.kind === "markdown" &&
-    element.textGroupId === undefined &&
-    element.groupId === undefined
-  );
+function elementOpacity(dimmed: boolean, layer: number | undefined): number | undefined {
+  if (!dimmed && layer === undefined) return undefined;
+  return (dimmed ? 0.25 : 1) * (layer ?? 1);
 }

@@ -1,27 +1,18 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-
-async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + dx, y + dy, { steps: 8 });
-  await page.mouse.up();
-}
-
-async function openFreshPage(page: Page): Promise<Locator> {
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(page.getByRole("button", { name: "New page", exact: true })).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
-  return page.getByLabel("Infinite page canvas");
-}
-
-async function chooseRectangle(page: Page) {
-  await page.getByText("Shapes", { exact: true }).click();
-  await page.getByTitle("Rectangle tool", { exact: true }).click();
-}
+import {
+  gotoStarterPage,
+  chooseMoreTool,
+  chooseOption,
+  chooseRectangle,
+  drag,
+  expect,
+  expectSaved,
+  openFreshClient,
+  openNavigation,
+  openNewPage,
+  reopenHost,
+  test,
+  type Locator,
+} from "./support";
 
 async function cameraPosition(canvas: Locator): Promise<{ x: number; y: number }> {
   return canvas.evaluate((surface) => {
@@ -31,8 +22,8 @@ async function cameraPosition(canvas: Locator): Promise<{ x: number; y: number }
 }
 
 test("renders a near-stationary pen stroke with complete round caps", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -50,8 +41,8 @@ test("renders a near-stationary pen stroke with complete round caps", async ({ p
 });
 
 test("temporarily pans with Space from another canvas tool", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -76,16 +67,15 @@ test("temporarily pans with Space from another canvas tool", async ({ page }) =>
 });
 
 test("pans both axes with the wheel while Space is held", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
   await page.getByRole("button", { name: "Text", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Hand" })).toHaveAttribute(
-    "title",
-    "Hand (M; hold Space to drag or scroll; add Shift to scroll sideways)",
-  );
+  const handTooltip = page.getByRole("button", { name: "Hand" }).locator(".canvas-toolbar-tooltip");
+  await expect(handTooltip).toContainText("Hand");
+  await expect(handTooltip.locator("kbd")).toHaveText("M");
   await page.mouse.move(bounds.x + 180, bounds.y + 140);
   const before = await cameraPosition(canvas);
   const zoom = page.getByLabel("Zoom level");
@@ -93,19 +83,23 @@ test("pans both axes with the wheel while Space is held", async ({ page }) => {
 
   await page.keyboard.down("Space");
   await page.mouse.wheel(80, 120);
-  await expect.poll(() => cameraPosition(canvas)).toEqual({
-    x: before.x - 80,
-    y: before.y - 120,
-  });
+  await expect
+    .poll(() => cameraPosition(canvas))
+    .toEqual({
+      x: before.x - 80,
+      y: before.y - 120,
+    });
   await expect(zoom).toHaveText(initialZoom ?? "");
 
   const beforeSideScroll = await cameraPosition(canvas);
   await page.keyboard.down("Shift");
   await page.mouse.wheel(0, 100);
-  await expect.poll(() => cameraPosition(canvas)).toEqual({
-    x: beforeSideScroll.x - 100,
-    y: beforeSideScroll.y,
-  });
+  await expect
+    .poll(() => cameraPosition(canvas))
+    .toEqual({
+      x: beforeSideScroll.x - 100,
+      y: beforeSideScroll.y,
+    });
   await expect(zoom).toHaveText(initialZoom ?? "");
   await page.keyboard.up("Shift");
 
@@ -117,8 +111,8 @@ test("pans both axes with the wheel while Space is held", async ({ page }) => {
 test("pans with arrow keys but leaves the camera still while editing Markdown", async ({
   page,
 }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   await canvas.focus();
 
   const directions = [
@@ -127,6 +121,7 @@ test("pans with arrow keys but leaves the camera still while editing Markdown", 
     { key: "ArrowUp", axis: "y", sign: 1 },
     { key: "ArrowDown", axis: "y", sign: -1 },
   ] as const;
+  // Key-hold durations are deliberate: panning continues for as long as the key is held.
   for (const { key, axis, sign } of directions) {
     const before = await cameraPosition(canvas);
     await page.keyboard.down(key);
@@ -155,8 +150,8 @@ test("pans with arrow keys but leaves the camera still while editing Markdown", 
 });
 
 test("opens an existing Markdown box with one click from the Text tool", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -181,9 +176,11 @@ test("opens an existing Markdown box with one click from the Text tool", async (
   await expect(markdown).toContainText("Existing text updated");
 });
 
-test("centers fullscreen Markdown editing horizontally without vertical panning", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+test("centers fullscreen Markdown editing horizontally without vertical panning", async ({
+  page,
+}) => {
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const initialBounds = await canvas.boundingBox();
   if (initialBounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -202,6 +199,8 @@ test("centers fullscreen Markdown editing horizontally without vertical panning"
   await expect(markdown).toContainText("Fullscreen editor positioning");
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
+  // Measure and click only once the fullscreen layout has settled; the canvas resizes until then.
+  await expect(page.locator(".notebook-app")).toHaveAttribute("data-fullscreen-phase", "open");
 
   const beforeCanvasBounds = await canvas.boundingBox();
   const beforeMarkdownBounds = await markdown.boundingBox();
@@ -210,7 +209,8 @@ test("centers fullscreen Markdown editing horizontally without vertical panning"
   }
   expect(
     Math.abs(
-      beforeMarkdownBounds.y + beforeMarkdownBounds.height / 2 -
+      beforeMarkdownBounds.y +
+        beforeMarkdownBounds.height / 2 -
         (beforeCanvasBounds.y + beforeCanvasBounds.height / 2),
     ),
   ).toBeGreaterThan(50);
@@ -236,8 +236,8 @@ test("centers fullscreen Markdown editing horizontally without vertical panning"
 });
 
 test("keeps only customized Markdown editor layouts for the browser session", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const canvasBounds = await canvas.boundingBox();
   if (canvasBounds === null) throw new Error("Canvas bounds are unavailable");
   await page.getByRole("button", { name: "Text", exact: true }).click();
@@ -247,7 +247,12 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   const editor = page.locator(".markdown-editor-popover.is-open");
   await expect(editor).toBeVisible();
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(0);
   const initial = await editor.boundingBox();
   if (initial === null) throw new Error("Markdown editor bounds are unavailable");
@@ -255,7 +260,12 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   const move = page.getByRole("button", { name: "Move Markdown editor" });
   await move.click();
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(0);
   const moveBounds = await move.boundingBox();
   if (moveBounds === null) throw new Error("Move handle bounds are unavailable");
@@ -269,13 +279,24 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   const resize = page.getByRole("button", { name: "Resize Markdown editor" });
   const resizeBounds = await resize.boundingBox();
   if (resizeBounds === null) throw new Error("Resize handle bounds are unavailable");
-  await drag(page, resizeBounds.x + resizeBounds.width / 2, resizeBounds.y + resizeBounds.height / 2, 110, 65);
+  await drag(
+    page,
+    resizeBounds.x + resizeBounds.width / 2,
+    resizeBounds.y + resizeBounds.height / 2,
+    110,
+    65,
+  );
   const customized = await editor.boundingBox();
   if (customized === null) throw new Error("Resized editor bounds are unavailable");
   expect(customized.width).toBeGreaterThan(moved.width + 80);
   expect(customized.height).toBeGreaterThan(moved.height + 45);
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(1);
 
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
@@ -287,16 +308,25 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   expect(fullscreen.width).toBeCloseTo(customized.width, 0);
   expect(fullscreen.height).toBeCloseTo(customized.height, 0);
   const fullscreenMoveBounds = await move.boundingBox();
-  if (fullscreenMoveBounds === null) throw new Error("Fullscreen move handle bounds are unavailable");
-  await drag(page, fullscreenMoveBounds.x + 45, fullscreenMoveBounds.y + fullscreenMoveBounds.height / 2, 35, 30);
+  if (fullscreenMoveBounds === null)
+    throw new Error("Fullscreen move handle bounds are unavailable");
+  await drag(
+    page,
+    fullscreenMoveBounds.x + 45,
+    fullscreenMoveBounds.y + fullscreenMoveBounds.height / 2,
+    35,
+    30,
+  );
   const fullscreenMoved = await editor.boundingBox();
   if (fullscreenMoved === null) throw new Error("Moved fullscreen editor bounds are unavailable");
   expect(fullscreenMoved.x).toBeGreaterThan(fullscreen.x + 20);
   const fullscreenResizeBounds = await resize.boundingBox();
-  if (fullscreenResizeBounds === null) throw new Error("Fullscreen resize handle bounds are unavailable");
+  if (fullscreenResizeBounds === null)
+    throw new Error("Fullscreen resize handle bounds are unavailable");
   await drag(page, fullscreenResizeBounds.x + 8, fullscreenResizeBounds.y + 8, 40, 25);
   const fullscreenResized = await editor.boundingBox();
-  if (fullscreenResized === null) throw new Error("Resized fullscreen editor bounds are unavailable");
+  if (fullscreenResized === null)
+    throw new Error("Resized fullscreen editor bounds are unavailable");
   expect(fullscreenResized.width).toBeGreaterThan(fullscreenMoved.width + 25);
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
   await page.reload();
@@ -309,14 +339,19 @@ test("keeps only customized Markdown editor layouts for the browser session", as
 
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
   await expect(editor).toHaveCount(0);
-  const secondCanvas = await openFreshPage(page);
+  const secondCanvas = await openNewPage(page);
   const secondCanvasBounds = await secondCanvas.boundingBox();
   if (secondCanvasBounds === null) throw new Error("Second canvas bounds are unavailable");
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.mouse.click(secondCanvasBounds.x + 800, secondCanvasBounds.y + 600);
   await expect(editor).not.toHaveClass(/is-custom-layout/u);
   expect(
-    await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length),
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
   ).toBe(1);
   await page.keyboard.insertText("Default editor");
   await page.getByRole("button", { name: "Close Markdown editor" }).click();
@@ -328,14 +363,21 @@ test("keeps only customized Markdown editor layouts for the browser session", as
   await page.getByRole("button", { name: "Resize Markdown editor" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(editor).not.toHaveClass(/is-custom-layout/u);
-  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("squillpad:markdown-editor-layout:")).length)).toBe(1);
+  expect(
+    await page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("squillpad:markdown-editor-layout:"),
+        ).length,
+    ),
+  ).toBe(1);
 });
 
 test("keeps empty Markdown editor footer controls usable in windowed and fullscreen modes", async ({
   page,
 }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
 
   const exerciseEmptyEditorFooter = async () => {
     const bounds = await canvas.boundingBox();
@@ -386,20 +428,6 @@ test("keeps empty Markdown editor footer controls usable in windowed and fullscr
 });
 
 test("keeps a LAN client editable in fullscreen", async ({ page }) => {
-  let storageDiagnosticsRequests = 0;
-  await page.route("**/api/storage/diagnostics", async (route) => {
-    storageDiagnosticsRequests += 1;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        canonicalBytes: 120,
-        canonicalFileCount: 3,
-        runtimeCacheBytes: 40,
-        runtimeCacheFileCount: 2,
-      }),
-    });
-  });
   await page.route("**/api/auth/status", async (route) => {
     const response = await route.fetch();
     const status = (await response.json()) as Record<string, unknown>;
@@ -415,23 +443,26 @@ test("keeps a LAN client editable in fullscreen", async ({ page }) => {
       },
     });
   });
-  await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
-  await expect(page.locator(".storage-diagnostics")).toHaveCount(0);
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  // A profile reads the health report but gets no host-only repairs.
+  await page.locator(".notebook-health__summary").click();
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Clear runtime cache", exact: true })).toHaveCount(
     0,
   );
-  expect(storageDiagnosticsRequests).toBe(0);
-  await openFreshPage(page);
+  await expect(page.getByText("Repairs are available on the host")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await openNewPage(page);
 
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).click();
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
   await expect(page.locator(".canvas-toolbar.is-fullscreen")).not.toHaveClass(/is-read-only/);
 });
 
-test("creates and reopens a complete mixed page workflow", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+test("creates and reopens a complete mixed page workflow", async ({ browser, page }) => {
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "New section", exact: true }).click();
   const sections = page.getByRole("navigation", { name: "Sections" }).locator("li");
@@ -440,7 +471,7 @@ test("creates and reopens a complete mixed page workflow", async ({ page }) => {
   await newSection.locator(".section-select").click();
   await expect(newSection).toHaveClass(/is-active/);
   await expect(page.getByRole("button", { name: "New page", exact: true })).toBeVisible();
-  const canvas = await openFreshPage(page);
+  const canvas = await openNewPage(page);
   const canvasBounds = await canvas.boundingBox();
   if (canvasBounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -501,10 +532,9 @@ test("creates and reopens a complete mixed page workflow", async ({ page }) => {
   const shape = page.locator(".canvas-element.kind-shape");
   const shapeBounds = await shape.boundingBox();
   if (shapeBounds === null) throw new Error("Shape bounds are unavailable");
-  await page.mouse.click(
-    shapeBounds.x + shapeBounds.width / 2,
-    shapeBounds.y + shapeBounds.height / 2,
-  );
+  // Shapes are selected by their outline, so whatever they enclose stays selectable.
+  await page.mouse.click(shapeBounds.x + 2, shapeBounds.y + shapeBounds.height / 2);
+  await expect(shape).toHaveClass(/is-selected/u);
   await page.keyboard.press("Delete");
   await expect(shape).toHaveCount(0);
 
@@ -512,10 +542,7 @@ test("creates and reopens a complete mixed page workflow", async ({ page }) => {
   await page.getByRole("button", { name: "Erase", exact: true }).click();
   const eraserInkBounds = await ink.boundingBox();
   if (eraserInkBounds === null) throw new Error("Ink bounds are unavailable after selecting Erase");
-  await page.mouse.move(
-    eraserInkBounds.x + eraserInkBounds.width / 2,
-    eraserInkBounds.y - 12,
-  );
+  await page.mouse.move(eraserInkBounds.x + eraserInkBounds.width / 2, eraserInkBounds.y - 12);
   await page.mouse.down();
   await page.mouse.move(
     eraserInkBounds.x + eraserInkBounds.width / 2,
@@ -537,21 +564,24 @@ test("creates and reopens a complete mixed page workflow", async ({ page }) => {
   await page.keyboard.press("Control+z");
   await expect(page.locator(".kind-ink")).toHaveCount(1);
 
-  await page.waitForTimeout(700);
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expectSaved(page);
   const route = new URL(page.url()).hash;
-  await page.request.get("http://127.0.0.1:4273/e2e/reopen");
-  await page.reload();
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
-  expect(new URL(page.url()).hash).toBe(route);
-  await expect(page.locator(".kind-markdown .katex")).toHaveCount(2);
-  await expect(page.locator(".kind-ink")).toHaveCount(1);
-  await expect(page.locator(".kind-shape")).toHaveCount(0);
+  await reopenHost(page.request);
+  const { context: fresh, page: reopened } = await openFreshClient(browser, page.url());
+  try {
+    await expect(reopened.getByText("Synced", { exact: true })).toBeVisible();
+    expect(new URL(reopened.url()).hash).toBe(route);
+    await expect(reopened.locator(".kind-markdown .katex")).toHaveCount(2);
+    await expect(reopened.locator(".kind-ink")).toHaveCount(1);
+    await expect(reopened.locator(".kind-shape")).toHaveCount(0);
+  } finally {
+    await fresh.close();
+  }
 });
 
 test("selects a different page with a normal click", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const pageItems = page.locator(".page-list > li[data-reorder-id]");
   const pageSelects = pageItems.locator(".page-select");
@@ -572,8 +602,8 @@ test("selects a different page with a normal click", async ({ page }) => {
 });
 
 test("fits loose Markdown checklist content without vertical overflow", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -590,8 +620,8 @@ test("fits loose Markdown checklist content without vertical overflow", async ({
 });
 
 test("navigates Markdown footnotes without scrolling the canvas surface", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -654,8 +684,8 @@ test("navigates Markdown footnotes without scrolling the canvas surface", async 
 });
 
 test("attaches an ungrouped text box to a group with drop feedback", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -685,10 +715,9 @@ test("attaches an ungrouped text box to a group with drop feedback", async ({ pa
 
   const group = page.locator(".canvas-text-box-group");
   const groupBounds = await group.boundingBox();
-  const dragHandle = blocks.last().locator(".canvas-markdown-drag-handle");
-  const handleBounds = await dragHandle.boundingBox();
+  const handleBounds = await blocks.last().boundingBox();
   if (groupBounds === null || handleBounds === null) {
-    throw new Error("Text box group or drag handle is unavailable");
+    throw new Error("Text box group or Markdown block is unavailable");
   }
 
   await page.mouse.move(
@@ -717,8 +746,8 @@ test("attaches an ungrouped text box to a group with drop feedback", async ({ pa
 test("supports source-only Markdown, lasso, inserted space, space removal, and laser trails", async ({
   page,
 }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
@@ -753,8 +782,7 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
   await expect(shape).toHaveClass(/is-selected/);
 
   const topBeforeSpace = Number.parseFloat(await shape.evaluate((node) => node.style.top));
-  await page.getByLabel("Miscellaneous tools").click();
-  await page.getByRole("button", { name: "Insert space", exact: true }).click();
+  await chooseMoreTool(page, "Insert space");
   await drag(page, bounds.x + 350, shapeBounds.y - 5, 0, 60);
   const topAfterSpace = Number.parseFloat(await shape.evaluate((node) => node.style.top));
   expect(topAfterSpace).toBeGreaterThan(topBeforeSpace + 50);
@@ -762,14 +790,26 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
   await page.keyboard.press("Control+z");
   expect(Number.parseFloat(await shape.evaluate((node) => node.style.top))).toBe(topBeforeSpace);
 
-  await drag(page, bounds.x + 350, shapeBounds.y - 5, 0, -60);
+  // Alt flips the drag to remove the swept space; content past the release slides back.
+  await page.keyboard.down("Alt");
+  await drag(page, bounds.x + 350, shapeBounds.y - 70, 0, 60);
+  await page.keyboard.up("Alt");
   const topAfterRemoval = Number.parseFloat(await shape.evaluate((node) => node.style.top));
   expect(topAfterRemoval).toBeLessThan(topBeforeSpace - 50);
   await canvas.focus();
   await page.keyboard.press("Control+z");
   expect(Number.parseFloat(await shape.evaluate((node) => node.style.top))).toBe(topBeforeSpace);
 
-  await page.getByRole("button", { name: "Laser", exact: true }).click();
+  // A sideways drag inserts horizontal space instead.
+  const leftBeforeSpace = Number.parseFloat(await shape.evaluate((node) => node.style.left));
+  await drag(page, shapeBounds.x - 5, shapeBounds.y + 5, 60, 0);
+  const leftAfterSpace = Number.parseFloat(await shape.evaluate((node) => node.style.left));
+  expect(leftAfterSpace).toBeGreaterThan(leftBeforeSpace + 50);
+  expect(Number.parseFloat(await shape.evaluate((node) => node.style.top))).toBe(topBeforeSpace);
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+
+  await chooseMoreTool(page, "Laser");
   await page.mouse.move(bounds.x + 300, bounds.y + 180);
   await page.mouse.down();
   await page.mouse.move(bounds.x + 420, bounds.y + 220, { steps: 6 });
@@ -779,10 +819,18 @@ test("supports source-only Markdown, lasso, inserted space, space removal, and l
   await expect(page.locator(".canvas-laser-trail")).toHaveCount(0, { timeout: 1_500 });
 });
 
-test("keeps footer control edges highlighted on hover", async ({ page }) => {
-  await page.goto("/");
-  for (const selector of [".theme-toggle", ".navigation-toggle"]) {
-    const control = page.locator(`.section-rail__footer ${selector}`);
+test("distinguishes resting, hovered, focused and active notebook controls", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await gotoStarterPage(page);
+  await openNewPage(page);
+  const hand = page.getByRole("button", { name: "Hand", exact: true });
+  const select = page.getByRole("button", { name: "Select", exact: true });
+  for (const control of [
+    page.locator(".navigation-footer .theme-toggle"),
+    page.locator(".navigation-footer .navigation-toggle"),
+    hand,
+  ]) {
+    await expect(control).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
     expect(await control.evaluate((element) => getComputedStyle(element).borderLeftWidth)).toBe(
       "1px",
     );
@@ -793,11 +841,25 @@ test("keeps footer control edges highlighted on hover", async ({ page }) => {
     await expect
       .poll(() => control.evaluate((element) => getComputedStyle(element).backgroundColor))
       .not.toBe(normalBackground);
+    await expect(control).not.toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
   }
+  await select.focus();
+  // Layers sits between Select and Hand in the navigation tools.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Layers", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(hand).toBeFocused();
+  await expect(hand).toHaveCSS("outline-style", "solid");
+  await expect(select).toHaveCSS("box-shadow", "none");
+  const accent = await select.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(accent).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(hand).not.toHaveCSS("background-color", accent);
+  await hand.click();
+  await expect(hand).toHaveCSS("background-color", accent);
 });
 
 test("keeps controls and toolbar labels out of text selection", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   const toolbar = page.locator(".canvas-toolbar");
   await expect(toolbar).toBeVisible();
 
@@ -879,7 +941,7 @@ test("keeps controls and toolbar labels out of text selection", async ({ page })
 });
 
 test("keeps pen and eraser thickness preferences independent", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
 
   await page.getByRole("button", { name: "Pen", exact: true }).click();
@@ -903,7 +965,7 @@ test("keeps pen and eraser thickness preferences independent", async ({ page }) 
 });
 
 test("does not select settings contents when the menu is reopened quickly", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   const summary = page.locator(".section-settings > summary");
   const menu = page.locator(".section-settings__menu");
   await expect(summary).toBeVisible();
@@ -963,11 +1025,11 @@ test("does not select settings contents when the menu is reopened quickly", asyn
 });
 
 test("shows host project-settings controls and imports a portable setting", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await page.locator(".section-settings > summary").click();
 
-  const exportButton = page.getByRole("button", { name: "Export project", exact: true });
-  const importButton = page.getByRole("button", { name: "Import project", exact: true });
+  const exportButton = page.getByRole("button", { name: "Export project settings", exact: true });
+  const importButton = page.getByRole("button", { name: "Import project settings", exact: true });
   await expect(exportButton).toBeVisible();
   await expect(importButton).toBeVisible();
 
@@ -997,9 +1059,10 @@ test("shows host project-settings controls and imports a portable setting", asyn
     .toBe(1.75);
 });
 
-test("keeps the Settings menu below its trigger and inside a narrow viewport", async ({ page }) => {
-  await page.setViewportSize({ width: 240, height: 700 });
-  await page.goto("/");
+test("keeps the Settings menu beside its trigger and inside the viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await gotoStarterPage(page);
+  await openNavigation(page);
 
   const trigger = page.locator(".section-settings > summary");
   const menu = page.locator(".section-settings__menu");
@@ -1016,6 +1079,7 @@ test("keeps the Settings menu below its trigger and inside a narrow viewport", a
     const summaryBounds = summary.getBoundingClientRect();
     const menuBounds = menu.getBoundingClientRect();
     return {
+      summaryTop: summaryBounds.top,
       summaryBottom: summaryBounds.bottom,
       menuTop: menuBounds.top,
       menuLeft: menuBounds.left,
@@ -1026,7 +1090,11 @@ test("keeps the Settings menu below its trigger and inside a narrow viewport", a
     };
   });
 
-  expect(geometry.menuTop).toBeGreaterThanOrEqual(geometry.summaryBottom);
+  // The footer trigger opens upward when there is more room above it.
+  expect(
+    geometry.menuTop >= geometry.summaryBottom || geometry.menuBottom <= geometry.summaryTop,
+  ).toBe(true);
+  expect(geometry.menuTop).toBeGreaterThanOrEqual(8);
   expect(geometry.menuLeft).toBeGreaterThanOrEqual(8);
   expect(geometry.menuRight).toBeLessThanOrEqual(geometry.viewportWidth - 8);
   expect(geometry.menuBottom).toBeLessThanOrEqual(geometry.viewportHeight - 8);
@@ -1034,18 +1102,20 @@ test("keeps the Settings menu below its trigger and inside a narrow viewport", a
 });
 
 test("opens the full guide in a new tab from settings", async ({ page }) => {
-  await page.goto("/");
+  await gotoStarterPage(page);
   await page.locator(".section-settings > summary").click();
 
   const guide = page.getByRole("link", { name: "Guide", exact: true });
   await expect(guide).toBeVisible();
   await expect(guide).toHaveAttribute("target", "_blank");
   await expect(page.locator(".settings-guide-link")).toHaveCount(1);
-  await expect(guide).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await expect(guide).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  // Settings buttons are neutral; hovering adds the accent edge and a stronger gray fill.
+  const restingGuideFill = await guide.evaluate((node) => getComputedStyle(node).backgroundColor);
   await guide.hover();
-  await expect(guide).toHaveCSS("border-top-color", "rgb(101, 80, 185)");
-  await expect(guide).toHaveCSS("background-color", "rgb(238, 233, 247)");
+  await expect(guide).toHaveCSS("border-top-color", "rgb(111, 154, 131)");
+  await expect
+    .poll(() => guide.evaluate((node) => getComputedStyle(node).backgroundColor))
+    .not.toBe(restingGuideFill);
 
   const guidePagePromise = page.waitForEvent("popup");
   await guide.click();
@@ -1076,25 +1146,27 @@ test("opens the full guide in a new tab from settings", async ({ page }) => {
   expect(darkSettingsGlassStyle.backgroundImage).toContain("linear-gradient");
   const darkGuide = page.getByRole("link", { name: "Guide", exact: true });
   await darkGuide.hover();
-  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(159, 197, 177)");
-  await expect(darkGuide).toHaveCSS("background-color", "rgb(40, 53, 47)");
+  await expect(darkGuide).toHaveCSS("border-top-color", "rgb(118, 181, 142)");
 });
 
 test("keeps canvas tool icons and code highlighting theme-aware", async ({ page }) => {
-  await page.goto("/");
-  const canvas = await openFreshPage(page);
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
 
   const selectIcon = page.getByRole("button", { name: "Select", exact: true }).locator("svg path");
+  // Outline icons draw with the button's current color and leave their shapes unfilled.
   const lightSelectColors = await selectIcon.evaluate((element) => {
     const path = element as SVGPathElement;
     return {
       fill: getComputedStyle(path).fill,
+      stroke: getComputedStyle(path).stroke,
       buttonColor: getComputedStyle(path.parentElement!).color,
     };
   });
-  expect(lightSelectColors.fill).toBe(lightSelectColors.buttonColor);
+  expect(lightSelectColors.stroke).toBe(lightSelectColors.buttonColor);
+  expect(lightSelectColors.fill).toBe("none");
 
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.mouse.click(bounds.x + 160, bounds.y + 120);
@@ -1113,14 +1185,17 @@ test("keeps canvas tool icons and code highlighting theme-aware", async ({ page 
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // Outline icons draw with the button's current color and leave their shapes unfilled.
   const darkSelectColors = await selectIcon.evaluate((element) => {
     const path = element as SVGPathElement;
     return {
       fill: getComputedStyle(path).fill,
+      stroke: getComputedStyle(path).stroke,
       buttonColor: getComputedStyle(path.parentElement!).color,
     };
   });
-  expect(darkSelectColors.fill).toBe(darkSelectColors.buttonColor);
+  expect(darkSelectColors.stroke).toBe(darkSelectColors.buttonColor);
+  expect(darkSelectColors.fill).toBe("none");
   const darkCodeColors = await code.evaluate((element) => ({
     code: getComputedStyle(element).color,
     keyword: getComputedStyle(element.querySelector(".hljs-keyword")!).color,
@@ -1129,8 +1204,8 @@ test("keeps canvas tool icons and code highlighting theme-aware", async ({ page 
 });
 
 test("styles Page menu actions like Shapes menu options", async ({ page }) => {
-  await page.goto("/");
-  await openFreshPage(page);
+  await gotoStarterPage(page);
+  await openNewPage(page);
 
   const trigger = page.locator(".page-heading .canvas-export-menu > summary");
   const menu = page.locator(".canvas-export-menu__content");
@@ -1144,13 +1219,15 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 
   await importButton.hover();
-  await expect(importButton).toHaveCSS("border-top-color", "rgb(101, 80, 185)");
-  await expect(importButton).toHaveCSS("background-color", "rgb(238, 233, 247)");
+  await expect(importButton).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
+  await expect(importButton).toHaveCSS("background-color", "rgb(228, 239, 232)");
 
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  // The export region is a themed dropdown: a framed field that keeps the Page menu open.
+  await expect(exportRegion).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(101, 80, 185)");
-  await exportRegion.click();
+  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(47, 107, 79)");
+  await chooseOption(exportRegion, "Visible viewport");
+  await expect(exportRegion).toHaveAttribute("data-value", "visible");
   await expect(menu).toBeVisible();
 
   await trigger.click();
@@ -1161,19 +1238,22 @@ test("styles Page menu actions like Shapes menu options", async ({ page }) => {
   await expect(importButton).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await expect(importButton).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await importButton.hover();
-  await expect(importButton).toHaveCSS("border-top-color", "rgb(159, 197, 177)");
-  await expect(importButton).toHaveCSS("background-color", "rgb(40, 53, 47)");
+  await expect(importButton).toHaveCSS("border-top-color", "rgb(143, 202, 165)");
+  await expect(importButton).toHaveCSS("background-color", "rgb(31, 53, 41)");
 
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  await expect(exportRegion).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.hover();
-  await expect(exportRegion).toHaveCSS("border-top-color", "rgb(159, 197, 177)");
+  await expect(exportRegion).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await exportRegion.click();
+  await expect(menu.getByRole("listbox", { name: "Export region" })).toBeVisible();
+  await exportRegion.press("Escape");
+  await expect(menu.getByRole("listbox")).toHaveCount(0);
   await expect(menu).toBeVisible();
 });
 
 test("exposes the profile-level arrow-key pan speed setting", async ({ page }) => {
-  await page.goto("/");
-  await openFreshPage(page);
+  await gotoStarterPage(page);
+  await openNewPage(page);
 
   await page.locator(".section-settings > summary").click();
   const speed = page.getByRole("slider", { name: "Arrow key panning speed", exact: true });
@@ -1191,12 +1271,13 @@ test("exposes the profile-level arrow-key pan speed setting", async ({ page }) =
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await page.locator(".section-settings > summary").click();
   await expect(speed).toBeVisible();
-  expect(await speed.evaluate((element) => getComputedStyle(element).accentColor)).not.toBe("auto");
+  // The slider draws its own track and accent-colored thumb instead of the browser's default.
+  await expect(speed).toHaveCSS("appearance", "none");
 });
 
 test("reorders navigation and uses hierarchy context actions", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const pageItems = page.locator(".page-list > li[data-reorder-id]");
   const newPage = page.getByRole("button", { name: "New page", exact: true });
@@ -1262,16 +1343,13 @@ test("reorders navigation and uses hierarchy context actions", async ({ page }) 
   await pageMenu.getByRole("menuitem", { name: "Paste page below", exact: true }).click();
   await expect(pageItems).toHaveCount(pagesBeforePaste + 1);
 
-  const confirmation = page.locator(".confirmation-overlay");
+  const confirmation = page.locator("dialog.confirmation-dialog");
   await pageItems.nth(1).locator(".page-select").click({ button: "right" });
   await pageMenu.getByRole("menuitem", { name: "Delete page", exact: true }).click();
   await expect(confirmation).toBeVisible();
   await expect(pageMenu).toHaveCount(0);
-  await expect(confirmation.locator(".confirmation-dialog")).toHaveAttribute(
-    "data-confirmation-phase",
-    "open",
-  );
-  const confirmationBounds = await confirmation.locator(".confirmation-dialog").boundingBox();
+  await expect(confirmation).toHaveAttribute("data-confirmation-phase", "open");
+  const confirmationBounds = await confirmation.boundingBox();
   const viewport = page.viewportSize();
   if (confirmationBounds === null || viewport === null) {
     throw new Error("Confirmation dialog geometry is unavailable");
@@ -1312,7 +1390,12 @@ test("reorders navigation and uses hierarchy context actions", async ({ page }) 
   await expect(sectionColor).toHaveValue("#7656b3");
   await sectionColor.fill("#ef4444");
   await expect
-    .poll(async () => sectionItems.first().locator(".section-bookmark").evaluate((icon) => getComputedStyle(icon).color))
+    .poll(async () =>
+      sectionItems
+        .first()
+        .locator(".section-bookmark")
+        .evaluate((icon) => getComputedStyle(icon).color),
+    )
     .toBe("rgb(239, 68, 68)");
   await expect
     .poll(async () =>
@@ -1353,8 +1436,8 @@ test("reorders navigation and uses hierarchy context actions", async ({ page }) 
 });
 
 test("moves pages from page actions and by dragging onto a section", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
   const sectionItems = page
     .getByRole("navigation", { name: "Sections" })
@@ -1443,14 +1526,17 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
   await page.screenshot({ path: "test-results/navigation-page-move-dark.png" });
   await page.keyboard.press("Escape");
   await expect(darkPageMenu).toHaveCount(0);
-  await page.setViewportSize({ width: 800, height: 900 });
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await openNavigation(page);
   await draggedPage.locator(".hierarchy-context-trigger").click();
-  const narrowPageMenu = page.getByRole("menu", { name: /page actions$/u });
-  await narrowPageMenu.getByRole("menuitem", { name: "Move page to section", exact: true }).hover();
-  const narrowMoveMenu = page.getByRole("menu", { name: "Move page to section", exact: true });
-  await expect(narrowMoveMenu).toBeVisible();
+  const resizedPageMenu = page.getByRole("menu", { name: /page actions$/u });
+  await resizedPageMenu
+    .getByRole("menuitem", { name: "Move page to section", exact: true })
+    .hover();
+  const resizedMoveMenu = page.getByRole("menu", { name: "Move page to section", exact: true });
+  await expect(resizedMoveMenu).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(narrowPageMenu).toHaveCount(0);
+  await expect(resizedPageMenu).toHaveCount(0);
   const draggedPageBounds = await draggedPage.locator(".page-select").boundingBox();
   const targetSectionBounds = await targetSection.boundingBox();
   if (draggedPageBounds === null || targetSectionBounds === null) {
@@ -1461,10 +1547,16 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
     draggedPageBounds.y + draggedPageBounds.height / 2,
   );
   await page.mouse.down();
+  // The row tracks the pointer until the drag starts, so the first step must stay on the row.
+  const dragDistance = Math.abs(
+    targetSectionBounds.y +
+      targetSectionBounds.height / 2 -
+      (draggedPageBounds.y + draggedPageBounds.height / 2),
+  );
   await page.mouse.move(
     targetSectionBounds.x + targetSectionBounds.width / 2,
     targetSectionBounds.y + targetSectionBounds.height / 2,
-    { steps: 12 },
+    { steps: Math.max(12, Math.ceil(dragDistance / 8)) },
   );
   await expect(targetSection).toHaveClass(/is-page-drop-target/);
   await page.mouse.up();
@@ -1477,86 +1569,258 @@ test("moves pages from page actions and by dragging onto a section", async ({ pa
   );
 });
 
-test("standardizes navigation creation controls and resizes both panels", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("Synchronized", { exact: true })).toBeVisible();
+test("stacks sections and pages in one resizable sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
 
+  const sidebar = page.locator(".navigation-sidebar");
   const sections = page.getByRole("navigation", { name: "Sections" });
-  const pages = page.locator(".page-sidebar");
-  await expect(sections.getByRole("button", { name: "New section", exact: true })).toBeVisible();
-  await expect(pages.getByRole("button", { name: "New page", exact: true })).toBeVisible();
+  const pages = page.getByRole("complementary", { name: "Pages" });
+  const newSection = sections.getByRole("button", { name: "New section", exact: true });
+  const newPage = pages.getByRole("button", { name: "New page", exact: true });
+  await expect(newSection).toBeVisible();
+  await expect(newPage).toBeVisible();
   await expect(pages.getByRole("button", { name: "Delete section", exact: true })).toHaveCount(0);
 
-  const sectionPanel = sections;
-  const pagePanel = pages;
-  const sectionHandle = page.getByRole("separator", { name: "Resize sections panel" });
-  const pageHandle = page.getByRole("separator", { name: "Resize pages panel" });
-  const sectionBefore = await sectionPanel.boundingBox();
-  const pageBefore = await pagePanel.boundingBox();
-  const sectionHandleBounds = await sectionHandle.boundingBox();
-  if (sectionBefore === null || pageBefore === null || sectionHandleBounds === null) {
-    throw new Error("Navigation resize geometry is unavailable");
-  }
-
-  await page.mouse.move(
-    sectionHandleBounds.x + sectionHandleBounds.width / 2,
-    sectionHandleBounds.y + sectionHandleBounds.height / 2,
+  // Creation actions share the heading row; the lists stack in one sidebar column.
+  const box = async (locator: Locator) => {
+    const bounds = await locator.boundingBox();
+    if (bounds === null) throw new Error("Navigation geometry is unavailable");
+    return bounds;
+  };
+  const sectionHeading = await box(sections.locator(".rail-heading"));
+  const sectionCreate = await box(newSection);
+  expect(
+    Math.abs(
+      sectionCreate.y + sectionCreate.height / 2 - (sectionHeading.y + sectionHeading.height / 2),
+    ),
+  ).toBeLessThan(4);
+  const sectionsBounds = await box(sections);
+  const pagesBounds = await box(pages);
+  expect(pagesBounds.y).toBeGreaterThanOrEqual(sectionsBounds.y + sectionsBounds.height - 1);
+  expect(Math.abs(pagesBounds.x - sectionsBounds.x)).toBeLessThan(1);
+  expect((await box(sidebar)).width).toBeCloseTo(264, 0);
+  expect(sectionsBounds.height / (sectionsBounds.height + pagesBounds.height)).toBeCloseTo(
+    1 / 3,
+    1,
   );
+
+  const widthHandle = page.getByRole("separator", { name: "Resize navigation sidebar" });
+  const splitHandle = page.getByRole("separator", { name: "Resize sections and pages lists" });
+  await expect(page.getByRole("separator")).toHaveCount(2);
+  await expect(widthHandle).toHaveAttribute("aria-orientation", "vertical");
+  await expect(splitHandle).toHaveAttribute("aria-orientation", "horizontal");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "264");
+  await expect(widthHandle).toHaveAttribute("aria-valuemin", "208");
+  await expect(widthHandle).toHaveAttribute("aria-valuemax", "440");
+  await expect(splitHandle).toHaveAttribute("aria-valuenow", "33");
+
+  // Pointer resizing on both axes.
+  const widthBounds = await box(widthHandle);
+  await page.mouse.move(widthBounds.x + widthBounds.width / 2, widthBounds.y + 200);
   await page.mouse.down();
   await expect
-    .poll(async () =>
-      page.evaluate(() => ({
-        section: getComputedStyle(document.querySelector(".is-section-resize")!, "::after").opacity,
-        page: getComputedStyle(document.querySelector(".is-page-resize")!, "::after").opacity,
-      })),
+    .poll(() =>
+      page.evaluate(
+        () =>
+          getComputedStyle(document.querySelector(".navigation-resize-handle")!, "::after").opacity,
+      ),
     )
-    .toEqual({ section: "1", page: "0.35" });
-  await page.mouse.move(
-    sectionHandleBounds.x + sectionHandleBounds.width / 2 + 80,
-    sectionHandleBounds.y + sectionHandleBounds.height / 2,
-    { steps: 8 },
-  );
+    .toBe("1");
+  await page.mouse.move(widthBounds.x + widthBounds.width / 2 + 80, widthBounds.y + 200, {
+    steps: 8,
+  });
   await page.mouse.up();
-  await expect
-    .poll(async () => (await sectionPanel.boundingBox())?.width ?? 0)
-    .toBeGreaterThan(sectionBefore.width + 70);
-  await expect
-    .poll(async () => (await pagePanel.boundingBox())?.x ?? 0)
-    .toBeGreaterThan(pageBefore.x + 70);
+  await expect.poll(async () => (await box(sidebar)).width).toBeCloseTo(344, 0);
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "344");
 
-  const pageHandleBounds = await pageHandle.boundingBox();
-  if (pageHandleBounds === null) throw new Error("Pages resize geometry is unavailable");
-  const pageWidthBeforeResize = (await pagePanel.boundingBox())?.width ?? 0;
+  const splitBounds = await box(splitHandle);
+  const sectionsBeforeSplit = (await box(sections)).height;
   await page.mouse.move(
-    pageHandleBounds.x + pageHandleBounds.width / 2,
-    pageHandleBounds.y + pageHandleBounds.height / 2,
+    splitBounds.x + splitBounds.width / 2,
+    splitBounds.y + splitBounds.height / 2,
   );
   await page.mouse.down();
   await page.mouse.move(
-    pageHandleBounds.x + pageHandleBounds.width / 2 + 80,
-    pageHandleBounds.y + pageHandleBounds.height / 2,
+    splitBounds.x + splitBounds.width / 2,
+    splitBounds.y + splitBounds.height / 2 + 120,
     { steps: 8 },
   );
   await page.mouse.up();
   await expect
-    .poll(async () => (await pagePanel.boundingBox())?.width ?? 0)
-    .toBeGreaterThan(pageWidthBeforeResize + 70);
+    .poll(async () => (await box(sections)).height)
+    .toBeGreaterThan(sectionsBeforeSplit + 110);
+  expect(Number(await splitHandle.getAttribute("aria-valuenow"))).toBeGreaterThan(33);
 
-  await sectionHandle.focus();
-  const sectionWidthBeforeKeyboardResize = (await sectionPanel.boundingBox())?.width ?? 0;
-  await sectionHandle.press("ArrowLeft");
-  await expect
-    .poll(async () => (await sectionPanel.boundingBox())?.width ?? 0)
-    .toBeLessThan(sectionWidthBeforeKeyboardResize - 10);
+  // Keyboard resizing stays within the reported bounds.
+  await widthHandle.focus();
+  await widthHandle.press("ArrowLeft");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "328");
+  await widthHandle.press("End");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "440");
+  await widthHandle.press("ArrowRight");
+  await expect(widthHandle).toHaveAttribute("aria-valuenow", "440");
+  await widthHandle.press("Home");
+  await expect.poll(async () => (await box(sidebar)).width).toBeCloseTo(208, 0);
+  await splitHandle.focus();
+  await splitHandle.press("Home");
+  await expect.poll(async () => (await box(sections)).height).toBeCloseTo(96, 0);
+  await expect(splitHandle).toHaveAttribute(
+    "aria-valuenow",
+    (await splitHandle.getAttribute("aria-valuemin")) ?? "",
+  );
+  await splitHandle.press("End");
+  await expect.poll(async () => (await box(pages)).height).toBeCloseTo(96, 0);
+  await splitHandle.press("ArrowUp");
+  await expect.poll(async () => (await box(pages)).height).toBeCloseTo(112, 0);
 
-  await page.setViewportSize({ width: 800, height: 900 });
-  await expect(sectionHandle).toBeHidden();
-  await expect(pageHandle).toBeHidden();
-  await expect(sections.getByRole("button", { name: "New section", exact: true })).toBeVisible();
-  await expect(pages.getByRole("button", { name: "New page", exact: true })).toBeVisible();
+  // A crowded page list scrolls on its own and keeps the selected page visible.
+  const pageList = pages.locator(".page-list");
+  for (let index = 0; index < 3; index += 1) await openNewPage(page);
+  const pageTitle = page.getByLabel("Page title");
+  const longTitle = "An exceptionally long page title that should never widen the sidebar";
+  await pageTitle.fill(longTitle);
+  await pageTitle.press("Enter");
+  await expect(pages.locator("li.is-active")).toContainText(longTitle);
+  const listMetrics = await pageList.evaluate((list) => {
+    const active = list.querySelector("li.is-active")!.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    return {
+      scrolls: list.scrollHeight > list.clientHeight,
+      wide: list.scrollWidth > list.clientWidth,
+      activeVisible: active.top >= bounds.top - 1 && active.bottom <= bounds.bottom + 1,
+    };
+  });
+  expect(listMetrics).toEqual({ scrolls: true, wide: false, activeVisible: true });
+  expect((await box(sidebar)).y + (await box(sidebar)).height).toBeLessThanOrEqual(1080);
+
+  // Keyboard reordering keeps focus on the moved page.
+  const pageItems = pages.locator(".page-list > li[data-reorder-id]");
+  const firstId = await pageItems.first().getAttribute("data-reorder-id");
+  await pageItems.first().locator(".page-select").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(pageItems.nth(1)).toHaveAttribute("data-reorder-id", firstId ?? "");
+  await expect(pageItems.nth(1).locator(".page-select")).toBeFocused();
+  // The item menu offers the same move for touch.
+  await pageItems.nth(1).locator(".hierarchy-context-trigger").click();
   const pageMenu = page.getByRole("menu", { name: /page actions$/u });
-  await pages.locator(".page-list > li").first().locator(".hierarchy-context-trigger").click();
-  await expect(pageMenu).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(pageMenu).toHaveCount(0);
+  await pageMenu.getByRole("menuitem", { name: "Move page up", exact: true }).click();
+  await expect(pageItems.first()).toHaveAttribute("data-reorder-id", firstId ?? "");
+
+  // Collapsing leaves only a translucent Show panel button in the corner.
+  const toggle = page.locator(".navigation-footer .navigation-toggle");
+  const theme = page.locator(".navigation-footer .theme-toggle");
+  await theme.click();
+  await expect(page.locator('.notebook-app[data-theme="dark"]')).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAccessibleName("Show sections and pages");
+  await expect(sections).toBeHidden();
+  await expect(widthHandle).toHaveCount(0);
+  await expect(theme).toBeHidden();
+  await expect(page.locator(".navigation-footer .section-settings > summary")).toBeHidden();
+  await expect(page.locator(".navigation-footer .recycle-bin > summary")).toBeHidden();
+  const footer = page.locator(".navigation-footer");
+  await page.mouse.move(1200, 600);
+  await expect(footer).toHaveCSS("opacity", "0.6");
+  await toggle.hover();
+  await expect(footer).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: "test-results/navigation-collapsed-dark.png" });
+  await toggle.click();
+  await expect(sections).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(theme).toBeVisible();
+  await page.screenshot({ path: "test-results/navigation-sidebar-dark.png" });
+});
+
+test("names save, sync and sharing separately and bounds scoped Settings at FHD", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await gotoStarterPage(page);
+  const status = page.getByRole("group", { name: "Notebook status" });
+  await expect(
+    status.getByRole("button", { name: "Save status: Saved", exact: true }),
+  ).toBeVisible();
+  await expect(status.getByText("Synced", { exact: true })).toBeVisible();
+  await expect(page.locator(".lan-sharing > summary")).toHaveAccessibleName("LAN sharing on");
+
+  await page.locator(".section-settings > summary").click();
+  await expect(page.locator(".section-settings")).toHaveAttribute("data-menu-phase", "open");
+  const menu = page.locator(".section-settings__menu");
+  await expect(menu.getByRole("heading", { name: "Your preferences" })).toBeVisible();
+  await expect(menu.getByRole("heading", { name: "This project" })).toBeVisible();
+  // One persistence note per scope rather than one per preference.
+  await expect(menu.getByText(/^Saved (in this browser|to the )/u)).toHaveCount(1);
+  await expect(
+    menu.getByRole("button", { name: "Export project settings", exact: true }),
+  ).toBeVisible();
+
+  const geometry = await menu.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return {
+      top: bounds.top,
+      bottom: bounds.bottom,
+      maxHeight: Number.parseFloat(style.maxHeight),
+      overflowY: style.overflowY,
+      background: style.backgroundImage,
+      viewportHeight: window.innerHeight,
+    };
+  });
+  expect(geometry.top).toBeGreaterThanOrEqual(8);
+  expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight - 8);
+  expect(geometry.maxHeight).toBeLessThanOrEqual(geometry.viewportHeight - 16);
+  expect(geometry.overflowY).toBe("auto");
+  // The panel's corner stays above the docked controls: over the toolbar when it reaches that
+  // high, otherwise just inside its own top edge.
+  const toolbar = await page.locator(".canvas-toolbar").boundingBox();
+  const panel = await menu.boundingBox();
+  if (!toolbar || !panel) throw new Error("Missing toolbar or Settings bounds");
+  const x = panel.x + panel.width - 16;
+  const y = Math.max(toolbar.y + toolbar.height - 4, panel.y + 4);
+  expect(
+    await menu.evaluate(
+      (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),
+      { x, y },
+    ),
+  ).toBe(true);
+  // Dense glass: the gradient's tint alpha stays near opaque so the header does not show through.
+  expect(geometry.background).toMatch(/rgba\(\d+, \d+, \d+, 0\.9[4-9]\)|rgb\(\d+, \d+, \d+\)/u);
+});
+
+test("wraps Markdown editor actions as whole controls in a narrow editor", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await gotoStarterPage(page);
+  const canvas = await openNewPage(page);
+  const bounds = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(bounds.x + 240, bounds.y + 160);
+  await page.keyboard.insertText("Narrow editor");
+  const editor = page.locator(".markdown-editor-popover.is-open");
+  await expect(editor).toBeVisible();
+
+  const resize = (await page
+    .getByRole("button", { name: "Resize Markdown editor" })
+    .boundingBox())!;
+  await drag(page, resize.x + resize.width / 2, resize.y + resize.height / 2, -900, 0);
+  await expect(editor).toHaveClass(/is-custom-layout/u);
+  expect((await editor.boundingBox())!.width).toBeLessThan(320);
+
+  const footer = await editor.locator(".markdown-editor-group-bar").evaluate((bar) => {
+    const barBounds = bar.getBoundingClientRect();
+    return [...bar.querySelectorAll<HTMLElement>("button, select")].map((control) => {
+      const controlBounds = control.getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(control).lineHeight) || 20;
+      return {
+        singleLine: controlBounds.height < lineHeight * 2 + 8,
+        inside:
+          controlBounds.left >= barBounds.left - 1 && controlBounds.right <= barBounds.right + 1,
+      };
+    });
+  });
+  expect(footer.length).toBeGreaterThan(0);
+  for (const control of footer) expect(control).toEqual({ singleLine: true, inside: true });
+  await expect(page.getByRole("button", { name: "Close Markdown editor" })).toBeInViewport();
 });

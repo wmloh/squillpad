@@ -9,6 +9,8 @@ default_port=4173
 project_name=""
 project_directory_input=""
 host_port=""
+passwords_required=""
+lan_hosting_enabled=""
 launcher_only=false
 replace_launcher=false
 
@@ -23,6 +25,10 @@ Options:
   --name NAME                 Project title and launcher-name source
   --directory PATH            Project directory; ~ and relative paths are supported
   --port PORT                 Default host port (0-65535, default: 4173)
+  --passwords | --no-passwords
+                              Require profile passwords (default: off)
+  --lan-hosting | --no-lan-hosting
+                              Allow hosting on the local network (default: on)
   --launcher-only             Do not create or modify project files
   --replace-launcher          Allow replacing an existing launcher (launcher-only)
   -h, --help                  Show this help
@@ -30,6 +36,9 @@ Options:
 The workspace must already have its dependencies installed. Project creation
 always runs pnpm build once; future generated-launcher runs use Node directly
 and open the authorized host URL automatically.
+
+When run in a terminal, the script prompts for access choices without flags.
+With --launcher-only, it reads those settings from the existing notebook.
 USAGE
 }
 
@@ -48,6 +57,23 @@ prompt_value() {
     fail "Input ended before all project details were provided."
   fi
   printf -v "$variable_name" '%s' "$value"
+}
+
+prompt_boolean() {
+  local prompt="$1"
+  local default_value="$2"
+  local variable_name="$3"
+  local answer
+
+  while true; do
+    prompt_value "$prompt" answer
+    case "${answer,,}" in
+      '') printf -v "$variable_name" '%s' "$default_value"; return ;;
+      y|yes) printf -v "$variable_name" '%s' true; return ;;
+      n|no) printf -v "$variable_name" '%s' false; return ;;
+      *) printf '%s\n' 'Enter yes or no.' ;;
+    esac
+  done
 }
 
 assert_port() {
@@ -127,6 +153,16 @@ while (( $# > 0 )); do
       host_port="${1#*=}"
       shift
       ;;
+    --passwords|--no-passwords)
+      passwords_required=false
+      [[ "$1" != --passwords ]] || passwords_required=true
+      shift
+      ;;
+    --lan-hosting|--no-lan-hosting)
+      lan_hosting_enabled=false
+      [[ "$1" != --lan-hosting ]] || lan_hosting_enabled=true
+      shift
+      ;;
     --launcher-only)
       launcher_only=true
       shift
@@ -147,6 +183,9 @@ done
 
 [[ "$replace_launcher" == false || "$launcher_only" == true ]] || \
   fail "--replace-launcher requires --launcher-only."
+if [[ "$launcher_only" == true && ( -n "$passwords_required" || -n "$lan_hosting_enabled" ) ]]; then
+  fail "Password and LAN hosting flags apply only when creating a project."
+fi
 
 if [[ -z "$project_name" ]]; then
   prompt_value 'Name of project: ' project_name
@@ -173,6 +212,15 @@ else
 fi
 assert_port "$host_port"
 host_port=$((10#$host_port))
+
+if [[ "$launcher_only" == false && -t 0 ]]; then
+  if [[ -z "$passwords_required" ]]; then
+    prompt_boolean 'Require profile passwords? [y/N]: ' false passwords_required
+  fi
+  if [[ -z "$lan_hosting_enabled" ]]; then
+    prompt_boolean 'Allow LAN hosting? [Y/n]: ' true lan_hosting_enabled
+  fi
+fi
 
 if ! command -v node >/dev/null 2>&1; then
   fail "Node.js was not found. Install Node.js 22.12 or newer and run this script again."
@@ -218,34 +266,32 @@ if [[ ! -f "$repo_root/apps/server/dist/main.js" || ! -f "$repo_root/apps/web/di
   fail "The build completed without producing the server and web runtime artifacts."
 fi
 
-if [[ "$launcher_only" == true ]]; then
-  (
-    cd -- "$repo_root/apps/server"
-    SQUILLPAD_PROJECT="$project_directory" node --input-type=module <<'NODE'
-import { openProject } from "@squillpad/storage";
+project_access="$(
+  cd -- "$repo_root/apps/server"
+  node --input-type=module - "$project_directory" "$project_name" "$launcher_only" \
+    "${passwords_required:-false}" "${lan_hosting_enabled:-true}" <<'NODE'
+import { readLanHostingEnabled, readPasswordsRequired } from "@squillpad/core-model";
+import { createProject, openProject } from "@squillpad/storage";
 
-const projectRoot = process.env.SQUILLPAD_PROJECT;
-if (projectRoot === undefined) throw new Error("Missing project directory");
-const session = await openProject(projectRoot);
-await session.close();
+const [projectRoot, title, launcherOnly, passwords, lanHosting] = process.argv.slice(2);
+const session = launcherOnly === "true"
+  ? await openProject(projectRoot)
+  : await createProject(projectRoot, {
+      title,
+      passwordsRequired: passwords === "true",
+      lanHostingEnabled: lanHosting === "true",
+    });
+try {
+  const { settings } = await session.loadNotebook();
+  const passwordMode = readPasswordsRequired(settings.metadata) ? "required" : "off";
+  const hostingMode = readLanHostingEnabled(settings.metadata) ? "enabled" : "loopback-only";
+  console.log(passwordMode, hostingMode);
+} finally {
+  await session.close();
+}
 NODE
-  )
-else
-  (
-    cd -- "$repo_root/apps/server"
-    SQUILLPAD_PROJECT="$project_directory" \
-      SQUILLPAD_PROJECT_TITLE="$project_name" \
-      node --input-type=module <<'NODE'
-import { createProject } from "@squillpad/storage";
-
-const projectRoot = process.env.SQUILLPAD_PROJECT;
-const title = process.env.SQUILLPAD_PROJECT_TITLE;
-if (projectRoot === undefined || title === undefined) throw new Error("Missing project details");
-const session = await createProject(projectRoot, { title });
-await session.close();
-NODE
-  )
-fi
+)"
+read -r password_mode hosting_mode <<< "$project_access"
 
 project_directory_literal="$(printf '%q' "$project_directory")"
 name_argument="$(printf '%q' "$project_name")"
@@ -266,7 +312,9 @@ trap cleanup_temporary_launcher_files EXIT
   printf '# Resolved project directory: %s\n' "$project_directory"
   printf '# Host port response: %s\n' "$port_response"
   printf '# Default host port: %s\n' "$host_port"
-  printf '%s\n' '# LAN sharing: enabled' '# Browser: opens the authorized host URL automatically' '# Git initialization: not requested'
+  printf '# Profile passwords at generation: %s\n' "$password_mode"
+  printf '# LAN hosting at generation: %s\n' "$hosting_mode"
+  printf '%s\n' '# Browser: opens the authorized host URL automatically' '# Git initialization: not requested'
   printf '%s\n' '# Generated by: ./scripts/create-new-project.sh'
   printf '%s\n' '# Recreate this launcher for an existing project (run from repository root):'
   printf '#   ./scripts/create-new-project.sh --launcher-only --replace-launcher --name %s --directory %s --port %s\n' \
@@ -294,9 +342,8 @@ fail() {
 usage() {
   printf 'Usage: %s [--port PORT] [server options]\n\n' "$0"
   cat <<'USAGE'
-Hosts the recorded SquillPad project over the LAN using the compiled workspace
-runtime and opens its authorized URL in the default browser. The project
-remains on disk after the host stops.
+Hosts the recorded SquillPad project using its current access settings and the
+compiled workspace runtime. It opens the authorized URL in the default browser.
 
   --port PORT    Override the recorded port for this run (0-65535)
   -h, --help     Show this help

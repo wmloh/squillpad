@@ -12,7 +12,7 @@ it("checks the health endpoint without transmitting fragment credentials", async
   vi.stubGlobal("fetch", fetchMock);
   const url = `${location.origin}/#access_token=${"b".repeat(43)}`;
   expect((await validateHostUrl(url)).href).toBe(url);
-  expect(fetchMock.mock.calls[0]?.[0].href).toBe(`${location.origin}/health`);
+  expect((fetchMock.mock.calls[0]?.[0] as URL | undefined)?.href).toBe(`${location.origin}/health`);
   expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit", redirect: "error" });
 });
 

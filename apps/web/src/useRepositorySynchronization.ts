@@ -6,7 +6,7 @@ import {
   type CanvasElement,
   type NotebookHierarchy,
 } from "@squillpad/core-model";
-import { type Bounds, type Camera } from "@squillpad/ui";
+import type { Bounds, Camera } from "@squillpad/ui";
 
 import { accessHeaders } from "./host-access";
 import type {
@@ -35,9 +35,11 @@ export interface HistoricalSnapshot {
   readonly commit: string;
   readonly hierarchy: NotebookHierarchy;
   readonly changes: RepositoryLineChanges;
+  readonly pageChanges?: Readonly<Record<string, RepositoryLineChanges>>;
 }
 
 export const CURRENT_SNAPSHOT_ID = "current";
+const PRUNE_PATH = "/api/repository-sync/history/prune";
 
 export interface SnapshotOption {
   readonly id: string;
@@ -48,6 +50,7 @@ export interface LoadedSnapshot {
   readonly option: SnapshotOption;
   readonly hierarchy: NotebookHierarchy;
   readonly changes?: RepositoryLineChanges;
+  readonly pageChanges?: Readonly<Record<string, RepositoryLineChanges>>;
 }
 
 export interface ComparisonSection {
@@ -76,6 +79,10 @@ export interface RepositorySynchronizationState {
   readonly note: string;
   readonly busy: boolean;
   readonly error: string | undefined;
+  /** The GitHub commit that failed current validation while the local project passed it. */
+  readonly invalidRemoteCommit: string | undefined;
+  /** Whether a snapshot selected in history failed current validation. */
+  readonly invalidSnapshotSeen: boolean;
   readonly message: string | undefined;
   readonly review: RepositorySnapshotReviewState | undefined;
   readonly confirmation: Confirmation | undefined;
@@ -97,7 +104,6 @@ export interface RepositorySynchronizationState {
   readonly newerCamera: Camera | undefined;
   readonly linkedCamera: Camera | undefined;
   readonly orderSwapFlash: boolean;
-  readonly orderSwapNotice: string | undefined;
   readonly reloadRequested: boolean;
   readonly comparisonRefreshToken: number;
   readonly snapshotOptions: readonly SnapshotOption[];
@@ -106,6 +112,7 @@ export interface RepositorySynchronizationState {
   readonly comparisonSections: readonly ComparisonSection[];
   readonly selectedSection: ComparisonSection | undefined;
   readonly comparisonChanges: RepositoryLineChanges | undefined;
+  readonly comparisonPageChanges: Readonly<Record<string, RepositoryLineChanges>> | undefined;
   readonly previewPage: PreviewPage | undefined;
   readonly previewCamerasLinked: boolean;
   readonly comparisonContentBounds: Bounds | undefined;
@@ -126,6 +133,8 @@ export interface RepositorySynchronizationState {
   readonly beginOperation: () => () => void;
   readonly run: (path: string, body: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly openHistory: () => void;
+  readonly forcePushInvalidRemote: () => void;
+  readonly pruneInvalidSnapshots: () => void;
   readonly selectSnapshot: (side: "older" | "newer", id: string) => void;
   readonly requestRestore: (commit: CommitSummary, typed?: string) => Promise<void>;
   readonly confirmPending: () => void;
@@ -134,7 +143,6 @@ export interface RepositorySynchronizationState {
   readonly handleComparisonReview: (review: RepositorySnapshotReviewState) => void;
   readonly handleOlderCameraChange: (camera: Camera) => void;
   readonly handleNewerCameraChange: (camera: Camera) => void;
-  readonly snapshotOptionLabel: (option: SnapshotOption) => string;
   readonly syncNow: () => void;
 }
 
@@ -149,6 +157,8 @@ export function useRepositorySynchronization(
   const [note, setNote] = useState("");
   const [operationCount, setOperationCount] = useState(0);
   const [error, setError] = useState<string>();
+  const [invalidRemoteCommit, setInvalidRemoteCommit] = useState<string>();
+  const [invalidSnapshotSeen, setInvalidSnapshotSeen] = useState(false);
   const [message, setMessage] = useState<string>();
   const [review, setReview] = useState<RepositorySnapshotReviewState>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -171,7 +181,6 @@ export function useRepositorySynchronization(
   const [newerCamera, setNewerCamera] = useState<Camera>();
   const [linkedCamera, setLinkedCamera] = useState<Camera>();
   const [orderSwapFlash, setOrderSwapFlash] = useState(false);
-  const [orderSwapNotice, setOrderSwapNotice] = useState<string>();
   const [comparisonRefreshToken, setComparisonRefreshToken] = useState(0);
   const [reloadRequested, setReloadRequested] = useState(false);
   const orderSwapTimer = useRef<number | undefined>(undefined);
@@ -209,7 +218,9 @@ export function useRepositorySynchronization(
         }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (cancelled) return;
+        setError(errorMessage(reason));
+        setInvalidRemoteCommit(invalidRemoteCommitOf(reason));
       });
     return () => {
       cancelled = true;
@@ -240,15 +251,12 @@ export function useRepositorySynchronization(
       setOlderSnapshotId(normalized.olderId);
       setNewerSnapshotId(normalized.newerId);
       if (normalized.swapped) {
-        setOrderSwapNotice("Reordered the selections so the comparison runs older → newer.");
         setOrderSwapFlash(false);
         if (orderSwapTimer.current !== undefined) window.clearTimeout(orderSwapTimer.current);
         orderSwapTimer.current = window.setTimeout(() => {
           setOrderSwapFlash(true);
           orderSwapTimer.current = window.setTimeout(() => setOrderSwapFlash(false), 850);
         }, 0);
-      } else {
-        setOrderSwapNotice(undefined);
       }
     },
     [history, newerSnapshotId, olderSnapshotId],
@@ -287,7 +295,9 @@ export function useRepositorySynchronization(
         setNewerSnapshot(newer);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (cancelled) return;
+        setError(errorMessage(reason));
+        if (isInvalidSnapshotError(reason)) setInvalidSnapshotSeen(true);
       })
       .finally(release);
     return () => {
@@ -300,9 +310,16 @@ export function useRepositorySynchronization(
     [newerSnapshot?.hierarchy, olderSnapshot?.hierarchy],
   );
   const selectedSection = comparisonSections.find((section) => section.id === selectedSectionId);
-  const comparisonChanges =
-    newerSnapshot?.changes ??
-    (newerSelection?.id === CURRENT_SNAPSHOT_ID ? olderSnapshot?.changes : undefined);
+  // The newer side carries changes measured against the older commit; when the newer side is the
+  // live project, the older commit carries changes measured against the working tree.
+  const comparisonSource =
+    newerSnapshot?.changes !== undefined
+      ? newerSnapshot
+      : newerSelection?.id === CURRENT_SNAPSHOT_ID
+        ? olderSnapshot
+        : undefined;
+  const comparisonChanges = comparisonSource?.changes;
+  const comparisonPageChanges = comparisonSource?.pageChanges;
   const previewPage = previewMode === "older" ? olderPage : newerPage;
   const previewCamerasLinked =
     compareSnapshots && synchronizeNavigation && olderPage !== undefined && newerPage !== undefined;
@@ -366,7 +383,9 @@ export function useRepositorySynchronization(
         if (newer === undefined) setPreviewMode("older");
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
+        if (cancelled) return;
+        setError(errorMessage(reason));
+        if (isInvalidSnapshotError(reason)) setInvalidSnapshotSeen(true);
       })
       .finally(release);
     return () => {
@@ -438,7 +457,13 @@ export function useRepositorySynchronization(
           setPendingConfirmation({ kind: "request", path, body });
           setConfirmationInput("");
           setMessage(result.message);
+          // The confirmation is shown in the main dialog beneath the history dialog.
+          if (path === PRUNE_PATH) setHistoryOpen(false);
         } else handleResult(result);
+        if (result.outcome !== "confirmation-required") {
+          setInvalidRemoteCommit(undefined);
+          if (path === PRUNE_PATH) setInvalidSnapshotSeen(false);
+        }
         if (path.endsWith("/configure")) {
           const nextStatus = await fetchJson<RepositoryStatus>("/api/repository-sync/status", {
             method: "GET",
@@ -448,12 +473,24 @@ export function useRepositorySynchronization(
         }
       } catch (reason) {
         setError(errorMessage(reason));
+        // A failed force push keeps its button available; other failures report their own state.
+        if (!path.endsWith("/force-push")) setInvalidRemoteCommit(invalidRemoteCommitOf(reason));
       } finally {
         release();
       }
     },
     [beginOperation, handleResult, url],
   );
+
+  const pruneInvalidSnapshots = useCallback(() => {
+    if (busy || reloadRequested) return;
+    void run(PRUNE_PATH, {});
+  }, [busy, reloadRequested, run]);
+
+  const forcePushInvalidRemote = useCallback(() => {
+    if (busy || reloadRequested || invalidRemoteCommit === undefined) return;
+    void run("/api/repository-sync/force-push", { remoteCommit: invalidRemoteCommit });
+  }, [busy, invalidRemoteCommit, reloadRequested, run]);
 
   const loadHistory = useCallback(async () => {
     const release = beginOperation();
@@ -469,15 +506,18 @@ export function useRepositorySynchronization(
     setNewerCamera(undefined);
     setLinkedCamera(undefined);
     setOrderSwapFlash(false);
-    setOrderSwapNotice(undefined);
     try {
       const response = await fetchJson<{ readonly commits: readonly CommitSummary[] }>(
         "/api/repository-sync/history",
         { method: "GET" },
       );
       setHistory(response.commits);
-      setOlderSnapshotId(response.commits[0]?.commit ?? CURRENT_SNAPSHOT_ID);
-      setNewerSnapshotId(CURRENT_SNAPSHOT_ID);
+      // Without a previous snapshot there is nothing to compare, so load no snapshots at all.
+      const latest = response.commits[0]?.commit;
+      if (latest !== undefined) {
+        setOlderSnapshotId(latest);
+        setNewerSnapshotId(CURRENT_SNAPSHOT_ID);
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -552,12 +592,6 @@ export function useRepositorySynchronization(
     if (status?.configured === true) void run("/api/repository-sync/run", { note });
   }, [busy, note, reloadRequested, review, run, status]);
 
-  const snapshotOptionLabel = useCallback((option: SnapshotOption): string => {
-    return option.commit === undefined
-      ? "Current snapshot (live)"
-      : `${option.commit.message} · ${formatTimestamp(option.commit.timestamp)}`;
-  }, []);
-
   return {
     status,
     open,
@@ -566,6 +600,8 @@ export function useRepositorySynchronization(
     note,
     busy,
     error,
+    invalidRemoteCommit,
+    invalidSnapshotSeen,
     message,
     review,
     confirmation,
@@ -587,7 +623,6 @@ export function useRepositorySynchronization(
     newerCamera,
     linkedCamera,
     orderSwapFlash,
-    orderSwapNotice,
     reloadRequested,
     comparisonRefreshToken,
     snapshotOptions,
@@ -596,6 +631,7 @@ export function useRepositorySynchronization(
     comparisonSections,
     selectedSection,
     comparisonChanges,
+    comparisonPageChanges,
     previewPage,
     previewCamerasLinked,
     comparisonContentBounds,
@@ -616,6 +652,8 @@ export function useRepositorySynchronization(
     beginOperation,
     run,
     openHistory,
+    forcePushInvalidRemote,
+    pruneInvalidSnapshots,
     selectSnapshot,
     requestRestore,
     confirmPending,
@@ -624,7 +662,6 @@ export function useRepositorySynchronization(
     handleComparisonReview,
     handleOlderCameraChange,
     handleNewerCameraChange,
-    snapshotOptionLabel,
     syncNow,
   };
 }
@@ -643,7 +680,12 @@ async function loadSnapshot(option: SnapshotOption, compareTo?: string): Promise
       ...(compareTo === undefined ? {} : { compareTo }),
     }),
   });
-  return { option, hierarchy: snapshot.hierarchy, changes: snapshot.changes };
+  return {
+    option,
+    hierarchy: snapshot.hierarchy,
+    changes: snapshot.changes,
+    ...(snapshot.pageChanges === undefined ? {} : { pageChanges: snapshot.pageChanges }),
+  };
 }
 
 async function loadPreviewPage(
@@ -757,17 +799,44 @@ function previewElementSignature(
   });
 }
 
+/** A failed snapshot request, carrying the GitHub commit when only its format is invalid. */
+class RepositoryRequestError extends Error {
+  readonly invalidRemoteCommit: string | undefined;
+  readonly invalidSnapshot: boolean;
+
+  constructor(message: string, invalidRemoteCommit: string | undefined, invalidSnapshot: boolean) {
+    super(message);
+    this.invalidRemoteCommit = invalidRemoteCommit;
+    this.invalidSnapshot = invalidSnapshot;
+  }
+}
+
 async function fetchJson<T>(path: string, init: RequestInit): Promise<T> {
   const headers = new Headers(accessHeaders());
   if (init.body !== undefined) headers.set("content-type", "application/json");
   const response = await fetch(path, { ...init, headers, cache: "no-store" });
-  const body = (await response.json().catch(() => ({}))) as { readonly error?: unknown } & T;
+  const body = (await response.json().catch(() => ({}))) as {
+    readonly error?: unknown;
+    readonly remoteSnapshotInvalid?: { readonly remoteCommit?: unknown };
+    readonly invalidSnapshot?: unknown;
+  } & T;
   if (!response.ok) {
-    throw new Error(
+    const remoteCommit = body.remoteSnapshotInvalid?.remoteCommit;
+    throw new RepositoryRequestError(
       typeof body.error === "string" ? body.error : `Request failed (${response.status})`,
+      typeof remoteCommit === "string" ? remoteCommit : undefined,
+      body.invalidSnapshot !== undefined,
     );
   }
   return body;
+}
+
+function isInvalidSnapshotError(reason: unknown): boolean {
+  return reason instanceof RepositoryRequestError && reason.invalidSnapshot;
+}
+
+function invalidRemoteCommitOf(reason: unknown): string | undefined {
+  return reason instanceof RepositoryRequestError ? reason.invalidRemoteCommit : undefined;
 }
 
 export function formatTimestamp(value: string): string {

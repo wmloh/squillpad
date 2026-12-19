@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   CANONICAL_SCHEMA_VERSION,
   CORE_MODEL_VERSION,
+  DEFAULT_LAYER,
+  layerIdOf,
+  validateCanvasLines,
+  validateCanvasContent,
   canonicalCoordinate,
   measureCanonicalCanvasBytes,
   measureCanonicalCanvasRecordBytes,
@@ -117,6 +121,31 @@ describe("canvas records", () => {
     asset: `assets/${"a".repeat(64)}.png`,
   };
 
+  it("reads unversioned records and default layers and validates layer headers and membership", () => {
+    expect(validateCanvasLines([markdown]).success).toBe(false);
+    expect(validateCanvasLines([shape])).toEqual({ success: true, data: { canvas: [shape] } });
+    expect(layerIdOf(markdown)).toBe(DEFAULT_LAYER.id);
+    const layer = { ...DEFAULT_LAYER, id: SECTION_ID, name: "Notes", order: 1 };
+    const layers = [DEFAULT_LAYER, layer];
+    const canvas = [{ ...shape, layerId: layer.id }];
+    const lines = serializeCanvasJsonLines(canvas, layers)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+    expect(validateCanvasLines(lines)).toEqual({ success: true, data: { canvas, layers } });
+    for (const invalid of [
+      undefined,
+      [],
+      [layer],
+      [DEFAULT_LAYER],
+      [...layers, layer],
+      ...[{ visible: 0 }, { locked: 1 }, { name: " " }, { order: 0 }, { id: "bad" }].map(
+        (patch) => [DEFAULT_LAYER, { ...layer, ...patch }],
+      ),
+    ]) {
+      expect(validateCanvasContent(canvas, invalid).success).toBe(false);
+    }
+  });
   it("validates Markdown, asset-backed images, numeric vector ink, and semantic shapes", () => {
     expect(validateCanvasRecord(markdown).success).toBe(true);
     expect(validateCanvasRecord(image).success).toBe(true);
@@ -129,6 +158,100 @@ describe("canvas records", () => {
       false,
     );
     expect(validateCanvasRecord({ ...ink, textGroupId: SECTION_ID }).success).toBe(false);
+  });
+
+  it("writes smaller versioned lines, preserving nonzero ink starts and the unpacked fallback", () => {
+    const longInk = {
+      ...ink,
+      points: Array.from({ length: 100 }, (_, i) => [-20 + i / 10, -0.125] as const),
+      style: { ...ink.style, color: "紫", smoothing: 0 },
+    };
+    const tap = {
+      ...ink,
+      id: PROJECT_ID,
+      z: 0,
+      points: [[0, 0] as const],
+      style: { ...ink.style, opacity: 0.35, highlighter: true },
+    };
+    const records = [image, shape, markdown, longInk, tap];
+    const layers = [DEFAULT_LAYER];
+    const compact = serializeCanvasJsonLines(records, layers);
+    const lines = compact
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+    expect(lines).toEqual([
+      { layers },
+      tap,
+      expect.objectContaining({
+        v: 1,
+        style: { color: "紫", width: 2.5, smoothing: 0 },
+      }),
+      expect.objectContaining({ v: 1, kind: "markdown" }),
+      shape,
+      image,
+    ]);
+    expect(typeof (lines[2] as { points: unknown }).points).toBe("string");
+    expect(lines[3]).not.toHaveProperty("source");
+    expect(validateCanvasLines(lines)).toEqual({
+      success: true,
+      data: { canvas: [...records].reverse(), layers },
+    });
+    expect(compact).toBe(serializeCanvasJsonLines([...records].reverse(), layers));
+    const bytes = measureCanonicalCanvasRecordBytes(records);
+    const unpackedBytes = Object.fromEntries(
+      records.map((record) => [
+        record.id,
+        new TextEncoder().encode(JSON.stringify(record) + "\n").byteLength,
+      ]),
+    );
+    expect(bytes[INK_ID]).toBeLessThan(unpackedBytes[INK_ID]! * 0.7);
+    expect(bytes[MARKDOWN_ID]).toBeLessThan(unpackedBytes[MARKDOWN_ID]!);
+    expect(bytes[PROJECT_ID]).toBe(unpackedBytes[PROJECT_ID]);
+    expect(measureCanonicalCanvasBytes(records, layers)).toBe(
+      new TextEncoder().encode(compact).byteLength,
+    );
+    expect(measureCanonicalCanvasBytes(records, layers)).toBe(
+      Object.values(bytes).reduce((sum, length) => sum + length, 0) +
+        measureCanonicalCanvasBytes([], layers),
+    );
+    const outOfRange = { ...ink, points: [[2 ** 41, 0] as const] };
+    const unpacked = JSON.parse(serializeCanvasJsonLines([outOfRange])) as unknown;
+    expect(unpacked).toEqual(outOfRange);
+    expect(validateCanvasLines([unpacked])).toEqual({
+      success: true,
+      data: { canvas: [outOfRange] },
+    });
+    const highlighter = { ...longInk, style: tap.style };
+    const encoded = JSON.parse(serializeCanvasJsonLines([highlighter])) as unknown;
+    expect(encoded).toMatchObject({ v: 1, style: tap.style });
+    expect(validateCanvasLines([encoded])).toEqual({
+      success: true,
+      data: { canvas: [highlighter] },
+    });
+  });
+
+  it("rejects malformed compact lines and applies collection validation after decoding", () => {
+    const { source: _source, ...note } = markdown;
+    const compactNote = { ...note, v: 1 };
+    const packed = { ...ink, v: 1, points: "AQEAAA==" };
+    for (const lines of [
+      [{ ...compactNote, v: 2 }],
+      [{ ...compactNote, id: "../escape" }],
+      [{ ...compactNote, source: markdown.source }],
+      [markdown, compactNote],
+      [{ ...compactNote, layerId: SECTION_ID }],
+      [{ ...packed, points: ink.points }],
+      [{ ...packed, points: "AQE=" }],
+      [{ ...packed, style: { ...ink.style, opacity: null } }],
+      [{ ...packed, extra: true }],
+      [{ ...shape, v: 1 }],
+      [{ layers: [DEFAULT_LAYER], v: 1 }, compactNote],
+    ]) {
+      expect(validateCanvasLines(lines).success).toBe(false);
+    }
+    expect(validateCanvasRecord(compactNote).success).toBe(false);
+    expect(validateCanvasLines([note]).success).toBe(false);
   });
 
   it("rejects duplicate permanent object IDs across the page", () => {
@@ -169,6 +292,46 @@ describe("canvas records", () => {
         },
       }).success,
     ).toBe(true);
+  });
+
+  it("accepts optional box rotation and three-vertex triangles in canonical form only", () => {
+    const valid = (geometry: unknown) => validateCanvasRecord({ ...shape, geometry }).success;
+    expect(valid({ kind: "ellipse", width: 120, height: 80, rotation: -32.5 })).toBe(true);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: 180 })).toBe(true);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: 0 })).toBe(false);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: -180 })).toBe(false);
+    expect(valid({ kind: "rectangle", width: 120, height: 80, rotation: 12.0001 })).toBe(false);
+    expect(
+      valid({
+        kind: "triangle",
+        vertices: [
+          [0, 40],
+          [30, 0],
+          [60, 40],
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      valid({
+        kind: "triangle",
+        vertices: [
+          [0, 40],
+          [30, 0],
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      valid({
+        kind: "triangle",
+        vertices: [
+          [0, 40],
+          [30, 0],
+          [60, 40],
+        ],
+        rotation: 5,
+      }),
+    ).toBe(false);
+    expect(valid({ kind: "line", start: [0, 0], end: [5, 5], rotation: 5 })).toBe(false);
   });
 
   it("requires the Markdown filename to match the permanent object ID", () => {
@@ -218,6 +381,27 @@ describe("canonical serialization", () => {
   it("sorts keys recursively, preserves Unicode, and ends with one LF", () => {
     expect(serializeCanonicalJson({ z: "✓", nested: { b: 2, a: 1 }, a: true })).toBe(
       '{\n  "a": true,\n  "nested": {\n    "a": 1,\n    "b": 2\n  },\n  "z": "✓"\n}\n',
+    );
+  });
+
+  it("accepts an optional boolean lock flag and omits an unlocked flag from canonical lines", () => {
+    const shape: CanvasRecord = {
+      kind: "shape",
+      id: SHAPE_ID,
+      position: [0, 0],
+      z: 0,
+      geometry: { kind: "rectangle", width: 10, height: 10 },
+      style: { strokeColor: "#000000", strokeWidth: 2, fillColor: null, opacity: 1 },
+    };
+
+    expect(validateCanvasRecord({ ...shape, locked: true }).success).toBe(true);
+    expect(validateCanvasRecord({ ...shape, locked: "yes" })).toMatchObject({
+      success: false,
+      issues: [{ path: "$.locked" }],
+    });
+    expect(serializeCanvasJsonLines([{ ...shape, locked: true }])).toContain('"locked":true');
+    expect(serializeCanvasJsonLines([{ ...shape, locked: false }])).toBe(
+      serializeCanvasJsonLines([shape]),
     );
   });
 

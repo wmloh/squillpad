@@ -1,0 +1,146 @@
+apps/:
+  web/:
+    src/:
+      main.tsx: Browser entry point
+      App.tsx: Browser startup, session state, and composition
+      useProjectEvents.ts: Authenticated project event connection, reconnect, and browser presence
+      useBrowserActivity.ts: Per-browser idle deadline for normal and Efficiency modes, and tab visibility
+      useLivePages.ts: On-demand page loading, live page connections, edits, awareness, and save acknowledgements
+      "{live-page-retention,page-assets,page-content-cache}.ts": Live page retention, image asset access, and stored page copies for offline viewing
+      "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, event-driven ordered refreshes, and routing
+      "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
+      RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
+      PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
+      "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
+      CanvasTags.tsx: Source tag add and edit, reference tag dialogs, tag jump arrivals and the Back history
+      "{TemplateDialog.tsx,template-api.ts}": Shared and starter template picker with preview, rename and delete, and the save or replace dialog
+      "CardTemplate{s,sDialog,FormDialog,Controls}.tsx": Project card template manager, new-card-from-template form and their board services
+      MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
+      "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
+      "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
+      TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules, archive and tag references
+      "{NotebookHome,HomePinnedBoards}.tsx": Home dashboard with pinned board tabs and card filters, recent changes, shortcuts and create actions
+      "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
+      "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
+      "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
+      SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
+      NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
+      PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
+      BoundedPageDialog.tsx: Page size picker for new bounded canvases
+      "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
+      "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
+      "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Confirmations, shared native modal dialog lifecycle, and reversible popover motion phases
+      GlobalTooltips.tsx: App-wide styled tooltip that replaces native titles and shows shortcut hints
+      useRepositorySynchronization.ts: Snapshot operation state and API calls
+      "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
+      "{host-access,host-api,latest-value-publisher}.ts": Browser access, host requests, and update delivery
+      "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
+      styles.css: Stylesheet entry point and cascade order
+      styles/: Theme, layout, canvas, and responsive styles
+    public/: Built-in guide with a locally saved theme, service worker, and browser assets
+    e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
+  server/:
+    src/:
+      main.ts: Node host entry point
+      index.ts: Host service public exports
+      host-service.ts: Host and project lifecycle, LAN access, and personal task clearing deadlines
+      lan-auto-off.ts: Efficiency-mode deadline that turns off LAN sharing with no remote browsers
+      app.ts: HTTP server, central request checks, and route table
+      http/: Request parsing, authorization, route groups including templates, and static assets
+      "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
+      project-events.ts: Revisioned resource invalidations, project presence and LAN browser liveness
+      host-synchronization.ts: Live page room lifecycle, admission, and shutdown
+      page-link-rewrite.ts: Page link rewriting in open and closed pages after renames and moves
+      tag-reference-rewrite.ts: Source tag edits and tag reference rewriting in open and closed pages and To-Do tasks after page ID or tag ID changes
+      tag-registry.ts: Incremental index of page IDs, source tags and reference counts from canonical pages and live rooms
+      "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
+      notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
+      live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
+      "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
+      "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot and template validation
+    e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
+packages/:
+  core-model/:
+    src/:
+      "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer headers, and hierarchy
+      todo.ts: Personal task records, lifecycle commands and calendar clearing
+      kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
+      kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
+      "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
+      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
+      bounded-canvas.ts: Page-size presets and placement limits for bounded canvases
+      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
+      keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
+      value-normalization.ts: Shared color and numeric range checks
+      markdown-interoperability.ts: Canvas Markdown and board ordering and export
+      markdown-tasks.ts: Unchecked Markdown task items for board card conversion
+      markdown-templates.ts: Project Markdown templates for the slash menu, storage, import merging and placeholder expansion
+      notebook-organization.ts: Section and page icon and archive metadata
+      page-links.ts: Page link parsing, resolution, rename rewriting, and Markdown path conversion
+      "{page-tags,markdown-code-ranges}.ts": Page and tag IDs, tag token parsing outside code, tag summaries, registry building, lookup and reference rewriting
+      recycle-bin.ts: Recycle bin manifest items and validation
+      "{templates,starter-templates}.ts": Template manifests, date and title placeholders, bounds, layer matching, and built-in read-only starters
+      repository-snapshots.ts: Snapshot API response types shared by host and browser
+      notebook-health.ts: Notebook health report and issue types shared by host and browser
+  storage/:
+    src/:
+      index.ts: Public storage exports
+      filesystem-storage.ts: Current canonical file reads and atomic or journaled writes
+      "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
+      project-lifecycle.ts: Project creation, writable sessions, locking, and save recovery
+      hierarchy.ts: Cached hierarchy manifests and section and page operations, including templates and recycle bin
+      "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
+      operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
+      "{profile-settings,diagnostics}.ts": Profile preferences and personal task persistence, and storage maintenance
+      notebook-health.ts: Incrementally cached per-page health summaries, shared images and issue detection from canonical files
+  synchronization/:
+    src/:
+      index.ts: Shared Yjs page documents and synchronization types
+      project-events.ts: Versioned project event protocol and resource domains
+      "{page-sync-client,browser-replica}.ts": Client page synchronization, offline replicas, and persistence requests
+      save-stages.ts: Per-page save stage tracking and derivation
+      page-persistence.ts: Ordered persistence request and response messages
+  ui/:
+    src/:
+      SpatialCanvas.tsx: Canvas event adapters, history integration, and composition
+      "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
+      "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
+      "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
+      "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Colored source pills with adjustable width, reference pills, tag services and animated camera travel
+      "{TableSettingsPanel.tsx,table-panel-layout.ts}": Floating, draggable table settings and its saved placement
+      "{CanvasFloatingPalette.tsx,floating-palette-layout.ts}": Fullscreen floating, draggable color palette with its saved placement and orientation
+      "Kanban{Board,BoardFilter,CardDetails,Menu}.tsx": Kanban boards with inline editing, card dragging to and from the canvas, filters, docked card details and chips, label reordering and editing, template cards and rule checks, menus with board duplication, and page links
+      KanbanTimeline.tsx: Card comment timeline and Markdown editing with profile mentions
+      "{useCanvasCamera,canvas-camera}.ts": Camera state, transforms, and keyboard panning
+      "canvas-{navigation-gesture,two-finger-tap,radial-hold,selection-gesture}.ts": Pointer navigation, two-finger undo tap, long press, and grouped selection
+      "canvas-{clipboard-commands,file-commands,operation-failure}.ts": Clipboard, import, export, and retries
+      "canvas-{history,clipboard,tool-actions,types}.ts": Undo, clipboard data, tool availability, and UI types
+      keyboard-shortcut-context.ts: Active shortcut bindings for canvas key matching and control hints
+      canvas-templates.ts: Template capture and insertion with remapped IDs
+      markdown-template-context.ts: Project Markdown templates and page title offered to Markdown editors
+      "{drawing-*,ink-*,geometry-preview,palette-interaction-group}.ts": Drawing tools, preferences and editable palettes, ink, shapes, and tables
+      "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
+      useMarkdownEditor.ts: CodeMirror lifecycle and editor history
+      page-links.tsx: Page link context, preview rendering, and editor autocomplete
+      tag-registry.ts: Tag registry context, resolution hook and reference target completions
+      tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
+      "markdown-*.ts": Markdown formatting, slash commands with sized tables, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
+      "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
+      Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
+      "{AppShell.tsx,index.ts}": Shell and public UI exports
+scripts/:
+  project-manager.mjs: Local project discovery from launcher metadata, creation with access settings, launching, and network host routes
+  network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
+  project-manager-ui/: Themed project manager browser interface with local projects and network hosts
+  "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
+  check-package-boundaries.mjs: Workspace dependency and source import checks
+launchers/: Local project launchers
+start-squillpad.sh: Project chooser entry point
+package.json: Workspace commands and toolchain requirements
+pnpm-workspace.yaml: Workspace layout
+pnpm-lock.yaml: Dependency lockfile
+"tsconfig*.json": TypeScript configuration
+eslint.config.mjs: Lint configuration
+.prettierrc.json: Formatting configuration
+CONTRIBUTING.md: Developer setup and checks
+SECURITY.md: Network trust model and security reporting

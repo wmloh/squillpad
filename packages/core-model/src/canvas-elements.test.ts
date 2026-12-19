@@ -17,16 +17,20 @@ import {
   groupElements,
   insertElement,
   insertTextBoxGroupBlock,
+  isLockedElement,
   moveElements,
   moveTextBoxGroupBlock,
+  preserveLockedElements,
   resizeElement,
   sendBackward,
   sendToBack,
+  setElementsLocked,
   setMarkdownColorStyle,
   textBoxGroupBounds,
   textBoxGroupInsertionY,
   textBoxGroupMemberIds,
   ungroupElements,
+  unlockedElementIds,
   type CanvasElement,
 } from "./index";
 
@@ -193,6 +197,41 @@ describe("canvas element model", () => {
       position: [10, 20],
       geometry: { kind: "arrow" },
     });
+  });
+
+  it("resizes source tags horizontally and leaves reference tags unchanged", () => {
+    const source: CanvasElement = {
+      kind: "source-tag",
+      id: MARKDOWN_ID,
+      position: [10, 20],
+      z: 0,
+      tagId: "start",
+    };
+    const reference: CanvasElement = {
+      kind: "tag-reference",
+      id: SHAPE_ID,
+      position: [10, 90],
+      z: 1,
+      target: "start",
+    };
+    const [resized] = resizeElement([source, reference], source.id, {
+      x: 5,
+      y: 50,
+      width: 240,
+      height: 120,
+    });
+    expect(resized).toMatchObject({ position: [5, 20], width: 240 });
+    expect(elementBounds(resized!)).toEqual({ x: 5, y: 20, width: 240, height: 48 });
+    const [compact] = resizeElement([resized!], source.id, {
+      x: 5,
+      y: 20,
+      width: 2,
+      height: 48,
+    });
+    expect(compact).toMatchObject({ width: 76 });
+    expect(
+      resizeElement([reference], reference.id, { x: 0, y: 0, width: 240, height: 48 })[0],
+    ).toBe(reference);
   });
 
   it("groups mixed Markdown and ink selections for selection and movement", () => {
@@ -373,6 +412,57 @@ describe("canvas element model", () => {
     expect(copies.every((element) => element.groupId !== GROUP_ID)).toBe(true);
   });
 
+  it("locks and unlocks whole groups and keeps the flag off copies", () => {
+    const withGroup = groupElements(
+      [markdown, ink, shape],
+      new Set([MARKDOWN_ID, INK_ID]),
+      GROUP_ID,
+    );
+    const locked = setElementsLocked(withGroup, new Set([INK_ID]), true);
+
+    expect(locked.filter(isLockedElement).map((element) => element.id)).toEqual([
+      MARKDOWN_ID,
+      INK_ID,
+    ]);
+    expect(unlockedElementIds(locked, new Set([MARKDOWN_ID, SHAPE_ID]))).toEqual(
+      new Set([SHAPE_ID]),
+    );
+    const unlocked = setElementsLocked(locked, new Set([MARKDOWN_ID]), false);
+    expect(unlocked.some((element) => "locked" in element)).toBe(false);
+
+    const copies = duplicateElements(locked, new Set([INK_ID]), () => COPY_ID).elements;
+    expect(copies.find((element) => element.id === COPY_ID)?.locked).toBeUndefined();
+  });
+
+  it("reverts edits and deletions of locked elements while keeping new stacking", () => {
+    const elements = setElementsLocked([markdown, ink, shape], new Set([INK_ID]), true);
+    const lockedInk = elements.find((element) => element.id === INK_ID)!;
+
+    const moved = preserveLockedElements(
+      elements,
+      moveElements(elements, new Set([INK_ID, SHAPE_ID]), { x: 5, y: 5 }),
+    );
+    expect(moved.find((element) => element.id === INK_ID)).toBe(lockedInk);
+    expect(moved.find((element) => element.id === SHAPE_ID)?.position).toEqual([45, 55]);
+
+    const reordered = preserveLockedElements(
+      elements,
+      bringToFront(elements, new Set([MARKDOWN_ID])),
+    );
+    expect(reordered.find((element) => element.id === INK_ID)).toEqual({ ...lockedInk, z: 0 });
+
+    const deleted = preserveLockedElements(
+      elements,
+      deleteElements(elements, new Set([MARKDOWN_ID, INK_ID])),
+    );
+    expect(deleted.map((element) => [element.id, element.z])).toEqual([
+      [SHAPE_ID, 0],
+      [INK_ID, 1],
+    ]);
+    const unchanged = moveElements(elements, new Set([SHAPE_ID]), { x: 1, y: 1 });
+    expect(preserveLockedElements(elements, unchanged)).toBe(unchanged);
+  });
+
   it("hit-tests front-to-back with interchangeable policies", () => {
     expect(hitTestElements([markdown, shape], { x: 50, y: 60 }, boundsHitTestPolicy)).toEqual([
       shape,
@@ -413,5 +503,68 @@ describe("canvas element model", () => {
       SHAPE_ID,
       MARKDOWN_ID,
     ]);
+  });
+
+  it("matches exhaustive queries in input order for sparse, dense and oversized viewports", () => {
+    const large = { ...image, position: [-9000, -30] as const, width: 18000 };
+    const back = { ...markdown, z: shape.z };
+    const front = { ...shape, position: [32, 32] as const };
+    const cluster = Array.from({ length: 24 }, (_, i) => ({
+      ...ink,
+      id: `cluster-${i}`,
+      position: [1000 + i * 2, 1000] as const,
+    }));
+    const elements = [front, ...cluster, back, large, back];
+    const index = new CanvasSpatialIndex(elements, { cellSize: 32 });
+    const queries = [
+      { x: -34, y: -32, width: 120, height: 75 },
+      { x: 900, y: 990, width: 250, height: 40 },
+      { x: -9000, y: -9000, width: 18000, height: 18000 },
+      { x: -20, y: 10, width: 0, height: 0 },
+    ];
+    for (const query of queries) {
+      expect(index.query(query)).toEqual(
+        elements.filter((element) => boundsOverlap(elementBounds(element), query)),
+      );
+    }
+    expect(index.hitCandidates({ x: 40, y: 40 })).toEqual([large, front, back, back]);
+  });
+
+  it("removes stale grid and large-object entries and rebuilds bulk replacements", () => {
+    const stationary = Array.from({ length: 80 }, (_, index) => ({
+      ...ink,
+      id: `stationary-${index}`,
+      position: [14_000 + index * 50, 1000] as const,
+    }));
+    const large = { ...image, width: 18_000 };
+    const index = new CanvasSpatialIndex([markdown, large, ...stationary], { cellSize: 32 });
+    const moved = { ...markdown, position: [900, 900] as const };
+    const shrunk = { ...large, width: 10 };
+    const options = { cellSize: 32 };
+    const work: Record<string, number> = {};
+    const measurement = globalThis.__squillpadCanvasMeasurement;
+    globalThis.__squillpadCanvasMeasurement = { work };
+    try {
+      const appended = { ...shape, position: [800, 800] as const };
+      index.update([markdown, large, ...stationary, appended]);
+      expect(work["indexing.recordsIndexed"]).toBe(1);
+      index.update([...stationary, moved, shrunk, appended]);
+      expect(work["indexing.recordsIndexed"]).toBe(3);
+      expect(work["indexing.rebuilds"] ?? 0).toBe(0);
+      expect(index.queryPoint({ x: -10, y: 20 })).toEqual([]);
+      expect(index.queryPoint({ x: 910, y: 910 })).toEqual([moved]);
+      expect(index.queryPoint({ x: 1000, y: large.position[1] + 1 })).toEqual([]);
+      index.update([shrunk, ...stationary]);
+      expect(index.queryPoint({ x: 910, y: 910 })).toEqual([]);
+      expect(work["indexing.rebuilds"] ?? 0).toBe(0);
+      index.update([shape, large]);
+      expect(work["indexing.rebuilds"]).toBe(1);
+      const viewport = { x: -20_000, y: -20_000, width: 50_000, height: 50_000 };
+      expect(index.query(viewport)).toEqual(
+        new CanvasSpatialIndex([shape, large], options).query(viewport),
+      );
+    } finally {
+      globalThis.__squillpadCanvasMeasurement = measurement;
+    }
   });
 });

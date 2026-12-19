@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { gotoStarterPage, expect, openNewPage, test, type Page } from "./support";
 
 test.setTimeout(60_000);
 
@@ -9,21 +9,11 @@ async function drag(page: Page, start: { x: number; y: number }, end: { x: numbe
   await page.mouse.up();
 }
 
-async function createPage(page: Page): Promise<Locator> {
-  const pages = page.locator(".page-list > li > .page-select");
-  await expect(pages.first()).toBeVisible();
-  const count = await pages.count();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
-  await expect(pages).toHaveCount(count + 1);
-  await pages.last().click();
-  return page.getByLabel("Infinite page canvas");
-}
-
 test("keeps a live, movable, proportional reference view across page navigation", async ({
   page,
 }) => {
-  await page.goto("/");
-  const sourceCanvas = await createPage(page);
+  await gotoStarterPage(page);
+  const sourceCanvas = await openNewPage(page);
   const sourceCanvasBounds = await sourceCanvas.boundingBox();
   if (sourceCanvasBounds === null) throw new Error("Source canvas bounds are unavailable");
 
@@ -35,7 +25,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   const sourceBounds = await sourceMarkdown.boundingBox();
   if (sourceBounds === null) throw new Error("Source element bounds are unavailable");
 
-  await page.getByLabel("Miscellaneous tools").click();
+  await page.getByLabel("More tools", { exact: true }).click();
   const pictureInPictureTool = page.getByTitle(
     "Picture in picture: draw a region to keep a live, read-only reference view",
   );
@@ -67,8 +57,8 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await expect(pip).toContainText("PiP live reference");
   const initial = await pip.boundingBox();
   if (initial === null) throw new Error("PiP bounds are unavailable");
-  expect(Math.abs(1600 - initial.x - initial.width)).toBeLessThanOrEqual(22);
-  expect(Math.abs(1100 - initial.y - initial.height)).toBeLessThanOrEqual(22);
+  expect(Math.abs(1920 - initial.x - initial.width)).toBeLessThanOrEqual(22);
+  expect(Math.abs(1080 - initial.y - initial.height)).toBeLessThanOrEqual(22);
 
   await sourceMarkdown.dblclick();
   await expect(page.locator(".cm-content")).toBeVisible();
@@ -77,7 +67,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await page.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
   await expect(pip).toContainText("PiP live reference updated");
 
-  await createPage(page);
+  await openNewPage(page);
   await expect(pip).toContainText("PiP live reference updated");
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
@@ -92,8 +82,8 @@ test("keeps a live, movable, proportional reference view across page navigation"
   const targetCanvas = page.getByLabel("Infinite page canvas");
   const targetBounds = await targetCanvas.boundingBox();
   if (targetBounds === null) throw new Error("Target canvas bounds are unavailable");
-  await page.getByLabel("Miscellaneous tools").click();
-  const miscellaneousPanel = page.locator(".canvas-miscellaneous-menu > [data-animated-menu]");
+  await page.getByLabel("More tools", { exact: true }).click();
+  const miscellaneousPanel = page.locator(".canvas-more-tools-menu > [data-animated-menu]");
   await expect(miscellaneousPanel).toBeVisible();
   expect(
     await miscellaneousPanel.evaluate((element) => getComputedStyle(element).backdropFilter),
@@ -137,6 +127,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   if (moved === null) throw new Error("Moved PiP bounds are unavailable");
   await page.mouse.move(moved.x + moved.width / 2, moved.y + moved.height / 2);
   await page.mouse.down();
+  // Held past the 500 ms long-press threshold that reveals the close control.
   await page.waitForTimeout(550);
   await page.mouse.up();
   const close = pip.getByRole("button", { name: /Close picture-in-picture reference/u });
@@ -145,4 +136,50 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await expect(close).toHaveCSS("transition-duration", "0s");
   await close.click();
   await expect(pip).toHaveCount(0);
+});
+
+test("a peer releases a deleted page and its reference while the surviving page stays editable", async ({
+  page,
+  browser,
+}) => {
+  await gotoStarterPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  const survivorUrl = page.url();
+  await openNewPage(page);
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    await peer.goto(page.url());
+    await expect(peer.getByText("Synced", { exact: true })).toBeVisible();
+    const canvas = peer.getByLabel("Infinite page canvas");
+    const bounds = (await canvas.boundingBox())!;
+    await peer.getByLabel("More tools", { exact: true }).click();
+    await peer.getByRole("button", { name: "Picture in picture", exact: true }).click();
+    await drag(
+      peer,
+      { x: bounds.x + 80, y: bounds.y + 80 },
+      { x: bounds.x + 220, y: bounds.y + 180 },
+    );
+    const reference = peer.locator(".picture-in-picture-window");
+    await expect(reference).toHaveCount(1);
+
+    await page.locator(".page-list > li > .page-select").last().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete page", exact: true }).click();
+    await page.getByRole("button", { name: "Delete page", exact: true }).click();
+    await expect(peer).toHaveURL(survivorUrl);
+    await expect(reference).toHaveCount(0);
+    await expect(peer.getByText("Synced", { exact: true })).toBeVisible();
+
+    const survivorBounds = (await canvas.boundingBox())!;
+    await peer.getByRole("button", { name: "Text", exact: true }).click();
+    await peer.mouse.click(survivorBounds.x + 180, survivorBounds.y + 140);
+    await peer.keyboard.insertText("Still editing after deletion");
+    await peer.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
+    await expect(
+      page.locator(".kind-markdown").filter({ hasText: "Still editing after deletion" }),
+    ).toBeVisible();
+  } finally {
+    await peerContext.close();
+  }
 });

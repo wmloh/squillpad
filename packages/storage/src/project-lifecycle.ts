@@ -19,39 +19,45 @@ import { promisify } from "node:util";
 import {
   CANONICAL_SCHEMA_VERSION,
   serializeCanonicalJson,
-  validateCanvasRecords,
+  validateCanvasLines,
   validateNotebookManifest,
   validatePageManifest,
   validateProfileSettingsRecord,
   validateSectionManifest,
-  type CanonicalMigrationRegistry,
+  withLanHostingEnabled,
+  withPasswordsRequired,
   type CanvasRecord,
+  type NotebookHealthReport,
   type NotebookManifest,
   type PageManifest,
   type SectionManifest,
+  type TemplateManifest,
+  type TrashManifest,
 } from "@squillpad/core-model";
 
-import {
-  CanonicalStorageError,
-  FileSystemProjectStorage,
-  type ProjectStorage,
-  type StoredPage,
-  type StoredPageContent,
-} from "./index.js";
+import { CanonicalStorageError } from "./canonical-documents.js";
+import { FileSystemProjectStorage, type ProjectStorage } from "./filesystem-storage.js";
+import type { StoredPage, StoredPageContent, StoredTemplate } from "./page-content.js";
 import {
   cleanupOrphanImageAssets as cleanupProjectOrphanImageAssets,
   cleanupRuntimeCache as cleanupProjectRuntimeCache,
   inspectProjectStorage,
   type OrphanAssetCleanupResult,
+  type OrphanImageCleanupOptions,
   type ProjectStorageDiagnostics,
   type RuntimeCacheCleanupResult,
 } from "./diagnostics.js";
+import { inspectNotebookHealth, type NotebookHealthOptions } from "./notebook-health.js";
+import { OperationRecoveryError, recoverInterruptedOperations } from "./operation-journal.js";
 
 const RUNTIME_DIRECTORY = ".squillpad-runtime";
 const LOCK_FILENAME = "project.lock";
 const RUNTIME_IGNORE_CONTENT = "*\n";
 const PROJECT_GITIGNORE_CONTENT = `# SquillPad disposable runtime state
 .squillpad-runtime/
+
+# SquillPad recycle bin, kept on this device only
+/trash/
 
 # Temporary, cache, log, and packaged output files
 *.tmp
@@ -103,10 +109,8 @@ export interface CreateProjectOptions {
   readonly starterSectionTitle?: string;
   readonly starterPageTitle?: string;
   readonly initializeGit?: boolean;
-}
-
-export interface OpenProjectOptions {
-  readonly migrations?: CanonicalMigrationRegistry;
+  readonly passwordsRequired?: boolean;
+  readonly lanHostingEnabled?: boolean;
 }
 
 interface LockRecord {
@@ -191,6 +195,10 @@ export class ProjectSession implements ProjectStorage {
     return this.#trackWrite(() => this.#storage.savePageContent(sectionId, pageId, content));
   }
 
+  saveLivePageContent(...args: Parameters<FileSystemProjectStorage["saveLivePageContent"]>) {
+    return this.#trackWrite(() => this.#storage.saveLivePageContent(...args));
+  }
+
   saveMarkdown(
     sectionId: string,
     pageId: string,
@@ -210,6 +218,70 @@ export class ProjectSession implements ProjectStorage {
     return this.#trackWrite(() => this.#storage.saveImageAsset(sectionId, pageId, bytes));
   }
 
+  listTemplateIds(): Promise<readonly string[]> {
+    this.#assertOpen();
+    return this.#storage.listTemplateIds();
+  }
+
+  loadTemplate(templateId: string): Promise<StoredTemplate> {
+    this.#assertOpen();
+    return this.#storage.loadTemplate(templateId);
+  }
+
+  loadTemplateAsset(templateId: string, asset: string): Promise<Uint8Array> {
+    this.#assertOpen();
+    return this.#storage.loadTemplateAsset(templateId, asset);
+  }
+
+  saveTemplate(template: StoredTemplate, assets: ReadonlyMap<string, Uint8Array>): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveTemplate(template, assets));
+  }
+
+  saveTemplateManifest(manifest: TemplateManifest): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveTemplateManifest(manifest));
+  }
+
+  removeTemplate(templateId: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.removeTemplate(templateId));
+  }
+
+  /** Moves a page directory and writes both post-move section manifests recoverably. */
+  movePage(source: SectionManifest, target: SectionManifest, pageId: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.movePage(source, target, pageId));
+  }
+
+  loadTrashManifest(): Promise<TrashManifest> {
+    this.#assertOpen();
+    return this.#storage.loadTrashManifest();
+  }
+
+  loadTrashedSection(sectionId: string): Promise<SectionManifest> {
+    this.#assertOpen();
+    return this.#storage.loadTrashedSection(sectionId);
+  }
+
+  /** Moves a directory into or out of the recycle bin with its manifest changes, recoverably. */
+  moveTrashDirectory(
+    operation: "trash-move" | "trash-restore",
+    move: { readonly from: string; readonly to: string },
+    changes: readonly { readonly path: string; readonly contents: string | undefined }[],
+  ): Promise<void> {
+    return this.#trackWrite(() => this.#storage.moveTrashDirectory(operation, move, changes));
+  }
+
+  removeTrashDirectory(relativePath: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.removeTrashDirectory(relativePath));
+  }
+
+  saveTrashManifest(manifest: TrashManifest): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveTrashManifest(manifest));
+  }
+
+  /** Completes any page operation left unfinished by an earlier failed replacement. */
+  resolveInterruptedOperations(): Promise<void> {
+    return this.#trackWrite(() => this.#storage.resolveInterruptedOperations());
+  }
+
   /** Reports canonical and disposable runtime bytes for the open project. */
   storageDiagnostics(): Promise<ProjectStorageDiagnostics> {
     this.#assertOpen();
@@ -223,9 +295,15 @@ export class ProjectSession implements ProjectStorage {
   }
 
   /** Removes verified unreferenced page-local image assets across the project. */
-  cleanupOrphanImageAssets(): Promise<OrphanAssetCleanupResult> {
+  cleanupOrphanImageAssets(options?: OrphanImageCleanupOptions): Promise<OrphanAssetCleanupResult> {
     this.#assertOpen();
-    return cleanupProjectOrphanImageAssets(this.projectRoot);
+    return cleanupProjectOrphanImageAssets(this.projectRoot, options);
+  }
+
+  /** Builds the notebook health report from canonical files. */
+  notebookHealth(options?: NotebookHealthOptions): Promise<NotebookHealthReport> {
+    this.#assertOpen();
+    return inspectNotebookHealth(this, options);
   }
 
   /** Flushes in-flight canonical writes, then releases the owned project lock. */
@@ -277,6 +355,10 @@ export async function createProject(
   projectRoot: string,
   options: CreateProjectOptions = {},
 ): Promise<ProjectSession> {
+  const metadata = withLanHostingEnabled(
+    withPasswordsRequired({}, options.passwordsRequired ?? false),
+    options.lanHostingEnabled ?? true,
+  );
   const root = validateAbsoluteRoot(projectRoot);
   await prepareEmptyProjectRoot(root);
   const lock = await acquireLock(root);
@@ -288,7 +370,7 @@ export async function createProject(
     projectId: randomUUID(),
     title: options.title ?? "Untitled Project",
     sectionIds: [sectionId],
-    settings: { defaultZoom: 1, metadata: {} },
+    settings: { defaultZoom: 1, metadata },
   };
   const section: SectionManifest = {
     schemaVersion: CANONICAL_SCHEMA_VERSION,
@@ -340,15 +422,14 @@ async function initializeGitRepository(root: string): Promise<void> {
 }
 
 /** Opens and fully validates a project before exposing a locked writable session. */
-export async function openProject(
-  projectRoot: string,
-  options: OpenProjectOptions = {},
-): Promise<ProjectSession> {
+export async function openProject(projectRoot: string): Promise<ProjectSession> {
   const root = validateAbsoluteRoot(projectRoot);
   await assertExistingProjectRoot(root);
   const lock = await acquireLock(root);
-  const storage = new FileSystemProjectStorage(root, options.migrations);
+  const storage = new FileSystemProjectStorage(root);
   try {
+    // Journaled operations reference staged data that temporary-file cleanup must not see first.
+    await recoverInterruptedOperations(root);
     await recoverInterruptedWrites(root);
     await validateProject(storage);
     return new ProjectSession(root, storage, lock);
@@ -703,7 +784,7 @@ async function validateTemporaryFile(
         ? validateSectionManifest(parsed)
         : targetName === "page.json"
           ? validatePageManifest(parsed)
-          : (profileResult ?? validateCanvasRecords(parsed));
+          : (profileResult ?? validateCanvasLines(parsed));
   if (!result.success) {
     throw new ProjectLifecycleError(
       "malformed-project",
@@ -747,6 +828,9 @@ function lifecycleError(
   operation: string,
 ): ProjectLifecycleError {
   if (error instanceof ProjectLifecycleError) return error;
+  if (error instanceof OperationRecoveryError) {
+    return new ProjectLifecycleError("malformed-project", error.message, error.filePath, error);
+  }
   if (isPermissionError(error)) {
     return new ProjectLifecycleError(
       "permissions",
@@ -757,11 +841,13 @@ function lifecycleError(
   }
   if (error instanceof CanonicalStorageError) {
     const unsupported = error.message.startsWith("Unsupported ");
+    const issue = error.issues[0];
+    const reason = issue === undefined ? error.message : `${error.message}: ${issue.message}`;
     return new ProjectLifecycleError(
       unsupported ? "unsupported-schema" : "malformed-project",
       unsupported
         ? `${error.message}. Upgrade SquillPad or open the project with a compatible version.`
-        : `${error.message}. Repair the referenced canonical file and try again.`,
+        : `${reason}. Repair the referenced canonical file and try again.`,
       error.filePath,
       error,
     );

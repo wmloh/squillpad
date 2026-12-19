@@ -1,29 +1,39 @@
-import type { RefObject } from "react";
+import { useContext, type RefObject } from "react";
 
 import type {
   CanvasElement,
+  CanvasLayer,
   MarkdownBoxAppearance,
   MarkdownColorStyleLibrary,
   NotebookSection,
   PageManifest,
   ProfileDrawingPalettes,
 } from "@squillpad/core-model";
+import { readNotebookIcon, readPageKey } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
-  CanvasSession,
+  type CanvasSession,
+  type CanvasTemplateServices,
+  type CanvasView,
   MarkdownSearchControl,
-  searchMarkdown,
   SpatialCanvas,
+  type CanvasElementsChange,
   type CanvasExportRegionMode,
+  type CanvasOperationFailure,
   type DrawingPreferences,
   type GeometryPreview,
+  type MarkdownSearchResult,
   type LaserPointer,
   type PictureInPictureCapture,
   type SpatialCanvasHandle,
+  type RestorableImageAsset,
 } from "@squillpad/ui";
 
 import { EditableTitle } from "./AppChrome";
+import { PageHeadingIconMenuContext } from "./AppNavigation";
 import type { PageData } from "./app-types";
+import { isPageHidden } from "./hierarchy-visibility";
+import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph } from "./notebook-icons";
 import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInPictureOverlay";
 
 export interface PageWorkspaceProps {
@@ -34,9 +44,14 @@ export interface PageWorkspaceProps {
   readonly pictureInPictures: readonly PictureInPictureView[];
   readonly session: CanvasSession;
   readonly pageReady: boolean;
+  /** The page is not stored in this browser and the host cannot be reached. */
+  readonly pageUnavailable?: boolean;
   readonly mutationDisabled: boolean;
   readonly busy: boolean;
   readonly clientReadOnly: boolean;
+  readonly pageFavorite: boolean;
+  readonly favoriteDisabled: boolean;
+  readonly onToggleFavorite: () => void;
   readonly pageBackground: "blank" | "ruled" | "grid";
   readonly theme: "light" | "dark";
   readonly canvasFullscreen: boolean;
@@ -50,12 +65,16 @@ export interface PageWorkspaceProps {
   readonly profileDrawingPalettes: ProfileDrawingPalettes;
   readonly markdownSearchQuery: string;
   readonly markdownSearchActiveIndex: number;
+  /** Ordered matches shared by the page and canvas search controls, highlighting and navigation. */
+  readonly markdownSearch: MarkdownSearchResult;
   readonly markdownSearchInputRef: RefObject<HTMLInputElement | null>;
   readonly markdownBoxAppearance: MarkdownBoxAppearance;
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
   readonly geometryPreviews: readonly GeometryPreview[];
   readonly laserPointers: readonly LaserPointer[];
   readonly canvasRef: RefObject<SpatialCanvasHandle | null>;
+  /** A view to restore when the selected page's canvas mounts, after it was suspended. */
+  readonly initialCanvasView?: CanvasView | undefined;
   readonly fileMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly onPageTitleCommit: (title: string) => void;
   readonly onMarkdownSearchQueryChange: (query: string) => void;
@@ -74,16 +93,25 @@ export interface PageWorkspaceProps {
   readonly onMarkdownEditingChange: (editing: boolean) => void;
   readonly onGeometryPreviewChange: (preview: GeometryPreview | undefined) => void;
   readonly onLaserPointerChange: (pointers: readonly LaserPointer[]) => void;
-  readonly onElementsChange: (elements: readonly CanvasElement[]) => void;
+  readonly onElementsChange: (
+    elements: readonly CanvasElement[],
+    layers?: readonly CanvasLayer[],
+    change?: CanvasElementsChange,
+  ) => void;
   readonly onMarkdownSourceChange: (elementId: string, source: string) => void;
   readonly onMarkdownCommit: (elementId: string, source: string) => void;
   readonly loadImageAsset: (asset: string) => Promise<Blob>;
   readonly saveImageAsset: (blob: Blob) => Promise<string>;
+  readonly restoreImageAssets: (assets: readonly RestorableImageAsset[]) => Promise<void>;
   readonly loadPictureInPictureImageAsset: (
     sectionId: string,
     pageId: string,
     asset: string,
   ) => Promise<Blob>;
+  readonly onOperationError: (failure: CanvasOperationFailure) => void;
+  /** Shared template picker and saver used by the canvas commands. */
+  readonly templates: CanvasTemplateServices;
+  readonly onSavePageAsTemplate: () => void;
 }
 
 export function PageWorkspace({
@@ -94,9 +122,13 @@ export function PageWorkspace({
   pictureInPictures,
   session,
   pageReady,
+  pageUnavailable = false,
   mutationDisabled,
   busy,
   clientReadOnly,
+  pageFavorite,
+  favoriteDisabled,
+  onToggleFavorite,
   pageBackground,
   theme,
   canvasFullscreen,
@@ -110,12 +142,14 @@ export function PageWorkspace({
   profileDrawingPalettes,
   markdownSearchQuery,
   markdownSearchActiveIndex,
+  markdownSearch,
   markdownSearchInputRef,
   markdownBoxAppearance,
   markdownColorStyles,
   geometryPreviews,
   laserPointers,
   canvasRef,
+  initialCanvasView,
   fileMenuRef,
   onPageTitleCommit,
   onMarkdownSearchQueryChange,
@@ -139,21 +173,75 @@ export function PageWorkspace({
   onMarkdownCommit,
   loadImageAsset,
   saveImageAsset,
+  restoreImageAssets,
   loadPictureInPictureImageAsset,
+  onOperationError,
+  templates,
+  onSavePageAsTemplate,
 }: PageWorkspaceProps) {
-  const markdownSearch = searchMarkdownForPage(selectedPageData, markdownSearchQuery);
-
+  const iconMenu = useContext(PageHeadingIconMenuContext);
+  const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
+  const pageKey = selectedPage === undefined ? undefined : readPageKey(selectedPage.metadata);
+  const pageArchived =
+    selectedSection !== undefined &&
+    selectedPage !== undefined &&
+    isPageHidden(selectedSection, selectedPage);
   return (
     <section className="page-workspace" aria-label="Active page">
       {selectedSection !== undefined && selectedPage !== undefined ? (
         <>
           <div className="page-heading">
+            {pageIcon !== undefined && (
+              <button
+                key={selectedPage.id}
+                className="page-heading__icon-button"
+                type="button"
+                aria-label="Change page icon"
+                title="Change page icon"
+                aria-haspopup="menu"
+                aria-expanded={iconMenu?.expanded ?? false}
+                disabled={mutationDisabled || iconMenu === null}
+                onClick={iconMenu?.onClick}
+              >
+                <NotebookIconGlyph icon={pageIcon} className="page-heading__icon" />
+              </button>
+            )}
+            {pageArchived && (
+              <span className="page-heading__archived" title="Hidden from normal navigation">
+                Archived
+              </span>
+            )}
             <EditableTitle
               ariaLabel="Page title"
+              showFullTitle
               value={selectedPage.title}
               disabled={mutationDisabled}
               onCommit={onPageTitleCommit}
             />
+            {pageKey !== undefined && (
+              <span className="page-heading__page-key" title="Page ID">
+                #{pageKey}
+              </span>
+            )}
+            <button
+              className="page-favorite-toggle"
+              type="button"
+              aria-pressed={pageFavorite}
+              aria-label="Favorite page"
+              title={pageFavorite ? "Remove from favorites" : "Add to favorites"}
+              disabled={favoriteDisabled}
+              onClick={onToggleFavorite}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path
+                  d={BUILT_IN_ICON_DEFINITIONS.star.path}
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.6"
+                />
+              </svg>
+            </button>
             <MarkdownSearchControl
               className="page-markdown-search"
               inputRef={markdownSearchInputRef}
@@ -177,11 +265,16 @@ export function PageWorkspace({
               onExportRegionModeChange={onExportRegionModeChange}
               onExportSvg={() => canvasRef.current?.exportSvg()}
               onExportPng={() => canvasRef.current?.exportPng()}
+              onSaveAsTemplate={clientReadOnly ? undefined : onSavePageAsTemplate}
             />
           </div>
           {selectedPageData === undefined || !pageReady ? (
             <div className="canvas-placeholder">
-              <p>Preparing synchronized page…</p>
+              <p>
+                {pageUnavailable
+                  ? "This page has not been opened in this browser, so it is unavailable until the host can be reached."
+                  : "Preparing synchronized page…"}
+              </p>
             </div>
           ) : (
             <SpatialCanvas
@@ -189,6 +282,10 @@ export function PageWorkspace({
               fullscreen={canvasFullscreen}
               session={session}
               pageId={selectedPage.id}
+              {...(initialCanvasView === undefined ? {} : { initialView: initialCanvasView })}
+              {...(selectedPage.canvasSize === undefined
+                ? {}
+                : { pageSize: selectedPage.canvasSize })}
               pageBackground={pageBackground}
               theme={theme}
               toolbarHeight={canvasToolbarHeight}
@@ -203,6 +300,7 @@ export function PageWorkspace({
               onProfileDrawingPalettesChange={onProfileDrawingPalettesChange}
               markdownSearchQuery={markdownSearchQuery}
               markdownSearchActiveIndex={markdownSearchActiveIndex}
+              markdownSearchResult={markdownSearch}
               markdownSearchInputRef={markdownSearchInputRef}
               onMarkdownSearchQueryChange={(query) => {
                 onMarkdownSearchQueryChange(query);
@@ -217,11 +315,14 @@ export function PageWorkspace({
               allowLaserPointer={clientReadOnly}
               onFullscreenChange={onFullscreenChange}
               onSelectionChange={onSelectionChange}
+              templates={templates}
               onPictureInPictureCapture={onPictureInPictureCapture}
               elements={selectedPageData.canvas}
+              layers={selectedPageData.layers}
               markdownSources={selectedPageData.markdown}
               loadImageAsset={loadImageAsset}
               saveImageAsset={saveImageAsset}
+              restoreImageAssets={restoreImageAssets}
               remoteGeometryPreviews={geometryPreviews}
               remoteLaserPointers={laserPointers}
               onGeometryPreviewChange={onGeometryPreviewChange}
@@ -229,6 +330,7 @@ export function PageWorkspace({
               onElementsChange={onElementsChange}
               onMarkdownSourceChange={onMarkdownSourceChange}
               onMarkdownCommit={onMarkdownCommit}
+              onOperationError={onOperationError}
             />
           )}
           <PictureInPictureOverlay
@@ -251,9 +353,4 @@ export function PageWorkspace({
       )}
     </section>
   );
-}
-
-function searchMarkdownForPage(page: PageData | undefined, query: string) {
-  if (page === undefined) return { blocks: [], matches: [] };
-  return searchMarkdown(page.canvas, page.markdown, query);
 }

@@ -4,9 +4,13 @@ import { basename, join, resolve } from "node:path";
 
 import {
   DEFAULT_PROFILE_SETTINGS,
+  EMPTY_TODO,
+  applyTodoCommand,
+  clearScheduledTodo,
+  nextScheduledTodoClear,
+  type TodoData,
   isProfileSettings,
   isProfileUsername,
-  readKeyboardPanSpeedMultiplier,
   PROFILE_SETTINGS_SCHEMA_VERSION,
   serializeCanonicalJson,
   validateProfileSettingsRecord,
@@ -24,6 +28,7 @@ export class ProfileSettingsStore {
   #mutationQueue: Promise<unknown> = Promise.resolve();
   #writeQueue: Promise<void> = Promise.resolve();
   #repositoryOperationActive = false;
+  readonly #changeListeners = new Set<(username: string, domain: "profile" | "todo") => void>();
 
   private constructor(projectRoot: string) {
     this.#projectRoot = resolve(projectRoot);
@@ -106,7 +111,11 @@ export class ProfileSettingsStore {
       assertProfileUsername(username);
       assertProfileSettings(settings);
       const previous = this.#profiles.get(username);
-      const next = cloneProfileSettings(settings);
+      const { todo: _todo, ...preferences } = settings;
+      const next = cloneProfileSettings({
+        ...preferences,
+        ...(previous?.todo === undefined ? {} : { todo: previous.todo }),
+      });
       this.#profiles.set(username, next);
       try {
         await this.#persist(username, next);
@@ -114,6 +123,9 @@ export class ProfileSettingsStore {
         if (previous === undefined) this.#profiles.delete(username);
         else this.#profiles.set(username, previous);
         throw error;
+      }
+      if (JSON.stringify(previous) !== JSON.stringify(next)) {
+        for (const listener of this.#changeListeners) listener(username, "profile");
       }
       return cloneProfileSettings(next);
     });
@@ -135,8 +147,86 @@ export class ProfileSettingsStore {
         else this.#profiles.set(username, previous);
         throw error;
       }
+      if (JSON.stringify(previous) !== JSON.stringify(next)) {
+        for (const listener of this.#changeListeners) listener(username, "profile");
+      }
       return cloneProfileSettings(next);
     });
+  }
+
+  /** Observes committed profile changes, including scheduled task clearing. */
+  onChange(listener: (username: string, domain: "profile" | "todo") => void): () => void {
+    this.#changeListeners.add(listener);
+    return () => {
+      this.#changeListeners.delete(listener);
+    };
+  }
+
+  /** Mutates task state independently of preference updates. */
+  updateTodo(
+    username: string,
+    command?: unknown,
+    fallback = DEFAULT_PROFILE_SETTINGS,
+  ): Promise<TodoData> {
+    return this.#exclusive(async () => {
+      assertProfileUsername(username);
+      const current = this.#profiles.get(username) ?? fallback;
+      const before = current.todo ?? EMPTY_TODO;
+      const at = new Date().toISOString();
+      const cleared = clearScheduledTodo(before, at);
+      const todo = command === undefined ? cleared : applyTodoCommand(cleared, command, at);
+      if (todo !== before) {
+        const next = { ...current, todo };
+        assertProfileSettings(next);
+        await this.#persist(username, next);
+        this.#profiles.set(username, next);
+        for (const listener of this.#changeListeners) listener(username, "todo");
+      }
+      return structuredClone(todo);
+    });
+  }
+
+  /**
+   * Rewrites every profile's task descriptions, saving and announcing only changed profiles.
+   * Returns the usernames whose tasks could not be saved; their tasks are left as they were.
+   */
+  rewriteTodoDescriptions(
+    rewrite: (description: string) => string | undefined,
+  ): Promise<readonly string[]> {
+    return this.#exclusive(async () => {
+      const failed: string[] = [];
+      for (const [username, settings] of [...this.#profiles]) {
+        const todo = rewriteTodoData(settings.todo, rewrite);
+        if (todo === undefined) continue;
+        const next = { ...settings, todo };
+        try {
+          assertProfileSettings(next);
+          await this.#persist(username, next);
+        } catch {
+          failed.push(username);
+          continue;
+        }
+        this.#profiles.set(username, next);
+        for (const listener of this.#changeListeners) listener(username, "todo");
+      }
+      return failed;
+    });
+  }
+
+  nextScheduledTodoClear(now = Date.now()): number | undefined {
+    let deadline = Infinity;
+    for (const settings of this.#profiles.values()) {
+      if (settings.todo !== undefined) {
+        deadline = Math.min(deadline, nextScheduledTodoClear(settings.todo, now) ?? Infinity);
+      }
+    }
+    return Number.isFinite(deadline) ? deadline : undefined;
+  }
+
+  async clearScheduledTodos(): Promise<void> {
+    for (const [username, settings] of this.#profiles) {
+      if (settings.todo !== undefined) await this.updateTodo(username);
+    }
   }
 
   /** Waits for all atomic profile writes already queued by this host. */
@@ -205,12 +295,42 @@ export function profileSettingsRelativePath(username: string): string {
   return `${PROFILE_SETTINGS_DIRECTORY}/${username}.json`;
 }
 
+/** Applies a description rewrite to every task; undefined when no description changes. */
+function rewriteTodoData(
+  todo: TodoData | undefined,
+  rewrite: (description: string) => string | undefined,
+): TodoData | undefined {
+  if (todo === undefined) return undefined;
+  let groups: Record<string, TodoData["groups"][string]> | undefined;
+  for (const [groupId, group] of Object.entries(todo.groups)) {
+    let tasks: Record<string, (typeof group.tasks)[string]> | undefined;
+    for (const [taskId, task] of Object.entries(group.tasks)) {
+      const description = rewrite(task.description);
+      if (description === undefined) continue;
+      tasks ??= { ...group.tasks };
+      tasks[taskId] = { ...task, description };
+    }
+    if (tasks === undefined) continue;
+    groups ??= { ...todo.groups };
+    groups[groupId] = { ...group, tasks };
+  }
+  return groups === undefined ? undefined : { ...todo, groups };
+}
+
 function mergeProfileSettings(
   current: ProfileSettings,
-  imported: ProfileSettings,
+  importedSettings: ProfileSettings,
 ): ProfileSettings {
+  // Favorites and board pins reference this project, so an import never replaces them.
+  const {
+    favoritePageIds: _importedFavorites,
+    homeBoardPins: _importedPins,
+    todo: _importedTodo,
+    ...imported
+  } = importedSettings;
+  const { favoritePageIds, homeBoardPins, ...currentPortable } = current;
   return {
-    ...current,
+    ...currentPortable,
     ...imported,
     application: { ...current.application, ...imported.application },
     drawing: {
@@ -219,6 +339,7 @@ function mergeProfileSettings(
       pen: { ...current.drawing.pen, ...imported.drawing.pen },
       highlighter: { ...current.drawing.highlighter, ...imported.drawing.highlighter },
       shape: { ...current.drawing.shape, ...imported.drawing.shape },
+      table: { ...imported.drawing.table },
     },
     drawingPalettes: {
       ...current.drawingPalettes,
@@ -227,7 +348,15 @@ function mergeProfileSettings(
       highlighter: clonePalette(imported.drawingPalettes.highlighter),
       shape: clonePalette(imported.drawingPalettes.shape),
     },
+    ...optionalFavorites(favoritePageIds),
+    ...(homeBoardPins === undefined ? {} : { homeBoardPins: structuredClone(homeBoardPins) }),
   };
+}
+
+function optionalFavorites(
+  favoritePageIds: ProfileSettings["favoritePageIds"],
+): Pick<ProfileSettings, "favoritePageIds"> {
+  return favoritePageIds === undefined ? {} : { favoritePageIds: [...favoritePageIds] };
 }
 
 function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
@@ -239,14 +368,30 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       pen: { ...settings.drawing.pen },
       highlighter: { ...settings.drawing.highlighter },
       shape: { ...settings.drawing.shape },
+      table: { ...settings.drawing.table },
     },
     drawingPalettes: {
       pen: clonePalette(settings.drawingPalettes.pen),
       highlighter: clonePalette(settings.drawingPalettes.highlighter),
       shape: clonePalette(settings.drawingPalettes.shape),
     },
-    keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
+    ...optionalFavorites(settings.favoritePageIds),
+    ...(settings.todo === undefined ? {} : { todo: structuredClone(settings.todo) }),
+    ...(settings.homeBoardPins === undefined
+      ? {}
+      : { homeBoardPins: structuredClone(settings.homeBoardPins) }),
+    ...(settings.keyboardShortcuts === undefined
+      ? {}
+      : { keyboardShortcuts: cloneShortcutOverrides(settings.keyboardShortcuts) }),
   };
+}
+
+function cloneShortcutOverrides(
+  overrides: NonNullable<ProfileSettings["keyboardShortcuts"]>,
+): NonNullable<ProfileSettings["keyboardShortcuts"]> {
+  return Object.fromEntries(
+    Object.entries(overrides).map(([id, chords]) => [id, [...(chords ?? [])]]),
+  );
 }
 
 function clonePalette(

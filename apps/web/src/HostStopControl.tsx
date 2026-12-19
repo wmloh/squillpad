@@ -11,7 +11,7 @@ import { RepositoryChangeSummary } from "./RepositoryChangeSummary";
 export interface HostStopControlProps {
   readonly detailsRef?: Ref<HTMLDetailsElement>;
   readonly onStopHosting: () => void;
-  readonly onSyncNow: () => void;
+  readonly onSyncNow?: (() => void) | undefined;
   readonly stopping: boolean;
   readonly theme: "light" | "dark";
 }
@@ -47,22 +47,28 @@ export function HostStopControl({
         <PowerIcon />
       </summary>
       <div className="host-stop-menu" data-animated-menu aria-label="Stop hosting options">
-        <section className="host-stop-menu__section">
-          <strong>Sync</strong>
-          <p>Sync your latest changes before stopping the host.</p>
-          {open && <RepositoryChangeSummary />}
-          <button
-            type="button"
-            className={`repository-sync-run-button repository-sync-run-button--${theme}`}
-            disabled={stopping}
-            onClick={onSyncNow}
-          >
-            Sync now
-          </button>
-        </section>
+        {onSyncNow !== undefined && (
+          <section className="host-stop-menu__section">
+            <strong>GitHub snapshot</strong>
+            <p>Optionally sync your latest changes to GitHub before you stop hosting.</p>
+            {open && <RepositoryChangeSummary />}
+            <button
+              type="button"
+              className={`repository-sync-run-button repository-sync-run-button--${theme}`}
+              disabled={stopping}
+              onClick={onSyncNow}
+            >
+              Sync with GitHub
+            </button>
+          </section>
+        )}
         <section className="host-stop-menu__section host-stop-menu__confirmation">
           <strong>Stop hosting?</strong>
-          <p>Everyone connected to this notebook will be disconnected.</p>
+          <p>
+            {onSyncNow === undefined
+              ? "Close this read-only session to reopen the notebook."
+              : "Every connected device, including this browser, is disconnected and other devices become read-only."}
+          </p>
           <button
             type="button"
             className="host-stop-menu__confirm"

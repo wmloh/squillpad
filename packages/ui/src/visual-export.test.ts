@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import type { CanvasElement } from "@squillpad/core-model";
+import {
+  buildTagRegistry,
+  createTagLookup,
+  SOURCE_TAG_COLORS,
+  summarizePageTags,
+  type CanvasElement,
+} from "@squillpad/core-model";
 
-import { exportPageToSvg, readMarkdownFile } from "./visual-export";
+import {
+  exportImageAssets,
+  exportPageToSvg,
+  exportSceneElements,
+  MAX_PNG_EXPORT_EDGE,
+  rasterizeSvgToPng,
+  readMarkdownFile,
+} from "./visual-export";
 
 const MARKDOWN_ID = "323e4567-e89b-42d3-a456-426614174002";
 const INK_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -59,6 +72,67 @@ describe("visual export", () => {
     expect(exported.svg).toContain("#d9cff0");
   });
 
+  it("exports colored tag pills and keeps a headerless source ID in its title", () => {
+    const elements: CanvasElement[] = [
+      {
+        kind: "source-tag",
+        id: SHAPE_ID,
+        position: [0, 0],
+        z: 0,
+        tagId: "destination",
+        color: "purple",
+      },
+      { kind: "tag-reference", id: INK_ID, position: [100, 0], z: 1, target: "destination" },
+    ];
+    const tagLookup = createTagLookup(
+      buildTagRegistry(
+        [{ pageId: IMAGE_ID, pageKey: "guide", summary: summarizePageTags(elements, {}) }],
+        1,
+      ),
+    );
+    const { svg } = exportPageToSvg({ elements, tagLookup, pageId: IMAGE_ID });
+    expect(svg).toContain(`height="48" rx="24" fill="${SOURCE_TAG_COLORS.purple}"`);
+    expect(svg).toContain("<title>Source tag #destination</title>");
+    expect(svg).not.toMatch(/<text[^>]*>#destination<\/text>/u);
+    expect(svg).toContain(`stroke:${SOURCE_TAG_COLORS.purple}`);
+  });
+
+  it("exports rotated boxes about their centers and triangles as polygons", () => {
+    const style = { strokeColor: "#176b45", strokeWidth: 2, fillColor: null, opacity: 1 };
+    const exported = exportPageToSvg({
+      elements: [
+        {
+          kind: "shape",
+          id: SHAPE_ID,
+          position: [0, 0],
+          z: 0,
+          geometry: { kind: "ellipse", width: 100, height: 40, rotation: 90 },
+          style,
+        },
+        {
+          kind: "shape",
+          id: INK_ID,
+          position: [100, 0],
+          z: 1,
+          geometry: {
+            kind: "triangle",
+            vertices: [
+              [0, 60],
+              [30, 0],
+              [60, 60],
+            ],
+          },
+          style,
+        },
+      ],
+      markdownSources: {},
+    });
+    expect(exported.bounds.y).toBeCloseTo(20 - 50 - 16);
+    expect(exported.svg).toMatch(/<ellipse [^>]*transform="rotate\(90 /);
+    expect(exported.svg).toContain("<polygon");
+    expect(exported.svg).toContain('stroke-linejoin="round"');
+  });
+
   it("uses rendered Markdown HTML when available and respects an explicit region", () => {
     const before = structuredClone(page);
     const exported = exportPageToSvg({
@@ -91,7 +165,7 @@ describe("visual export", () => {
       markdownFontSize: 22,
     });
 
-    expect(exported.svg).toContain("font:22px/1.45");
+    expect(exported.svg).toContain("font:400 22px/1.5 Inter,");
   });
 
   it("exports the subtle text-box group frame behind grouped Markdown", () => {
@@ -153,6 +227,61 @@ describe("visual export", () => {
     expect(exported.svg).not.toContain("background:#fff;color:#27252b");
   });
 
+  it("resolves each relevant image once for a selection or region", () => {
+    const image = (id: string, letter: string, x: number): CanvasElement => ({
+      kind: "image",
+      id,
+      position: [x, 0],
+      z: 0,
+      width: 50,
+      height: 50,
+      asset: `assets/${letter.repeat(64)}.png`,
+    });
+    const repeated = image("a", "a", 0);
+    const elements = [repeated, image("b", "a", 60), image("c", "b", 1_000), ...page];
+
+    expect(exportImageAssets(elements)).toEqual([
+      `assets/${"a".repeat(64)}.png`,
+      `assets/${"b".repeat(64)}.png`,
+    ]);
+    // The unselected image elsewhere on the page is never requested.
+    expect(exportImageAssets(exportSceneElements(elements, new Set(["a", "b", SHAPE_ID])))).toEqual(
+      [`assets/${"a".repeat(64)}.png`],
+    );
+    expect(
+      exportSceneElements(elements, undefined, { x: 900, y: 0, width: 200, height: 100 }).map(
+        (element) => element.id,
+      ),
+    ).toEqual(["c"]);
+  });
+
+  it("clips a region export while keeping a partly visible text-group frame", () => {
+    const grouped = page.map((element) =>
+      element.kind === "markdown" ? { ...element, textGroupId: TEXT_GROUP_ID } : element,
+    );
+    const exported = exportPageToSvg({
+      elements: grouped,
+      markdownSources: { [MARKDOWN_ID]: "Visible" },
+      region: { x: 100, y: 0, width: 150, height: 80 },
+    });
+
+    expect(exported.svg).toContain(`id="text-group-${TEXT_GROUP_ID}"`);
+    expect(exported.svg).toContain("<foreignObject");
+    expect(exported.svg).toContain('fill="#38245f"');
+    expect(exported.svg).not.toContain("#d9cff0");
+  });
+
+  it("rejects an oversized PNG before allocating a canvas", async () => {
+    const exported = exportPageToSvg({
+      elements: page,
+      region: { x: 0, y: 0, width: MAX_PNG_EXPORT_EDGE + 1, height: 10 },
+    });
+    await expect(rasterizeSvgToPng(exported)).rejects.toThrow("too large to export");
+    await expect(
+      rasterizeSvgToPng(exportPageToSvg({ elements: page, scale: 40 })),
+    ).rejects.toBeInstanceOf(RangeError);
+  });
+
   it("reads an imported Markdown file without rewriting its source", async () => {
     const source = "# Exact source\r\n\r\n![asset](assets/diagram.svg)\r\n";
     const imported = await readMarkdownFile({
@@ -160,5 +289,14 @@ describe("visual export", () => {
       text: () => Promise.resolve(source),
     });
     expect(imported).toBe(source);
+  });
+
+  it("rejects binary files as unsupported Markdown and tags unreadable files as storage", async () => {
+    await expect(
+      readMarkdownFile({ name: "photo.md", text: () => Promise.resolve("PNG\u0000\u0001") }),
+    ).rejects.toMatchObject({ kind: "unsupported" });
+    await expect(
+      readMarkdownFile({ name: "gone.md", text: () => Promise.reject(new Error("NotReadable")) }),
+    ).rejects.toMatchObject({ kind: "storage" });
   });
 });

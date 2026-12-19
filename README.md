@@ -4,7 +4,7 @@ SquillPad is a browser-based spatial notebook for keeping Markdown notes, diagra
 ink together on one canvas. A Node.js host keeps the project folder on local disk; browsers connect
 to that host locally or over a trusted local network.
 
-*Important note: SquillPad is a personal project. The code produced by this project is entirely by AI-assisted tools. Development may be intermittent, and support, bug fixes, releases, issue responses, and pull-request reviews are not guaranteed. Use at your own risk.*
+_Important note: SquillPad is a personal project. The code produced by this project is entirely by AI-assisted tools. Development may be intermittent, and support, bug fixes, releases, issue responses, and pull-request reviews are not guaranteed. Use at your own risk._
 
 ## Features
 
@@ -16,6 +16,9 @@ to that host locally or over a trusted local network.
   and project-defined color styles for text, headings, links, code, math, and other elements.
 - Pointer-based input for a mouse or cursor, touch, and stylus, with touch navigation and profile
   drawing palettes.
+- Hold the end of a single Pen stroke for about 650 ms to straighten a line or turn a rough
+  rectangle or ellipse into an editable shape. Keep holding to adjust its dimensions, then release
+  to confirm. Ambiguous strokes stay as ink; arrows and highlighter strokes are not converted.
 - Real-time, page-scoped collaboration over a local area network, with presence, offline editing,
   and reconnect synchronization.
 - Sections and pages with reordering, duplication, copy/paste, image handling, undo/redo, laser
@@ -57,7 +60,8 @@ occupied, the chooser selects an available port for that run.
 
 You can also create a project and its persistent launcher directly from the command line. The
 command below creates a project named `Personal Notes` outside the checkout, uses port `4173`,
-builds the workspace once, and writes `launchers/personal-notes.sh`:
+builds the workspace once, and writes `launchers/personal-notes.sh` and its accompanying
+`launchers/personal-notes.launcher.json` metadata file:
 
 ```sh
 ./scripts/create-new-project.sh \
@@ -78,9 +82,29 @@ remains on disk after the host stops, so run the same launcher whenever you want
 
 The project directory must be empty or absent when creating a new project. If you move an existing
 project, regenerate its launcher with `--launcher-only --replace-launcher` and the new directory;
-the launcher records an absolute project path.
+the launcher and its metadata record an absolute project path. The chooser requires valid launcher
+metadata. If it is missing or invalid, regenerate the launcher with the same options.
 
-Every time the repository is updated, you will need to run `pnpm build`. In addition, if there are changes to [package.json](package.json), you will need to run `pnpm install` before building. After these steps, you can directly run your launcher.
+After code changes, rebuild before running a generated launcher; launchers use the compiled runtime
+and do not rebuild it:
+
+```sh
+pnpm build
+./launchers/personal-notes.sh
+```
+
+If workspace dependencies have changed, run `pnpm install` before building.
+
+To rebuild and run against a separate test project in one step, use:
+
+```sh
+./scripts/start-browser.sh ../sp-test
+```
+
+This builds the workspace, starts the host, and opens its authorized URL. It creates a starter
+project if the path does not exist; an existing directory must contain a SquillPad project. Edits
+are saved to that project. Stop the host with `Ctrl+C` and rerun the command after further code
+changes to rebuild and restart it.
 
 To run the development server against an existing project, set `SQUILLPAD_PROJECT` in the same
 shell before running `pnpm dev`:
@@ -101,6 +125,12 @@ Open the same page on both devices to exchange edits in real time. If the networ
 can continue editing locally and synchronize again when it reconnects. Disabling sharing keeps the
 host usable locally and stops remote clients.
 
+Live collaboration requires the current synchronization protocol (`squillpad.3`) on both the
+host and browser. Update the host and reload browser tabs when switching versions. Incompatible
+connections may appear as a disconnected host in the browser. Offline edits stored solely in
+replicas from protocols 1 or 2 require a compatible release to synchronize before upgrading.
+Current browser replicas retain their offline edits across reloads.
+
 LAN hosting uses unencrypted HTTP, including password login. Do not expose the host port to the
 public internet or an untrusted network. See [SECURITY.md](SECURITY.md).
 
@@ -117,8 +147,9 @@ configured outside SquillPad. Enter the repository as an SSH remote in the form
 `git@github.com:owner/repository.git`; HTTPS remotes are not supported because SquillPad cannot
 prompt for GitHub usernames or passwords. The host can edit and save the link later; local snapshot
 history is preserved while the new repository is inspected. SquillPad does not collect or persist
-GitHub tokens. The remote must be empty or contain a valid SquillPad project at its root; it is not
-a live collaboration server.
+GitHub tokens. The remote must be empty or contain a valid SquillPad project at its root. The local
+recycle bin is excluded from Git snapshots. Snapshot synchronization is separate from live
+collaboration.
 
 ## Project format and architecture
 
@@ -138,11 +169,38 @@ The project folder uses versioned, deterministic text files rather than a databa
       assets/<sha256>.<png|jpg|gif|webp>
 ```
 
-`canvas.jsonl` stores the stable IDs, geometry, order, and styles of Markdown, ink, shape, and image
-objects. Markdown prose remains in ordinary `.md` files, and raster assets are stored under the
-owning page. The current canonical schema is version 2. Host-side runtime synchronization state,
-locks, caches, sessions, and other disposable project data live under `.squillpad-runtime/` and are
-not project content; browser offline state is kept separately by the browser.
+`canvas.jsonl` stores Markdown blocks, ink strokes, shapes (including tables), images, and Kanban
+boards. Markdown blocks and board card notes use ordinary `markdown/<id>.md` files. Images use
+page-local content-addressed files. The notebook, section, and page manifests use schema version 2.
+The canvas writer sorts records by z and then ID, sorts JSON keys, and ends every line with LF.
+An optional first line holds the ordered layer list. Shared templates use the same canvas format.
+
+### Compact canvas records
+
+- Unversioned lines have no `v` field. Images, shapes, boards, tags, and unpacked ink use these lines.
+- A Markdown line with `"v":1` omits `source`. Readers derive `markdown/<id>.md` after checking that
+  the ID is a valid lowercase UUID.
+- An ink line with `"v":1` stores `points` as padded standard Base64. The payload starts with codec
+  version byte 1 and an unsigned base-128 point count. Each point stores two ZigZag base-128
+  deltas in coordinate thousandths, starting from the origin. The codec accepts 1 to 100,000 points
+  with absolute coordinates up to 2⁵⁰ thousandths. Compact v1 ink defaults omitted
+  `style.opacity` to `1` and `style.highlighter` to `false`. The writer uses this line only when
+  the codec can preserve every point and the complete UTF-8 line is smaller than the unpacked line.
+
+Older manifest versions and unversioned Markdown lines are unsupported, including in snapshots.
+A notebook with these records requires a compatible SquillPad version. Browser clients receive
+ordinary canvas records through the host, and live synchronization has its own version.
+
+Kanban priority and effort use scores from 1 to 5. Older named priorities, numeric estimates
+outside this scale, and retired checklist scores are unsupported. Markdown color styles require
+light and dark colors for each current style key. Profile settings files and imports require the
+current fields. Account preferences are stored in profile files, and signed-in browser caches
+are scoped to the profile. Older preferences and layouts are not imported automatically.
+
+Host-side runtime synchronization, locks, caches, and sessions live under `.squillpad-runtime/`.
+Browser offline state is kept separately. Multi-file page saves and page moves stage their files
+under `.squillpad-runtime/recovery/`. Keep pending recovery files so the current host can complete
+the operation on reopening.
 
 The React/Vite browser client is in `apps/web`; the Node.js host and its HTTP/WebSocket,
 authentication, and repository integration are in `apps/server`. Shared schemas and serialization,

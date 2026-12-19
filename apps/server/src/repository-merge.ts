@@ -1,18 +1,16 @@
 import {
   serializeCanonicalJson,
   serializeCanvasJsonLines,
-  validateCanvasRecords,
+  validateCanvasLines,
+  validateCanvasRecord,
+  DEFAULT_LAYERS,
+  layerIdOf,
+  type CanvasLayer,
   type CanvasRecord,
+  type RepositoryMergeConflict,
 } from "@squillpad/core-model";
 
-export type RepositoryMergeConflictKind = "canonical-file" | "canonical-field" | "canvas-record";
-
-export interface RepositoryMergeConflict {
-  readonly kind: RepositoryMergeConflictKind;
-  readonly path: string;
-  readonly message: string;
-  readonly editable: boolean;
-}
+export type { RepositoryMergeConflict, RepositoryMergeConflictKind } from "@squillpad/core-model";
 
 export interface CanonicalMergeResult {
   readonly files: ReadonlyMap<string, Buffer>;
@@ -68,18 +66,32 @@ function mergeFile(
   remote: Buffer | undefined,
   conflicts: RepositoryMergeConflict[],
 ): Buffer | undefined {
-  if (
-    path.endsWith("/canvas.jsonl") &&
-    base !== undefined &&
-    local !== undefined &&
-    remote !== undefined
-  ) {
-    return mergeCanvas(path, base, local, remote, conflicts);
+  if (path.endsWith("/canvas.jsonl")) {
+    if (base !== undefined && local !== undefined && remote !== undefined) {
+      return mergeCanvas(path, base, local, remote, conflicts);
+    }
+    if (sameCanvasFile(local, remote, path)) return cloneBytes(local);
+    if (sameCanvasFile(local, base, path)) return cloneBytes(remote);
+    if (sameCanvasFile(remote, base, path)) return cloneBytes(local);
   }
   if (path.endsWith(".json") && base !== undefined && local !== undefined && remote !== undefined) {
     return mergeJsonFile(path, base, local, remote, conflicts);
   }
   return mergeBytes(path, base, local, remote, conflicts);
+}
+
+function sameCanvasFile(
+  left: Buffer | undefined,
+  right: Buffer | undefined,
+  path: string,
+): boolean {
+  if (sameBytes(left, right)) return true;
+  if (left === undefined || right === undefined) return false;
+  const canonical = (source: Buffer) => {
+    const { records, layers } = canvasRecords(source, path);
+    return serializeCanvasJsonLines([...records.values()], layers);
+  };
+  return canonical(left) === canonical(right);
 }
 
 function mergeBytes(
@@ -122,9 +134,13 @@ function mergeCanvas(
   remote: Buffer,
   conflicts: RepositoryMergeConflict[],
 ): Buffer {
-  const baseRecords = canvasRecords(base, path);
-  const localRecords = canvasRecords(local, path);
-  const remoteRecords = canvasRecords(remote, path);
+  const basePage = canvasRecords(base, path);
+  if (base.equals(local) && base.equals(remote)) return Buffer.from(base);
+  const baseRecords = basePage.records;
+  const localPage = canvasRecords(local, path);
+  const localRecords = localPage.records;
+  const remotePage = canvasRecords(remote, path);
+  const remoteRecords = remotePage.records;
   const ids = new Set([...baseRecords.keys(), ...localRecords.keys(), ...remoteRecords.keys()]);
   const records: CanvasRecord[] = [];
 
@@ -138,7 +154,14 @@ function mergeCanvas(
     );
     if (merged !== MISSING) records.push(merged as CanvasRecord);
   }
-  return Buffer.from(serializeCanvasJsonLines(records), "utf8");
+  return mergeLayers(
+    path,
+    records,
+    basePage.layers,
+    localPage.layers,
+    remotePage.layers,
+    conflicts,
+  );
 }
 
 function mergeCanvasRecord(
@@ -154,6 +177,41 @@ function mergeCanvasRecord(
   if (sameJson(localValue, remoteValue)) return cloneJson(localValue);
   if (sameJson(localValue, baseValue)) return cloneJson(remoteValue);
   if (sameJson(remoteValue, baseValue)) return cloneJson(localValue);
+  if (base !== undefined && local !== undefined && remote !== undefined) {
+    // Membership and locking can change independently of the object geometry or style.
+    const [baseRest, localRest, remoteRest] = [base, local, remote].map((record) => {
+      const { layerId: _layer, ...rest } = withoutLock(record);
+      return rest;
+    });
+    const membership = layerIdOf(local) === layerIdOf(base) ? remote : local;
+    const conflictingLayers =
+      layerIdOf(local) !== layerIdOf(remote) &&
+      layerIdOf(local) !== layerIdOf(base) &&
+      layerIdOf(remote) !== layerIdOf(base);
+    const locked = isLocked(local) === isLocked(base) ? isLocked(remote) : isLocked(local);
+    let merged: CanvasRecord | undefined;
+    if (sameJson(localRest, remoteRest) || sameJson(remoteRest, baseRest)) merged = localRest;
+    else if (sameJson(localRest, baseRest)) merged = remoteRest;
+    if (
+      merged === undefined &&
+      baseRest?.kind === "board" &&
+      localRest?.kind === "board" &&
+      remoteRest?.kind === "board"
+    ) {
+      // Boards merge per column and card, so independent card edits from both sides survive.
+      const fieldConflicts: RepositoryMergeConflict[] = [];
+      const board = mergeJsonValue(baseRest, localRest, remoteRest, path, fieldConflicts);
+      if (fieldConflicts.length === 0 && validateCanvasRecord(board).success) {
+        merged = board as CanvasRecord;
+      }
+    }
+    if (merged !== undefined && !conflictingLayers)
+      return cloneJson({
+        ...merged,
+        ...(locked ? { locked: true } : {}),
+        ...(membership.layerId ? { layerId: membership.layerId } : {}),
+      });
+  }
 
   conflicts.push({
     kind: "canvas-record",
@@ -162,6 +220,15 @@ function mergeCanvasRecord(
     editable: true,
   });
   return cloneJson(localValue);
+}
+
+function isLocked(record: CanvasRecord): boolean {
+  return record.locked === true;
+}
+
+function withoutLock(record: CanvasRecord): CanvasRecord {
+  const { locked: _locked, ...unlocked } = record;
+  return unlocked;
 }
 
 function mergeGitHubBaseFile(
@@ -208,8 +275,10 @@ function mergeGitHubBaseCanvas(
   remote: Buffer,
   conflicts: RepositoryMergeConflict[],
 ): Buffer {
-  const localRecords = canvasRecords(local, path);
-  const remoteRecords = canvasRecords(remote, path);
+  const localPage = canvasRecords(local, path);
+  const localRecords = localPage.records;
+  const remotePage = canvasRecords(remote, path);
+  const remoteRecords = remotePage.records;
   const ids = new Set([...localRecords.keys(), ...remoteRecords.keys()]);
   const records: CanvasRecord[] = [];
 
@@ -222,6 +291,9 @@ function mergeGitHubBaseCanvas(
       records.push(localRecord);
     } else if (sameJson(localRecord, remoteRecord)) {
       records.push(localRecord);
+    } else if (sameJson(withoutLock(localRecord), withoutLock(remoteRecord))) {
+      // Without a common base, a lock on either side is kept.
+      records.push({ ...remoteRecord, locked: true });
     } else {
       conflicts.push({
         kind: "canvas-record",
@@ -232,7 +304,7 @@ function mergeGitHubBaseCanvas(
       records.push(remoteRecord);
     }
   }
-  return Buffer.from(serializeCanvasJsonLines(records), "utf8");
+  return mergeLayers(path, records, undefined, localPage.layers, remotePage.layers, conflicts);
 }
 
 function mergeGitHubBaseNotebook(local: Buffer, remote: Buffer): Buffer {
@@ -268,7 +340,7 @@ function mergeSectionMetadata(local: unknown, remote: unknown): Record<string, u
 }
 
 function appendIds(remote: unknown, local: unknown): readonly unknown[] {
-  const result = Array.isArray(remote) ? [...remote] : [];
+  const result: unknown[] = Array.isArray(remote) ? [...(remote as readonly unknown[])] : [];
   if (!Array.isArray(local)) return result;
   const seen = new Set(result);
   for (const value of local) {
@@ -280,14 +352,57 @@ function appendIds(remote: unknown, local: unknown): readonly unknown[] {
   return result;
 }
 
-function canvasRecords(source: Buffer, path: string): Map<string, CanvasRecord> {
+function mergeLayers(
+  path: string,
+  records: CanvasRecord[],
+  base: readonly CanvasLayer[] | undefined,
+  local: readonly CanvasLayer[] | undefined,
+  remote: readonly CanvasLayer[] | undefined,
+  conflicts: RepositoryMergeConflict[],
+) {
+  if (!base && !local && !remote) {
+    return Buffer.from(serializeCanvasJsonLines(records));
+  }
+  const index = (layers: readonly CanvasLayer[] = DEFAULT_LAYERS) =>
+    Object.fromEntries(
+      layers.map((layer) => [layer.id, { ...layer, inkReplayTakes: layer.inkReplayTakes ?? {} }]),
+    );
+  const left = index(local),
+    right = index(remote);
+  const merged = mergeJsonValue(index(base), left, right, path + ".layers", conflicts) as Record<
+    string,
+    CanvasLayer
+  >;
+  for (const record of records) {
+    const id = layerIdOf(record);
+    if (!merged[id]) {
+      conflicts.push({
+        kind: "canonical-field",
+        path: path + ".layers." + id,
+        message: "A deleted layer still contains objects.",
+        editable: false,
+      });
+      merged[id] = (left[id] ?? right[id])!;
+    }
+  }
+  const layers = Object.values(merged).map(({ inkReplayTakes, ...layer }) =>
+    inkReplayTakes !== undefined && Object.keys(inkReplayTakes).length > 0
+      ? { ...layer, inkReplayTakes }
+      : layer,
+  );
+  return Buffer.from(serializeCanvasJsonLines(records, layers));
+}
+function canvasRecords(source: Buffer, path: string) {
   const text = source.toString("utf8");
   const lines =
     text === "" ? [] : text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
   const parsed = lines.map((line) => JSON.parse(line) as unknown);
-  const result = validateCanvasRecords(parsed);
+  const result = validateCanvasLines(parsed);
   if (!result.success) throw new Error(`Cannot merge invalid canvas file ${path}`);
-  return new Map(result.data.map((record) => [record.id, record]));
+  return {
+    layers: result.data.layers,
+    records: new Map(result.data.canvas.map((record) => [record.id, record])),
+  };
 }
 
 function mergeJsonValue(

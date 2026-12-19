@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { createProject, openProject } from "@squillpad/storage";
+import { openProject } from "@squillpad/storage";
+
+import { disposableProject, releaseTestResources } from "./test-support/host-fixtures.js";
 
 const children: ReturnType<typeof spawn>[] = [];
 afterEach(async () => {
@@ -15,7 +14,15 @@ afterEach(async () => {
     await exited;
   }
   children.length = 0;
+  await releaseTestResources();
 });
+
+/** Creates a starter project on disk and releases its lock for a spawned host. */
+async function closedProjectRoot(): Promise<string> {
+  const project = await disposableProject();
+  await project.session.close();
+  return project.root;
+}
 
 async function start(
   args: string[],
@@ -57,20 +64,15 @@ it("starts on localhost by default and reports the OS-assigned port", async () =
   expect(url.hash).toBe("");
   expect(output).not.toContain("LAN sharing:");
   expect(await (await fetch(new URL("/api/sharing", url))).json()).toEqual({
+    available: false,
     enabled: false,
     connections: [],
   });
 });
 
 it("project startup enables LAN sharing and issues fresh authorized URLs", async () => {
-  const firstRoot = await mkdtemp(join(tmpdir(), "squillpad-startup-"));
-  const secondRoot = await mkdtemp(join(tmpdir(), "squillpad-startup-"));
-  const firstProject = await createProject(join(firstRoot, "project"));
-  const secondProject = await createProject(join(secondRoot, "project"));
-  await firstProject.close();
-  await secondProject.close();
-  const first = await start([], join(firstRoot, "project"));
-  const second = await start([], join(secondRoot, "project"));
+  const first = await start([], await closedProjectRoot());
+  const second = await start([], await closedProjectRoot());
   const token = new URLSearchParams(first.url.hash.slice(1)).get("access_token")!;
   expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(first.url.hash).not.toBe(second.url.hash);
@@ -98,9 +100,7 @@ it("project startup enables LAN sharing and issues fresh authorized URLs", async
 });
 
 it("exits and releases the project lock when hosting is stopped through the API", async () => {
-  const projectPath = join(await mkdtemp(join(tmpdir(), "squillpad-stop-startup-")), "project");
-  const session = await createProject(projectPath);
-  await session.close();
+  const projectPath = await closedProjectRoot();
 
   const running = await start([], projectPath);
   const token = new URLSearchParams(running.url.hash.slice(1)).get("access_token");

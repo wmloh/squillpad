@@ -1,3 +1,5 @@
+import { captureMotionProgress, resumeReversedMotion } from "./motion";
+
 export const ANIMATED_MENU_OPEN = "floating-menu-open";
 export const ANIMATED_MENU_CLOSE = "floating-menu-close";
 export type AnimatedMenuPhase = "opening" | "closing";
@@ -21,7 +23,7 @@ function findAnimatedMenuParts(details: HTMLDetailsElement): AnimatedMenuParts |
   return menu === undefined ? undefined : { menu, summary };
 }
 
-function updateAnimatedMenuOrigin(parts: AnimatedMenuParts): void {
+export function updateAnimatedMenuOrigin(parts: AnimatedMenuParts): void {
   const { menu, summary } = parts;
   const previousAnimation = menu.style.animation;
   const previousTransform = menu.style.transform;
@@ -33,13 +35,13 @@ function updateAnimatedMenuOrigin(parts: AnimatedMenuParts): void {
   menu.style.transform = previousTransform;
 
   if (menuRect.width > 0 && menuRect.height > 0) {
-    menu.style.setProperty(
-      "--menu-origin-x",
-      `${summaryRect.left + summaryRect.width / 2 - (menuRect.left + menuRect.width / 2)}px`,
-    );
+    const deltaX = summaryRect.left + summaryRect.width / 2 - (menuRect.left + menuRect.width / 2);
+    const deltaY = summaryRect.top + summaryRect.height / 2 - (menuRect.top + menuRect.height / 2);
+    // Viewport offsets include ancestor scaling, while CSS translations use local pixels.
+    menu.style.setProperty("--menu-origin-x", `${(deltaX * menu.offsetWidth) / menuRect.width}px`);
     menu.style.setProperty(
       "--menu-origin-y",
-      `${summaryRect.top + summaryRect.height / 2 - (menuRect.top + menuRect.height / 2)}px`,
+      `${(deltaY * menu.offsetHeight) / menuRect.height}px`,
     );
     menu.style.setProperty("--menu-origin-scale-x", String(summaryRect.width / menuRect.width));
     menu.style.setProperty("--menu-origin-scale-y", String(summaryRect.height / menuRect.height));
@@ -69,8 +71,13 @@ export function prepareAnimatedMenu(details: HTMLDetailsElement, phase?: Animate
     return;
   }
 
+  // A reversal continues from where the running animation is instead of restarting it.
+  const reversing =
+    details.dataset.menuPhase === "opening" || details.dataset.menuPhase === "closing";
+  const progress = reversing ? captureMotionProgress(parts.menu) : undefined;
   updateAnimatedMenuOrigin(parts);
   details.dataset.menuPhase = nextPhase;
+  resumeReversedMotion(parts.menu, progress);
 }
 
 export function prepareAnimatedMenuFromSummary(
@@ -109,6 +116,28 @@ export function dismissAnimatedMenuFromInteraction(
   if (details === null || !details.open) return;
   if (target instanceof Node && details.contains(target)) return;
   closeAnimatedMenu(details);
+}
+
+/**
+ * Closes an open menu when Escape is pressed inside it and returns focus to its summary.
+ * Returns whether the key was handled, so callers can stop other Escape behavior.
+ */
+export function closeAnimatedMenuOnEscape(
+  details: HTMLDetailsElement | null,
+  event: {
+    readonly key: string;
+    readonly target: EventTarget | null;
+    preventDefault(): void;
+    stopPropagation(): void;
+  },
+): boolean {
+  if (event.key !== "Escape" || details === null || !details.open) return false;
+  if (!(event.target instanceof Node) || !details.contains(event.target)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  closeAnimatedMenu(details);
+  details.querySelector("summary")?.focus();
+  return true;
 }
 
 export function finishAnimatedMenu(

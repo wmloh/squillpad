@@ -1,68 +1,54 @@
-import { link, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { createProject, ProjectHierarchyService } from "@squillpad/storage";
+import { readPasswordsRequired } from "@squillpad/core-model";
 import {
-  createPageDocument,
-  PageSyncClient,
   replacePageContent,
   updateMarkdownSource,
   materializePageDocument,
+  PAGE_SYNC_SUBPROTOCOL,
 } from "@squillpad/synchronization";
-import { createHostServer } from "./app.js";
 import { AuthenticationService } from "./authentication.js";
-import { HostSynchronizationService } from "./host-synchronization.js";
 import { createAccessToken, createRequestGuard } from "./security.js";
+import {
+  disposableProject,
+  hostSynchronization,
+  liveClient,
+  rejectedSocket,
+  releaseTestResources,
+  startServer,
+} from "./test-support/host-fixtures.js";
 
-const cleanups: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-  cleanups.length = 0;
-});
+afterEach(releaseTestResources);
 
-async function fixture(token: string | undefined = createAccessToken(), authenticated = false) {
-  const directory = await mkdtemp(join(tmpdir(), "security-"));
-  const session = await createProject(join(directory, "project"));
-  cleanups.push(() => session.close());
-  const hierarchy = new ProjectHierarchyService(session);
-  const notebook = await hierarchy.load();
-  const section = notebook.sections[0]!;
-  const pageId = section.pages[0]!.id;
-  const projectId = notebook.notebook.projectId;
-  const synchronization = new HostSynchronizationService({
-    hierarchy,
-    projectId,
-    projectRoot: session.projectRoot,
-  });
-  await synchronization.ready();
+async function fixture(
+  token: string | undefined = createAccessToken(),
+  authenticated = false,
+  projectOptions: Parameters<typeof disposableProject>[0] = {},
+) {
+  const project = await disposableProject(projectOptions);
+  const { directory, hierarchy, projectId, sectionId, pageId } = project;
+  const synchronization = await hostSynchronization(project);
   const webRoot = join(directory, "web");
   await mkdir(webRoot);
   await writeFile(join(webRoot, "index.html"), "<title>Notebook</title>");
   await writeFile(join(directory, "private.txt"), "PRIVATE SENTINEL");
   const authentication = authenticated
-    ? await AuthenticationService.open(session.projectRoot, token)
+    ? await AuthenticationService.open(project.root, token)
     : undefined;
-  const server = createHostServer({
+  const base = await startServer({
     ...(authentication === undefined ? {} : { authentication }),
     hierarchy,
     synchronization,
     webRoot,
     ...(token === undefined ? {} : { token }),
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanups.push(async () => {
-    await synchronization.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing address");
-  const base = `http://127.0.0.1:${address.port}`;
   const generation = synchronization.status().synchronizationGeneration;
+  const syncUrl = `${base.replace("http:", "ws:")}/sync`;
   return {
     directory,
     authentication,
@@ -70,31 +56,21 @@ async function fixture(token: string | undefined = createAccessToken(), authenti
     base,
     token,
     synchronization,
-    sectionId: section.manifest.id,
+    sectionId,
     pageId,
     projectId,
-    room: `${base.replace("http:", "ws:")}/sync/${generation}:${projectId}:${pageId}`,
+    room: `${syncUrl}/${generation}:${projectId}:${pageId}`,
+    /** Connects a page client to this fixture's starter page. */
+    connect: (accessToken: string | undefined, headers?: Record<string, string>) =>
+      liveClient({
+        url: syncUrl,
+        projectId,
+        pageId,
+        synchronizationGeneration: generation,
+        ...(accessToken === undefined ? {} : { accessToken }),
+        ...(headers === undefined ? {} : { headers }),
+      }),
   };
-}
-
-function rejectedSocket(
-  url: string,
-  headers: Record<string, string> = {},
-  protocols: string[] = [],
-) {
-  return new Promise<number>((resolve, reject) => {
-    const socket = new WebSocket(url, protocols, { headers });
-    socket.on("unexpected-response", (_request, response) => {
-      response.resume();
-      socket.terminate();
-      resolve(response.statusCode!);
-    });
-    socket.on("open", () => {
-      socket.terminate();
-      reject(new Error("Unauthorized connection opened"));
-    });
-    socket.on("error", () => undefined);
-  });
 }
 
 function requestFromRemote(
@@ -122,9 +98,7 @@ function requestFromRemote(
         response.on("data", (chunk) => {
           responseBody += String(chunk);
         });
-        response.on("end", () =>
-          resolve({ status: response.statusCode ?? 0, body: responseBody }),
-        );
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: responseBody }));
       },
     );
     request.on("error", reject);
@@ -169,28 +143,16 @@ it("protects every HTTP API and WS rooms before loading project data", async () 
     ).toBe(401);
   }
   expect(await rejectedSocket(f.room)).toBe(401);
-  expect(await rejectedSocket(f.room, {}, ["squillpad", "squillpad-token.wrong"])).toBe(401);
+  expect(await rejectedSocket(f.room, {}, [PAGE_SYNC_SUBPROTOCOL, "squillpad-token.wrong"])).toBe(
+    401,
+  );
   expect(f.synchronization.status().activeRooms).toBe(0);
   const response = await fetch(f.base + "/api/hierarchy", {
     headers: { authorization: `Bearer ${f.token}` },
   });
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
-  const client = new PageSyncClient({
-    document: createPageDocument(),
-    serverUrl: f.base.replace("http:", "ws:") + "/sync",
-    projectId: f.projectId,
-    pageId: f.pageId,
-    synchronizationGeneration: f.synchronization.status().synchronizationGeneration,
-    accessToken: f.token,
-    disableIndexedDb: true,
-    WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
-  });
-  cleanups.push(() => {
-    client.destroy();
-    client.document.destroy();
-    return Promise.resolve();
-  });
+  const client = f.connect(f.token);
   await expect.poll(() => client.status).toBe("synchronized");
 });
 
@@ -235,7 +197,10 @@ it("rejects foreign and null origins, DNS rebinding hosts, and cross-site reques
       (await fetch(f.base + "/api/hierarchy", { headers: { authorization, origin } })).status,
     ).toBe(403);
     expect(
-      await rejectedSocket(f.room, { origin }, ["squillpad", `squillpad-token.${f.token}`]),
+      await rejectedSocket(f.room, { origin }, [
+        PAGE_SYNC_SUBPROTOCOL,
+        `squillpad-token.${f.token}`,
+      ]),
     ).toBe(403);
   }
   const rebound = await new Promise<number>((resolve, reject) => {
@@ -305,7 +270,7 @@ it("rejects malformed WS paths without crashing the host", async () => {
   const f = await fixture();
   expect(
     await rejectedSocket(f.base.replace("http:", "ws:") + "/sync/%ZZ", {}, [
-      "squillpad",
+      PAGE_SYNC_SUBPROTOCOL,
       `squillpad-token.${f.token}`,
     ]),
   ).toBe(400);
@@ -317,7 +282,7 @@ it("rejects symlinked synchronization runtime directories", async () => {
   const f = await fixture();
   await symlink(f.directory, join(f.directory, "project", ".squillpad-runtime", "sync"), "dir");
   const code = await new Promise<number>((resolve) => {
-    const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${f.token}`]);
+    const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
     socket.on("close", (code) => resolve(code));
     socket.on("error", () => undefined);
   });
@@ -335,7 +300,7 @@ it("rejects runtime hard links without modifying the file outside the project", 
   const key = createHash("sha256").update(roomId).digest("hex");
   await link(outside, join(sync, `${key}.updates`));
   const code = await new Promise<number>((resolve) => {
-    const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${f.token}`]);
+    const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
     socket.on("close", resolve);
     socket.on("error", () => undefined);
   });
@@ -350,7 +315,7 @@ it("closes invalid protocol messages and oversized synchronization frames", asyn
     [new Uint8Array(8 * 1024 * 1024 + 1), 1009],
   ] as const) {
     const code = await new Promise<number>((resolve) => {
-      const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${f.token}`]);
+      const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
       socket.once("message", () => socket.send(data));
       socket.on("close", (code) => resolve(code));
       socket.on("error", () => undefined);
@@ -408,7 +373,7 @@ it("scopes invitations to registration and keeps administration local", async ()
     "/api/storage/runtime-cache/cleanup",
     "/api/profile/settings/all",
   ]) {
-    for (const credential of [auth.invitationToken, f.token!]) {
+    for (const credential of [auth.invitationToken, f.token]) {
       const result = await requestFromRemote(`${f.base}${path}`, {
         method:
           path.includes("reset-password") ||
@@ -444,6 +409,112 @@ it("scopes invitations to registration and keeps administration local", async ()
   expect(auth.acceptsCredential(await auth.login("invited", "changed"))).toBe(true);
 });
 
+it("lets only the host change password policy and enforces it for LAN profiles", async () => {
+  const f = await fixture(createAccessToken(), true, { passwordsRequired: true });
+  const auth = f.authentication!;
+  const host = { authorization: `Bearer ${f.token}`, "content-type": "application/json" };
+  const invite = { authorization: `Bearer ${auth.invitationToken}` };
+  const sendFromLan = (path: string, method: string, data: object, headers = {}) =>
+    requestFromRemote(`${f.base}${path}`, {
+      method,
+      body: JSON.stringify(data),
+      headers: { "content-type": "application/json", ...headers },
+    });
+  const updatePath = "/api/project/settings/passwords";
+  const importPath = "/api/project/settings/import";
+  const importedPolicy = (passwordsRequired: boolean) => ({
+    export: {
+      format: "squillpad-project-settings",
+      schemaVersion: 1,
+      settings: { passwordsRequired },
+    },
+  });
+  const login = (username: string, credentials: object = {}, headers = {}) =>
+    sendFromLan("/api/auth/login", "POST", { username, ...credentials }, headers);
+  const protectedSession = await auth.register("protected-profile", "original-password");
+  const protectedCookie = { cookie: `squillpad_session=${protectedSession}` };
+
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(true);
+  expect((await login("protected-profile", { password: "wrong" })).status).toBe(401);
+  expect((await login("protected-profile", { password: "original-password" })).status).toBe(200);
+  for (const credential of [protectedCookie, { ...protectedCookie, ...host }]) {
+    expect(
+      (await sendFromLan(updatePath, "PUT", { passwordsRequired: false }, credential)).status,
+    ).toBe(403);
+    expect((await sendFromLan(importPath, "POST", importedPolicy(false), credential)).status).toBe(
+      403,
+    );
+  }
+  const unavailableHierarchy = vi
+    .spyOn(f.hierarchy, "load")
+    .mockRejectedValueOnce(new Error("Cannot read hierarchy"));
+  expect(
+    (
+      await fetch(`${f.base}${updatePath}`, {
+        method: "PUT",
+        headers: host,
+        body: JSON.stringify({ passwordsRequired: false }),
+      })
+    ).status,
+  ).toBe(400);
+  unavailableHierarchy.mockRestore();
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(true);
+  expect(
+    (
+      await fetch(`${f.base}${updatePath}`, {
+        method: "PUT",
+        headers: host,
+        body: JSON.stringify({ passwordsRequired: false }),
+      })
+    ).status,
+  ).toBe(200);
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(false);
+  expect(
+    (await sendFromLan("/api/auth/register", "POST", { username: "lan-profile" })).status,
+  ).toBe(201);
+  expect((await login("lan-profile")).status).toBe(200);
+  const names = await requestFromRemote(`${f.base}/api/auth/profiles`);
+  expect(names.status).toBe(200);
+  expect(JSON.parse(names.body)).toEqual({ profiles: ["lan-profile", "protected-profile"] });
+  expect(
+    (
+      await requestFromRemote(`${f.base}/api/auth/profiles`, {
+        headers: { origin: "https://untrusted.example" },
+      })
+    ).status,
+  ).toBe(403);
+
+  const passwordlessSession = await auth.login("protected-profile");
+  const client = f.connect(passwordlessSession);
+  await expect.poll(() => client.status).toBe("synchronized");
+  expect(
+    (
+      await fetch(`${f.base}${importPath}`, {
+        method: "POST",
+        headers: host,
+        body: JSON.stringify(importedPolicy(true)),
+      })
+    ).status,
+  ).toBe(200);
+  expect(readPasswordsRequired((await f.hierarchy.load()).notebook.settings.metadata)).toBe(true);
+  await expect.poll(() => client.status).toBe("session-revoked");
+  expect(auth.acceptsCredential(passwordlessSession)).toBe(false);
+  expect(auth.acceptsCredential(protectedSession)).toBe(true);
+  expect((await login("protected-profile", { password: "original-password" })).status).toBe(200);
+  const setup = await login("lan-profile");
+  expect(setup.status).toBe(409);
+  expect(JSON.parse(setup.body)).toMatchObject({ code: "password-setup-required" });
+  const firstPassword = { password: "new-password", setInitialPassword: true };
+  expect((await login("lan-profile", firstPassword)).status).toBe(403);
+  expect((await login("lan-profile", firstPassword, invite)).status).toBe(200);
+  expect((await login("lan-profile", firstPassword, invite)).status).toBe(409);
+  expect((await login("lan-profile", { password: "new-password" })).status).toBe(200);
+  expect(
+    (await sendFromLan("/api/auth/register", "POST", { username: "no-invite", password: "x" }))
+      .status,
+  ).toBe(403);
+});
+
 it.each(["logout", "reset", "remove", "evict"] as const)(
   "disconnects revoked sockets on %s while unrelated sessions keep collaborating",
   async (action) => {
@@ -452,22 +523,7 @@ it.each(["logout", "reset", "remove", "evict"] as const)(
     const token = await auth.register("victim", "x");
     const otherToken = await auth.register("unrelated", "x");
     const connect = async (credential: string, cookie?: string) => {
-      class SessionWebSocket extends WebSocket {
-        constructor(address: string, protocols?: string | string[]) {
-          super(address, protocols, cookie === undefined ? {} : { headers: { cookie } });
-        }
-      }
-      const value = new PageSyncClient({
-        document: createPageDocument(),
-        projectId: f.projectId,
-        pageId: f.pageId,
-        synchronizationGeneration: f.synchronization.status().synchronizationGeneration,
-        serverUrl: `${f.base.replace("http:", "ws:")}/sync`,
-        disableIndexedDb: true,
-        accessToken: credential,
-        WebSocketPolyfill: SessionWebSocket as unknown as typeof globalThis.WebSocket,
-      });
-      cleanups.push(async () => value.destroy());
+      const value = f.connect(credential, cookie === undefined ? undefined : { cookie });
       await expect.poll(() => value.status).toBe("synchronized");
       return value;
     };
@@ -504,7 +560,9 @@ it.each(["logout", "reset", "remove", "evict"] as const)(
     if (action === "remove") await auth.removeAccount("victim");
     if (action === "evict") for (let i = 0; i < 9; i++) await auth.login("victim", "x");
     expect(await closed).toBe(4401);
-    expect(await rejectedSocket(f.room, {}, ["squillpad", `squillpad-token.${token}`])).toBe(401);
+    expect(
+      await rejectedSocket(f.room, {}, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${token}`]),
+    ).toBe(401);
     const observer = await connect(otherToken);
     updateMarkdownSource(survivor.document, id, action);
     updateMarkdownSource(victim.document, id, "forbidden");
@@ -538,10 +596,14 @@ it("revokes a cookie-authenticated socket while its room is still loading", asyn
     await pending;
     return loadPage(...args);
   });
-  const socket = new WebSocket(f.room, ["squillpad", `squillpad-token.${auth.invitationToken}`], {
-    localAddress: "127.0.0.2",
-    headers: { cookie: `squillpad_session=${token}` },
-  });
+  const socket = new WebSocket(
+    f.room,
+    [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${auth.invitationToken}`],
+    {
+      localAddress: "127.0.0.2",
+      headers: { cookie: `squillpad_session=${token}` },
+    },
+  );
   const received: unknown[] = [];
   socket.on("message", (message) => received.push(message));
   const closed = new Promise<number>((resolve) => socket.on("close", resolve));

@@ -15,11 +15,7 @@ describe("application preferences", () => {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
     };
-    const preferences = {
-      theme: "dark" as const,
-      pageBackground: "ruled" as const,
-      textScalePercent: 120,
-    };
+    const preferences = { theme: "light" as const, pageBackground: "ruled" as const };
 
     saveApplicationPreferences(preferences, storage);
 
@@ -27,15 +23,26 @@ describe("application preferences", () => {
     expect(loadApplicationPreferences(storage)).toEqual(preferences);
   });
 
-  it("validates stored values and falls back for malformed data", () => {
-    expect(
-      loadApplicationPreferences({
-        getItem: () => JSON.stringify({ theme: "neon", pageBackground: "dots" }),
-      }),
-    ).toEqual(DEFAULT_APPLICATION_PREFERENCES);
-    expect(loadApplicationPreferences({ getItem: () => "not json" })).toBe(
+  it.each([
+    {
+      name: "unknown theme and background values",
+      stored: JSON.stringify({ theme: "neon", pageBackground: "dots" }),
+    },
+    { name: "malformed JSON", stored: "not json" },
+  ])("falls back to the defaults for $name", ({ stored }) => {
+    expect(loadApplicationPreferences({ getItem: () => stored })).toEqual(
       DEFAULT_APPLICATION_PREFERENCES,
     );
+  });
+
+  it("defaults to dark but keeps a saved light theme", () => {
+    expect(DEFAULT_APPLICATION_PREFERENCES.theme).toBe("dark");
+    expect(loadApplicationPreferences({ getItem: () => null }).theme).toBe("dark");
+    const stored = JSON.stringify({ theme: "light", pageBackground: "grid" });
+    expect(loadApplicationPreferences({ getItem: () => stored })).toEqual({
+      theme: "light",
+      pageBackground: "grid",
+    });
   });
 
   it("survives storage write failures", () => {
@@ -48,19 +55,17 @@ describe("application preferences", () => {
     ).not.toThrow();
   });
 
-  it("keeps account caches isolated while migrating the old cache once", () => {
-    const values = new Map<string, string>([
-      [APPLICATION_PREFERENCES_KEY, JSON.stringify({ theme: "dark", pageBackground: "ruled" })],
-    ]);
+  it("keeps account caches isolated", () => {
+    const values = new Map<string, string>();
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
     };
 
+    saveApplicationPreferences({ theme: "dark", pageBackground: "ruled" }, storage, "alice");
     expect(loadProfileApplicationPreferences(storage, "alice")).toEqual({
       theme: "dark",
       pageBackground: "ruled",
-      textScalePercent: 100,
     });
     expect(loadProfileApplicationPreferences(storage, "bob")).toBe(DEFAULT_APPLICATION_PREFERENCES);
   });

@@ -6,15 +6,13 @@ import { join } from "node:path";
 import {
   createProfileSettingsExport,
   DEFAULT_PROFILE_SETTINGS,
-  isProfileDrawingPalettes,
   isProfileSettings,
-  readKeyboardPanSpeedMultiplier,
-  type ProfileDrawingPalettes,
+  type TodoData,
   type ProfileSettings,
   type ProfileSettingsExport,
   type ProfileSettingsRecord,
 } from "@squillpad/core-model";
-import { ProfileSettingsStore } from "@squillpad/storage";
+import type { ProfileSettingsStore } from "@squillpad/storage";
 
 import { isLoopbackAddress } from "./security.js";
 
@@ -23,27 +21,24 @@ const MAX_SESSIONS_PER_ACCOUNT = 10;
 const SCRYPT_OPTIONS = { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
 const SESSION_COOKIE_PREFIX = "squillpad_session=";
 const WEBSOCKET_TOKEN_PREFIX = "squillpad-token.";
-export const CANVAS_TOOLBAR_HEIGHT_MIN = 24;
-export const CANVAS_TOOLBAR_HEIGHT_MAX = 120;
 
 interface StoredAccount {
   readonly username: string;
-  readonly salt: string;
-  readonly passwordHash: string;
+  readonly salt?: string;
+  readonly passwordHash?: string;
   readonly createdAt: string;
-  readonly preferences?: AccountPreferences;
-}
-
-interface AccountPreferences {
-  readonly toolbarHeight?: number;
-  readonly palmRejection?: boolean;
-  readonly drawingPalettes?: ProfileDrawingPalettes;
 }
 
 interface StoredSession {
   readonly username: string;
   readonly tokenHash: string;
   readonly createdAt: string;
+  readonly passwordless?: true;
+}
+
+interface ProjectAuthenticationOptions {
+  readonly projectId?: string;
+  readonly passwordsRequired?: boolean;
 }
 
 interface CredentialDocument {
@@ -57,11 +52,10 @@ export interface AuthenticationStatus {
   readonly canRegister: boolean;
   readonly hasAccounts: boolean;
   readonly hostAuthorized: boolean;
+  readonly passwordsRequired: boolean;
+  readonly projectId?: string;
   readonly profileSettingsAvailable?: boolean;
   readonly profileSettings?: ProfileSettings;
-  readonly palmRejection: boolean;
-  readonly toolbarHeight?: number;
-  readonly drawingPalettes?: ProfileDrawingPalettes;
   readonly username?: string;
 }
 
@@ -70,10 +64,12 @@ export class AuthenticationService {
   readonly #accessToken: string | undefined;
   readonly #filePath: string;
   readonly #profileSettings: ProfileSettingsStore | undefined;
+  readonly #projectId: string | undefined;
   readonly invitationToken = randomBytes(32).toString("base64url");
   readonly #sessionListeners = new Set<() => void>();
   #sessionHashes: Set<string>;
   #document: CredentialDocument;
+  #passwordsRequired: boolean;
   #mutationQueue = Promise.resolve();
   #writeQueue = Promise.resolve();
 
@@ -82,18 +78,22 @@ export class AuthenticationService {
     accessToken: string | undefined,
     document: CredentialDocument,
     profileSettings: ProfileSettingsStore | undefined,
+    options: ProjectAuthenticationOptions,
   ) {
     this.#filePath = filePath;
     this.#accessToken = accessToken;
     this.#document = document;
     this.#sessionHashes = new Set(document.sessions.map((session) => session.tokenHash));
     this.#profileSettings = profileSettings;
+    this.#projectId = options.projectId;
+    this.#passwordsRequired = options.passwordsRequired ?? true;
   }
 
   static async open(
     projectRoot: string,
     accessToken?: string,
     profileSettings?: ProfileSettingsStore,
+    options: ProjectAuthenticationOptions = {},
   ): Promise<AuthenticationService> {
     const directory = join(projectRoot, ".squillpad-runtime", "auth");
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -114,44 +114,57 @@ export class AuthenticationService {
     } catch (error) {
       if (!isMissingFile(error)) throw error;
     }
-    return new AuthenticationService(filePath, accessToken, document, profileSettings);
+    const service = new AuthenticationService(
+      filePath,
+      accessToken,
+      document,
+      profileSettings,
+      options,
+    );
+    if (service.#passwordsRequired) await service.#revokePasswordlessSessions();
+    return service;
   }
 
   status(request: IncomingMessage): AuthenticationStatus {
-    const credential = requestCredential(request);
     const hostAuthorized = this.isHostRequest(request);
-    const username = this.#sessionUsername(requestSessionCredential(request) ?? credential);
-    const account = this.#document.accounts.find((candidate) => candidate.username === username);
+    const username = this.sessionUsername(request);
     const profile = username === undefined ? undefined : this.#profileSettings?.get(username);
-    const toolbarHeight = profile?.toolbarHeight ?? account?.preferences?.toolbarHeight;
-    const palmRejection = profile?.palmRejection ?? account?.preferences?.palmRejection ?? false;
-    const drawingPalettes = profile?.drawingPalettes ?? account?.preferences?.drawingPalettes;
     return {
       authenticated: hostAuthorized || username !== undefined,
       canRegister: this.canRegister(request),
       hasAccounts: this.#document.accounts.length > 0,
       hostAuthorized,
+      passwordsRequired: this.#passwordsRequired,
+      ...(this.#projectId === undefined ? {} : { projectId: this.#projectId }),
       ...(this.#profileSettings === undefined ? {} : { profileSettingsAvailable: true }),
       ...(profile === undefined ? {} : { profileSettings: cloneProfileSettings(profile) }),
-      palmRejection,
-      ...(toolbarHeight === undefined ? {} : { toolbarHeight }),
-      ...(drawingPalettes === undefined ? {} : { drawingPalettes }),
       ...(username === undefined ? {} : { username }),
     };
+  }
+
+  /** Identifies the authenticated profile without loading its preferences or tasks. */
+  sessionUsername(request: IncomingMessage, websocket = false): string | undefined {
+    return this.#sessionUsername(
+      requestSessionCredential(request) ?? requestCredential(request, websocket),
+    );
   }
 
   acceptsCredential(credential: string | undefined): boolean {
     return this.#isHostCredential(credential) || this.#sessionUsername(credential) !== undefined;
   }
 
-  isHostRequest(request: IncomingMessage): boolean {
+  isHostRequest(request: IncomingMessage, websocket = false): boolean {
     return (
       isLoopbackAddress(request.socket.remoteAddress) &&
-      this.#isHostCredential(requestCredential(request))
+      this.#isHostCredential(requestCredential(request, websocket))
     );
   }
 
   canRegister(request: IncomingMessage): boolean {
+    return !this.#passwordsRequired || this.hasProfileInvitation(request);
+  }
+
+  hasProfileInvitation(request: IncomingMessage): boolean {
     const credential = requestCredential(request);
     return (
       this.isHostRequest(request) ||
@@ -177,55 +190,100 @@ export class AuthenticationService {
     };
   }
 
-  async register(usernameInput: string, password: string): Promise<string> {
+  get passwordsRequired(): boolean {
+    return this.#passwordsRequired;
+  }
+
+  async updatePasswordPolicy<T>(required: boolean, saveSettings: () => Promise<T>): Promise<T> {
     return this.#exclusive(async () => {
+      // Flush any earlier revocation before a restart could accept passwordless sessions again.
+      if (!required && this.#passwordsRequired) await this.#persist();
+      const saved = await saveSettings();
+      this.#passwordsRequired = required;
+      if (required) await this.#revokePasswordlessSessions();
+      return saved;
+    });
+  }
+
+  async register(
+    usernameInput: string,
+    password?: string,
+    request?: IncomingMessage,
+  ): Promise<string> {
+    return this.#exclusive(async () => {
+      if (request !== undefined && !this.canRegister(request)) {
+        throw new AuthenticationError(
+          403,
+          "A current invitation or local host access token is required",
+        );
+      }
       const username = normalizeUsername(usernameInput);
       if (this.#document.accounts.some((account) => account.username === username)) {
         throw new AuthenticationError(409, "That username is already registered");
       }
-      const salt = randomBytes(16);
-      const passwordHash = await derivePassword(password, salt);
       const account: StoredAccount = {
         username,
-        salt: salt.toString("base64url"),
-        passwordHash: passwordHash.toString("base64url"),
+        ...(this.#passwordsRequired ? await createPasswordCredentials(password) : {}),
         createdAt: new Date().toISOString(),
       };
-      const session = createSession(username);
-      this.#document = {
+      const session = createSession(username, !this.#passwordsRequired);
+      await this.#commitCredentials({
         version: 1,
         accounts: [...this.#document.accounts, account],
         sessions: appendSession(this.#document.sessions, session.stored),
-      };
-      await this.#persist();
+      });
       return session.token;
     });
   }
 
-  async login(usernameInput: string, password: string): Promise<string> {
+  async login(
+    usernameInput: string,
+    password?: string,
+    setInitialPassword = false,
+  ): Promise<string> {
     return this.#exclusive(async () => {
       const username = normalizeUsername(usernameInput);
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      const salt =
-        account === undefined ? Buffer.alloc(16) : Buffer.from(account.salt, "base64url");
-      const actual = await derivePassword(password, salt);
-      const expected =
-        account === undefined
-          ? Buffer.alloc(actual.length)
-          : Buffer.from(account.passwordHash, "base64url");
-      if (
-        expected.length !== actual.length ||
-        !timingSafeEqual(expected, actual) ||
-        account === undefined
-      ) {
-        throw new AuthenticationError(401, "Invalid username or password");
+      let accounts = this.#document.accounts;
+      if (this.#passwordsRequired) {
+        if (account !== undefined && account.passwordHash === undefined) {
+          if (!setInitialPassword) {
+            throw new AuthenticationError(
+              409,
+              "Set a password for this profile",
+              "password-setup-required",
+            );
+          }
+          const credentials = await createPasswordCredentials(password);
+          accounts = accounts.map((candidate) =>
+            candidate === account ? { ...account, ...credentials } : candidate,
+          );
+        } else {
+          if (setInitialPassword) {
+            throw new AuthenticationError(
+              409,
+              "This profile already has a password",
+              "password-already-set",
+            );
+          }
+          await verifyPassword(account, password);
+        }
+      } else {
+        if (setInitialPassword) {
+          throw new AuthenticationError(
+            409,
+            "This project no longer requires passwords",
+            "password-mode-changed",
+          );
+        }
+        if (account === undefined) throw new AuthenticationError(401, "Profile not found");
       }
-      const session = createSession(username);
-      this.#document = {
+      const session = createSession(username, !this.#passwordsRequired);
+      await this.#commitCredentials({
         ...this.#document,
+        accounts,
         sessions: appendSession(this.#document.sessions, session.stored),
-      };
-      await this.#persist();
+      });
       return session.token;
     });
   }
@@ -242,101 +300,12 @@ export class AuthenticationService {
     });
   }
 
-  async updateToolbarHeight(request: IncomingMessage, toolbarHeight: number): Promise<void> {
-    await this.#exclusive(async () => {
-      const username = this.#sessionUsername(requestSessionCredential(request));
-      if (username === undefined) {
-        throw new AuthenticationError(403, "A signed-in profile is required for this preference");
-      }
-      if (!isCanvasToolbarHeight(toolbarHeight)) {
-        throw new Error("toolbarHeight must be an integer between 24 and 120 pixels");
-      }
-      const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      if (this.#profileSettings !== undefined) {
-        const current = this.#profileSettings.get(username) ?? this.#profileSettingsFor(account);
-        await this.#profileSettings.save(username, { ...current, toolbarHeight });
-      }
-      this.#document = {
-        ...this.#document,
-        accounts: this.#document.accounts.map((candidate) =>
-          candidate.username === username
-            ? {
-                ...candidate,
-                preferences: { ...candidate.preferences, toolbarHeight },
-              }
-            : candidate,
-        ),
-      };
-      await this.#persist();
-    });
-  }
-
-  async updatePalmRejection(request: IncomingMessage, palmRejection: boolean): Promise<void> {
-    await this.#exclusive(async () => {
-      const username = this.#sessionUsername(requestSessionCredential(request));
-      if (username === undefined) {
-        throw new AuthenticationError(403, "A signed-in profile is required for this preference");
-      }
-      if (typeof palmRejection !== "boolean") {
-        throw new Error("palmRejection must be a boolean");
-      }
-      const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      if (this.#profileSettings !== undefined) {
-        const current = this.#profileSettings.get(username) ?? this.#profileSettingsFor(account);
-        await this.#profileSettings.save(username, { ...current, palmRejection });
-      }
-      this.#document = {
-        ...this.#document,
-        accounts: this.#document.accounts.map((candidate) =>
-          candidate.username === username
-            ? {
-                ...candidate,
-                preferences: { ...candidate.preferences, palmRejection },
-              }
-            : candidate,
-        ),
-      };
-      await this.#persist();
-    });
-  }
-
-  async updateDrawingPalettes(
-    request: IncomingMessage,
-    drawingPalettes: ProfileDrawingPalettes,
-  ): Promise<void> {
-    await this.#exclusive(async () => {
-      const username = this.#sessionUsername(requestSessionCredential(request));
-      if (username === undefined) {
-        throw new AuthenticationError(403, "A signed-in profile is required for this preference");
-      }
-      if (!isProfileDrawingPalettes(drawingPalettes)) {
-        throw new Error("drawingPalettes has an invalid profile palette shape");
-      }
-      const account = this.#document.accounts.find((candidate) => candidate.username === username);
-      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-      if (this.#profileSettings !== undefined) {
-        const current = this.#profileSettings.get(username) ?? this.#profileSettingsFor(account);
-        await this.#profileSettings.save(username, { ...current, drawingPalettes });
-      }
-      this.#document = {
-        ...this.#document,
-        accounts: this.#document.accounts.map((candidate) =>
-          candidate.username === username
-            ? {
-                ...candidate,
-                preferences: { ...candidate.preferences, drawingPalettes },
-              }
-            : candidate,
-        ),
-      };
-      await this.#persist();
-    });
-  }
-
   listAccounts(): readonly { username: string; createdAt: string }[] {
     return this.#document.accounts.map(({ username, createdAt }) => ({ username, createdAt }));
+  }
+
+  listProfileNames(): readonly string[] {
+    return this.#document.accounts.map(({ username }) => username).sort();
   }
 
   /** Returns the complete settings record for the signed-in profile. */
@@ -344,18 +313,17 @@ export class AuthenticationService {
     const username = this.#requireProfileUsername(request);
     const account = this.#document.accounts.find((candidate) => candidate.username === username);
     if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
-    return cloneProfileSettings(
-      this.#profileSettings?.get(username) ?? this.#profileSettingsFor(account),
-    );
+    return cloneProfileSettings(this.#profileSettings?.get(username) ?? DEFAULT_PROFILE_SETTINGS);
   }
 
   /** Replaces and persists the complete settings record for the signed-in profile. */
   async saveProfileSettings(
     request: IncomingMessage,
     settings: ProfileSettings,
+    expectedUsername?: string,
   ): Promise<ProfileSettings> {
     return this.#exclusive(async () => {
-      const username = this.#requireProfileUsername(request);
+      const username = this.#requireProfileUsername(request, expectedUsername);
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
       if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
       if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
@@ -363,8 +331,7 @@ export class AuthenticationService {
         throw new AuthenticationError(503, "Profile settings storage is unavailable");
       }
       const saved = await this.#profileSettings.save(username, settings);
-      await this.#persistLegacyProfilePreferences(username, account, saved);
-      return saved;
+      return cloneProfileSettings(saved);
     });
   }
 
@@ -372,9 +339,10 @@ export class AuthenticationService {
   async mergeProfileSettings(
     request: IncomingMessage,
     settings: ProfileSettings,
+    expectedUsername?: string,
   ): Promise<ProfileSettings> {
     return this.#exclusive(async () => {
-      const username = this.#requireProfileUsername(request);
+      const username = this.#requireProfileUsername(request, expectedUsername);
       const account = this.#document.accounts.find((candidate) => candidate.username === username);
       if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
       if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
@@ -382,8 +350,22 @@ export class AuthenticationService {
         throw new AuthenticationError(503, "Profile settings storage is unavailable");
       }
       const saved = await this.#profileSettings.merge(username, settings);
-      await this.#persistLegacyProfilePreferences(username, account, saved);
-      return saved;
+      return cloneProfileSettings(saved);
+    });
+  }
+
+  async updateTodo(
+    request: IncomingMessage,
+    expectedUsername: string | undefined,
+    command?: unknown,
+  ): Promise<TodoData> {
+    return this.#exclusive(async () => {
+      const username = this.#requireProfileUsername(request, expectedUsername);
+      if (this.#profileSettings === undefined)
+        throw new AuthenticationError(503, "Task storage is unavailable");
+      const account = this.#document.accounts.find((candidate) => candidate.username === username);
+      if (account === undefined) throw new AuthenticationError(401, "Invalid profile session");
+      return this.#profileSettings.updateTodo(username, command, DEFAULT_PROFILE_SETTINGS);
     });
   }
 
@@ -392,9 +374,23 @@ export class AuthenticationService {
     return createProfileSettingsExport(this.profileSettings(request));
   }
 
+  /**
+   * Rewrites every profile's task descriptions, as tag references do when IDs change. Returns
+   * the usernames whose tasks could not be saved.
+   */
+  rewriteTodoDescriptions(
+    rewrite: (description: string) => string | undefined,
+  ): Promise<readonly string[]> {
+    return this.#profileSettings?.rewriteTodoDescriptions(rewrite) ?? Promise.resolve([]);
+  }
+
   /** Lists every settings-only profile available in the synchronized project. */
   listProfileSettings(): readonly ProfileSettingsRecord[] {
-    return this.#profileSettings?.list() ?? [];
+    return (
+      this.#profileSettings
+        ?.list()
+        .map((record) => ({ ...record, settings: cloneProfileSettings(record.settings) })) ?? []
+    );
   }
 
   async resetPassword(usernameInput: string, password: string): Promise<void> {
@@ -402,16 +398,14 @@ export class AuthenticationService {
       const username = normalizeUsername(usernameInput);
       const existing = this.#document.accounts.find((account) => account.username === username);
       if (existing === undefined) throw new AuthenticationError(404, "Account not found");
-      const salt = randomBytes(16);
-      const passwordHash = await derivePassword(password, salt);
+      const credentials = await createPasswordCredentials(password);
       this.#document = {
         version: 1,
         accounts: this.#document.accounts.map((account) =>
           account.username === username
             ? {
                 ...account,
-                salt: salt.toString("base64url"),
-                passwordHash: passwordHash.toString("base64url"),
+                ...credentials,
               }
             : account,
         ),
@@ -447,46 +441,15 @@ export class AuthenticationService {
     return this.#document.sessions.find((session) => session.tokenHash === tokenHash)?.username;
   }
 
-  #requireProfileUsername(request: IncomingMessage): string {
+  #requireProfileUsername(request: IncomingMessage, expectedUsername?: string): string {
     const username = this.#sessionUsername(requestSessionCredential(request));
     if (username === undefined) {
       throw new AuthenticationError(403, "A signed-in profile is required for this preference");
     }
+    if (expectedUsername !== undefined && expectedUsername !== username) {
+      throw new AuthenticationError(409, "The signed-in profile changed. Reopen the notebook.");
+    }
     return username;
-  }
-
-  #profileSettingsFor(account: StoredAccount): ProfileSettings {
-    const preferences = account.preferences;
-    return cloneProfileSettings({
-      ...DEFAULT_PROFILE_SETTINGS,
-      toolbarHeight: preferences?.toolbarHeight ?? DEFAULT_PROFILE_SETTINGS.toolbarHeight,
-      palmRejection: preferences?.palmRejection ?? DEFAULT_PROFILE_SETTINGS.palmRejection,
-      drawingPalettes: preferences?.drawingPalettes ?? DEFAULT_PROFILE_SETTINGS.drawingPalettes,
-    });
-  }
-
-  async #persistLegacyProfilePreferences(
-    username: string,
-    account: StoredAccount,
-    settings: ProfileSettings,
-  ): Promise<void> {
-    this.#document = {
-      ...this.#document,
-      accounts: this.#document.accounts.map((candidate) =>
-        candidate.username === username
-          ? {
-              ...candidate,
-              preferences: {
-                ...account.preferences,
-                toolbarHeight: settings.toolbarHeight,
-                palmRejection: settings.palmRejection,
-                drawingPalettes: settings.drawingPalettes,
-              },
-            }
-          : candidate,
-      ),
-    };
-    await this.#persist();
   }
 
   #exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -498,12 +461,33 @@ export class AuthenticationService {
     return result;
   }
 
-  #persist(): Promise<void> {
+  async #revokePasswordlessSessions(): Promise<void> {
+    const sessions = this.#document.sessions.filter((session) => session.passwordless !== true);
+    if (sessions.length === this.#document.sessions.length) return;
+    this.#document = { ...this.#document, sessions };
+    await this.#persist();
+  }
+
+  async #commitCredentials(document: CredentialDocument): Promise<void> {
+    await this.#write(document);
+    this.#document = document;
+    this.#notifyRevocations();
+  }
+
+  #notifyRevocations(): void {
     const current = new Set(this.#document.sessions.map((session) => session.tokenHash));
     const revoked = [...this.#sessionHashes].some((hash) => !current.has(hash));
     this.#sessionHashes = current;
     if (revoked) for (const listener of this.#sessionListeners) listener();
-    const contents = JSON.stringify(this.#document, null, 2) + "\n";
+  }
+
+  #persist(): Promise<void> {
+    this.#notifyRevocations();
+    return this.#write(this.#document);
+  }
+
+  #write(document: CredentialDocument): Promise<void> {
+    const contents = JSON.stringify(document, null, 2) + "\n";
     const operation = this.#writeQueue.then(async () => {
       const temporaryPath = `${this.#filePath}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
       try {
@@ -521,11 +505,13 @@ export class AuthenticationService {
 
 export class AuthenticationError extends Error {
   readonly status: number;
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "AuthenticationError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -576,11 +562,40 @@ async function derivePassword(password: string, salt: Buffer): Promise<Buffer> {
   });
 }
 
-function createSession(username: string): { token: string; stored: StoredSession } {
+async function createPasswordCredentials(password: string | undefined) {
+  if (!password) throw new AuthenticationError(400, "Enter a password for this profile");
+  const salt = randomBytes(16);
+  const passwordHash = await derivePassword(password, salt);
+  return { salt: salt.toString("base64url"), passwordHash: passwordHash.toString("base64url") };
+}
+
+async function verifyPassword(account: StoredAccount | undefined, password: string | undefined) {
+  if (!password) throw new AuthenticationError(400, "Enter your password");
+  const salt =
+    account?.salt === undefined ? Buffer.alloc(16) : Buffer.from(account.salt, "base64url");
+  const actual = await derivePassword(password, salt);
+  const expected =
+    account?.passwordHash === undefined
+      ? Buffer.alloc(actual.length)
+      : Buffer.from(account.passwordHash, "base64url");
+  if (!timingSafeEqual(expected, actual) || account === undefined) {
+    throw new AuthenticationError(401, "Invalid username or password");
+  }
+}
+
+function createSession(
+  username: string,
+  passwordless: boolean,
+): { token: string; stored: StoredSession } {
   const token = randomBytes(32).toString("base64url");
   return {
     token,
-    stored: { username, tokenHash: hashToken(token), createdAt: new Date().toISOString() },
+    stored: {
+      username,
+      tokenHash: hashToken(token),
+      createdAt: new Date().toISOString(),
+      ...(passwordless ? { passwordless: true } : {}),
+    },
   };
 }
 
@@ -617,9 +632,12 @@ function parseCredentialDocument(contents: string): CredentialDocument {
   if (new Set(accounts.map((account) => account.username)).size !== accounts.length) {
     throw new Error("Credential store contains duplicate accounts");
   }
-  const usernames = new Set(accounts.map((account) => account.username));
+  const accountsByName = new Map(accounts.map((account) => [account.username, account]));
   if (
-    sessions.some((session) => !usernames.has(session.username)) ||
+    sessions.some((session) => {
+      const account = accountsByName.get(session.username);
+      return account === undefined || (account.passwordHash === undefined && !session.passwordless);
+    }) ||
     new Set(sessions.map((session) => session.tokenHash)).size !== sessions.length
   ) {
     throw new Error("Credential store contains invalid sessions");
@@ -630,57 +648,26 @@ function parseCredentialDocument(contents: string): CredentialDocument {
 function parseAccount(value: unknown): StoredAccount {
   if (typeof value !== "object" || value === null) throw new Error("Invalid account record");
   const record = value as Record<string, unknown>;
+  const { username, salt, passwordHash, createdAt } = record;
+  const hasPassword = salt !== undefined || passwordHash !== undefined;
   if (
-    ![record.username, record.salt, record.passwordHash, record.createdAt].every(
-      (item) => typeof item === "string",
-    )
+    typeof username !== "string" ||
+    !USERNAME_PATTERN.test(username) ||
+    typeof createdAt !== "string" ||
+    !validDate(createdAt) ||
+    (hasPassword &&
+      (typeof salt !== "string" ||
+        !/^[A-Za-z0-9_-]{22}$/.test(salt) ||
+        typeof passwordHash !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(passwordHash)))
   ) {
     throw new Error("Invalid account record");
   }
-  if (
-    !USERNAME_PATTERN.test(record.username as string) ||
-    !/^[A-Za-z0-9_-]{22}$/.test(record.salt as string) ||
-    !/^[A-Za-z0-9_-]{43}$/.test(record.passwordHash as string) ||
-    !validDate(record.createdAt as string)
-  ) {
-    throw new Error("Invalid account record");
-  }
-  const preferences =
-    record.preferences === undefined ? undefined : parseAccountPreferences(record.preferences);
   return {
-    ...record,
-    ...(preferences === undefined ? {} : { preferences }),
-  } as unknown as StoredAccount;
-}
-
-function parseAccountPreferences(value: unknown): AccountPreferences {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Invalid account preferences");
-  }
-  const toolbarHeight = (value as Record<string, unknown>).toolbarHeight;
-  const palmRejection = (value as Record<string, unknown>).palmRejection;
-  const drawingPalettes = (value as Record<string, unknown>).drawingPalettes;
-  if (
-    (toolbarHeight !== undefined && !isCanvasToolbarHeight(toolbarHeight)) ||
-    (palmRejection !== undefined && typeof palmRejection !== "boolean") ||
-    (drawingPalettes !== undefined && !isProfileDrawingPalettes(drawingPalettes))
-  ) {
-    throw new Error("Invalid account preferences");
-  }
-  return {
-    ...(toolbarHeight === undefined ? {} : { toolbarHeight }),
-    ...(palmRejection === undefined ? {} : { palmRejection }),
-    ...(drawingPalettes === undefined ? {} : { drawingPalettes }),
+    username,
+    createdAt,
+    ...(hasPassword ? { salt: salt as string, passwordHash: passwordHash as string } : {}),
   };
-}
-
-export function isCanvasToolbarHeight(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= CANVAS_TOOLBAR_HEIGHT_MIN &&
-    value <= CANVAS_TOOLBAR_HEIGHT_MAX
-  );
 }
 
 function parseSession(value: unknown): StoredSession {
@@ -694,7 +681,8 @@ function parseSession(value: unknown): StoredSession {
   if (
     !USERNAME_PATTERN.test(record.username as string) ||
     !/^[A-Za-z0-9_-]{43}$/.test(record.tokenHash as string) ||
-    !validDate(record.createdAt as string)
+    !validDate(record.createdAt as string) ||
+    (record.passwordless !== undefined && record.passwordless !== true)
   ) {
     throw new Error("Invalid session record");
   }
@@ -710,21 +698,38 @@ function validDate(value: string): boolean {
 }
 
 function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
+  const { todo: _todo, ...preferences } = settings;
   return {
-    ...settings,
+    ...preferences,
     application: { ...settings.application },
     drawing: {
       ...settings.drawing,
       pen: { ...settings.drawing.pen },
       highlighter: { ...settings.drawing.highlighter },
       shape: { ...settings.drawing.shape },
+      table: { ...settings.drawing.table },
     },
     drawingPalettes: {
       pen: clonePalette(settings.drawingPalettes.pen),
       highlighter: clonePalette(settings.drawingPalettes.highlighter),
       shape: clonePalette(settings.drawingPalettes.shape),
     },
-    keyboardPanSpeedMultiplier: readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
+    ...(settings.homeBoardPins === undefined
+      ? {}
+      : { homeBoardPins: structuredClone(settings.homeBoardPins) }),
+    ...(settings.favoritePageIds === undefined
+      ? {}
+      : { favoritePageIds: [...settings.favoritePageIds] }),
+    ...(settings.keyboardShortcuts === undefined
+      ? {}
+      : {
+          keyboardShortcuts: Object.fromEntries(
+            Object.entries(settings.keyboardShortcuts).map(([id, chords]) => [
+              id,
+              [...(chords ?? [])],
+            ]),
+          ),
+        }),
   };
 }
 

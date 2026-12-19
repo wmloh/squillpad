@@ -3,12 +3,31 @@
   flex: 1;
   flex-direction: column;
   min-height: 36rem;
-  margin-top: var(--ui-space-11);
+  margin-top: var(--ui-space-6);
   overflow: hidden;
-  border: 1px solid var(--canvas-border);
-  border-radius: var(--ui-radius-card);
   background: var(--canvas-background);
-  box-shadow: var(--app-shadow);
+}
+/*
+ * Bottom-up stack on the control side (left, or right in left-handed mode): the touch release and
+ * drawing layer picker share the bottom row, the minimap sits above it, and a layers panel docked
+ * on that side stays above both.
+ */
+.spatial-canvas-frame {
+  --canvas-control-margin: 0.75rem;
+  --canvas-control-gap: 0.75rem;
+  --canvas-touch-release-size: 6.5rem;
+  --canvas-layer-picker-height: 2rem;
+  --canvas-bottom-row: 0px;
+  --canvas-minimap-stack: 0px;
+}
+.spatial-canvas-frame[data-layer-picker] {
+  --canvas-bottom-row: calc(var(--canvas-layer-picker-height) + var(--canvas-control-gap));
+}
+.spatial-canvas-frame[data-touch-release] {
+  --canvas-bottom-row: calc(var(--canvas-touch-release-size) + var(--canvas-control-gap));
+}
+.spatial-canvas-frame[data-minimap] {
+  --canvas-minimap-stack: calc(10rem + var(--canvas-control-gap));
 }
 .canvas-viewport {
   position: relative;
@@ -34,7 +53,9 @@
   gap: var(--ui-space-4);
   min-height: var(--canvas-toolbar-height);
   padding: var(--ui-space-2) 0.3rem;
-  font-size: calc(var(--app-font-size-control) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   border-bottom: 1px solid var(--canvas-border);
   background: var(--app-toolbar-surface);
   -webkit-tap-highlight-color: transparent;
@@ -45,23 +66,16 @@
 .canvas-toolbar {
   flex-wrap: wrap;
 }
-.canvas-toolbar.is-fullscreen {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: thin;
-  white-space: nowrap;
-  -webkit-overflow-scrolling: touch;
-}
-.canvas-toolbar.is-read-only:not(.is-read-only-laser) {
+.canvas-toolbar.is-read-only:not(.is-read-only-laser) > :not([aria-label="Navigation tools"]) {
   display: none;
 }
-.canvas-toolbar.is-fullscreen > * {
+.canvas-toolbar > * {
   flex: 0 0 auto;
 }
-.canvas-toolbar.is-fullscreen .tool-group {
-  flex-wrap: nowrap;
+/* Tool options may shrink so their own controls wrap instead of overflowing a narrow toolbar. */
+.canvas-toolbar > .tool-group:not(.canvas-toolbar-group) {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .canvas-toolbar button {
   height: var(--canvas-control-height);
@@ -109,23 +123,22 @@
   left: var(--markdown-style-editor-left, 0.5rem);
   z-index: 35;
   display: grid;
-  grid-template-columns: 10rem minmax(20rem, 1fr);
-  width: min(42rem, calc(100vw - 1.5rem));
-  max-height: min(38rem, calc(100vh - 5rem));
+  grid-template-columns: 11rem minmax(22rem, 1fr);
+  width: min(46rem, calc(100vw - 1.5rem));
+  max-height: min(40rem, calc(100vh - 5rem));
   overflow: hidden;
-  border: 2px solid rgb(var(--markdown-glass-border) / 0.62);
+  border: 1px solid var(--app-glass-border-color);
   border-radius: var(--ui-radius-panel);
   color: var(--app-text);
-  background: linear-gradient(
-    135deg,
-    rgb(var(--markdown-glass-highlight) / 0.94),
-    rgb(var(--markdown-glass-tint) / 0.96)
-  );
-  box-shadow: var(--app-shadow-card);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  background: var(--app-glass-dense-surface);
+  box-shadow: var(--app-glass-shadow);
   user-select: text;
   white-space: normal;
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
-  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: var(--app-glass-backdrop);
+  backdrop-filter: var(--app-glass-backdrop);
 }
 .canvas-toolbar.is-fullscreen .markdown-style-editor {
   top: var(--markdown-style-editor-top, calc(var(--canvas-toolbar-height) + 0.35rem));
@@ -134,128 +147,336 @@
 .markdown-style-editor__sidebar,
 .markdown-style-editor__main {
   min-height: 0;
-  padding: var(--ui-space-9);
+  padding: var(--ui-space-11);
 }
 .markdown-style-editor__sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-3);
-  border-right: 1px solid var(--app-control-border);
-  background: rgb(var(--markdown-editor-input) / 48%);
+  gap: var(--ui-space-2);
+  overflow: auto;
+  padding-inline: var(--ui-space-6);
+  border-right: 1px solid var(--app-glass-border-color);
+}
+.markdown-style-editor__sidebar > strong {
+  margin: 0 var(--ui-space-5) var(--ui-space-4);
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 .canvas-toolbar .markdown-style-editor__sidebar button {
   min-height: var(--ui-control-height);
   height: auto;
+  overflow: hidden;
   text-align: left;
+  text-overflow: ellipsis;
 }
 .canvas-toolbar .markdown-style-editor__sidebar button.is-selected {
-  border-color: var(--app-accent-border);
-  color: var(--app-accent-foreground);
-  background: var(--app-accent-soft);
+  font-weight: var(--type-weight-strong);
+}
+.canvas-toolbar .markdown-style-editor__sidebar button:last-child {
+  margin-top: var(--ui-space-3);
 }
 .markdown-style-editor__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-9);
   overflow: auto;
 }
 .markdown-style-editor__header {
   display: flex;
   align-items: center;
-  gap: var(--ui-space-8);
-  margin-bottom: var(--ui-space-8);
+  gap: var(--ui-space-9);
 }
-.markdown-style-editor__header > input[type="text"] {
+.markdown-style-editor__header > strong {
+  font-size: var(--type-body-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-body-leading);
+}
+.markdown-style-editor__header > input {
   min-width: 8rem;
   flex: 1;
+  height: var(--ui-control-height);
+  padding-inline: var(--ui-space-6);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-control);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-surface) 70%, transparent);
+  font-weight: var(--type-weight-strong);
 }
 .markdown-style-editor__header label {
   display: flex;
   align-items: center;
   gap: var(--ui-space-4);
 }
+.markdown-style-editor__main > p {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
+}
 .markdown-style-editor__colors {
   display: grid;
   grid-template-columns: repeat(2, minmax(12rem, 1fr));
-  gap: var(--ui-space-4);
+  gap: var(--ui-space-1) var(--ui-space-11);
 }
+.markdown-style-editor__color-head,
 .markdown-style-editor__color-row {
   display: grid;
-  grid-template-columns: 8.25rem max-content max-content;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 1.75rem);
   align-items: center;
-  column-gap: 0.28rem;
+  column-gap: var(--ui-space-5);
   min-width: 0;
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  padding: var(--ui-space-2) var(--ui-space-5);
 }
-.markdown-style-editor__color-row > span:first-child {
+.markdown-style-editor__color-head {
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
+  text-align: center;
+}
+.markdown-style-editor__color-row {
+  border-radius: var(--ui-radius-control);
+  transition: background-color var(--ui-motion-feedback) ease;
+}
+.markdown-style-editor__color-row:hover {
+  background: color-mix(in srgb, var(--app-text) 5%, transparent);
+}
+.markdown-style-editor__color-row > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.markdown-style-editor__color-mode-label {
-  color: var(--app-muted);
-  font-size: calc(var(--app-font-size-micro) * var(--app-text-scale));
-  white-space: nowrap;
-}
 .markdown-style-editor__color-pair {
-  display: inline-flex;
-  gap: 0;
+  display: contents;
 }
 .markdown-style-editor__color-pair input[type="color"] {
-  width: 1.35rem;
-  height: 1.5rem;
-  min-height: 1.5rem;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-height: 1.75rem;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: transform var(--ui-motion-feedback) ease;
 }
-.markdown-style-editor__color-pair input[type="color"]:first-child {
-  border-radius: var(--ui-radius-small) 0 0 var(--ui-radius-small);
+.markdown-style-editor__color-pair input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
 }
-.markdown-style-editor__color-pair input[type="color"]:last-child {
-  border-radius: 0 var(--ui-radius-small) var(--ui-radius-small) 0;
+.markdown-style-editor__color-pair input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: var(--ui-radius-sm);
 }
-.canvas-toolbar .tool-icon-button {
-  display: inline-grid;
-  width: var(--canvas-control-height);
-  height: var(--canvas-control-height);
-  min-height: var(--canvas-control-height);
-  place-items: center;
-  padding-block: var(--ui-space-3);
-  padding-inline: var(--ui-space-4) !important;
+.markdown-style-editor__color-pair input[type="color"]::-moz-color-swatch {
+  border: 0;
+  border-radius: var(--ui-radius-sm);
 }
-.canvas-miscellaneous-menu__symbol {
+.markdown-style-editor__color-pair input[type="color"]:not(:disabled):hover {
+  transform: scale(1.08);
+}
+.markdown-style-editor__color-pair input[type="color"]:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.markdown-style-editor__color-pair input[type="color"]:disabled {
+  cursor: default;
+}
+/* Docked commands: icon buttons grouped so each group adapts as one unit. */
+.canvas-toolbar .canvas-toolbar-group {
+  flex-wrap: nowrap;
+  align-items: center;
+  padding-inline: var(--ui-space-3);
+}
+.canvas-toolbar .canvas-toolbar-button,
+.canvas-toolbar-group > .canvas-tool-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-4);
+  min-width: var(--canvas-control-height);
+  padding-inline: var(--ui-space-5);
+}
+.canvas-toolbar-group > .canvas-tool-menu {
+  padding-right: 0;
+}
+.canvas-toolbar[data-density="minimal"] .canvas-toolbar-group {
+  padding-inline: 0;
+}
+.canvas-toolbar[data-density="minimal"] .canvas-tool-menu > summary {
+  gap: var(--ui-space-2);
+  padding-inline: var(--ui-space-2);
+}
+/* Docked commands show only icons; the label stays as the accessible name. */
+.canvas-toolbar .canvas-toolbar-label {
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.canvas-miscellaneous-menu__symbol .tool-icon {
-  display: block;
+.canvas-toolbar[data-density="compact"] .canvas-toolbar-button,
+.canvas-toolbar[data-density="minimal"] .canvas-toolbar-button {
+  padding-inline: var(--ui-space-3);
 }
-.canvas-toolbar > .canvas-miscellaneous-menu {
-  margin-left: calc(-1 * var(--ui-space-2));
-}
-.canvas-miscellaneous-menu > summary {
+/* Name and shortcut under a docked icon control, shown after a short hover or on keyboard focus. */
+.canvas-toolbar .canvas-toolbar-button,
+.canvas-toolbar-group > .canvas-tool-menu > summary {
   position: relative;
-  display: grid;
-  width: 2.5rem;
-  min-width: 2.5rem;
-  place-items: center;
-  padding: var(--ui-control-padding-block) var(--ui-space-3);
 }
-.canvas-miscellaneous-menu > summary::after {
+/* The app-wide tooltip that replaces native titles shares this look; its placement follows. */
+.canvas-toolbar-tooltip,
+.app-tooltip {
   position: absolute;
-  right: var(--ui-space-2);
+  top: calc(100% + var(--ui-space-4));
+  left: 50%;
+  z-index: 30;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) var(--ui-space-5);
+  visibility: hidden;
+  border: var(--ui-control-border-width) solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-secondary-leading);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--app-surface);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-frosted-shadow);
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  transform: translate(-50%, -0.2rem) scale(0.96);
+  transform-origin: top center;
+  transition:
+    opacity var(--ui-motion-menu-out) var(--ui-motion-exit),
+    transform var(--ui-motion-menu-out) var(--ui-motion-exit),
+    visibility 0s linear var(--ui-motion-menu-out);
 }
-.canvas-miscellaneous-menu .canvas-tool-menu__content,
+.canvas-toolbar-tooltip__shortcut,
+.app-tooltip__shortcut {
+  color: var(--app-muted);
+  font-family: inherit;
+  font-size: 0.85em;
+  font-weight: var(--type-secondary-weight);
+}
+/* Fixed to the viewport, below its control or above it near the bottom edge; the script places it. */
+.app-tooltip {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(24rem, calc(100vw - 1rem));
+  margin: 0;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transform: translateY(-0.2rem) scale(0.96);
+}
+.app-tooltip[data-placement="top"] {
+  transform: translateY(0.2rem) scale(0.96);
+}
+.app-tooltip__shortcut[hidden] {
+  display: none;
+}
+.app-tooltip[data-state="open"] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    transform var(--ui-motion-menu-in) var(--ui-motion-snappy),
+    visibility 0s linear;
+}
+.canvas-toolbar :is(button, summary):hover > .canvas-toolbar-tooltip,
+.canvas-toolbar :is(button, summary):focus-visible > .canvas-toolbar-tooltip {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity var(--ui-motion-menu-in) var(--ui-motion-snappy) 350ms,
+    transform var(--ui-motion-menu-in) var(--ui-motion-snappy) 350ms,
+    visibility 0s linear 350ms;
+}
+/* An open menu already names its trigger, so its tooltip would only cover the panel. */
+.canvas-toolbar .canvas-tool-menu[open] > summary > .canvas-toolbar-tooltip {
+  display: none;
+}
+/* Keep the tooltips at the toolbar's ends inside the clipped canvas frame. */
+.canvas-toolbar > [data-toolbar-primary]:first-child > :first-child > .canvas-toolbar-tooltip {
+  left: 0;
+  transform: translate(0, -0.2rem) scale(0.96);
+  transform-origin: top left;
+}
+.canvas-toolbar
+  > [data-toolbar-primary]:first-child
+  > :first-child:is(:hover, :focus-visible)
+  > .canvas-toolbar-tooltip {
+  transform: translate(0, 0) scale(1);
+}
+.canvas-toolbar .canvas-fullscreen-button > .canvas-toolbar-tooltip {
+  right: 0;
+  left: auto;
+  transform: translate(0, -0.2rem) scale(0.96);
+  transform-origin: top right;
+}
+.canvas-toolbar .canvas-fullscreen-button:is(:hover, :focus-visible) > .canvas-toolbar-tooltip {
+  transform: translate(0, 0) scale(1);
+}
+/* Dim a disabled control's icon rather than the whole button, so its tooltip stays legible. */
+.canvas-toolbar button:disabled:has(> .canvas-toolbar-tooltip) {
+  opacity: 1;
+}
+.canvas-toolbar button:disabled > :not(.canvas-toolbar-tooltip) {
+  opacity: 0.5;
+}
+.canvas-toolbar[data-density="minimal"] .canvas-history-group {
+  display: none;
+}
+.canvas-toolbar:not([data-density="minimal"]) .canvas-edit-history {
+  display: none;
+}
+.canvas-tool-menu__separator {
+  width: 100%;
+  height: var(--ui-space-3);
+  margin: var(--ui-space-2) 0;
+  border: 0;
+}
+.canvas-more-tools-menu .canvas-tool-menu__content,
+.canvas-edit-menu .canvas-tool-menu__content,
+.canvas-opacity-menu .canvas-tool-menu__content,
 .canvas-shape-menu .canvas-tool-menu__content {
-  min-width: 13rem;
+  position: fixed;
+  top: var(--canvas-tool-menu-top, calc(100% + 0.35rem));
+  right: auto;
+  left: var(--canvas-tool-menu-left, 0.5rem);
+  width: min(13rem, calc(100vw - 1rem));
+  min-width: min(13rem, calc(100vw - 1rem));
+  max-height: var(--canvas-tool-menu-max-height, calc(100dvh - 1rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-color: color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
   background: var(--app-frosted-surface);
   box-shadow: var(--app-glass-shadow);
   -webkit-backdrop-filter: var(--app-frosted-backdrop);
   backdrop-filter: var(--app-frosted-backdrop);
 }
-.canvas-miscellaneous-menu .canvas-tool-menu__content button,
+.canvas-more-tools-menu .canvas-tool-menu__content button,
+.canvas-edit-menu .canvas-tool-menu__content button,
+.canvas-opacity-menu .canvas-tool-menu__content button,
 .canvas-shape-menu .canvas-tool-menu__content button {
   display: flex;
   align-items: center;
@@ -284,6 +505,8 @@
   transform: translate(-50%, -50%);
 }
 .tool-icon {
+  display: block;
+  flex: none;
   width: 1.25rem;
   height: 1.25rem;
 }
@@ -307,6 +530,9 @@
 .page-heading .canvas-export-menu {
   --canvas-control-height: 1.9rem;
   flex: 0 0 auto;
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .canvas-export-menu > summary,
 .canvas-tool-menu > summary {
@@ -331,13 +557,17 @@
 .canvas-export-menu > summary::after,
 .canvas-tool-menu > summary::after {
   display: inline-block;
-  content: "▾";
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
-  transition: transform 180ms var(--ui-motion-snappy);
+  content: "";
+  width: 0.32rem;
+  height: 0.32rem;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  transform: translateY(-25%) rotate(45deg);
+  transition: transform var(--ui-motion-menu-in) var(--ui-motion-snappy);
 }
 .canvas-export-menu[open] > summary::after,
 .canvas-tool-menu[open] > summary::after {
-  transform: rotate(180deg);
+  transform: translateY(25%) rotate(225deg);
 }
 .canvas-export-menu > summary:hover,
 .canvas-export-menu[open] > summary,
@@ -366,9 +596,9 @@
   backdrop-filter: var(--app-frosted-backdrop);
 }
 .canvas-export-menu__content button,
-.canvas-export-menu__content select,
+.canvas-export-menu__content .dropdown,
 .canvas-tool-menu__content button,
-.canvas-tool-menu__content select {
+.canvas-tool-menu__content .dropdown {
   width: 100%;
   text-align: left;
 }
@@ -385,10 +615,19 @@
   width: 6.5rem;
   min-width: 6.5rem;
 }
-.canvas-toolbar.is-fullscreen .canvas-miscellaneous-menu .canvas-tool-menu__content,
+.canvas-toolbar.is-fullscreen .canvas-more-tools-menu .canvas-tool-menu__content,
+.canvas-toolbar.is-fullscreen .canvas-edit-menu .canvas-tool-menu__content,
+.canvas-toolbar.is-fullscreen .canvas-opacity-menu .canvas-tool-menu__content,
 .canvas-toolbar.is-fullscreen .canvas-shape-menu .canvas-tool-menu__content {
-  width: 13rem;
-  min-width: 13rem;
+  width: min(13rem, calc(100vw - 1rem));
+  min-width: min(13rem, calc(100vw - 1rem));
+}
+.canvas-opacity-menu .canvas-tool-menu__content {
+  position: fixed;
+  top: var(--canvas-tool-menu-top);
+  right: auto;
+  left: var(--canvas-tool-menu-left);
+  width: min(13rem, calc(100vw - 1rem));
 }
 [data-animated-menu] {
   --menu-origin-x: 0px;
@@ -403,9 +642,9 @@
     scale(var(--menu-origin-scale-x), var(--menu-origin-scale-y));
   transform-origin: center;
   transition:
-    opacity 360ms var(--ui-motion-exit),
-    transform 360ms var(--ui-motion-exit),
-    visibility 0s linear 360ms;
+    opacity var(--ui-motion-menu-out) var(--ui-motion-exit),
+    transform var(--ui-motion-menu-out) var(--ui-motion-exit),
+    visibility 0s linear var(--ui-motion-menu-out);
 }
 @keyframes floating-menu-open {
   0% {
@@ -438,7 +677,7 @@ details[open] > [data-animated-menu] {
 }
 details[open][data-menu-phase="opening"] > [data-animated-menu] {
   pointer-events: none;
-  animation: floating-menu-open 420ms var(--ui-motion-snappy) both;
+  animation: floating-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
 }
 details[open][data-menu-phase="open"] > [data-animated-menu] {
   pointer-events: auto;
@@ -448,7 +687,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   visibility: visible;
   opacity: 1;
   pointer-events: none;
-  animation: floating-menu-close 360ms var(--ui-motion-exit) both;
+  animation: floating-menu-close var(--ui-motion-menu-out) var(--ui-motion-exit) both;
   transition: none;
 }
 .markdown-search {
@@ -464,19 +703,28 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   background: var(--app-surface);
 }
 .page-markdown-search {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
   flex: 0 1 auto;
   min-width: 0;
   padding-right: 0;
   border-right: 0;
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .page-markdown-search button {
   height: var(--canvas-control-height);
   min-height: var(--canvas-control-height);
-  padding: var(--ui-control-padding-block) var(--ui-space-5);
-  border: 1px solid var(--app-control-border);
+  display: grid;
+  place-items: center;
+  width: var(--ui-control-height);
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-small);
   color: var(--app-muted);
-  background: var(--app-surface);
+  background: transparent;
 }
 .page-markdown-search button:not(:disabled):hover {
   border-color: var(--app-accent-border);
@@ -486,7 +734,9 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .page-markdown-search output {
   min-width: 3.25rem;
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  line-height: var(--type-caption-leading);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -503,7 +753,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .page-markdown-box-control input[type="range"] {
   width: 7rem;
-  accent-color: var(--app-accent-strong);
 }
 .page-markdown-box-control output {
   min-width: 3.25rem;
@@ -524,15 +773,232 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   display: inline-flex;
   min-height: var(--canvas-control-height);
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-6);
   white-space: nowrap;
 }
 .range-control input[type="range"] {
   width: 7rem;
-  accent-color: var(--app-accent-strong);
 }
 .tool-style {
   position: relative;
+  align-items: center;
+}
+/* Floating table settings: a compact glass panel over the canvas, movable from its background. */
+.table-settings-panel {
+  position: absolute;
+  z-index: 25;
+  top: 0.75rem;
+  right: 0.75rem;
+  display: flex;
+  width: 17.25rem;
+  max-width: calc(100% - 1rem);
+  max-height: calc(100% - 1rem);
+  flex-direction: column;
+  overflow: hidden auto;
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  color: var(--app-text);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-glass-shadow);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  pointer-events: auto;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transform-origin: top right;
+}
+.table-settings-panel:active {
+  cursor: grabbing;
+}
+.table-settings-panel :is(button, input[type="range"]) {
+  cursor: pointer;
+}
+.table-settings-panel input[type="number"] {
+  cursor: text;
+}
+.table-settings-panel.is-collapsed {
+  width: auto;
+}
+/* Outranks the overlay rule that makes floating editors text-selectable. */
+.canvas-screen-overlay .table-settings-panel[data-canvas-editor] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Sit beside the layers panel, which stays open across tools. */
+.table-settings-panel:not(.has-custom-position) {
+  right: calc(var(--layers-panel-right-inset, 0px) + 0.75rem);
+}
+.table-settings-panel.has-custom-position {
+  right: auto;
+  transform-origin: top left;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .table-settings-panel {
+    background: var(--app-surface);
+  }
+}
+.table-settings-panel.is-opening {
+  animation: table-settings-panel-in var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+}
+.table-settings-panel.is-closing {
+  animation: table-settings-panel-out var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+@keyframes table-settings-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.35rem) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes table-settings-panel-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.35rem) scale(0.97);
+  }
+}
+.table-settings-panel__top {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-8) var(--ui-space-8) 0 var(--ui-space-4);
+}
+.table-settings-panel.is-collapsed .table-settings-panel__top {
+  padding: var(--ui-space-2);
+}
+.table-settings-panel__top > button {
+  display: inline-flex;
+  min-height: 1.7rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--ui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-muted);
+  background: transparent;
+  font: inherit;
+}
+.table-settings-panel__handle,
+.table-settings-panel .table-settings-panel__handle {
+  cursor: grab;
+}
+.table-settings-panel__collapse {
+  margin-left: auto;
+}
+.table-settings-panel__segments button:not(:disabled):hover {
+  border-color: var(--app-accent-border);
+}
+.table-settings-panel button:focus-visible,
+.table-settings-panel input:focus-visible {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 1px;
+}
+.table-settings-panel__grip {
+  width: 0.6rem;
+  height: 0.8rem;
+  flex: none;
+  fill: currentColor;
+}
+.table-settings-panel__chevron {
+  width: 1rem;
+  height: 1rem;
+  transition: transform var(--ui-motion-feedback) var(--ui-motion-snappy);
+}
+.table-settings-panel__body {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-6) var(--ui-space-10) var(--ui-space-10);
+}
+.table-settings-panel__body[hidden] {
+  display: none;
+}
+.table-settings-panel__swatches {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+.table-settings-panel__swatch {
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--app-text) 18%, transparent);
+  border-radius: 50%;
+}
+.table-settings-panel__swatch[aria-pressed="true"] {
+  outline: 2px solid var(--app-accent-strong);
+  outline-offset: 1px;
+}
+.table-settings-panel__row {
+  display: grid;
+  min-height: 1.9rem;
+  align-items: center;
+  gap: var(--ui-space-4);
+  grid-template-columns: 4.4rem minmax(0, 1fr) 3rem;
+}
+.table-settings-panel__label {
+  color: var(--app-muted);
+}
+.table-settings-panel__row input[type="range"] {
+  width: 100%;
+  min-width: 0;
+}
+.table-settings-panel__value {
+  color: var(--app-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.table-settings-panel__number {
+  width: 100%;
+  min-width: 0;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-control-radius);
+  color: var(--app-text);
+  background: var(--app-surface);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.table-settings-panel__segments {
+  display: grid;
+  grid-column: 2 / 4;
+  grid-template-columns: 1fr 1fr;
+  padding: var(--ui-space-1);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: color-mix(in srgb, var(--app-surface) 70%, transparent);
+}
+.table-settings-panel__segments button {
+  min-height: 1.6rem;
+  padding: 0 var(--ui-space-4);
+  border: 1px solid transparent;
+  border-radius: calc(var(--ui-radius-action) - 2px);
+  color: var(--app-muted);
+  background: transparent;
+  font: inherit;
+}
+.table-settings-panel__segments button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.table-settings-panel__switch {
+  justify-self: start;
+  grid-column: 2 / 4;
+  min-height: 0;
+  padding: var(--ui-space-1);
 }
 .palette-editor-menu {
   position: static;
@@ -566,8 +1032,8 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   color: var(--app-text);
   background: linear-gradient(
     135deg,
-    rgb(var(--markdown-glass-highlight) / 0.34),
-    rgb(var(--markdown-glass-tint) / 0.7)
+    rgb(var(--markdown-panel-highlight) / 0.34),
+    rgb(var(--markdown-editor-tint) / 0.74)
   );
   box-shadow: var(--app-shadow-card);
   user-select: text;
@@ -583,7 +1049,9 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   gap: var(--ui-space-6);
 }
 .palette-editor__header strong {
-  font-size: calc(var(--app-font-size-small) * var(--app-text-scale));
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-secondary-leading);
 }
 .palette-editor__header button,
 .palette-editor__actions button {
@@ -595,7 +1063,7 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .palette-editor__color-grid {
   display: grid;
-  grid-template-columns: repeat(10, minmax(1.45rem, 1fr));
+  grid-template-columns: repeat(12, minmax(1.45rem, 1fr));
   gap: 0;
 }
 .palette-color-swatch {
@@ -621,7 +1089,9 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   min-width: 0;
   align-items: center;
   gap: var(--ui-space-5);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .palette-editor__exact-color label {
   flex: 1;
@@ -651,11 +1121,12 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .palette-editor__range input[type="range"] {
   min-width: 0;
   flex: 1;
-  accent-color: var(--app-accent);
 }
 .palette-editor__range output {
   min-width: 2.6rem;
-  font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .canvas-toolbar.is-fullscreen .palette-editor {
   position: fixed;
@@ -677,19 +1148,297 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   outline: 2px solid var(--app-accent-strong);
   outline-offset: 1px;
 }
-.tool-style select,
-.tool-group select {
-  height: var(--canvas-control-height);
-  min-height: var(--canvas-control-height);
-  border: 1px solid var(--app-control-border);
-  border-radius: var(--ui-control-radius);
-  background: var(--app-surface);
+/* The palette strip keeps a fixed width however many colors there are, and scrolls sideways. */
+.palette-strip {
+  --palette-strip-visible: 8;
+  display: flex;
+  max-width: calc(
+    var(--palette-strip-visible) * var(--canvas-control-height) +
+      (var(--palette-strip-visible) - 1) * var(--ui-space-4) + 0.5rem
+  );
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--ui-space-4);
+  /* The padding keeps the selected swatch's outline unclipped; the negative margin keeps the
+     strip as tall as the other toolbar controls so everything shares one center line. */
+  padding: 0.25rem;
+  margin-block: -0.25rem;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--app-muted) 45%, transparent) transparent;
+  touch-action: pan-x;
 }
-.canvas-export-menu__content select {
+.palette-strip::-webkit-scrollbar {
+  height: 4px;
+}
+.palette-strip::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-muted) 45%, transparent);
+}
+.canvas-toolbar .palette-add-button,
+.canvas-toolbar .palette-float-toggle {
+  display: inline-grid;
+  width: var(--canvas-control-height);
+  min-width: var(--canvas-control-height);
+  place-items: center;
+  align-self: center;
+  padding: 0;
+  flex: none;
+}
+.canvas-toolbar .palette-float-toggle[aria-pressed="true"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-text) 10%, transparent);
+}
+/* An editor opened from the floating palette grows from that panel's swatch. */
+.palette-editor-menu.has-floating-anchor > summary {
+  position: fixed;
+  inset: auto;
+  top: var(--palette-editor-anchor-top);
+  left: var(--palette-editor-anchor-left);
+  width: var(--palette-editor-anchor-width);
+  height: var(--palette-editor-anchor-height);
+}
+.palette-editor__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.palette-editor__actions .palette-editor__delete:not(:disabled) {
+  color: var(--app-danger);
+}
+.palette-editor__actions .palette-editor__delete:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--app-danger) 55%, transparent);
+  background: color-mix(in srgb, var(--app-danger) 12%, var(--app-surface));
+}
+
+/* Fullscreen floating palette: a small glass panel the user drags next to their stylus. */
+.canvas-floating-palette {
+  --floating-palette-swatch: 2rem;
+  --floating-palette-gap: var(--ui-space-3);
+  position: absolute;
+  z-index: 26;
+  top: 0.75rem;
+  left: 0.75rem;
+  display: flex;
+  max-width: calc(100% - 1rem);
+  max-height: calc(100% - 1rem);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-4);
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  color: var(--app-text);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-glass-shadow);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
+  pointer-events: auto;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  cursor: grab;
+  user-select: none;
+}
+/* Until moved, the palette sits beside the open layers panel on its side nearer the center. */
+[data-control-side="right"] .canvas-floating-palette:not(.has-custom-position) {
+  right: 0.75rem;
+  left: auto;
+}
+.canvas-screen-overlay[data-layers-panel-inner] .canvas-floating-palette:not(.has-custom-position) {
+  top: max(
+    0.5rem,
+    min(var(--layers-panel-box-top), calc(100% - var(--floating-palette-height, 0px) - 0.5rem))
+  );
+}
+.canvas-screen-overlay[data-layers-panel-inner="right"]
+  .canvas-floating-palette:not(.has-custom-position) {
+  right: auto;
+  left: calc(var(--layers-panel-box-end) + 0.75rem);
+}
+.canvas-screen-overlay[data-layers-panel-inner="left"]
+  .canvas-floating-palette:not(.has-custom-position) {
+  right: calc(var(--layers-panel-box-start) + 0.75rem);
+  left: auto;
+}
+.canvas-floating-palette.is-horizontal {
+  flex-direction: row;
+}
+.canvas-floating-palette:active {
+  cursor: grabbing;
+}
+/* Override the shared overlay editor styles so touch drags keep their pointer events. */
+.canvas-screen-overlay .canvas-floating-palette[data-canvas-editor] {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .canvas-floating-palette {
+    background: var(--app-surface);
+  }
+}
+.canvas-floating-palette.is-opening {
+  animation: canvas-floating-palette-in var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+}
+.canvas-floating-palette.is-closing {
+  animation: canvas-floating-palette-out var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+@keyframes canvas-floating-palette-in {
+  from {
+    opacity: 0;
+    transform: translate(
+        var(--floating-palette-origin-x, 0px),
+        var(--floating-palette-origin-y, -0.35rem)
+      )
+      scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes canvas-floating-palette-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(
+        var(--floating-palette-origin-x, 0px),
+        var(--floating-palette-origin-y, -0.35rem)
+      )
+      scale(0.2);
+  }
+}
+.canvas-floating-palette button {
+  display: inline-grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: var(--ui-radius-action);
   color: var(--app-muted);
   background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.canvas-floating-palette button:not(:disabled):hover {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-text) 7%, transparent);
+}
+.canvas-floating-palette button:focus-visible,
+.canvas-floating-palette input:focus-visible {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 1px;
+}
+.canvas-floating-palette__handle {
+  width: 100%;
+  height: 1.1rem;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__handle {
+  width: 1.1rem;
+  height: auto;
+  align-self: stretch;
+}
+.canvas-floating-palette button.canvas-floating-palette__handle {
+  cursor: grab;
+}
+.canvas-floating-palette__grip {
+  width: 1rem;
+  height: 0.75rem;
+  fill: currentColor;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__grip {
+  transform: rotate(90deg);
+}
+/* Twelve swatches per column (vertical) or row (horizontal), then the panel wraps. */
+.canvas-floating-palette__swatches {
+  display: grid;
+  gap: var(--floating-palette-gap);
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--floating-palette-lines), var(--floating-palette-swatch));
+  grid-auto-columns: var(--floating-palette-swatch);
+  padding: 0.2rem;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__swatches {
+  grid-auto-flow: row;
+  grid-template-rows: none;
+  grid-template-columns: repeat(var(--floating-palette-lines), var(--floating-palette-swatch));
+  grid-auto-rows: var(--floating-palette-swatch);
+}
+.canvas-floating-palette button.canvas-floating-palette__swatch {
+  width: var(--floating-palette-swatch);
+  height: var(--floating-palette-swatch);
+  border: 1px solid color-mix(in srgb, var(--app-text) 18%, transparent);
+  border-radius: 50%;
+}
+.canvas-floating-palette button.canvas-floating-palette__swatch:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--app-text) 40%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-accent) 30%, transparent);
+}
+.canvas-floating-palette__swatch[aria-pressed="true"] {
+  outline: 2px solid var(--app-accent-strong);
+  outline-offset: 1px;
+}
+.canvas-floating-palette__add {
+  width: var(--floating-palette-swatch);
+  height: var(--floating-palette-swatch);
+}
+.canvas-floating-palette button.canvas-floating-palette__add {
+  border: 1px dashed color-mix(in srgb, var(--app-muted) 60%, transparent);
+  border-radius: 50%;
+}
+.canvas-floating-palette__width {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-2);
+  color: var(--app-muted);
+  font-variant-numeric: tabular-nums;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__width {
+  flex-direction: row;
+}
+.canvas-floating-palette__width input[type="range"] {
+  width: 1.5rem;
+  height: 7rem;
+  /* Vertical, with the thick end at the top. */
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__width input[type="range"] {
+  width: 7rem;
+  height: 1.5rem;
+  writing-mode: horizontal-tb;
+  direction: ltr;
+}
+.canvas-floating-palette__width output {
+  min-width: 2.5rem;
+  text-align: center;
+}
+.canvas-floating-palette__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+.canvas-floating-palette.is-horizontal .canvas-floating-palette__actions {
+  flex-direction: row;
+}
+.canvas-floating-palette__actions button {
+  width: 2rem;
+  height: 2rem;
+}
+.tool-style .dropdown,
+.tool-group .dropdown {
+  --dropdown-height: var(--canvas-control-height);
+  min-width: 8.5rem;
 }
 .touch-policy-toggle {
   display: inline-flex;
@@ -698,13 +1447,15 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   gap: var(--ui-space-3);
   margin-right: var(--ui-space-4);
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
 }
 .touch-policy-toggle input {
   width: 1.15rem;
   height: 1.15rem;
 }
-.radial-toolbar-toggle {
+.canvas-toolbar-toggle {
   position: relative;
   display: inline-flex;
   min-height: var(--canvas-control-height);
@@ -716,54 +1467,41 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   color: var(--app-muted);
   background: color-mix(in srgb, var(--app-surface) 78%, var(--app-accent-soft));
   cursor: pointer;
-  font-size: calc(var(--app-font-size-caption) * var(--app-text-scale));
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-leading);
   white-space: nowrap;
+  transition:
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    color var(--ui-motion-feedback) ease;
 }
-.radial-toolbar-toggle input {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  cursor: pointer;
-  opacity: 0;
+.canvas-toolbar .canvas-toolbar-toggle {
+  border-color: transparent;
+  background: transparent;
 }
-.radial-toolbar-toggle__track {
-  position: relative;
-  display: inline-flex;
-  width: 1.85rem;
-  height: 1.05rem;
-  align-items: center;
-  padding: 0.12rem;
-  border-radius: var(--ui-radius-pill);
-  background: var(--app-control-track);
-  transition: background-color 140ms ease;
+/* The switch track shows the on state; the pill outline is hover feedback only. */
+.canvas-toolbar .canvas-toolbar-toggle:has(input:not(:disabled)):hover {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
 }
-.radial-toolbar-toggle__thumb {
-  display: block;
-  width: 0.81rem;
-  height: 0.81rem;
-  border-radius: 50%;
-  background: var(--app-surface);
-  box-shadow: var(--app-shadow-thumb);
-  transition: transform 140ms var(--ui-motion-snappy);
+.canvas-toolbar .canvas-toolbar-toggle:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
-.radial-toolbar-toggle input:checked + .radial-toolbar-toggle__track {
-  background: var(--app-accent);
-}
-.radial-toolbar-toggle input:checked + .radial-toolbar-toggle__track .radial-toolbar-toggle__thumb {
-  transform: translateX(0.8rem);
-}
-.radial-toolbar-toggle input:focus-visible + .radial-toolbar-toggle__track {
-  outline: 2px solid var(--app-accent-border);
-  outline-offset: 2px;
+/* The pill already dims; avoid compounding the switch's own disabled opacity. */
+.canvas-toolbar-toggle:has(input:disabled) .toggle-switch__track {
+  opacity: 1;
 }
 .canvas-toolbar output {
   min-width: 2.5rem;
   color: var(--app-muted);
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+.canvas-toolbar .range-control output {
+  text-align: start;
 }
 .canvas-status {
   position: absolute;
@@ -775,9 +1513,10 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   max-width: calc(100% - 1rem);
   overflow: hidden;
   color: var(--app-muted);
-  font-size: calc(var(--app-font-size-fine) * var(--app-text-scale));
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  line-height: var(--type-caption-leading);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
   opacity: 0.68;
   pointer-events: none;
   text-overflow: ellipsis;
@@ -785,6 +1524,94 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   -webkit-user-select: none;
   user-select: none;
   white-space: nowrap;
+}
+/* Fullscreen navigation map: a glass panel above the bottom row at the 3:2 drawing aspect. */
+.canvas-minimap {
+  --canvas-minimap-shift: -0.35rem;
+  position: absolute;
+  z-index: 3;
+  left: var(--canvas-control-margin);
+  bottom: calc(var(--canvas-control-margin) + var(--canvas-bottom-row));
+  width: 15rem;
+  max-width: calc(100% - 1.5rem);
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-glass-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+  transform-origin: bottom left;
+}
+[data-control-side="right"] .canvas-minimap {
+  --canvas-minimap-shift: 0.35rem;
+  right: var(--canvas-control-margin);
+  left: auto;
+  transform-origin: bottom right;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .canvas-minimap {
+    background: var(--app-surface);
+  }
+}
+.canvas-minimap:focus-visible {
+  outline: 2px solid var(--app-accent-border);
+  outline-offset: 2px;
+}
+.canvas-minimap.is-dragging {
+  cursor: grabbing;
+}
+.canvas-minimap.is-opening {
+  animation: canvas-minimap-in var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+}
+.canvas-minimap.is-closing {
+  animation: canvas-minimap-out var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+@keyframes canvas-minimap-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--canvas-minimap-shift), 0.35rem) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes canvas-minimap-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--canvas-minimap-shift), 0.35rem) scale(0.94);
+  }
+}
+.canvas-minimap__map {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.canvas-minimap__element {
+  fill: color-mix(in srgb, var(--app-text) 22%, transparent);
+  stroke: color-mix(in srgb, var(--app-text) 38%, transparent);
+  stroke-width: 0.5;
+}
+.canvas-minimap__viewport {
+  fill: color-mix(in srgb, var(--app-accent) 14%, transparent);
+  stroke: var(--app-accent);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+.canvas-minimap.is-dragging .canvas-minimap__viewport {
+  cursor: grabbing;
 }
 .spatial-canvas {
   position: relative;
@@ -806,10 +1633,27 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .spatial-canvas.is-palm-rejection {
   touch-action: none;
 }
-.spatial-canvas.page-background-blank {
+.spatial-canvas.page-background-blank,
+.spatial-canvas.has-page-boundary {
   background-image: none;
 }
-.spatial-canvas.page-background-ruled {
+.spatial-canvas.has-page-boundary {
+  background-color: color-mix(in srgb, var(--canvas-background) 80%, var(--app-text));
+}
+.canvas-page-boundary {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  background-color: var(--canvas-background);
+  outline: 1px solid var(--app-control-border);
+  box-shadow: var(--app-shadow-floating);
+}
+.canvas-page-boundary.page-background-grid {
+  background-image: radial-gradient(var(--canvas-grid) 0.8px, transparent 0.8px);
+}
+.spatial-canvas.page-background-ruled,
+.canvas-page-boundary.page-background-ruled {
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0,
@@ -843,7 +1687,8 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 .spatial-canvas.tool-line,
 .spatial-canvas.tool-arrow,
 .spatial-canvas.tool-rectangle,
-.spatial-canvas.tool-ellipse {
+.spatial-canvas.tool-ellipse,
+.spatial-canvas.tool-table {
   cursor: crosshair;
 }
 .spatial-canvas.tool-eraser {
@@ -860,4 +1705,458 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
 }
 .spatial-canvas.is-panning {
   cursor: grabbing;
+}
+
+.layers-panel,
+.layer-notice {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 26;
+  padding: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border));
+  border-radius: var(--ui-radius-panel);
+  color: var(--app-text);
+  background: var(--app-toolbar-surface);
+  box-shadow: var(--app-glass-shadow);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-leading);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .layers-panel,
+  .layer-notice {
+    background: var(--app-frosted-surface);
+    backdrop-filter: var(--app-frosted-backdrop);
+  }
+}
+.layer-notice {
+  right: 50%;
+  transform: translateX(50%);
+}
+.layers-panel {
+  display: flex;
+  flex-direction: column;
+  width: 18rem;
+  max-height: calc(100% - 1.5rem);
+  padding: 0.4rem;
+  pointer-events: auto;
+}
+.layers-panel[hidden] {
+  display: none;
+}
+.layers-panel[data-dock="left"] {
+  right: auto;
+  left: 0.75rem;
+}
+/*
+ * An edge-docked panel keeps its dropped height, moving up only to keep its header clear of the
+ * control-side stack, and shrinks to the space left so its list scrolls.
+ */
+.layers-panel:not(.has-custom-position) {
+  --layers-panel-reserve: var(--canvas-control-margin);
+  --layers-panel-placed-top: max(
+    0.5rem,
+    min(
+      var(--layers-panel-top, 0.75rem),
+      calc(100% - var(--layers-panel-reserve) - var(--layers-panel-min-height, 6rem))
+    )
+  );
+  top: var(--layers-panel-placed-top);
+  max-height: calc(100% - var(--layers-panel-reserve) - var(--layers-panel-placed-top));
+}
+.layers-panel[data-control-dock]:not(.has-custom-position) {
+  --layers-panel-reserve: calc(
+    var(--canvas-control-margin) + var(--canvas-bottom-row) + var(--canvas-minimap-stack)
+  );
+}
+.layers-panel.has-custom-position {
+  right: auto;
+}
+.layers-panel[data-collapsed="true"] {
+  width: auto;
+}
+.layers-panel[data-dragging] {
+  box-shadow:
+    var(--app-glass-shadow),
+    0 0 0 2px color-mix(in srgb, var(--app-accent) 40%, transparent);
+}
+.layers-panel[data-phase="opening"] {
+  animation: floating-menu-open var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+  pointer-events: none;
+}
+.layers-panel[data-phase="closing"] {
+  animation: floating-menu-close var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+.layers-panel header,
+.layer-line {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+.layers-panel header {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.layers-panel[data-dragging] header {
+  cursor: grabbing;
+}
+.layers-panel[data-collapsed="true"] header {
+  flex-direction: column;
+}
+.layers-panel header strong,
+.layers-panel .layer-name,
+.layers-panel input {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.layers-panel header strong {
+  padding-left: 0.15rem;
+  font-size: 0.95rem;
+}
+.layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-top: 0.3rem;
+  min-height: 0;
+  overflow: auto;
+}
+.layers-panel section {
+  position: relative;
+  padding: 0.1rem;
+  border-radius: 0.55rem;
+  border: 1px solid transparent;
+}
+.layers-panel section[data-active="true"] {
+  background: color-mix(in srgb, var(--app-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 60%, transparent);
+}
+.layers-panel section[data-selected="true"] {
+  box-shadow: inset 3px 0 var(--app-accent);
+}
+.layers-panel section[data-hidden="true"] .layer-name,
+.layer-chip[data-hidden="true"] {
+  opacity: 0.5;
+  font-style: italic;
+}
+.layers-panel section[data-dragging] {
+  opacity: 0.55;
+}
+.layers-panel section[data-drop="before"]::before,
+.layers-panel section[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0.3rem;
+  right: 0.3rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--app-accent);
+}
+.layers-panel section[data-drop="before"]::before {
+  top: -0.17rem;
+}
+.layers-panel section[data-drop="after"]::after {
+  bottom: -0.17rem;
+}
+.layers-panel [data-drop-target] {
+  outline: 2px dashed var(--app-accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--app-accent) 20%, transparent);
+}
+.layers-panel button,
+.layers-panel input {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  padding: 0.25rem;
+  font: inherit;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.layers-panel button svg {
+  width: 1rem;
+  height: 1rem;
+}
+.layers-panel .layer-name,
+.layers-panel input {
+  display: block;
+  flex: 1;
+  padding: 0.25rem 0.4rem;
+  text-align: left;
+}
+.layers-panel .layer-name {
+  font-weight: 600;
+}
+.layers-panel .layer-grip,
+.layers-panel .layers-panel__grip {
+  min-width: 1.25rem;
+  padding: 0;
+  color: var(--app-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.layers-panel .layer-grip:disabled {
+  visibility: hidden;
+}
+.layers-panel button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.layers-panel button:enabled:hover,
+.layers-panel button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
+.layers-panel section[data-active="true"] .layer-name[aria-pressed="true"] {
+  background: transparent;
+  border-color: transparent;
+}
+.layers-panel :focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.layers-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.2rem 0.15rem 0.3rem;
+  border-bottom: 1px solid var(--app-border);
+}
+.layers-panel .layers-tabs button {
+  flex: 1;
+}
+.layers-panel .layers-tabs [aria-selected="true"] {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
+.layers-list[hidden],
+.layer-replay[hidden] {
+  display: none;
+}
+.layer-replay {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.3rem 0.15rem 0.15rem;
+  font-size: 0.8rem;
+}
+.layer-replay-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+}
+.layer-replay-line strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layer-replay-line .dropdown {
+  flex: 1;
+  min-width: 0;
+  --dropdown-height: 1.75rem;
+}
+.layer-replay-line button.is-recording {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
+.layer-badge {
+  flex: none;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--app-text) 10%, transparent);
+}
+.layer-badge.is-selection {
+  color: var(--app-accent-contrast, #fff);
+  background: var(--app-accent);
+}
+.layer-menu {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.15rem 0.2rem 0.3rem;
+  padding: 0.4rem;
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--app-text) 6%, transparent);
+  font-size: 0.8rem;
+}
+.layer-opacity {
+  display: grid;
+  grid-template-columns: auto 1fr 2.6rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+.layers-panel .layer-opacity input {
+  min-width: 0;
+}
+.layer-opacity output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.layer-menu-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.2rem;
+}
+.layers-panel .layer-menu-actions button {
+  display: block;
+  border-color: var(--app-border);
+}
+.layers-panel .layer-chip {
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.layers-panel .layer-chip[data-active="true"] {
+  border-color: var(--app-accent);
+}
+.layers-panel .layer-chip[data-selected="true"] {
+  box-shadow: inset 0 -3px var(--app-accent);
+}
+.layer-confirm {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.layers-panel .layer-confirm button {
+  display: block;
+  white-space: normal;
+  border-color: var(--app-border);
+}
+
+/* Beside the touch release, bottom edges level, or in the corner without it; faded until used. */
+.active-layer-picker {
+  position: absolute;
+  z-index: 24;
+  bottom: var(--canvas-control-margin);
+  left: var(--canvas-control-margin);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  max-width: calc(100% - 1.5rem);
+  opacity: 0.65;
+  pointer-events: auto;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-leading);
+  transition: opacity var(--ui-motion-feedback) ease;
+}
+.active-layer-picker:is(:hover, :focus-within, [data-open]) {
+  opacity: 1;
+}
+[data-touch-release] .active-layer-picker {
+  left: calc(
+    var(--canvas-control-margin) + var(--canvas-touch-release-size) + var(--canvas-control-gap)
+  );
+}
+[data-control-side="right"] .active-layer-picker {
+  right: var(--canvas-control-margin);
+  left: auto;
+  align-items: flex-end;
+}
+[data-control-side="right"][data-touch-release] .active-layer-picker {
+  right: calc(
+    var(--canvas-control-margin) + var(--canvas-touch-release-size) + var(--canvas-control-gap)
+  );
+}
+.active-layer-picker button {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  color: var(--app-text);
+  font: inherit;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
+  cursor: pointer;
+}
+.active-layer-picker .tool-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+.active-layer-picker__button,
+.active-layer-picker__list {
+  border: 1px solid color-mix(in srgb, var(--app-accent) 24%, var(--app-border)) !important;
+  background: var(--app-frosted-surface) !important;
+  box-shadow: var(--app-glass-shadow);
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+}
+.active-layer-picker__button {
+  max-width: 100%;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px !important;
+}
+.active-layer-picker__button strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.active-layer-picker__label {
+  color: var(--app-muted);
+}
+.active-layer-picker__state {
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  color: var(--app-accent-contrast);
+  background: var(--app-accent);
+}
+.active-layer-picker__button[data-blocked] {
+  border-color: var(--app-accent) !important;
+}
+.active-layer-picker__list {
+  display: grid;
+  min-width: 12rem;
+  max-width: 18rem;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 0.3rem;
+  border-radius: var(--ui-radius-panel);
+}
+.active-layer-picker__list button {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+}
+.active-layer-picker__list button > span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.active-layer-picker__list button[data-hidden="true"] > span:first-child {
+  opacity: 0.55;
+  font-style: italic;
+}
+.active-layer-picker__list button:hover,
+.active-layer-picker__list button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--app-accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--app-accent) 50%, transparent);
+}
+.active-layer-picker__list button[aria-selected="true"] {
+  font-weight: 600;
+}
+.active-layer-picker__list .active-layer-picker__panel {
+  margin-top: 0.2rem;
+  border-top: 1px solid var(--app-border);
+  border-radius: 0 0 0.45rem 0.45rem;
+  color: var(--app-muted);
+}
+.active-layer-picker :focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
 }

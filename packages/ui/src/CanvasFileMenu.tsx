@@ -6,6 +6,7 @@ import {
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
 } from "./animated-menu";
+import { Dropdown } from "./Dropdown";
 
 export type CanvasExportRegionMode = "content" | "visible" | "selection";
 
@@ -19,6 +20,8 @@ export interface CanvasFileMenuProps {
   readonly onExportRegionModeChange: (mode: CanvasExportRegionMode) => void;
   readonly onExportSvg: () => void;
   readonly onImportMarkdown: () => void;
+  /** Saves the whole page as a shared template; the entry is hidden when omitted. */
+  readonly onSaveAsTemplate?: (() => void) | undefined;
   readonly selectionAvailable: boolean;
 }
 
@@ -32,6 +35,7 @@ export function CanvasFileMenu({
   onExportRegionModeChange,
   onExportSvg,
   onImportMarkdown,
+  onSaveAsTemplate,
   selectionAvailable,
 }: CanvasFileMenuProps) {
   return (
@@ -50,7 +54,8 @@ export function CanvasFileMenu({
       }}
     >
       <summary
-        title="Import and export Markdown and images"
+        aria-label="Page actions"
+        title="Import and export Markdown and images, or save the page as a template"
         onClick={(event) => {
           if (disabled) event.preventDefault();
           else prepareAnimatedMenuFromSummary(event.currentTarget, event);
@@ -80,23 +85,18 @@ export function CanvasFileMenu({
         >
           Export page Markdown
         </button>
-        <select
-          aria-label="Export region"
+        <Dropdown
+          ariaLabel="Export region"
+          title="Region to export as an image or SVG"
           disabled={disabled}
           value={exportRegionMode}
-          onChange={(event) => {
-            const mode = event.target.value;
-            if (mode === "content" || mode === "visible" || mode === "selection") {
-              onExportRegionModeChange(mode);
-            }
-          }}
-        >
-          <option value="content">Content bounds</option>
-          <option value="visible">Visible viewport</option>
-          <option value="selection" disabled={!selectionAvailable}>
-            Selected objects
-          </option>
-        </select>
+          options={[
+            { value: "content", label: "Content bounds" },
+            { value: "visible", label: "Visible viewport" },
+            { value: "selection", label: "Selected objects", disabled: !selectionAvailable },
+          ]}
+          onChange={onExportRegionModeChange}
+        />
         <button
           type="button"
           disabled={disabled}
@@ -113,6 +113,16 @@ export function CanvasFileMenu({
         >
           Export PNG
         </button>
+        {onSaveAsTemplate !== undefined && (
+          <button
+            type="button"
+            disabled={disabled}
+            title="Save this page as a template shared with everyone using the notebook"
+            onClick={onSaveAsTemplate}
+          >
+            Save page as template…
+          </button>
+        )}
       </div>
     </details>
   );

@@ -18,20 +18,41 @@ pnpm dev
 `pnpm dev` builds the shared packages and starts the browser client and host together. For the
 production-style application launch, see [README.md](README.md#run-the-application).
 
+New projects default to passwords off and LAN hosting on. Use the creation form in
+`./start-squillpad.sh` to choose both settings, or pass `--passwords` and `--no-lan-hosting` to
+`./scripts/create-new-project.sh` to require profile passwords and bind only to loopback.
+The opposite flags are `--no-passwords` and `--lan-hosting`. The script prompts for omitted access
+choices in a terminal and uses the defaults with noninteractive input.
+
 ## Checks
 
 Add or update focused tests beside changed behavior when practical. The repository provides these
 checks:
 
 ```sh
-pnpm test
+pnpm check
 pnpm test:e2e
-pnpm typecheck
 ```
 
-`pnpm test` builds shared packages, checks package boundaries, and runs unit tests. The end-to-end
-command builds the application and runs the Playwright workflows. Install Chromium once if that
-workflow needs it:
+`pnpm check` matches the CI quality job: it builds the shared packages once, then runs ESLint, type
+checking, package boundary checks, the project-manager script tests, and the package unit tests.
+Each part is also available on its own, and builds the shared packages first:
+
+```sh
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+After a shared build, `pnpm check:lint`, `pnpm check:types`, and `pnpm check:test` rerun one part
+without rebuilding. `pnpm test:scripts` runs only the project manager and creation script tests,
+which use temporary fixtures and the installed Node.js and Bash.
+
+Lint covers the maintained sources and scripts; generated output and locally excluded folders such
+as `private/` and `showcase/` are ignored.
+
+The end-to-end command builds the application and runs the Playwright workflows. Install Chromium
+once if that workflow needs it:
 
 ```sh
 pnpm --filter @squillpad/web exec playwright install chromium

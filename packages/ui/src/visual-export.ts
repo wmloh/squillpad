@@ -1,16 +1,48 @@
 import {
+  DEFAULT_SOURCE_TAG_COLOR,
+  SOURCE_TAG_COLORS,
+  BOARD_CARD_LINE_HEIGHT,
+  BOARD_CARD_PADDING_Y,
+  BOARD_CHIP_GAP,
+  BOARD_CHIP_HEIGHT,
+  BOARD_CHIP_ROW_HEIGHT,
+  BOARD_PADDING,
+  BOARD_TITLE_HEIGHT,
+  boardCardChipRows,
+  boardColumnOverLimit,
+  boardDoneColumnId,
+  boardDueState,
+  boardLayout,
+  boundsOverlap,
+  localIsoDate,
   DEFAULT_MARKDOWN_FONT_SIZE,
+  wrapBoardCardTitle,
   elementBounds,
+  isCurvedArrow,
+  arrowCurve,
+  shapeOutline,
   elementsByZ,
   textBoxGroupBounds,
+  type BoardCanvasRecord,
   type CanvasBounds,
   type CanvasElement,
   type ImageCanvasRecord,
   type InkCanvasRecord,
   type ShapeCanvasRecord,
+  type SourceTagCanvasRecord,
+  type TagReferenceCanvasRecord,
+  type TagLookup,
+  tagElementSize,
 } from "@squillpad/core-model";
 
 import { renderInkPath } from "./ink-engine";
+import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
+import { CanvasOperationError, failAs } from "./canvas-operation-failure";
+
+/** Largest PNG edge, in pixels, that export will allocate. */
+export const MAX_PNG_EXPORT_EDGE = 16_384;
+/** Largest PNG area, in pixels, that export will allocate. */
+export const MAX_PNG_EXPORT_PIXELS = 8_192 * 8_192;
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const XHTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
@@ -23,6 +55,8 @@ export interface SvgExportOptions {
   readonly imageSources?: Readonly<Record<string, string>>;
   readonly markdownFontSize?: number;
   readonly theme?: "light" | "dark";
+  readonly tagLookup?: TagLookup;
+  readonly pageId?: string;
   readonly selectedIds?: ReadonlySet<string>;
   readonly region?: CanvasBounds;
   readonly padding?: number;
@@ -51,17 +85,60 @@ export interface MarkdownFileLike {
   readonly text: () => Promise<string>;
 }
 
+/**
+ * Returns the objects a selection or region export draws: the selection when given, limited to
+ * objects that overlap an explicit region. Resolve images and Markdown for these objects only.
+ */
+export function exportSceneElements(
+  elements: readonly CanvasElement[],
+  selectedIds?: ReadonlySet<string>,
+  region?: CanvasBounds,
+): readonly CanvasElement[] {
+  return elements.filter(
+    (element) =>
+      (selectedIds === undefined || selectedIds.has(element.id)) &&
+      (region === undefined || boundsOverlap(elementBounds(element), region)),
+  );
+}
+
+/** Lists each image asset the given objects reference once, in first-use order. */
+export function exportImageAssets(elements: readonly CanvasElement[]): readonly string[] {
+  return [
+    ...new Set(elements.flatMap((element) => (element.kind === "image" ? [element.asset] : []))),
+  ];
+}
+
+/** Rejects raster dimensions a browser canvas cannot reliably allocate, before allocating it. */
+export function assertPngExportSize(width: number, height: number): void {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width > MAX_PNG_EXPORT_EDGE ||
+    height > MAX_PNG_EXPORT_EDGE ||
+    width * height > MAX_PNG_EXPORT_PIXELS
+  ) {
+    throw new RangeError(
+      `A ${Math.ceil(width)}×${Math.ceil(height)} PNG is too large to export. Export a selection or the visible region instead.`,
+    );
+  }
+}
+
 /** Reads Markdown as text without normalizing syntax, line endings, or relative asset paths. */
 export async function readMarkdownFile(file: MarkdownFileLike): Promise<string> {
-  return file.text();
+  const text = await failAs("storage", file.text());
+  // NUL characters do not occur in text documents and mark binary files chosen by mistake.
+  if (text.includes("\u0000")) {
+    throw new CanvasOperationError("unsupported", "The selected file contains binary data");
+  }
+  return text;
 }
 
 /**
  * Serializes selected or full-page canvas objects without changing their canonical coordinates.
  *
- * Markdown uses rendered DOM HTML when supplied by the live editor. If a block is off-screen or
- * no rendered HTML is available, its original source is shown in a readable `<pre>` fallback;
- * this keeps math delimiters and unsupported Markdown visible rather than silently dropping them.
+ * Markdown uses the supplied preview HTML. Where none is available, its original source is shown in
+ * a readable `<pre>` fallback; this keeps math delimiters and unsupported Markdown visible rather
+ * than silently dropping them. With an explicit region, objects outside it are omitted.
  */
 export function exportPageToSvg(options: SvgExportOptions): SvgExportResult {
   const scale = positiveScale(options.scale ?? 1);
@@ -70,14 +147,16 @@ export function exportPageToSvg(options: SvgExportOptions): SvgExportResult {
   const sourceElements = options.selectedIds
     ? options.elements.filter((element) => options.selectedIds?.has(element.id))
     : [...options.elements];
-  const elements = elementsByZ(sourceElements);
-  const textGroups = textGroupFrames(sourceElements);
+  const allTextGroups = textGroupFrames(sourceElements);
   const content = unionBounds([
-    ...elements.map(elementBounds),
-    ...textGroups.map((group) => group.bounds),
+    ...sourceElements.map(elementBounds),
+    ...allTextGroups.map((group) => group.bounds),
   ]);
   const padding = Math.max(0, options.padding ?? 16);
   const bounds = options.region ?? paddedBounds(content, padding);
+  const elements = elementsByZ(exportSceneElements(sourceElements, undefined, options.region));
+  // Frames come from every grouped block, so a partly visible group keeps its full outline.
+  const textGroups = allTextGroups.filter((group) => boundsOverlap(group.bounds, bounds));
   const width = Math.max(1, Math.ceil(bounds.width * scale));
   const height = Math.max(1, Math.ceil(bounds.height * scale));
   const markdownSources = options.markdownSources ?? {};
@@ -90,7 +169,16 @@ export function exportPageToSvg(options: SvgExportOptions): SvgExportResult {
   const scene = [
     ...textGroups.map((group) => serializeTextGroupFrame(group.id, group.bounds, bounds, theme)),
     ...elements.map((element) =>
-      serializeElement(element, bounds, markdownSources, markdownHtml, imageSources),
+      serializeElement(
+        element,
+        bounds,
+        markdownSources,
+        markdownHtml,
+        imageSources,
+        options.tagLookup,
+        options.pageId,
+        markdownFontSize,
+      ),
     ),
   ].join("");
 
@@ -139,12 +227,12 @@ export async function rasterizeSvgToPng(
   scale = 1,
 ): Promise<PngExportResult> {
   const rasterScale = positiveScale(scale);
+  const width = Math.max(1, Math.ceil(exported.width * rasterScale));
+  const height = Math.max(1, Math.ceil(exported.height * rasterScale));
+  assertPngExportSize(width, height);
   if (typeof document === "undefined" || typeof Image === "undefined") {
     throw new Error("PNG export requires a browser canvas");
   }
-
-  const width = Math.max(1, Math.ceil(exported.width * rasterScale));
-  const height = Math.max(1, Math.ceil(exported.height * rasterScale));
   const canvasSafeSvg = sanitizeSvgForCanvas(exported.svg, true);
   const url = URL.createObjectURL(new Blob([canvasSafeSvg], { type: "image/svg+xml" }));
   try {
@@ -194,6 +282,9 @@ function serializeElement(
   markdownSources: Readonly<Record<string, string>>,
   markdownHtml: Readonly<Record<string, string>>,
   imageSources: Readonly<Record<string, string>>,
+  tagLookup: TagLookup | undefined,
+  pageId: string | undefined,
+  markdownFontSize: number,
 ): string {
   if (element.kind === "markdown") {
     return serializeMarkdown(
@@ -205,7 +296,157 @@ function serializeElement(
   }
   if (element.kind === "image") return serializeImage(element, region, imageSources[element.asset]);
   if (element.kind === "ink") return serializeInk(element, region);
+  if (element.kind === "board") return serializeBoard(element, region);
+  if (element.kind === "source-tag" || element.kind === "tag-reference") {
+    return serializeTag(element, region, tagLookup, pageId, markdownFontSize);
+  }
   return serializeShape(element, region);
+}
+
+/** Draws the filled destination pill and the outlined reference pill. */
+function serializeTag(
+  element: SourceTagCanvasRecord | TagReferenceCanvasRecord,
+  region: CanvasBounds,
+  tagLookup: TagLookup | undefined,
+  pageId: string | undefined,
+  markdownFontSize: number,
+): string {
+  const { width, height } = tagElementSize(element);
+  const x = element.position[0] - region.x;
+  const y = element.position[1] - region.y;
+  const n = numberValue;
+  const rect = `x="${n(x)}" y="${n(y)}" width="${n(width)}" height="${n(height)}" rx="${n(height / 2)}"`;
+  if (element.kind === "source-tag") {
+    const color = SOURCE_TAG_COLORS[element.color ?? DEFAULT_SOURCE_TAG_COLOR];
+    const iconX = element.header === undefined ? x + width / 2 : x + 27;
+    const iconY = y + height / 2;
+    const header =
+      element.header === undefined
+        ? ""
+        : `<svg x="${n(x + 47)}" y="${n(y)}" width="${n(Math.max(0, width - 62))}" height="${n(height)}" overflow="hidden"><text class="tag-export-header" x="0" y="${n(height / 2 + markdownFontSize * 1.5 * 0.35)}">${escapeXml(element.header)}</text></svg>`;
+    return `<g class="tag-export tag-export--source-tag"><title>Source tag #${escapeXml(element.tagId)}</title><rect ${rect} fill="${color}"/><g fill="none" stroke="white" stroke-width="1.8"><circle cx="${n(iconX)}" cy="${n(iconY)}" r="9"/><circle cx="${n(iconX)}" cy="${n(iconY)}" r="5"/></g><circle cx="${n(iconX)}" cy="${n(iconY)}" r="1.8" fill="white"/>${header}</g>`;
+  }
+  const resolution = tagLookup?.resolve(element.target, pageId);
+  const resolved = resolution?.status === "resolved" ? resolution.tag : undefined;
+  const color =
+    resolved === undefined
+      ? undefined
+      : SOURCE_TAG_COLORS[resolved.color ?? DEFAULT_SOURCE_TAG_COLOR];
+  const tint =
+    color === undefined ? "" : ` style="fill:${color};fill-opacity:0.13;stroke:${color}"`;
+  return `<g class="tag-export tag-export--tag-reference"><rect class="tag-export-pill" ${rect}${tint}/><text class="tag-export-target" x="${n(x + 12)}" y="${n(y + height / 2 + 4.5)}">${escapeXml(resolved?.header ?? element.target)}</text></g>`;
+}
+
+/** Draws a board from its shared layout so the export matches the canvas and the minimap. */
+function serializeBoard(element: BoardCanvasRecord, region: CanvasBounds): string {
+  const layout = boardLayout(element);
+  const today = localIsoDate();
+  const doneColumnId = boardDoneColumnId(element);
+  const x = element.position[0] - region.x;
+  const y = element.position[1] - region.y;
+  const rect = (
+    className: string,
+    box: { x: number; y: number; width: number; height: number },
+    radius: number,
+  ) =>
+    `<rect class="${className}" x="${numberValue(box.x)}" y="${numberValue(box.y)}" width="${numberValue(box.width)}" height="${numberValue(box.height)}" rx="${radius}"/>`;
+  const text = (className: string, left: number, baseline: number, value: string) =>
+    `<text class="${className}" x="${numberValue(left)}" y="${numberValue(baseline)}">${escapeXml(value)}</text>`;
+  const parts = [
+    rect("board-export", { x: 0, y: 0, width: layout.width, height: layout.height }, 10),
+    text(
+      "board-export-title",
+      BOARD_PADDING + 4,
+      BOARD_PADDING + BOARD_TITLE_HEIGHT / 2 + 6,
+      element.title,
+    ),
+  ];
+  for (const column of layout.columns) {
+    parts.push(rect("board-export-column", column, 8));
+    const done = column.id === doneColumnId;
+    parts.push(
+      text(
+        "board-export-column-name",
+        column.x + 12,
+        column.y + 25,
+        `${done ? "✓ " : ""}${column.column.name}`,
+      ),
+    );
+    if (column.column.wipLimit !== undefined) {
+      const over = boardColumnOverLimit(column.column, column.cards.length);
+      parts.push(
+        `<text class="board-export-column-name${over ? " is-over" : ""}" x="${numberValue(column.x + column.width - 12)}" y="${numberValue(column.y + 25)}" text-anchor="end">${column.cards.length}/${column.column.wipLimit}</text>`,
+      );
+    }
+    for (const card of column.cards) {
+      parts.push(rect("board-export-card", card, 6));
+      wrapBoardCardTitle(card.card.title).forEach((line, index) => {
+        parts.push(
+          text(
+            "board-export-card-title",
+            card.x + 12,
+            card.y + BOARD_CARD_PADDING_Y + 15 + index * BOARD_CARD_LINE_HEIGHT,
+            line,
+          ),
+        );
+      });
+      if (card.card.color !== undefined) {
+        parts.push(
+          `<rect x="${numberValue(card.x)}" y="${numberValue(card.y + 3)}" width="4" height="${numberValue(card.height - 6)}" rx="2" fill="${card.card.color}"/>`,
+        );
+      }
+      const chipTop = card.y + BOARD_CARD_PADDING_Y + card.lines * BOARD_CARD_LINE_HEIGHT;
+      boardCardChipRows(element, card.card).forEach((row, rowIndex) => {
+        const top = chipTop + rowIndex * BOARD_CHIP_ROW_HEIGHT + BOARD_CHIP_GAP;
+        for (const chip of row) {
+          const left = card.x + 13 + chip.x;
+          const dueState =
+            chip.due === undefined || done ? undefined : boardDueState(chip.due, today);
+          const state = dueState === undefined ? "" : ` is-${dueState}`;
+          // Like the card face: priority, labels and urgent due dates are filled, the rest plain.
+          const filled =
+            chip.kind === "priority" ||
+            chip.color !== undefined ||
+            dueState === "soon" ||
+            dueState === "overdue";
+          if (chip.kind === "assignee") {
+            parts.push(
+              `<circle class="board-export-chip" cx="${numberValue(left + chip.width / 2)}" cy="${numberValue(top + BOARD_CHIP_HEIGHT / 2)}" r="${numberValue(BOARD_CHIP_HEIGHT / 2)}"/>`,
+            );
+          } else if (filled) {
+            parts.push(
+              `<rect class="board-export-chip${state}" x="${numberValue(left)}" y="${numberValue(top)}" width="${numberValue(chip.width)}" height="${BOARD_CHIP_HEIGHT}" rx="4"/>`,
+            );
+          }
+          const dotOnly = chip.color !== undefined && chip.text.length === 0;
+          if (chip.color !== undefined) {
+            parts.push(
+              `<circle cx="${numberValue(dotOnly ? left + chip.width / 2 : left + 9)}" cy="${numberValue(top + BOARD_CHIP_HEIGHT / 2)}" r="4" fill="${chip.color}"/>`,
+            );
+          }
+          const label = chip.text || (chip.kind === "notes" ? "✎" : "");
+          if (label.length > 0) {
+            const centered = chip.kind === "priority" || chip.kind === "assignee";
+            const x = centered ? left + 3 : left + (chip.color !== undefined ? 17 : filled ? 4 : 2);
+            parts.push(text("board-export-chip-text", x, top + 13, label));
+          }
+        }
+      });
+      if (card.card.pageId !== undefined) {
+        parts.push(
+          text(
+            "board-export-card-link",
+            card.x + 12,
+            card.y + card.height - BOARD_CARD_PADDING_Y - 3,
+            "↗ Linked page",
+          ),
+        );
+      }
+    }
+  }
+  const scale =
+    element.scale === undefined || element.scale === 1 ? "" : ` scale(${element.scale})`;
+  return `<g transform="translate(${numberValue(x)} ${numberValue(y)})${scale}">${parts.join("")}</g>`;
 }
 
 function serializeMarkdown(
@@ -248,13 +489,44 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
       geometry.kind === "arrow"
         ? `<defs><marker id="export-arrow-${element.id}" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto" markerUnits="strokeWidth"><path d="M 0 0 L 5 2.5 L 0 5 Z" fill="${xmlAttribute(style.strokeColor)}"/></marker></defs>`
         : "";
+    if (isCurvedArrow(element)) {
+      const { start, control, end } = arrowCurve(element);
+      const point = (value: { x: number; y: number }) =>
+        `${numberValue(value.x - bounds.x)} ${numberValue(value.y - bounds.y)}`;
+      return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<path d="M ${point(start)} Q ${point(control)} ${point(end)}" fill="none" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" stroke-linecap="round" opacity="${numberValue(style.opacity)}" marker-end="url(#export-arrow-${element.id})"/></g>`;
+    }
     return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
   }
   const fill = style.fillColor === null ? "none" : xmlAttribute(style.fillColor);
-  if (geometry.kind === "rectangle") {
-    return `<rect x="${numberValue(x + style.strokeWidth / 2)}" y="${numberValue(y + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}" fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"/>`;
+  if (geometry.kind === "table") {
+    // Group opacity keeps crossing borders from darkening where they overlap.
+    const parts = tableSvgParts({ ...element, geometry }, region)
+      .map((part) =>
+        part.kind === "rect"
+          ? `<rect x="${numberValue(part.x)}" y="${numberValue(part.y)}" width="${numberValue(part.width)}" height="${numberValue(part.height)}"${part.radius > 0 ? ` rx="${numberValue(part.radius)}"` : ""} fill="${fill}" fill-opacity="${TABLE_FILL_OPACITY}"/>`
+          : `<line x1="${numberValue(part.x1)}" y1="${numberValue(part.y1)}" x2="${numberValue(part.x2)}" y2="${numberValue(part.y2)}"/>`,
+      )
+      .join("");
+    return `<g stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}">${parts}</g>`;
   }
-  return `<ellipse cx="${numberValue(x + bounds.width / 2)}" cy="${numberValue(y + bounds.height / 2)}" rx="${numberValue(Math.max(0, geometry.width - style.strokeWidth) / 2)}" ry="${numberValue(Math.max(0, geometry.height - style.strokeWidth) / 2)}" fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"/>`;
+  const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"`;
+  if (geometry.kind === "triangle") {
+    const points = shapeOutline(element)
+      .map((point) => `${numberValue(point.x - region.x)},${numberValue(point.y - region.y)}`)
+      .join(" ");
+    return `<polygon points="${points}" stroke-linejoin="round" ${paint}/>`;
+  }
+  const left = element.position[0] - region.x;
+  const top = element.position[1] - region.y;
+  const rotation = geometry.rotation ?? 0;
+  const transform =
+    rotation === 0
+      ? ""
+      : ` transform="rotate(${numberValue(rotation)} ${numberValue(left + geometry.width / 2)} ${numberValue(top + geometry.height / 2)})"`;
+  if (geometry.kind === "rectangle") {
+    return `<rect x="${numberValue(left + style.strokeWidth / 2)}" y="${numberValue(top + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}"${transform} ${paint}/>`;
+  }
+  return `<ellipse cx="${numberValue(left + geometry.width / 2)}" cy="${numberValue(top + geometry.height / 2)}" rx="${numberValue(Math.max(0, geometry.width - style.strokeWidth) / 2)}" ry="${numberValue(Math.max(0, geometry.height - style.strokeWidth) / 2)}"${transform} ${paint}/>`;
 }
 
 function unionBounds(bounds: readonly CanvasBounds[]): CanvasBounds | undefined {
@@ -288,24 +560,80 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
           tableBorder: "#3a3d39",
           text: "#eceeea",
           quoteBorder: "#80ae96",
+          callouts: {
+            note: "126 167 239",
+            tip: "108 197 150",
+            important: "184 151 239",
+            warning: "224 170 75",
+            caution: "240 138 152",
+          },
         }
       : {
           blockBackground: "#fff",
-          blockBorder: "#d7d0e0",
-          codeBackground: "#f2eff6",
-          link: "#573690",
-          muted: "#62596c",
-          tableBorder: "#d8d1e0",
-          text: "#27252b",
-          quoteBorder: "#c7b9dc",
+          blockBorder: "#d2dbd5",
+          codeBackground: "#eef3ef",
+          link: "#2a6247",
+          muted: "#59645c",
+          tableBorder: "#d3dbd5",
+          text: "#242826",
+          quoteBorder: "#b4cebd",
+          callouts: {
+            note: "47 98 184",
+            tip: "29 122 76",
+            important: "115 70 181",
+            warning: "148 96 0",
+            caution: "180 35 53",
+          },
+        };
+  const tag =
+    theme === "dark"
+      ? {
+          pill: "#24302a",
+          border: "#6f9a83",
+          text: "#cfe3d6",
+        }
+      : {
+          pill: "#e4efe8",
+          border: "#6f9a83",
+          text: "#1e4534",
+        };
+  const board =
+    theme === "dark"
+      ? {
+          surface: "#1b1d1c",
+          column: "#252826",
+          card: "#2f3330",
+          border: "#3e433f",
+          chip: "#3a3f3b",
+          soon: "#5a4a1c",
+          overdue: "#5c2a2a",
+        }
+      : {
+          surface: "#f3f5f4",
+          column: "#e7ecea",
+          card: "#ffffff",
+          border: "#d2dbd5",
+          chip: "#eef2f0",
+          soon: "#fbecc4",
+          overdue: "#f8d7d7",
         };
   return [
-    `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:${numberValue(markdownFontSize)}px/1.45 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden}`,
+    `.tag-export-pill{fill:${tag.pill};stroke:${tag.border};stroke-width:1.5}`,
+    `.tag-export-header,.tag-export-target{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.tag-export-header{font-size:${numberValue(markdownFontSize * 1.5)}px;font-weight:700;fill:white}.tag-export-target{font-size:13px;font-weight:600;fill:${tag.text}}`,
+    `.board-export{fill:${board.surface};stroke:${board.border}}.board-export-column{fill:${board.column}}.board-export-card{fill:${board.card};stroke:${board.border}}`,
+    `.board-export-title,.board-export-column-name,.board-export-card-title,.board-export-card-link{font-family:Inter,ui-sans-serif,system-ui,sans-serif;fill:${colors.text}}.board-export-title{font-size:16px;font-weight:650}.board-export-column-name{font-size:13px;font-weight:650}.board-export-card-title{font-size:14px}.board-export-card-link{font-size:12px;fill:${colors.link}}`,
+    `.board-export-chip{fill:${board.chip}}.board-export-chip.is-soon{fill:${board.soon}}.board-export-chip.is-overdue{fill:${board.overdue}}.board-export-chip-text{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:11px;fill:${colors.text}}.board-export-column-name.is-over{fill:rgb(${colors.callouts.caution})}`,
+    `.markdown-export-block{box-sizing:border-box;width:100%;height:100%;padding:13px;border:1px solid ${colors.blockBorder};border-radius:4px;background:${colors.blockBackground};color:${colors.text};font:400 ${numberValue(markdownFontSize)}px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--markdown-export-mono:ui-monospace,SFMono-Regular,Consolas,monospace}`,
     ".markdown-export-content{overflow:hidden;overflow-wrap:anywhere}",
     ".markdown-export-content>:first-child{margin-top:0}.markdown-export-content>:last-child{margin-bottom:0}",
-    `.markdown-export-content pre,.markdown-export-content code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:${colors.codeBackground};border-radius:3px}.markdown-export-content pre{padding:10px;overflow:hidden}.markdown-export-content code{padding:1px 3px}`,
+    `.markdown-export-content pre,.markdown-export-content code{font-family:var(--markdown-export-mono);background:${colors.codeBackground};border-radius:3px}.markdown-export-content pre{padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}.markdown-export-content code{padding:1px 3px}.markdown-export-content pre code{padding:0}`,
     `.markdown-export-content blockquote{margin-left:0;padding-left:10px;border-left:3px solid ${colors.quoteBorder};color:${colors.muted}}.markdown-export-content a{color:${colors.link}}.markdown-export-content table{width:100%;border-collapse:collapse}.markdown-export-content th,.markdown-export-content td{padding:4px 7px;border:1px solid ${colors.tableBorder};text-align:left}`,
-    ".markdown-export-source{box-sizing:border-box;width:100%;height:100%;margin:0;white-space:pre-wrap;overflow:hidden;font:15px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}",
+    ".markdown-export-content blockquote.markdown-callout{padding:7px 12px;border-radius:0 5px 5px 0;color:inherit}.markdown-export-content .markdown-callout>:first-child{margin-top:0}.markdown-export-content .markdown-callout>:last-child{margin-bottom:0}.markdown-export-content .markdown-callout__title{display:flex;align-items:center;gap:0.4em;margin-bottom:0;font-weight:600}.markdown-export-content .markdown-callout__title+*{margin-top:5px}.markdown-export-content .markdown-callout__icon{flex:none;width:1.05em;height:1.05em}",
+    ...Object.entries(colors.callouts).map(
+      ([kind, rgb]) =>
+        `.markdown-export-content blockquote[data-markdown-callout="${kind}"]{border-left-color:rgb(${rgb});background:rgb(${rgb} / 10%)}.markdown-export-content [data-markdown-callout="${kind}"]>.markdown-callout__title{color:rgb(${rgb})}`,
+    ),
+    ".markdown-export-source{box-sizing:border-box;width:100%;height:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;font:16px/1.5 var(--markdown-export-mono)}",
     ".katex{font-size:1em;line-height:1.2}.katex-display{display:block;margin:1em 0;overflow:hidden;text-align:center}.katex-display>.katex{display:inline-block}.katex-error{color:#a3203e}",
   ].join("");
 }

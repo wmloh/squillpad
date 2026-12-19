@@ -1,13 +1,21 @@
 import {
+  elementBounds,
+  elementFitsPage,
+  fitElementsOnPage,
+  isShapeGeometry,
   moveElements,
   moveTextBoxGroupBlock,
+  preserveLockedElements,
   resizeElement,
   type CanvasBounds,
   type CanvasElement,
+  type CanvasPageSize,
+  type CanonicalPoint,
+  type ShapeGeometry,
 } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
-import { insertVerticalSpace } from "./drawing-tools";
+import { insertSpace } from "./drawing-tools";
 
 export type GeometryPreview =
   | {
@@ -21,33 +29,126 @@ export type GeometryPreview =
       readonly bounds: CanvasBounds;
     }
   | {
+      /** Replaces one shape's position and geometry, as rotation and vertex edits do. */
+      readonly kind: "shape";
+      readonly elementId: string;
+      readonly position: CanonicalPoint;
+      readonly geometry: ShapeGeometry;
+    }
+  | {
       readonly kind: "text-group-move";
       readonly elementId: string;
       readonly deltaY: number;
     }
   | {
-      readonly kind: "vertical-space";
-      readonly cutY: number;
-      readonly distance: number;
+      /** Inserts or removes space along a drag from `origin` by `vector`. */
+      readonly kind: "space";
+      readonly origin: Point;
+      readonly vector: Point;
+      readonly remove: boolean;
     };
 
 /** Applies transient geometry previews without changing canonical page state. */
 export function applyGeometryPreviews(
   elements: readonly CanvasElement[],
   previews: readonly GeometryPreview[],
+  pageSize?: CanvasPageSize,
 ): readonly CanvasElement[] {
-  return previews.reduce<readonly CanvasElement[]>((current, preview) => {
-    if (preview.kind === "move") {
-      return moveElements(current, new Set(preview.elementIds), preview.delta);
+  if (previews.length === 0) return elements;
+  if (pageSize !== undefined) {
+    return previews.reduce<readonly CanvasElement[]>(
+      (current, preview) => applyBoundedPreview(current, preview, pageSize),
+      elements,
+    );
+  }
+  // Locked objects stay put while moves, resizes and inserted space shift their neighbours.
+  return preserveLockedElements(elements, previews.reduce(applyPreview, elements));
+}
+
+function applyPreview(
+  current: readonly CanvasElement[],
+  preview: GeometryPreview,
+): readonly CanvasElement[] {
+  if (preview.kind === "move") {
+    return moveElements(current, new Set(preview.elementIds), preview.delta);
+  }
+  if (preview.kind === "resize") {
+    return resizeElement(current, preview.elementId, preview.bounds);
+  }
+  if (preview.kind === "shape") {
+    return current.map((element) =>
+      element.id === preview.elementId && element.kind === "shape"
+        ? { ...element, position: preview.position, geometry: preview.geometry }
+        : element,
+    );
+  }
+  if (preview.kind === "text-group-move") {
+    return moveTextBoxGroupBlock(current, preview.elementId, preview.deltaY);
+  }
+  return insertSpace(current, preview.origin, preview.vector, preview.remove);
+}
+
+function applyBoundedPreview(
+  current: readonly CanvasElement[],
+  preview: GeometryPreview,
+  size: CanvasPageSize,
+): readonly CanvasElement[] {
+  const apply = (change: GeometryPreview) =>
+    preserveLockedElements(current, applyPreview(current, change));
+  const fits = (records: readonly CanvasElement[]) =>
+    records.every((record) => elementFitsPage(record, size));
+  const requested = apply(preview);
+  if (fits(requested)) return requested;
+  if (preview.kind === "move" || preview.kind === "shape") {
+    const changed = requested.filter((record, index) => record !== current[index]);
+    const fitted = fitElementsOnPage(changed, size);
+    if (fitted === undefined) return current;
+    const byId = new Map(fitted.map((record) => [record.id, record]));
+    return requested.map((record) => byId.get(record.id) ?? record);
+  }
+
+  // Keep the drag anchor and find the part of the requested resize or spacing change that fits.
+  const target =
+    preview.kind === "space"
+      ? undefined
+      : current.find((record) => record.id === preview.elementId);
+  const start = target === undefined ? undefined : elementBounds(target);
+  const scaled = (fraction: number): GeometryPreview => {
+    if (preview.kind === "space") {
+      return {
+        ...preview,
+        vector: { x: preview.vector.x * fraction, y: preview.vector.y * fraction },
+      };
     }
-    if (preview.kind === "resize") {
-      return resizeElement(current, preview.elementId, preview.bounds);
+    if (preview.kind === "text-group-move")
+      return { ...preview, deltaY: preview.deltaY * fraction };
+    const interpolate = (key: keyof CanvasBounds) =>
+      start![key] + (preview.bounds[key] - start![key]) * fraction;
+    return {
+      ...preview,
+      bounds: {
+        x: interpolate("x"),
+        y: interpolate("y"),
+        width: interpolate("width"),
+        height: interpolate("height"),
+      },
+    };
+  };
+  if (preview.kind === "resize" && start === undefined) return current;
+  let lower = 0;
+  let upper = 1;
+  let result = current;
+  for (let step = 0; step < 16; step += 1) {
+    const fraction = (lower + upper) / 2;
+    const candidate = apply(scaled(fraction));
+    if (fits(candidate)) {
+      lower = fraction;
+      result = candidate;
+    } else {
+      upper = fraction;
     }
-    if (preview.kind === "text-group-move") {
-      return moveTextBoxGroupBlock(current, preview.elementId, preview.deltaY);
-    }
-    return insertVerticalSpace(current, preview.cutY, preview.distance);
-  }, elements);
+  }
+  return result;
 }
 
 /** Parses an untrusted awareness value into a bounded geometry preview. */
@@ -68,13 +169,38 @@ export function parseGeometryPreview(value: unknown): GeometryPreview | undefine
     if (typeof value.elementId !== "string" || !isBounds(value.bounds)) return undefined;
     return { kind: "resize", elementId: value.elementId, bounds: value.bounds };
   }
+  if (value.kind === "shape") {
+    const position = value.position;
+    if (
+      typeof value.elementId !== "string" ||
+      !Array.isArray(position) ||
+      position.length !== 2 ||
+      !position.every(isFiniteNumber) ||
+      !isShapeGeometry(value.geometry)
+    ) {
+      return undefined;
+    }
+    return {
+      kind: "shape",
+      elementId: value.elementId,
+      position: [position[0] as number, position[1] as number],
+      geometry: value.geometry,
+    };
+  }
   if (value.kind === "text-group-move") {
     if (typeof value.elementId !== "string" || !isFiniteNumber(value.deltaY)) return undefined;
     return { kind: "text-group-move", elementId: value.elementId, deltaY: value.deltaY };
   }
-  if (value.kind === "vertical-space") {
-    if (!isFiniteNumber(value.cutY) || !isFiniteNumber(value.distance)) return undefined;
-    return { kind: "vertical-space", cutY: value.cutY, distance: value.distance };
+  if (value.kind === "space") {
+    if (!isPoint(value.origin) || !isPoint(value.vector) || typeof value.remove !== "boolean") {
+      return undefined;
+    }
+    return {
+      kind: "space",
+      origin: { x: value.origin.x, y: value.origin.y },
+      vector: { x: value.vector.x, y: value.vector.y },
+      remove: value.remove,
+    };
   }
   return undefined;
 }
