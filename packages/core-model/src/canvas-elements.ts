@@ -1,10 +1,28 @@
+import { countCanvasWork } from "./canvas-measurement.js";
 import {
+  BOARD_SCALE_MAX,
+  BOARD_SCALE_MIN,
   canonicalCoordinate,
+  type BoardCanvasRecord,
   type CanvasRecord,
   type ImageCanvasRecord,
   type MarkdownCanvasRecord,
   type ShapeCanvasRecord,
+  type SourceTagCanvasRecord,
+  type TagReferenceCanvasRecord,
 } from "./canonical-format.js";
+import {
+  boxShapeFromCenter,
+  isBoxShape,
+  isTableShape,
+  resizeTableShape,
+  shapeBounds,
+  shapeRotation,
+  triangleFromVertices,
+  triangleVertices,
+} from "./shape-geometry.js";
+import { boardLayout, remapBoardIds } from "./kanban-board.js";
+import { SOURCE_TAG_MIN_WIDTH } from "./page-tags.js";
 
 /** A heterogeneous object that participates in the shared page canvas model. */
 export type CanvasElement = CanvasRecord;
@@ -29,11 +47,60 @@ export interface CanvasHitTestPolicy {
 }
 
 const elementBoundsCache = new WeakMap<object, CanvasBounds>();
+const geometrySources = new WeakMap<CanvasElement, CanvasElement>();
+
+/** Returns the original geometry record behind a display-only projection. */
+export function canvasGeometrySource(element: CanvasElement): CanvasElement {
+  return geometrySources.get(element) ?? element;
+}
+
+/** Projects display metadata while retaining the bounds and ink path cache key. */
+export function projectCanvasElement(
+  element: CanvasElement,
+  metadata: { readonly z: number } | { readonly locked: true },
+): CanvasElement {
+  const projected = { ...element, ...metadata };
+  geometrySources.set(projected, canvasGeometrySource(element));
+  return projected;
+}
 
 /** Result of duplication, including the new transient selection. */
 export interface DuplicateElementsResult {
   readonly elements: readonly CanvasElement[];
   readonly duplicatedIds: ReadonlySet<string>;
+  /** Each copied Markdown source ID (a block or card notes) mapped to the original's. */
+  readonly sourceIds: ReadonlyMap<string, string>;
+}
+
+/** Estimate the initial tag width from its header's rendered font size. */
+export function sourceTagWidth(header: string | undefined, headerFontSize: number): number {
+  return canonicalCoordinate(
+    Math.min(
+      380,
+      Math.max(SOURCE_TAG_MIN_WIDTH, 56 + (header?.length ?? 0) * headerFontSize * 0.625),
+    ),
+  );
+}
+
+/**
+ * World-space size of a source tag or reference, estimated from its text so bounds stay
+ * deterministic without measuring fonts. Tags scale with the canvas like other objects.
+ */
+export function tagElementSize(element: SourceTagCanvasRecord | TagReferenceCanvasRecord): {
+  readonly width: number;
+  readonly height: number;
+} {
+  if (element.kind === "source-tag") {
+    return {
+      // Preserve the original automatic width of records saved before resizing was supported.
+      width: element.width ?? sourceTagWidth(element.header, 16),
+      height: 48,
+    };
+  }
+  return {
+    width: canonicalCoordinate(Math.min(360, Math.max(120, 72 + element.target.length * 7.5))),
+    height: 32,
+  };
 }
 
 /** Padding between grouped Markdown blocks and their visual frame. */
@@ -133,12 +200,25 @@ export function setMarkdownColorStyle(
 
 /** Returns deterministic world-space bounds for every canonical element kind. */
 export function elementBounds(element: CanvasElement): CanvasBounds {
+  element = canvasGeometrySource(element);
   const cached = elementBoundsCache.get(element);
   if (cached !== undefined) return cached;
 
   const bounds = calculateElementBounds(element);
   elementBoundsCache.set(element, bounds);
   return bounds;
+}
+
+export function measuredIndexBounds(
+  element: CanvasElement,
+  work: Record<string, number>,
+): CanvasBounds {
+  if (!elementBoundsCache.has(canvasGeometrySource(element))) {
+    countCanvasWork(work, "indexing.boundsCacheMisses", 1);
+    if (element.kind === "ink")
+      countCanvasWork(work, "indexing.pointsScanned", element.points.length);
+  }
+  return elementBounds(element);
 }
 
 function calculateElementBounds(element: CanvasElement): CanvasBounds {
@@ -153,19 +233,21 @@ function calculateElementBounds(element: CanvasElement): CanvasBounds {
   if (element.kind === "ink") {
     return pointBounds(element.position, element.points, element.style.width / 2);
   }
-  if (element.geometry.kind === "rectangle" || element.geometry.kind === "ellipse") {
+  if (element.kind === "source-tag" || element.kind === "tag-reference") {
+    const { width, height } = tagElementSize(element);
+    return { x: element.position[0], y: element.position[1], width, height };
+  }
+  if (element.kind === "board") {
+    const { width, height } = boardLayout(element);
+    const scale = element.scale ?? 1;
     return {
       x: element.position[0],
       y: element.position[1],
-      width: element.geometry.width,
-      height: element.geometry.height,
+      width: width * scale,
+      height: height * scale,
     };
   }
-  return pointBounds(
-    element.position,
-    [element.geometry.start, element.geometry.end],
-    element.style.strokeWidth / 2,
-  );
+  return shapeBounds(element);
 }
 
 function pointBounds(
@@ -188,7 +270,43 @@ function pointBounds(
 
 /** Returns elements in deterministic back-to-front stacking order. */
 export function elementsByZ(elements: readonly CanvasElement[]): readonly CanvasElement[] {
-  return [...elements].sort((left, right) => left.z - right.z || compareIds(left.id, right.id));
+  if (insertionMembership.has(elements) || elementIndexes.get(elements)?.ordered) return elements;
+  for (let index = 1; index < elements.length; index += 1) {
+    if (compareElementStacking(elements[index - 1]!, elements[index]!) > 0) {
+      return [...elements].sort(compareElementStacking);
+    }
+  }
+  return elements;
+}
+
+export function compareElementStacking(left: CanvasElement, right: CanvasElement): number {
+  return left.z - right.z || compareIds(left.id, right.id);
+}
+
+const insertionMembership = new WeakMap<readonly CanvasElement[], Set<string>>();
+const elementIndexes = new WeakMap<
+  readonly CanvasElement[],
+  { readonly byId: ReadonlyMap<string, CanvasElement>; readonly ordered: boolean }
+>();
+
+/** Indexes an immutable collection by ID for editing and membership checks. */
+export function canvasElementsById(
+  elements: readonly CanvasElement[],
+): ReadonlyMap<string, CanvasElement> {
+  const indexed = elementIndexes.get(elements);
+  if (indexed !== undefined) return indexed.byId;
+  const byId = new Map<string, CanvasElement>();
+  let ordered = true;
+  let previous: CanvasElement | undefined;
+  for (const element of elements) {
+    byId.set(element.id, element);
+    if (ordered && previous !== undefined && compareElementStacking(previous, element) > 0) {
+      ordered = false;
+    }
+    previous = element;
+  }
+  elementIndexes.set(elements, { byId, ordered });
+  return byId;
 }
 
 /** Inserts an element at the front through the common immutable model API. */
@@ -196,11 +314,23 @@ export function insertElement(
   elements: readonly CanvasElement[],
   element: CanvasElement,
 ): readonly CanvasElement[] {
-  if (elements.some((candidate) => candidate.id === element.id)) {
+  const cached = insertionMembership.get(elements);
+  const ids = cached ?? elementIndexes.get(elements)?.byId ?? new Set(elements.map(({ id }) => id));
+  if (ids.has(element.id)) {
     throw new Error(`Canvas element ID already exists: ${element.id}`);
   }
-  const z = elements.reduce((maximum, candidate) => Math.max(maximum, candidate.z), -1) + 1;
-  return normalizeZ([...elementsByZ(elements), { ...element, z }]);
+  const ordered = cached === undefined ? elementsByZ(elements) : elements;
+  const z = Math.max(ordered.at(-1)?.z ?? -1, -1) + 1;
+  const next = Number.isSafeInteger(z)
+    ? [...ordered, { ...element, z }]
+    : [...normalizeZ(ordered), { ...element, z: ordered.length }];
+  // Transfer the index to the new immutable version. Older arrays can rebuild on demand.
+  insertionMembership.delete(elements);
+  if (ids instanceof Set) {
+    ids.add(element.id);
+    insertionMembership.set(next, ids);
+  }
+  return next;
 }
 
 /** Deletes elements by stable ID through the common immutable model API. */
@@ -276,11 +406,81 @@ export function ungroupElements(
   });
 }
 
+/** Reports whether an element is locked against edits other than unlocking. */
+export function isLockedElement(element: CanvasElement): boolean {
+  return element.locked === true;
+}
+
+/** Returns the selected IDs whose elements may be edited. */
+export function unlockedElementIds(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set(
+    elements
+      .filter((element) => ids.has(element.id) && !isLockedElement(element))
+      .map((element) => element.id),
+  );
+}
+
+/** Locks or unlocks every selected element and every member of its groups. */
+export function setElementsLocked(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  locked: boolean,
+): readonly CanvasElement[] {
+  const targets = expandGroupedSelection(elements, ids);
+  return elements.map((element) => {
+    if (!targets.has(element.id) || isLockedElement(element) === locked) return element;
+    if (locked) return { ...element, locked: true };
+    const { locked: _locked, ...unlocked } = element;
+    return unlocked;
+  });
+}
+
+/**
+ * Reverts any change an edit made to a locked element, restoring removed ones. A locked element
+ * keeps its new z so stacking stays normalized when other elements are inserted or reordered.
+ */
+export function preserveLockedElements(
+  previous: readonly CanvasElement[],
+  next: readonly CanvasElement[],
+): readonly CanvasElement[] {
+  const locked = new Map(
+    previous.filter(isLockedElement).map((element) => [element.id, element] as const),
+  );
+  if (locked.size === 0) return next;
+  let changed = false;
+  const kept = new Set<string>();
+  const result = next.map((element) => {
+    const before = locked.get(element.id);
+    if (before === undefined) return element;
+    kept.add(element.id);
+    if (element === before) return element;
+    changed = true;
+    return element.z === before.z ? before : { ...before, z: element.z };
+  });
+  const removed = [...locked.values()].filter((element) => !kept.has(element.id));
+  if (removed.length > 0) return normalizeZ(elementsByZ([...result, ...removed]));
+  return changed ? result : next;
+}
+
 /** Reports whether an element supports rectangular resize handles. */
 export function isResizableElement(
   element: CanvasElement,
-): element is ImageCanvasRecord | MarkdownCanvasRecord | ShapeCanvasRecord {
-  return element.kind === "image" || element.kind === "markdown" || element.kind === "shape";
+): element is
+  | BoardCanvasRecord
+  | ImageCanvasRecord
+  | MarkdownCanvasRecord
+  | ShapeCanvasRecord
+  | SourceTagCanvasRecord {
+  return (
+    element.kind === "board" ||
+    element.kind === "image" ||
+    element.kind === "markdown" ||
+    element.kind === "shape" ||
+    element.kind === "source-tag"
+  );
 }
 
 /** Resizes one supported element to an absolute world-space rectangle. */
@@ -296,17 +496,50 @@ export function resizeElement(
   }
   return elements.map((element) => {
     if (element.id !== id || !isResizableElement(element)) return element;
+    if (element.kind === "source-tag") {
+      const width = canonicalCoordinate(Math.max(SOURCE_TAG_MIN_WIDTH, bounds.width));
+      const x = canonicalCoordinate(bounds.x);
+      if (x === element.position[0] && width === tagElementSize(element).width) return element;
+      return { ...element, position: [x, element.position[1]], width };
+    }
     const position = [canonicalCoordinate(bounds.x), canonicalCoordinate(bounds.y)] as const;
+    if (element.kind === "board") {
+      const scale = Math.min(
+        BOARD_SCALE_MAX,
+        Math.max(BOARD_SCALE_MIN, bounds.width / boardLayout(element).width),
+      );
+      if (
+        Math.abs(scale - (element.scale ?? 1)) < 1e-9 &&
+        position[0] === element.position[0] &&
+        position[1] === element.position[1]
+      )
+        return element;
+      return { ...element, position, scale };
+    }
     const minimumHeight = element.kind === "markdown" ? Math.max(72, minimumSize) : minimumSize;
     const width = canonicalCoordinate(Math.max(minimumSize, bounds.width));
     const height = canonicalCoordinate(Math.max(minimumHeight, bounds.height));
     if (element.kind === "markdown" || element.kind === "image") {
       return { ...element, position, width, height };
     }
-    if (element.geometry.kind === "rectangle" || element.geometry.kind === "ellipse") {
-      return { ...element, position, geometry: { ...element.geometry, width, height } };
+    if (isTableShape(element)) {
+      return resizeTableShape(element, { x: bounds.x, y: bounds.y, width, height });
     }
     const current = elementBounds(element);
+    if (isBoxShape(element)) {
+      const rotation = shapeRotation(element.geometry);
+      if (rotation === 0) {
+        return { ...element, position, geometry: { ...element.geometry, width, height } };
+      }
+      // Rotated boxes scale their own frame by the change in their axis-aligned bounds.
+      return boxShapeFromCenter(
+        element,
+        { x: bounds.x + width / 2, y: bounds.y + height / 2 },
+        element.geometry.width * (width / Math.max(current.width, 0.001)),
+        element.geometry.height * (height / Math.max(current.height, 0.001)),
+        rotation,
+      );
+    }
     const scaleX = width / Math.max(current.width, 0.001);
     const scaleY = height / Math.max(current.height, 0.001);
     const resizePoint = (point: readonly [number, number]) =>
@@ -314,13 +547,36 @@ export function resizeElement(
         canonicalCoordinate((element.position[0] + point[0] - current.x) * scaleX),
         canonicalCoordinate((element.position[1] + point[1] - current.y) * scaleY),
       ] as const;
+    const geometry = element.geometry;
+    if (geometry.kind !== "line" && geometry.kind !== "arrow" && geometry.kind !== "triangle") {
+      return element;
+    }
+    if (geometry.kind === "triangle") {
+      const padding = element.style.strokeWidth / 2;
+      const innerScaleX =
+        Math.max(width - 2 * padding, 0.001) / Math.max(current.width - 2 * padding, 0.001);
+      const innerScaleY =
+        Math.max(height - 2 * padding, 0.001) / Math.max(current.height - 2 * padding, 0.001);
+      return {
+        ...element,
+        ...triangleFromVertices(
+          triangleVertices({ ...element, geometry }).map((vertex) => ({
+            x: bounds.x + padding + (vertex.x - current.x - padding) * innerScaleX,
+            y: bounds.y + padding + (vertex.y - current.y - padding) * innerScaleY,
+          })),
+        ),
+      };
+    }
     return {
       ...element,
       position,
       geometry: {
         ...element.geometry,
-        start: resizePoint(element.geometry.start),
-        end: resizePoint(element.geometry.end),
+        start: resizePoint(geometry.start),
+        end: resizePoint(geometry.end),
+        ...(geometry.kind === "arrow" && geometry.via !== undefined
+          ? { via: resizePoint(geometry.via) }
+          : {}),
       },
     };
   });
@@ -645,6 +901,7 @@ export function duplicateElements(
   const duplicatedIds = new Set<string>();
   const duplicatedGroupIds = new Map<string, string>();
   const duplicatedTextGroupIds = new Map<string, string>();
+  const sourceIds = new Map<string, string>();
   for (const element of elementsByZ(elements)) {
     if (!ids.has(element.id)) continue;
     const id = createId();
@@ -669,11 +926,18 @@ export function duplicateElements(
             duplicatedTextGroupIds.set(element.textGroupId, nextTextGroupId);
             return nextTextGroupId;
           })());
-    const copy = duplicateWithId(element, id, offset, groupId, textGroupId);
+    const cardIds = new Map<string, string>();
+    const copy = duplicateWithId(element, id, offset, groupId, textGroupId, createGroupId, cardIds);
+    if (element.kind === "markdown") sourceIds.set(id, element.id);
+    if (copy.kind === "board") {
+      for (const [original, copied] of cardIds) {
+        if (copy.cards[copied]?.notes === true) sourceIds.set(copied, original);
+      }
+    }
     result = [...insertElement(result, copy)];
     duplicatedIds.add(id);
   }
-  return { elements: result, duplicatedIds };
+  return { elements: result, duplicatedIds, sourceIds };
 }
 
 /** Finds hits from front to back using a tool-selected policy. */
@@ -714,12 +978,16 @@ export function boundsOverlap(left: CanvasBounds, right: CanvasBounds): boolean 
 }
 
 function duplicateWithId(
-  element: CanvasElement,
+  original: CanvasElement,
   id: string,
   offset: CanvasDelta,
   groupId: string | undefined,
   textGroupId: string | undefined,
+  createId: () => string,
+  cardIds: Map<string, string>,
 ): CanvasElement {
+  // Copies start unlocked so they can be placed after pasting or duplicating.
+  const { locked: _locked, ...element } = original;
   const position = [
     canonicalCoordinate(element.position[0] + offset.x),
     canonicalCoordinate(element.position[1] + offset.y),
@@ -728,6 +996,13 @@ function duplicateWithId(
   if (element.kind === "markdown") {
     const textGroup = textGroupId === undefined ? {} : { textGroupId };
     return { ...element, ...group, ...textGroup, id, position, source: `markdown/${id}.md` };
+  }
+  if (element.kind === "board") {
+    return { ...remapBoardIds(element, createId, cardIds), ...group, id, position };
+  }
+  if (element.kind === "ink" && element.inkReplaySourceId !== undefined) {
+    const { inkReplaySourceId: _recordedStroke, ...copy } = element;
+    return { ...copy, ...group, id, position };
   }
   return { ...element, ...group, id, position };
 }

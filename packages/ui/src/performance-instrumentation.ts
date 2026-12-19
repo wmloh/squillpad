@@ -69,7 +69,7 @@ export class CanvasPerformanceInstrumentation {
     this.#panZoomFrame.add(Math.max(0, this.#clock() - startedAt));
   }
 
-  /** Records the time between receiving and imperatively painting an ink sample. */
+  /** Records synchronous rendering time for one active ink preview frame. */
   recordActiveInkLatency(startedAt: number): void {
     this.#activeInkLatency.add(Math.max(0, this.#clock() - startedAt));
   }
@@ -151,4 +151,20 @@ function readBrowserMemoryBytes(): number | undefined {
   return typeof usedJSHeapSize === "number" && Number.isFinite(usedJSHeapSize)
     ? usedJSHeapSize
     : undefined;
+}
+
+/** Summarizes a complete sample using nearest-rank percentiles. */
+export function summarizePerformanceSamples(samples: readonly number[]) {
+  if (samples.length === 0 || samples.some((sample) => !Number.isFinite(sample))) {
+    throw new Error("Performance samples must contain finite values");
+  }
+  const sorted = [...samples].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return {
+    sampleCount: sorted.length,
+    min: sorted[0]!,
+    median: sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!,
+    p95: sorted[Math.ceil(sorted.length * 0.95) - 1]!,
+    max: sorted.at(-1)!,
+  };
 }

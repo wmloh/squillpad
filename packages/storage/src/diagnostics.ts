@@ -1,16 +1,22 @@
-import { lstat, readFile, readdir, rm, unlink } from "node:fs/promises";
+import { lstat, readdir, rm, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { validateCanvasRecords } from "@squillpad/core-model";
+import { validateCanvasLines } from "@squillpad/core-model";
+
+import { parseJsonLines, readUtf8 } from "./canonical-documents.js";
 
 const RUNTIME_DIRECTORY = ".squillpad-runtime";
 const RUNTIME_SYNC_DIRECTORY = "sync";
+const TRASH_DIRECTORY = "trash";
 
 export interface ProjectStorageDiagnostics {
   readonly canonicalBytes: number;
   readonly canonicalFileCount: number;
   readonly runtimeCacheBytes: number;
   readonly runtimeCacheFileCount: number;
+  /** Recycle bin contents, counted apart from the live project files. */
+  readonly trashBytes: number;
+  readonly trashFileCount: number;
   readonly measuredAt: string;
 }
 
@@ -24,9 +30,20 @@ export interface OrphanAssetCleanupResult {
   readonly removedFileCount: number;
 }
 
+/** Asset files this recent may belong to an image still being placed, so they are not orphans. */
+export const ORPHAN_IMAGE_GRACE_MS = 10 * 60 * 1000;
+
+export interface OrphanImageCleanupOptions {
+  /** Image assets referenced by loaded live rooms, by page ID; these are kept. */
+  readonly liveImageAssets?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Keeps asset files modified at or after this time, in epoch milliseconds. */
+  readonly modifiedBefore?: number;
+}
+
 /** Removes only page-local image assets not referenced by that page's canvas JSONL. */
 export async function cleanupOrphanImageAssets(
   projectRoot: string,
+  options: OrphanImageCleanupOptions = {},
 ): Promise<OrphanAssetCleanupResult> {
   const root = await validateProjectRoot(projectRoot);
   const sections = await readOptionalDirectory(join(root, "sections"));
@@ -38,30 +55,26 @@ export async function cleanupOrphanImageAssets(
     for (const page of await readOptionalDirectory(pagesDirectory)) {
       if (!page.isDirectory() || !UUID_PATTERN.test(page.name)) continue;
       const pageDirectory = join(pagesDirectory, page.name);
-      const canvasSource = await readFile(join(pageDirectory, "canvas.jsonl"), "utf8");
-      const parsed = canvasSource
-        .split("\n")
-        .filter((line) => line !== "")
-        .map((line) => JSON.parse(line) as unknown);
-      const validation = validateCanvasRecords(parsed);
+      const canvasPath = join(pageDirectory, "canvas.jsonl");
+      const validation = validateCanvasLines(
+        parseJsonLines(await readUtf8(canvasPath), canvasPath),
+      );
       if (!validation.success) {
-        throw new Error(
-          `Cannot safely clean image assets because ${join(pageDirectory, "canvas.jsonl")} is invalid`,
-        );
+        throw new Error(`Cannot safely clean image assets because ${canvasPath} is invalid`);
       }
       const referenced = new Set<string>();
-      for (const record of validation.data) {
+      for (const record of validation.data.canvas) {
         if (record.kind === "image") referenced.add(record.asset);
       }
-      const assetsDirectory = join(pageDirectory, "assets");
-      await assertOptionalRealDirectory(assetsDirectory, root);
-      for (const asset of await readOptionalDirectory(assetsDirectory)) {
-        if (!asset.isFile() || !ASSET_FILENAME_PATTERN.test(asset.name)) continue;
-        if (referenced.has(`assets/${asset.name}`)) continue;
-        const assetPath = join(assetsDirectory, asset.name);
-        const stats = await lstat(assetPath);
-        orphaned.push({ path: assetPath, size: stats.size });
-      }
+      await assertOptionalRealDirectory(join(pageDirectory, "assets"), root);
+      orphaned.push(
+        ...(await orphanAssets(
+          pageDirectory,
+          referenced,
+          options.liveImageAssets?.get(page.name),
+          options.modifiedBefore,
+        )),
+      );
     }
   }
   for (const asset of orphaned) await unlink(asset.path);
@@ -71,21 +84,65 @@ export async function cleanupOrphanImageAssets(
   };
 }
 
+/**
+ * Lists a page's asset files that no canonical or live image references, optionally only those
+ * modified before a time. Shared by the health report and cleanup so both agree on orphans.
+ */
+export async function orphanAssets(
+  pageDirectory: string,
+  referenced: ReadonlySet<string>,
+  liveAssets: ReadonlySet<string> | undefined,
+  modifiedBefore?: number,
+): Promise<{ readonly path: string; readonly size: number }[]> {
+  return (await listAssetFiles(pageDirectory))
+    .filter(
+      (file) =>
+        !referenced.has(file.asset) &&
+        liveAssets?.has(file.asset) !== true &&
+        (modifiedBefore === undefined || file.mtimeMs < modifiedBefore),
+    )
+    .map(({ path, size }) => ({ path, size }));
+}
+
+export interface AssetFile {
+  /** Page-relative asset name, as image records reference it. */
+  readonly asset: string;
+  readonly path: string;
+  readonly size: number;
+  readonly mtimeMs: number;
+}
+
+/** Lists a page's image asset files: the candidates for orphan detection. */
+export async function listAssetFiles(pageDirectory: string): Promise<AssetFile[]> {
+  const assetsDirectory = join(pageDirectory, "assets");
+  const files: AssetFile[] = [];
+  for (const entry of await readOptionalDirectory(assetsDirectory)) {
+    if (!entry.isFile() || !ASSET_FILENAME_PATTERN.test(entry.name)) continue;
+    const path = join(assetsDirectory, entry.name);
+    const stats = await lstat(path);
+    files.push({ asset: `assets/${entry.name}`, path, size: stats.size, mtimeMs: stats.mtimeMs });
+  }
+  return files;
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ASSET_FILENAME_PATTERN = /^[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;
 
-/** Measures canonical project files and disposable runtime files independently. */
+/** Measures canonical project files, the recycle bin and disposable runtime files independently. */
 export async function inspectProjectStorage(
   projectRoot: string,
 ): Promise<ProjectStorageDiagnostics> {
   const root = await validateProjectRoot(projectRoot);
   const canonical = await measureDirectory(root, true);
   const runtime = await measureOptionalDirectory(join(root, RUNTIME_DIRECTORY));
+  const trash = await measureOptionalDirectory(join(root, TRASH_DIRECTORY));
   return {
     canonicalBytes: canonical.bytes,
     canonicalFileCount: canonical.fileCount,
     runtimeCacheBytes: runtime.bytes,
     runtimeCacheFileCount: runtime.fileCount,
+    trashBytes: trash.bytes,
+    trashFileCount: trash.fileCount,
     measuredAt: new Date().toISOString(),
   };
 }
@@ -131,7 +188,9 @@ async function measureDirectory(directory: string, skipRuntimeAtRoot: boolean): 
   let bytes = 0;
   let fileCount = 0;
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (skipRuntimeAtRoot && entry.name === RUNTIME_DIRECTORY) continue;
+    if (skipRuntimeAtRoot && (entry.name === RUNTIME_DIRECTORY || entry.name === TRASH_DIRECTORY)) {
+      continue;
+    }
     if (entry.name === ".git") continue;
     const entryPath = join(directory, entry.name);
     if (entry.isSymbolicLink()) {
@@ -154,7 +213,7 @@ async function measureOptionalDirectory(directory: string): Promise<SizeTotal> {
   try {
     const stats = await lstat(directory);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
-      throw new Error(`Runtime cache path must be a real directory: ${directory}`);
+      throw new Error(`Storage diagnostics path must be a real directory: ${directory}`);
     }
     return measureDirectory(directory, false);
   } catch (error) {

@@ -1,23 +1,17 @@
-@media (min-width: 901px) and (max-width: 1200px) {
-  .notebook-layout {
-    --navigation-section-width: 11rem;
-    --navigation-page-width: 13rem;
-  }
-  .page-workspace {
-    padding: var(--ui-space-11);
-  }
-}
+/* Follows the page heading flex shorthand in interactions.css. The title shares its row with
+   the Page menu, and search takes a full row so its field stays usable. */
 @media (max-width: 900px) {
-  .notebook-layout {
-    flex: 1;
-  }
   .page-heading > .editable-title {
-    flex-basis: 100%;
+    flex: 1 1 0;
   }
-  .canvas-toolbar {
-    max-height: 4.5rem;
-    overflow-x: auto;
-    overflow-y: hidden;
+  .page-heading > .page-markdown-search {
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .page-markdown-search input[type="search"] {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -50,16 +44,23 @@
     transform: scale(0.94);
   }
 }
+/* A pointer held on the page canvas finishes any layout motion at once, so the canvas never
+   slides or scales under an ink, pan, selection or resize gesture. */
+.notebook-app:has(.page-workspace .spatial-canvas[data-canvas-gesture])
+  :is(.notebook-layout, .navigation-sidebar, .navigation-lists, .spatial-canvas-frame) {
+  transition: none !important;
+  animation: none !important;
+}
 .notebook-app:fullscreen {
   background: var(--canvas-background);
 }
 .notebook-app[data-fullscreen-phase="opening"] .spatial-canvas-frame {
-  animation: canvas-fullscreen-open 420ms var(--ui-motion-snappy) both;
+  animation: canvas-fullscreen-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
   transform-origin: center;
   will-change: opacity, transform;
 }
 .notebook-app[data-fullscreen-phase="closing"] .spatial-canvas-frame {
-  animation: canvas-fullscreen-close 420ms var(--ui-motion-exit) both;
+  animation: canvas-fullscreen-close var(--ui-motion-layout) var(--ui-motion-exit) both;
   transform-origin: center;
   will-change: opacity, transform;
 }
@@ -71,13 +72,16 @@
 .notebook-app.is-canvas-fullscreen > .topbar,
 .notebook-app.is-canvas-fullscreen > .lan-sharing,
 .notebook-app.is-canvas-fullscreen > .notification-area,
-.notebook-app.is-canvas-fullscreen .section-rail,
-.notebook-app.is-canvas-fullscreen .page-sidebar,
+.notebook-app.is-canvas-fullscreen .navigation-sidebar,
+.notebook-app.is-canvas-fullscreen .navigation-scrim,
 .notebook-app.is-canvas-fullscreen .page-heading {
   display: none;
 }
 .notebook-app.is-canvas-fullscreen > .host-stopped-notification {
   top: var(--ui-space-11);
+  z-index: 1200;
+}
+.notebook-app.is-canvas-fullscreen > .operation-failure-notification {
   z-index: 1200;
 }
 .notebook-app.is-canvas-fullscreen .notebook-layout {
@@ -98,7 +102,4 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-.notebook-app.is-canvas-fullscreen .navigation-floating-toggle {
-  display: none;
 }

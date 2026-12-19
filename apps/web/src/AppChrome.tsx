@@ -1,19 +1,28 @@
-import type { RefObject } from "react";
-import type { SynchronizationStatus } from "@squillpad/synchronization";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
+import type { PageSaveProgress, SynchronizationStatus } from "@squillpad/synchronization";
 
 import {
-  finishAnimatedMenu,
-  prepareAnimatedMenu,
-  prepareAnimatedMenuFromSummary,
+  MOTION_MENU_EXIT_MS,
+  prefersReducedMotion,
+  type CanvasOperationFailure,
 } from "@squillpad/ui";
 
 import { LanSharing } from "./LanSharing";
 import { HostStopControl } from "./HostStopControl";
+import { SaveStages } from "./SaveStages";
 import {
   RepositorySynchronization,
   type RepositorySynchronizationHandle,
 } from "./RepositorySynchronization";
-import type { ProjectPresenceMember, SaveStatus, StorageDiagnosticsResponse } from "./app-types";
+import { NotebookHealth, type HealthRevealTarget } from "./NotebookHealth";
+import type { ProjectPresenceMember, SaveStatus } from "./app-types";
 
 export interface AppChromeProps {
   readonly theme: "light" | "dark";
@@ -23,28 +32,38 @@ export interface AppChromeProps {
   readonly projectPresence: readonly ProjectPresenceMember[];
   readonly currentPresenceId: string | undefined;
   readonly selectedPageId: string | undefined;
+  readonly selectedSectionId: string | undefined;
   readonly busy: boolean;
   readonly selectedSaveLabel: string;
   readonly selectedSaveStatus: SaveStatus;
   readonly selectedSaveDirty: boolean;
-  readonly selectedPageIsSaving: boolean;
+  readonly saveInProgress: boolean;
   readonly selectedSyncStatus: SynchronizationStatus;
   readonly selectedSaveTooltip: string;
   readonly selectedSyncTooltip: string;
+  readonly selectedSaveProgress: PageSaveProgress | undefined;
+  readonly selectedSaveError: string | undefined;
+  /** Some page holds edits the host has not acknowledged while it cannot reach the host. */
+  readonly browserOnlyChanges: boolean;
+  readonly saveStagesRef: RefObject<HTMLDetailsElement | null>;
+  readonly snapshotRefreshKey: number;
+  readonly onSnapshotOperationSettled: () => void;
   readonly lanSharingEnabled: boolean | undefined;
   readonly hostSession: boolean;
   readonly clientReadOnly: boolean;
-  readonly saveCurrentPage: (pageId: string) => void;
+  readonly saveCurrentPage: (pageId: string) => Promise<void> | void;
   readonly lanSharingRef: RefObject<HTMLDetailsElement | null>;
+  readonly sharingRevision?: number | undefined;
   readonly onLanSharingEnabledChange: (enabled: boolean | undefined) => void;
-  readonly storageDiagnosticsRef: RefObject<HTMLDetailsElement | null>;
-  readonly storageDiagnostics: StorageDiagnosticsResponse | undefined;
-  readonly cleaningRuntimeCache: boolean;
-  readonly onClearRuntimeCache: () => void;
+  readonly notebookHealthRef: RefObject<HTMLDetailsElement | null>;
+  /** Shows the Health chip once a notebook is loaded. */
+  readonly notebookHealthAvailable: boolean;
+  /** Changes when the host reports that notebook health may have changed. */
+  readonly notebookHealthRevision?: number | undefined;
+  readonly onRevealHealthProblem: (target: HealthRevealTarget) => void;
   readonly repositorySynchronizationRef: RefObject<RepositorySynchronizationHandle | null>;
   readonly authenticatedUsername: string | undefined;
   readonly onLogout: () => void;
-  readonly hostStopRef: RefObject<HTMLDetailsElement | null>;
   readonly stoppingHost: boolean;
   readonly onStopHosting: () => void;
   readonly onSyncNowBeforeStopping: () => void;
@@ -53,6 +72,15 @@ export interface AppChromeProps {
   readonly clientHostingStopped: boolean;
   readonly hostStoppedNotificationOpen: boolean;
   readonly onDismissHostStoppedNotification: () => void;
+  readonly operationFailure: OperationFailureNotice | undefined;
+  readonly onRetryOperation: () => void;
+  readonly onDismissOperationFailure: () => void;
+}
+
+/** A reported canvas failure; each report has a new id so it is announced exactly once. */
+export interface OperationFailureNotice {
+  readonly id: number;
+  readonly failure: CanvasOperationFailure;
 }
 
 export function AppChrome({
@@ -63,28 +91,35 @@ export function AppChrome({
   projectPresence,
   currentPresenceId,
   selectedPageId,
+  selectedSectionId,
   busy,
   selectedSaveLabel,
   selectedSaveStatus,
   selectedSaveDirty,
-  selectedPageIsSaving,
+  saveInProgress,
   selectedSyncStatus,
   selectedSaveTooltip,
   selectedSyncTooltip,
+  selectedSaveProgress,
+  selectedSaveError,
+  browserOnlyChanges,
+  saveStagesRef,
+  snapshotRefreshKey,
+  onSnapshotOperationSettled,
   lanSharingEnabled,
   hostSession,
   clientReadOnly,
   saveCurrentPage,
   lanSharingRef,
+  sharingRevision,
   onLanSharingEnabledChange,
-  storageDiagnosticsRef,
-  storageDiagnostics,
-  cleaningRuntimeCache,
-  onClearRuntimeCache,
+  notebookHealthRef,
+  notebookHealthAvailable,
+  notebookHealthRevision,
+  onRevealHealthProblem,
   repositorySynchronizationRef,
   authenticatedUsername,
   onLogout,
-  hostStopRef,
   stoppingHost,
   onStopHosting,
   onSyncNowBeforeStopping,
@@ -93,13 +128,16 @@ export function AppChrome({
   clientHostingStopped,
   hostStoppedNotificationOpen,
   onDismissHostStoppedNotification,
+  operationFailure,
+  onRetryOperation,
+  onDismissOperationFailure,
 }: AppChromeProps) {
   return (
     <>
       <header className="topbar">
         <img
           className="brand-mark"
-          src={theme === "dark" ? "./squillpad-dark.png" : "./squillpad-light.png"}
+          src={theme === "dark" ? "./brand/dark.svg" : "./brand/light.svg"}
           alt=""
           aria-hidden="true"
         />
@@ -111,7 +149,6 @@ export function AppChrome({
             onCommit={onProjectTitleCommit}
           />
         </h1>
-        <ProjectPresenceAvatars members={projectPresence} currentMemberId={currentPresenceId} />
         <div className="topbar-actions">
           <div
             className="topbar-status-group"
@@ -124,14 +161,14 @@ export function AppChrome({
                 <div className="status-control">
                   <button
                     type="button"
-                    className={`save-status topbar-status-control ${lanSharingEnabled === true ? "sync-synchronized save-status--shared" : `save-${selectedSaveStatus}${selectedSaveDirty ? " is-dirty" : ""}`}`}
+                    className={`save-status topbar-status-control save-${selectedSaveStatus}${selectedSaveDirty ? " is-dirty" : ""}${lanSharingEnabled === true ? " save-status--shared" : ""}${browserOnlyChanges ? " has-browser-only-changes" : ""}`}
                     aria-label={`Save status: ${selectedSaveLabel}`}
                     aria-describedby="save-status-tooltip"
                     disabled={
                       lanSharingEnabled === true ||
                       !hostSession ||
                       !selectedSaveDirty ||
-                      selectedPageIsSaving ||
+                      saveInProgress ||
                       clientReadOnly
                     }
                     onClick={() => void saveCurrentPage(selectedPageId)}
@@ -139,15 +176,29 @@ export function AppChrome({
                     {selectedSaveLabel}
                   </button>
                   <div id="save-status-tooltip" className="status-tooltip" role="tooltip">
-                    {selectedSaveTooltip}
+                    {browserOnlyChanges
+                      ? `Some changes are kept only in this browser until the host reconnects. Keep this tab open.\n${selectedSaveTooltip}`
+                      : selectedSaveTooltip}
                   </div>
                 </div>
+                {selectedSectionId !== undefined && (
+                  <SaveStages
+                    detailsRef={saveStagesRef}
+                    sectionId={selectedSectionId}
+                    pageId={selectedPageId}
+                    progress={selectedSaveProgress}
+                    syncStatus={selectedSyncStatus}
+                    saveError={selectedSaveError}
+                    hostSession={hostSession}
+                    snapshotRefreshKey={snapshotRefreshKey}
+                  />
+                )}
                 <div className="status-control">
                   <span
-                    className={`save-status topbar-status-control sync-${selectedSyncStatus}${lanSharingEnabled === false ? " sync-sharing-disabled" : ""}`}
+                    className={`save-status topbar-status-control sync-${selectedSyncStatus}`}
                     role="status"
                     tabIndex={0}
-                    aria-label={`Synchronization status: ${syncStatusLabel(selectedSyncStatus)}`}
+                    aria-label={`Sync status: ${syncStatusLabel(selectedSyncStatus)}`}
                     aria-describedby="synchronization-status-tooltip"
                   >
                     {syncStatusLabel(selectedSyncStatus)}
@@ -166,41 +217,28 @@ export function AppChrome({
               <LanSharing
                 detailsRef={lanSharingRef}
                 host
+                refreshRevision={sharingRevision}
                 onEnabledChange={onLanSharingEnabledChange}
               />
             )}
-            {hostSession && storageDiagnostics !== undefined && (
-              <details
-                ref={storageDiagnosticsRef}
-                className="storage-diagnostics"
-                onToggle={(event) => prepareAnimatedMenu(event.currentTarget)}
-                onAnimationEnd={(event) =>
-                  finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
-                }
-              >
-                <summary
-                  className="topbar-status-control storage-diagnostics__summary"
-                  onClick={(event) => prepareAnimatedMenuFromSummary(event.currentTarget, event)}
-                >
-                  Storage
-                </summary>
-                <div data-animated-menu aria-label="Project storage diagnostics">
-                  <span>Project files {formatByteCount(storageDiagnostics.canonicalBytes)}</span>
-                  <span>Runtime {formatByteCount(storageDiagnostics.runtimeCacheBytes)}</span>
-                  <button
-                    type="button"
-                    disabled={cleaningRuntimeCache || clientReadOnly}
-                    onClick={onClearRuntimeCache}
-                  >
-                    {cleaningRuntimeCache ? "Cleaning…" : "Clear runtime cache"}
-                  </button>
-                </div>
-              </details>
+            {notebookHealthAvailable && (
+              <NotebookHealth
+                detailsRef={notebookHealthRef}
+                hostSession={hostSession}
+                clientReadOnly={clientReadOnly}
+                revision={notebookHealthRevision}
+                onReveal={onRevealHealthProblem}
+              />
             )}
           </div>
           {!clientReadOnly && (
-            <RepositorySynchronization ref={repositorySynchronizationRef} theme={theme} />
+            <RepositorySynchronization
+              ref={repositorySynchronizationRef}
+              theme={theme}
+              onOperationSettled={onSnapshotOperationSettled}
+            />
           )}
+          <ProjectPresenceAvatars members={projectPresence} currentMemberId={currentPresenceId} />
           {authenticatedUsername !== undefined && (
             <button
               className="theme-toggle topbar-icon-button topbar-sign-out"
@@ -214,11 +252,9 @@ export function AppChrome({
           )}
           {hostSession && (
             <HostStopControl
-              detailsRef={hostStopRef}
               onStopHosting={onStopHosting}
               onSyncNow={onSyncNowBeforeStopping}
               stopping={stoppingHost}
-              theme={theme}
             />
           )}
         </div>
@@ -236,7 +272,105 @@ export function AppChrome({
       {clientHostingStopped && hostStoppedNotificationOpen && (
         <HostStoppedNotification onDismiss={onDismissHostStoppedNotification} />
       )}
+      <OperationFailureNotification
+        notice={operationFailure}
+        onRetry={onRetryOperation}
+        onDismiss={onDismissOperationFailure}
+      />
     </>
+  );
+}
+
+/**
+ * Explains a failed import, clipboard or export command with its recovery actions. It stays
+ * outside the hidden fullscreen chrome so it remains reachable while the canvas is fullscreen.
+ */
+export function OperationFailureNotification({
+  notice,
+  onRetry,
+  onDismiss,
+}: {
+  readonly notice: OperationFailureNotice | undefined;
+  readonly onRetry: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const elementRef = useRef<HTMLElement>(null);
+  const returnFocusRef = useRef<HTMLElement | undefined>(undefined);
+  const [shown, setShown] = useState(notice);
+  const [phase, setPhase] = useState<"open" | "closing">("open");
+
+  useEffect(() => {
+    if (notice !== undefined) {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        elementRef.current?.contains(active) !== true
+      ) {
+        returnFocusRef.current = active;
+      }
+      setShown(notice);
+      setPhase("open");
+      return;
+    }
+    const element = elementRef.current;
+    if (element !== null && element.contains(document.activeElement)) {
+      // Retry and Dismiss remove the focused button, so return to where the user was working.
+      const target = returnFocusRef.current;
+      if (target?.isConnected === true) target.focus({ preventScroll: true });
+      else document.querySelector<HTMLElement>(".page-workspace .spatial-canvas")?.focus();
+    }
+    setPhase("closing");
+    const timer = window.setTimeout(
+      () => setShown(undefined),
+      prefersReducedMotion() ? 0 : MOTION_MENU_EXIT_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  if (shown === undefined) return null;
+  const { failure } = shown;
+
+  return (
+    <aside
+      key={shown.id}
+      ref={elementRef}
+      className="operation-failure-notification"
+      data-notification-phase={phase}
+      role="alert"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      data-failure-kind={failure.kind}
+      onKeyDown={(event: ReactKeyboardEvent<HTMLElement>) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss();
+      }}
+    >
+      <span className="operation-failure-notification__icon" aria-hidden="true">
+        !
+      </span>
+      <div className="operation-failure-notification__body">
+        <h2 id={titleId}>{failure.title}</h2>
+        <p id={descriptionId}>{failure.explanation}</p>
+        {failure.detail !== undefined && (
+          <p className="operation-failure-notification__detail">{failure.detail}</p>
+        )}
+        <div className="operation-failure-notification__actions">
+          {failure.retry !== undefined && (
+            <button type="button" disabled={phase === "closing"} onClick={onRetry}>
+              Try again
+            </button>
+          )}
+          <button type="button" disabled={phase === "closing"} onClick={onDismiss}>
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </aside>
   );
 }
 
@@ -301,13 +435,16 @@ export function EditableTitle({
   ariaLabel,
   disabled,
   onCommit,
+  showFullTitle = false,
   value,
 }: {
   readonly ariaLabel: string;
   readonly disabled: boolean;
   readonly onCommit: (value: string) => void;
+  readonly showFullTitle?: boolean;
   readonly value: string;
 }) {
+  const editHint = "Press Enter to save or Escape to cancel";
   return (
     <input
       key={value}
@@ -315,7 +452,7 @@ export function EditableTitle({
       aria-label={ariaLabel}
       defaultValue={value}
       disabled={disabled}
-      title="Press Enter to save or Escape to cancel"
+      title={showFullTitle ? (disabled ? value : `${value}\n${editHint}`) : editHint}
       onFocus={(event) => event.currentTarget.select()}
       onBlur={(event) => {
         const next = event.currentTarget.value.trim();
@@ -336,13 +473,13 @@ export function EditableTitle({
 export function PowerIcon() {
   return (
     <svg className="topbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M12 3v8" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+      <path d="M12 3v8" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6" />
       <path
         d="M7.05 5.9a8 8 0 1 0 9.9 0"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.8"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -359,7 +496,6 @@ export function SettingsIcon() {
         strokeLinejoin="round"
         strokeWidth="1.6"
       />
-      {/* <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.7" /> */}
     </svg>
   );
 }
@@ -367,13 +503,13 @@ export function SettingsIcon() {
 export function SunIcon() {
   return (
     <svg className="topbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="1.6" />
       <path
         d="M12 2.5v2M12 19.5v2M4.58 4.58l1.42 1.42M18 18l1.42 1.42M2.5 12h2M19.5 12h2M4.58 19.42 6 18M18 6l1.42-1.42"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -387,7 +523,7 @@ export function MoonIcon() {
         fill="none"
         stroke="currentColor"
         strokeLinejoin="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -404,14 +540,14 @@ export function PanelsIcon() {
         rx="1.5"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
       <path
         d="M8 4v16M12 8h5M12 12h5M12 16h3"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
@@ -421,18 +557,26 @@ function syncStatusLabel(status: SynchronizationStatus): string {
   switch (status) {
     case "connecting":
       return "Connecting…";
+    case "waiting-for-slot":
+      return "Waiting for a slot…";
     case "synchronized":
-      return "Synchronized";
+      return "Synced";
     case "offline":
-      return "Offline — editing locally";
+      return "Offline";
     case "error":
-      return "Synchronization error";
+      return "Sync failed";
     case "host-disconnected":
       return "Host disconnected";
     case "project-reloaded":
-      return "Project reloaded";
+      return "Reloading…";
+    case "page-deleted":
+      return "Page deleted";
     case "host-stopped":
       return "Host stopped";
+    case "session-revoked":
+      return "Signed out";
+    case "version-mismatch":
+      return "Version mismatch";
   }
 }
 
@@ -445,14 +589,8 @@ function SignOutIcon() {
         stroke="currentColor"
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeWidth="1.7"
+        strokeWidth="1.6"
       />
     </svg>
   );
-}
-
-export function formatByteCount(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }

@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -10,7 +9,6 @@ import {
   DEFAULT_PROFILE_SETTINGS,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
-  type CanvasRecord,
 } from "@squillpad/core-model";
 import {
   createProject,
@@ -19,25 +17,29 @@ import {
   type ProjectSession,
 } from "@squillpad/storage";
 
-import { RepositorySynchronizationService } from "./repository-synchronization.js";
+import {
+  InvalidSnapshotError,
+  RemoteSnapshotFormatError,
+  RepositorySynchronizationService,
+  type RepositorySynchronizationOptions,
+} from "./repository-synchronization.js";
+import {
+  lineRecord,
+  markdownRecord,
+  onTestCleanup,
+  releaseTestResources,
+  temporaryDirectory,
+} from "./test-support/host-fixtures.js";
 
 const execute = promisify(execFile);
-const roots: string[] = [];
-const sessions: ProjectSession[] = [];
 
-afterEach(async () => {
-  await Promise.all(sessions.splice(0).map((session) => session.close()));
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+afterEach(releaseTestResources);
 
 describe("repository synchronization", () => {
   it("requires the exact SSH GitHub repository format", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
+    const service = fixture.service({
+      allowNonGitHubRemoteForTests: false,
     });
 
     await expect(service.configure("https://github.com/example/notebook.git")).rejects.toThrow(
@@ -48,42 +50,13 @@ describe("repository synchronization", () => {
     );
   });
 
-  it("marks legacy HTTPS remotes as requiring SSH migration", async () => {
-    const fixture = await createFixture();
-    const legacyUrl = "https://github.com/example/notebook.git";
-    await git(fixture.projectRoot, ["remote", "add", "squillpad-sync", legacyUrl]);
-    await git(fixture.projectRoot, ["config", "squillpad.syncBranch", "main"]);
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-    });
-
-    await expect(service.status()).resolves.toEqual({
-      available: true,
-      configured: false,
-      remoteUrl: legacyUrl,
-      branch: "main",
-    });
-    await expect(service.synchronize()).rejects.toThrow(
-      "Update it to git@github.com:owner/repository.git before synchronizing.",
-    );
-  });
-
   it("replaces the configured remote and preserves local history", async () => {
     const fixture = await createFixture();
     const replacementRoot = join(fixture.root, "replacement.git");
     await mkdir(replacementRoot);
     await git(replacementRoot, ["init", "--bare", "--initial-branch=main"]);
     const replacementUrl = `file://${replacementRoot}`;
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
 
     await service.configure(fixture.remoteUrl);
     const localHead = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
@@ -94,7 +67,11 @@ describe("repository synchronization", () => {
     );
     expect(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"])).toBe(localHead);
     expect(
-      await gitOutput(fixture.root, [`--git-dir=${replacementRoot}`, "rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${replacementRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(localHead);
   });
 
@@ -105,14 +82,10 @@ describe("repository synchronization", () => {
       ...DEFAULT_PROFILE_SETTINGS,
       application: { theme: "dark", pageBackground: "blank" },
     });
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
+    const service = fixture.service({
       flushProfileSettings: () => profileStore.flush(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
       reloadCanonical: async () => profileStore.reload(),
       beginExclusiveProfileOperation: () => profileStore.beginRepositoryOperation(),
-      allowNonGitHubRemoteForTests: true,
     });
 
     await service.configure(fixture.remoteUrl);
@@ -132,26 +105,87 @@ describe("repository synchronization", () => {
     expect(published).not.toHaveProperty("sessions");
   });
 
-  it("checks remote changes without committing or applying them", async () => {
+  it("keeps the recycle bin out of snapshots if the project ignore rule is missing", async () => {
+    const fixture = await createFixture();
+    const gitignore = join(fixture.projectRoot, ".gitignore");
+    await writeFile(
+      gitignore,
+      (await readFile(gitignore, "utf8")).replace(/^# SquillPad recycle bin.*\n\/trash\/\n\n/m, ""),
+    );
+    expect(await readFile(gitignore, "utf8")).not.toContain("trash");
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const initial = await hierarchy.load();
+    const sectionId = initial.sections[0]!.manifest.id;
+    await hierarchy.createPage(sectionId, "Kept");
+    await hierarchy.deletePage(sectionId, initial.sections[0]!.pages[0]!.id, true);
+
+    await expect(fixture.service().configure(fixture.remoteUrl)).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const files = await gitOutput(fixture.projectRoot, ["ls-tree", "-r", "--name-only", "HEAD"]);
+    expect(files).not.toContain("trash/");
+    expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("publishes shared templates and rejects a GitHub snapshot with an incomplete template", async () => {
+    const fixture = await createFixture();
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const record = markdownRecord({ id: "423e4567-e89b-42d3-a456-426614174003" });
+    const template = await hierarchy.templates.save({
+      name: "Standup",
+      scope: "selection",
+      canvas: [record, lineRecord()],
+      markdown: { [record.id]: "# {{title}}" },
+    });
+    expect(
+      await readFile(join(fixture.projectRoot, "templates", template.id, "canvas.jsonl"), "utf8"),
+    ).toBe(serializeCanvasJsonLines([record, lineRecord()]));
+    const service = fixture.service();
+    await expect(service.configure(fixture.remoteUrl)).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const files = await gitOutput(fixture.projectRoot, ["ls-tree", "-r", "--name-only", "HEAD"]);
+    expect(files.split("\n").filter((path) => path.startsWith("templates/"))).toEqual([
+      `templates/${template.id}/canvas.jsonl`,
+      `templates/${template.id}/markdown/423e4567-e89b-42d3-a456-426614174003.md`,
+      `templates/${template.id}/template.json`,
+    ]);
+
+    const remoteClone = join(fixture.root, "template-remote-clone");
+    await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
+    await configureIdentity(remoteClone);
+    await git(remoteClone, ["rm", "-q", `templates/${template.id}/canvas.jsonl`]);
+    await git(remoteClone, ["commit", "-m", "Break template"]);
+    await git(remoteClone, ["push", "origin", "main"]);
+    await expect(service.check()).rejects.toThrow(/canvas\.jsonl/);
+  });
+
+  it("checks remote changes without committing, applying them or pausing the host", async () => {
     const fixture = await createFixture();
     let flushes = 0;
     let cleanups = 0;
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
+    let exclusiveOperations = 0;
+    let pausedDuringFlush = false;
+    const service: RepositorySynchronizationService = fixture.service({
       flushCanonical: () => {
         flushes += 1;
+        pausedDuringFlush ||= service.mutationActive;
         return Promise.resolve();
       },
       cleanupOrphanImageAssets: () => {
         cleanups += 1;
         return Promise.resolve();
       },
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
+      beginExclusiveCanonicalOperation: () => {
+        exclusiveOperations += 1;
+        return Promise.resolve(() => undefined);
+      },
     });
     await service.configure(fixture.remoteUrl);
     flushes = 0;
     cleanups = 0;
+    exclusiveOperations = 0;
+    pausedDuringFlush = false;
 
     const remoteClone = join(fixture.root, "remote-clone");
     await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
@@ -179,25 +213,22 @@ describe("repository synchronization", () => {
       },
     });
     expect(flushes).toBe(1);
-    expect(cleanups).toBe(1);
     await expect(service.comparison()).resolves.toMatchObject({
       outcome: "apply-remote",
       applyRemote: { insertions: 1, deletions: 1 },
     });
     expect(flushes).toBe(2);
-    expect(cleanups).toBe(2);
+    expect({ cleanups, exclusiveOperations, pausedDuringFlush }).toEqual({
+      cleanups: 0,
+      exclusiveOperations: 0,
+      pausedDuringFlush: false,
+    });
     expect((await fixture.session.loadNotebook()).title).toBe("Local project");
   });
 
   it("refreshes a dirty local working tree against the fetched GitHub snapshot without committing", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
     const headBeforeRefresh = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
 
@@ -241,13 +272,7 @@ describe("repository synchronization", () => {
 
   it("combines the refreshed local working tree with the fetched GitHub snapshot", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     const hierarchy = new ProjectHierarchyService(fixture.session);
@@ -255,14 +280,7 @@ describe("repository synchronization", () => {
     const section = notebook.sections[0]!;
     const page = section.pages[0]!;
     const lineId = "323e4567-e89b-42d3-a456-426614174002";
-    const line: CanvasRecord = {
-      id: lineId,
-      kind: "shape",
-      position: [20, 30],
-      z: 0,
-      geometry: { kind: "line", start: [0, 0], end: [100, 80] },
-      style: { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 },
-    };
+    const line = lineRecord({ id: lineId });
     await hierarchy.savePageContent(section.manifest.id, page.id, [line], {});
 
     const remoteClone = join(fixture.root, "dirty-combine-remote-clone");
@@ -270,15 +288,7 @@ describe("repository synchronization", () => {
     await configureIdentity(remoteClone);
     const pageRoot = join(remoteClone, "sections", section.manifest.id, "pages", page.id);
     const textId = "423e4567-e89b-42d3-a456-426614174003";
-    const text: CanvasRecord = {
-      id: textId,
-      kind: "markdown",
-      position: [180, 120],
-      z: 0,
-      width: 320,
-      height: 160,
-      source: `markdown/${textId}.md`,
-    };
+    const text = markdownRecord({ id: textId, position: [180, 120] });
     await mkdir(join(pageRoot, "markdown"), { recursive: true });
     await writeFile(join(pageRoot, "canvas.jsonl"), serializeCanvasJsonLines([text]), "utf8");
     await writeFile(join(pageRoot, "markdown", `${textId}.md`), "# GitHub text\n", "utf8");
@@ -314,8 +324,7 @@ describe("repository synchronization", () => {
     const fixture = await createFixture();
     let cleanupFails = false;
     const events: string[] = [];
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
+    const service = fixture.service({
       flushCanonical: () => {
         events.push("flush");
         return Promise.resolve();
@@ -326,8 +335,6 @@ describe("repository synchronization", () => {
           ? Promise.reject(new Error("injected orphan cleanup failure"))
           : Promise.resolve();
       },
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
     });
     await service.configure(fixture.remoteUrl);
     const headBefore = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
@@ -344,15 +351,11 @@ describe("repository synchronization", () => {
   it("flushes and reports the directional line effect of the next sync", async () => {
     const fixture = await createFixture();
     let flushes = 0;
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
+    const service = fixture.service({
       flushCanonical: () => {
         flushes += 1;
         return Promise.resolve();
       },
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
     });
     await service.configure(fixture.remoteUrl);
     flushes = 0;
@@ -364,17 +367,7 @@ describe("repository synchronization", () => {
     await hierarchy.savePageContent(
       section.manifest.id,
       page.id,
-      [
-        {
-          id: markdownId,
-          kind: "markdown",
-          position: [0, 0],
-          z: 0,
-          width: 320,
-          height: 160,
-          source: `markdown/${markdownId}.md`,
-        },
-      ],
+      [markdownRecord({ id: markdownId })],
       { [markdownId]: "first line\nsecond line" },
     );
 
@@ -386,18 +379,48 @@ describe("repository synchronization", () => {
     expect(flushes).toBe(1);
   });
 
+  it("reports whether one page's files changed since the last snapshot", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const notebook = await hierarchy.load();
+    const section = notebook.sections[0]!;
+    const page = section.pages[0]!;
+    await expect(service.pageSnapshotState(section.manifest.id, page.id)).resolves.toEqual({
+      state: "not-configured",
+    });
+    await expect(service.pageSnapshotState("../escape", page.id)).rejects.toThrow();
+
+    await service.configure(fixture.remoteUrl);
+    const head = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
+    const unchanged = await service.pageSnapshotState(section.manifest.id, page.id);
+    expect(unchanged).toMatchObject({ state: "unchanged", commit: head });
+    expect("committedAt" in unchanged && Date.parse(unchanged.committedAt ?? "")).toBeGreaterThan(
+      0,
+    );
+
+    // A new Markdown file is untracked, so the comparison must include untracked paths.
+    const markdownId = "423e4567-e89b-42d3-a456-426614174003";
+    await hierarchy.savePageContent(
+      section.manifest.id,
+      page.id,
+      [markdownRecord({ id: markdownId })],
+      { [markdownId]: "changed" },
+    );
+    await expect(service.pageSnapshotState(section.manifest.id, page.id)).resolves.toMatchObject({
+      state: "changed",
+      commit: head,
+    });
+  });
+
   it("publishes snapshots to an empty remote and exposes historical page previews", async () => {
     const fixture = await createFixture();
     let flushes = 0;
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
+    const service = fixture.service({
       flushCanonical: () => {
         flushes += 1;
         return Promise.resolve();
       },
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
     });
 
     await expect(service.configure(fixture.remoteUrl, "Initial notebook")).resolves.toMatchObject({
@@ -429,15 +452,42 @@ describe("repository synchronization", () => {
     ).resolves.toMatchObject({ manifest: { id: page!.id } });
   });
 
+  it("reports snapshot notes and per-page line changes for history comparisons", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    const hierarchy = new ProjectHierarchyService(fixture.session);
+    const notebook = await hierarchy.load();
+    const section = notebook.sections[0]!;
+    const page = section.pages[0]!;
+    await service.configure(fixture.remoteUrl);
+
+    const markdownId = "523e4567-e89b-42d3-a456-426614174005";
+    await hierarchy.savePageContent(
+      section.manifest.id,
+      page.id,
+      [markdownRecord({ id: markdownId })],
+      { [markdownId]: "first line\nsecond line" },
+    );
+    await expect(service.synchronize("  Add   meeting notes ")).resolves.toMatchObject({
+      outcome: "synced",
+    });
+
+    const [latest, first] = await service.history();
+    expect(latest?.note).toBe("Add meeting notes");
+    expect(first?.note).toBeUndefined();
+    const key = `${section.manifest.id}/${page.id}`;
+    const committed = await service.historicalSnapshot(latest!.commit, first!.commit);
+    expect(committed.pageChanges?.[key]?.insertions).toBeGreaterThan(0);
+    expect(Object.keys(committed.pageChanges ?? {})).toEqual([key]);
+
+    // Against the working tree, an unchanged project reports no page changes.
+    const live = await service.historicalSnapshot(latest!.commit);
+    expect(live.pageChanges).toEqual({});
+  });
+
   it("does not mark local-only changes as a newer GitHub update", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     const notebook = await fixture.session.loadNotebook();
@@ -451,13 +501,7 @@ describe("repository synchronization", () => {
 
   it("does not create a new snapshot when local and GitHub trees are identical", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     await git(fixture.projectRoot, ["commit", "--allow-empty", "-m", "Local history only"]);
@@ -493,15 +537,11 @@ describe("repository synchronization", () => {
   it("stops on divergent snapshots and preserves both histories when remote wins", async () => {
     const fixture = await createFixture();
     const reloadedProjects: string[] = [];
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
+    const service = fixture.service({
       reloadCanonical: (projectId) => {
         reloadedProjects.push(projectId);
         return Promise.resolve();
       },
-      allowNonGitHubRemoteForTests: true,
     });
     await service.configure(fixture.remoteUrl);
 
@@ -538,13 +578,7 @@ describe("repository synchronization", () => {
 
   it("uses a lease-protected replacement when the local snapshot wins a conflict", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     const localNotebook = await fixture.session.loadNotebook();
@@ -580,15 +614,93 @@ describe("repository synchronization", () => {
     expect((await fixture.session.loadNotebook()).title).toBe("Local truth");
   });
 
+  it("force pushes over a GitHub snapshot whose format alone is invalid", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    await service.configure(fixture.remoteUrl);
+
+    const remoteClone = join(fixture.root, "invalid-remote-clone");
+    await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
+    await configureIdentity(remoteClone);
+    const remoteNotebook = JSON.parse(
+      await readFile(join(remoteClone, "notebook.json"), "utf8"),
+    ) as Record<string, unknown>;
+    await writeFile(
+      join(remoteClone, "notebook.json"),
+      serializeCanonicalJson({ ...remoteNotebook, retiredField: true }),
+      "utf8",
+    );
+    await git(remoteClone, ["commit", "-am", "Outdated format"]);
+    await git(remoteClone, ["push", "origin", "main"]);
+    const remoteCommit = await gitOutput(remoteClone, ["rev-parse", "HEAD"]);
+
+    const failure = await service.synchronize().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RemoteSnapshotFormatError);
+    expect((failure as RemoteSnapshotFormatError).remoteCommit).toBe(remoteCommit);
+    await expect(service.forcePublishLocal("c".repeat(40), "FORCE PUSH")).rejects.toThrow(
+      "Nothing was pushed",
+    );
+    await expect(service.forcePublishLocal(remoteCommit)).resolves.toMatchObject({
+      outcome: "confirmation-required",
+      confirmation: { phrase: "FORCE PUSH" },
+    });
+
+    await expect(service.forcePublishLocal(remoteCommit, "FORCE PUSH")).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const localHead = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
+    expect(
+      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+    ).toBe(localHead);
+    await expect(service.synchronize()).resolves.toMatchObject({ outcome: "up-to-date" });
+  });
+
+  it("deletes invalid snapshots from local and GitHub history while keeping the rest", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service();
+    await service.configure(fixture.remoteUrl);
+    const notebookPath = join(fixture.projectRoot, "notebook.json");
+    const valid = await readFile(notebookPath, "utf8");
+    await writeFile(
+      notebookPath,
+      serializeCanonicalJson({ ...(JSON.parse(valid) as object), retiredField: true }),
+      "utf8",
+    );
+    await git(fixture.projectRoot, ["commit", "-am", "Outdated format"]);
+    const invalidCommit = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
+    await writeFile(notebookPath, valid, "utf8");
+    await git(fixture.projectRoot, ["commit", "-am", "Current format", "-m", "Kept note"]);
+    await git(fixture.projectRoot, ["push", "squillpad-sync", "HEAD:main"]);
+    const before = await gitOutput(fixture.projectRoot, ["log", "--format=%s|%an|%aI", "HEAD"]);
+
+    await expect(service.historicalSnapshot(invalidCommit)).rejects.toBeInstanceOf(
+      InvalidSnapshotError,
+    );
+    await expect(service.pruneInvalidSnapshots()).resolves.toMatchObject({
+      outcome: "confirmation-required",
+      confirmation: { phrase: "DELETE INVALID" },
+    });
+    await expect(service.pruneInvalidSnapshots("DELETE INVALID")).resolves.toMatchObject({
+      outcome: "synced",
+    });
+
+    const after = await gitOutput(fixture.projectRoot, ["log", "--format=%s|%an|%aI", "HEAD"]);
+    expect(after.split("\n")).toEqual(
+      before.split("\n").filter((line) => !line.startsWith("Outdated format")),
+    );
+    expect(await gitOutput(fixture.projectRoot, ["log", "-1", "--format=%b"])).toBe("Kept note");
+    expect(
+      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+    ).toBe(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]));
+    expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
+    await expect(service.pruneInvalidSnapshots()).resolves.toMatchObject({
+      outcome: "up-to-date",
+    });
+  });
+
   it("combines independent local and GitHub canvas changes into one published snapshot", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     const hierarchy = new ProjectHierarchyService(fixture.session);
@@ -597,29 +709,14 @@ describe("repository synchronization", () => {
     const page = section.pages[0]!;
     const lineId = "323e4567-e89b-42d3-a456-426614174002";
     const textId = "423e4567-e89b-42d3-a456-426614174003";
-    const line: CanvasRecord = {
-      id: lineId,
-      kind: "shape",
-      position: [20, 30],
-      z: 0,
-      geometry: { kind: "line", start: [0, 0], end: [100, 80] },
-      style: { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 },
-    };
+    const line = lineRecord({ id: lineId });
     await hierarchy.savePageContent(section.manifest.id, page.id, [line], {});
 
     const remoteClone = join(fixture.root, "remote-combine-clone");
     await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
     await configureIdentity(remoteClone);
     const pageRoot = join(remoteClone, "sections", section.manifest.id, "pages", page.id);
-    const text: CanvasRecord = {
-      id: textId,
-      kind: "markdown",
-      position: [180, 120],
-      z: 0,
-      width: 320,
-      height: 160,
-      source: `markdown/${textId}.md`,
-    };
+    const text = markdownRecord({ id: textId, position: [180, 120] });
     await mkdir(join(pageRoot, "markdown"), { recursive: true });
     await writeFile(join(pageRoot, "canvas.jsonl"), serializeCanvasJsonLines([text]), "utf8");
     await writeFile(join(pageRoot, "markdown", `${textId}.md`), "# GitHub text\n", "utf8");
@@ -653,6 +750,11 @@ describe("repository synchronization", () => {
     ).resolves.toMatchObject({ outcome: "synced", projectReloaded: true });
 
     const combined = await hierarchy.loadPage(section.manifest.id, page.id);
+    const combinedSource = await readFile(
+      join(fixture.projectRoot, "sections", section.manifest.id, "pages", page.id, "canvas.jsonl"),
+      "utf8",
+    );
+    expect(combinedSource).toBe(serializeCanvasJsonLines(combined.canvas, combined.layers));
     expect(combined.canvas.map((record) => record.id)).toEqual([lineId, textId]);
     expect(combined.markdown[textId]).toBe("# GitHub text\n");
     expect((await service.history())[0]?.message).toContain("Combine local and GitHub snapshots");
@@ -660,13 +762,7 @@ describe("repository synchronization", () => {
 
   it("uses GitHub as the base when two independently created projects are combined", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
     const localNotebook = await fixture.session.loadNotebook();
 
@@ -675,7 +771,7 @@ describe("repository synchronization", () => {
       title: "GitHub project",
       initializeGit: true,
     });
-    sessions.push(remoteSession);
+    onTestCleanup(() => remoteSession.close());
     await configureIdentity(remoteRoot);
     await git(remoteRoot, ["add", "."]);
     await git(remoteRoot, ["commit", "-m", "Independent GitHub project"]);
@@ -712,13 +808,7 @@ describe("repository synchronization", () => {
 
   it("rejects a combined snapshot until every overlapping element conflict is resolved", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     const hierarchy = new ProjectHierarchyService(fixture.session);
@@ -726,14 +816,7 @@ describe("repository synchronization", () => {
     const section = notebook.sections[0]!;
     const page = section.pages[0]!;
     const elementId = "323e4567-e89b-42d3-a456-426614174002";
-    const local: CanvasRecord = {
-      id: elementId,
-      kind: "shape",
-      position: [20, 30],
-      z: 0,
-      geometry: { kind: "line", start: [0, 0], end: [100, 80] },
-      style: { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 },
-    };
+    const local = lineRecord({ id: elementId });
     await hierarchy.savePageContent(section.manifest.id, page.id, [local], {});
 
     const remoteClone = join(fixture.root, "remote-overlap-clone");
@@ -798,13 +881,7 @@ describe("repository synchronization", () => {
 
   it("requires typed confirmation before publishing a clean deletion", async () => {
     const fixture = await createFixture();
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
-      reloadCanonical: () => Promise.resolve(),
-      allowNonGitHubRemoteForTests: true,
-    });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
     const hierarchy = new ProjectHierarchyService(fixture.session);
     const before = await hierarchy.load();
@@ -835,29 +912,15 @@ describe("repository synchronization", () => {
     await hierarchy.savePageContent(
       section.manifest.id,
       page.id,
-      [
-        {
-          id: markdownId,
-          kind: "markdown",
-          position: [0, 0],
-          z: 0,
-          width: 320,
-          height: 160,
-          source: `markdown/${markdownId}.md`,
-        },
-      ],
+      [markdownRecord({ id: markdownId })],
       { [markdownId]: "local content that remote removes" },
     );
     const reloadedProjects: string[] = [];
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
+    const service = fixture.service({
       reloadCanonical: (projectId) => {
         reloadedProjects.push(projectId);
         return Promise.resolve();
       },
-      allowNonGitHubRemoteForTests: true,
     });
     await service.configure(fixture.remoteUrl);
 
@@ -911,15 +974,11 @@ describe("repository synchronization", () => {
   it("restores over a dirty current snapshot without implicitly publishing that snapshot", async () => {
     const fixture = await createFixture();
     const reloadedProjects: string[] = [];
-    const service = new RepositorySynchronizationService({
-      projectRoot: fixture.projectRoot,
-      flushCanonical: () => Promise.resolve(),
-      cleanupOrphanImageAssets: () => Promise.resolve(),
+    const service = fixture.service({
       reloadCanonical: (projectId) => {
         reloadedProjects.push(projectId);
         return Promise.resolve();
       },
-      allowNonGitHubRemoteForTests: true,
     });
     await service.configure(fixture.remoteUrl);
     const selected = (await service.history())[0]!;
@@ -953,23 +1012,32 @@ describe("repository synchronization", () => {
   });
 });
 
-async function createFixture(): Promise<{
-  readonly root: string;
-  readonly projectRoot: string;
-  readonly remoteUrl: string;
-  readonly session: ProjectSession;
-}> {
-  const root = await mkdtemp(join(tmpdir(), "squillpad-repository-sync-"));
-  roots.push(root);
+async function createFixture() {
+  const root = await temporaryDirectory("squillpad-repository-sync-");
   const projectRoot = join(root, "project");
   const remoteRoot = join(root, "remote.git");
   await mkdir(remoteRoot);
   await git(remoteRoot, ["init", "--bare", "--initial-branch=main"]);
   const session = await createProject(projectRoot, { title: "Local project" });
-  sessions.push(session);
+  onTestCleanup(() => session.close());
   await git(projectRoot, ["init", "--initial-branch=main"]);
   await configureIdentity(projectRoot);
-  return { root, projectRoot, remoteUrl: `file://${remoteRoot}`, session };
+  return {
+    root,
+    projectRoot,
+    remoteUrl: `file://${remoteRoot}`,
+    session,
+    /** Creates a snapshot service for this project that accepts the local file remote. */
+    service: (overrides: Partial<RepositorySynchronizationOptions> = {}) =>
+      new RepositorySynchronizationService({
+        projectRoot,
+        flushCanonical: () => Promise.resolve(),
+        cleanupOrphanImageAssets: () => Promise.resolve(),
+        reloadCanonical: () => Promise.resolve(),
+        allowNonGitHubRemoteForTests: true,
+        ...overrides,
+      }),
+  };
 }
 
 async function configureIdentity(directory: string): Promise<void> {

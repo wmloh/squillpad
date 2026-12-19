@@ -1,12 +1,33 @@
 export * from "./canonical-format.js";
+export * from "./ink-point-codec.js";
+export * from "./card-template-format.js";
+export * from "./card-templates.js";
 export * from "./canvas-elements.js";
+export * from "./canvas-stamps.js";
+export * from "./bounded-canvas.js";
+export * from "./shape-geometry.js";
 export * from "./canvas-spatial-index.js";
 export * from "./hierarchy.js";
+export * from "./kanban-board.js";
+export * from "./kanban-workflow.js";
 export * from "./markdown-interoperability.js";
+export * from "./markdown-tasks.js";
+export * from "./markdown-templates.js";
+export * from "./notebook-organization.js";
+export * from "./page-links.js";
+export * from "./page-tags.js";
 export * from "./profile-preferences.js";
+export * from "./recycle-bin.js";
+export * from "./templates.js";
+export * from "./starter-templates.js";
 export * from "./profile-settings.js";
+export * from "./keyboard-shortcuts.js";
 export * from "./project-preferences.js";
 export * from "./project-settings.js";
+export * from "./value-normalization.js";
+export type * from "./repository-snapshots.js";
+export { groupPageLineChanges } from "./repository-snapshots.js";
+export * from "./notebook-health.js";
 
 /** A position in the shared page world coordinate system. */
 export interface WorldPoint {
@@ -22,3 +43,6 @@ export interface CanvasObjectIdentity {
 }
 
 export const CORE_MODEL_VERSION = 2;
+export * from "./canvas-measurement.js";
+
+export * from "./todo.js";

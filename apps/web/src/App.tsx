@@ -1,142 +1,117 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type KeyboardEvent,
   type PointerEvent,
-  type Ref,
+  type RefObject,
 } from "react";
-import { flushSync } from "react-dom";
-
 import {
-  AUTOSAVE_INTERVAL_SECONDS,
-  DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
-  DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
-  DEFAULT_LASER_POINTER_SETTINGS,
-  DEFAULT_MARKDOWN_BOX_APPEARANCE,
-  EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-  DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  LASER_POINTER_DECAY_MAX_SECONDS,
-  LASER_POINTER_DECAY_MIN_SECONDS,
-  LASER_POINTER_DECAY_STEP_SECONDS,
-  MARKDOWN_FONT_SIZE_MAX,
-  MARKDOWN_FONT_SIZE_MIN,
-  MARKDOWN_FONT_SIZE_STEP,
-  readAutosaveIntervalSeconds,
-  readApplicationTextScalePercent,
-  readKeyboardPanSpeedMultiplier,
-  readLaserPointerSettings,
-  readMarkdownBoxAppearance,
-  readMarkdownColorStyles,
-  isProfileSettingsExport,
+  layerIdOf,
+  createPageLinkIndex,
+  localDateString,
+  substituteTemplateMarkdown,
   isProjectSettingsExport,
+  markdownSourceIds,
+  readLanHostingEnabled,
+  readPageKey,
+  readPasswordsRequired,
   serializeCanonicalJson,
-  serializeProfileSettingsExport,
-  type AutosaveIntervalSeconds,
-  type LaserPointerSettings,
-  type MarkdownBoxAppearance,
-  type MarkdownColorStyleLibrary,
   type NotebookHierarchy,
-  type NotebookSection,
-  type ProfileDrawingPalettes,
-  type ProfileSettings,
+  type PageLinkTarget,
   type ProjectSettingsExport,
+  type TrashedPageLinkTarget,
+  type TrashItem,
 } from "@squillpad/core-model";
 import {
-  PageSyncClient,
-  createPageDocument,
-  isPageDocumentEmpty,
-  materializePageDocument,
-  observePageDocument,
-  replacePageContent,
-  updateMarkdownSource,
+  hasUnacknowledgedEdits,
   type SynchronizationStatus,
+  type ProjectEventDomain,
 } from "@squillpad/synchronization";
 import {
-  CANVAS_TOOLBAR_HEIGHT_MAX,
-  CANVAS_TOOLBAR_HEIGHT_MIN,
   CanvasSession,
-  clampCanvasToolbarHeight,
-  DEFAULT_CANVAS_TOOLBAR_HEIGHT,
+  KanbanBoardContext,
+  KeyboardShortcutsContext,
+  MOTION_LAYOUT_MS,
+  MarkdownTemplateContext,
+  CanvasTagContext,
+  PageLinkContext,
+  TagReferenceContext,
+  TagRegistryContext,
+  closeAnimatedMenuOnEscape,
   dismissAnimatedMenuFromInteraction,
   downloadExport,
-  loadDrawingPreferences,
-  loadProfileDrawingPreferences,
-  normalizeProfileDrawingPalettes,
-  saveDrawingPreferences,
   searchMarkdown,
-  parseGeometryPreview,
-  type LaserPointer,
-  type GeometryPreview,
   type CanvasExportRegionMode,
-  type DrawingPreferences,
+  type CanvasOperationFailure,
+  type CanvasTemplateServices,
+  type MarkdownTemplateServices,
+  type TagReferenceServices,
   type PictureInPictureCapture,
+  type CanvasView,
   type SpatialCanvasHandle,
 } from "@squillpad/ui";
 
-import { accessToken, accessHeaders } from "./host-access";
+import { accessHeaders } from "./host-access";
+import { useMotionSettle } from "./useMotionSettle";
 import { ConnectionScreen } from "./ConnectionScreen";
-import { ConfirmationDialog } from "./ConfirmationDialog";
-import type { RepositorySynchronizationHandle } from "./RepositorySynchronization";
-import {
-  loadApplicationPreferences,
-  loadProfileApplicationPreferences,
-  saveApplicationPreferences,
-} from "./application-preferences";
-import { LatestValuePublisher } from "./latest-value-publisher";
-import { AppChrome, PowerIcon } from "./AppChrome";
-import { AppNavigation, moveItem, navigateToPage } from "./AppNavigation";
 import { PageWorkspace } from "./PageWorkspace";
+import {
+  errorMessage,
+  isRepositoryOperationRetryExhausted,
+  requestJson,
+  withRepositoryOperationRetry,
+} from "./host-api";
+import { fetchImageAsset, uploadImageAsset, restoreImageAssets } from "./page-assets";
+import { clearNotebookPageContent } from "./page-content-cache";
+import { pageStatusKey, useLivePages } from "./useLivePages";
+import { WARM_LIVE_PAGE_LIMIT } from "./live-page-retention";
+import { useBrowserActivity } from "./useBrowserActivity";
+import { useProjectEvents } from "./useProjectEvents";
+import { useCanvasStamps } from "./useCanvasStamps";
+import { fetchHierarchy, useNotebookHierarchy } from "./useNotebookHierarchy";
+import { usePageShortcuts } from "./usePageShortcuts";
+import { PageLinkDialog, usePageLinkServices, type PageLinkPrompt } from "./PageLinks";
+import { PageKeyDialog } from "./PageKeyDialog";
+import { useTagRegistry } from "./useTagRegistry";
+import { useCanvasTagServices } from "./CanvasTags";
+import { TemplateDialog, type TemplateRequest } from "./TemplateDialog";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
+import { useAppShortcuts, type AppShortcutHandlers } from "./useAppShortcuts";
+import { isPageHidden, listedPages } from "./hierarchy-visibility";
+import { loadTemplate, loadTemplateAsset } from "./template-api";
+import { navigateToHome, navigateToPage, navigateToTodo } from "./page-routing";
+import { NotebookHome } from "./NotebookHome";
+import { TodoWorkspace } from "./TodoWorkspace";
+import { useNotebookDashboard } from "./useNotebookDashboard";
+import { useHomeBoardPins } from "./useHomeBoardPins";
+import { useProfilePreferences } from "./useProfilePreferences";
+import { saveApplicationPreferences } from "./application-preferences";
+import { useProjectPreferences } from "./project-preferences";
+import { ConfirmationDialog } from "./ConfirmationDialog";
+import { BoundedPageDialog } from "./BoundedPageDialog";
+import { useKanbanCardTemplates } from "./CardTemplates";
+import { MarkdownTemplatesDialog } from "./MarkdownTemplatesDialog";
+import type { HealthRevealTarget } from "./NotebookHealth";
+import type { RepositorySynchronizationHandle } from "./RepositorySynchronization";
+import { AppChrome, PowerIcon, type OperationFailureNotice } from "./AppChrome";
+import { AppNavigation } from "./AppNavigation";
 import type { PictureInPictureView } from "./PictureInPictureOverlay";
 import type {
   AuthenticationStatusResponse,
   CanvasFullscreenPhase,
   HierarchyCommand,
-  LivePage,
-  PageData,
-  PageRoute,
-  ProjectPresenceMember,
-  ProjectPresenceResponse,
-  RuntimeCacheCleanupResponse,
-  SaveSnapshot,
   SaveStatus,
-  Selection,
-  StorageDiagnosticsResponse,
   SynchronizationStatusResponse,
+  TagRewriteFailures,
 } from "./app-types";
 
-const LIVE_PREVIEW_INTERVAL_MS = 1_000 / 30;
-const PROJECT_PRESENCE_INTERVAL_MS = 5_000;
-const PROFILE_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
 const PROJECT_SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
-const PRESENCE_CLIENT_ID_HEADER = "x-squillpad-presence-id";
-const PROJECT_PRESENCE_CLIENT_ID_KEY = "squillpad:project-presence-client-id";
-const PROJECT_PRESENCE_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
-const SAVE_STATUS_POSSIBILITIES = "Saving, Saved, Save error";
-const SYNCHRONIZATION_STATUS_POSSIBILITIES =
-  "Connecting, Synchronized, Offline — editing locally, Synchronization error, Host disconnected, Project reloaded, Host stopped";
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 let nextPictureInPictureId = 0;
-
-function sameSaveStatuses(
-  current: Readonly<Record<string, SaveSnapshot>>,
-  next: Readonly<Record<string, SaveSnapshot>>,
-): boolean {
-  const currentKeys = Object.keys(current);
-  if (currentKeys.length !== Object.keys(next).length) return false;
-  return currentKeys.every((key) => {
-    const before = current[key];
-    const after = next[key];
-    return (
-      before !== undefined &&
-      after !== undefined &&
-      before.status === after.status &&
-      before.revision === after.revision &&
-      before.dirty === after.dirty &&
-      before.error === after.error
-    );
-  });
-}
 
 type PendingDeletion =
   | {
@@ -151,6 +126,11 @@ type PendingDeletion =
       readonly pageId: string;
       readonly title: string;
     };
+
+/** A permanent recycle bin deletion awaiting confirmation; only the host can request one. */
+type PendingPurge =
+  | { readonly kind: "item"; readonly item: TrashItem }
+  | { readonly kind: "empty"; readonly count: number };
 
 export type { ProjectPresenceMember } from "./app-types";
 
@@ -190,78 +170,71 @@ function isLoopbackHostname(hostname: string | undefined): boolean {
   );
 }
 
-const API_PATH = "/api/hierarchy";
-const MAX_LASER_TRACE_POINTS = 4096;
-const CANVAS_FULLSCREEN_TRANSITION_MS = 420;
-const REPOSITORY_OPERATION_IN_PROGRESS_MESSAGE =
-  "Repository snapshot operation in progress; retry shortly";
-const REPOSITORY_OPERATION_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
-
-type RepositoryRetryNotice = (attempt: number, maximumAttempts: number) => void;
-
-class RepositoryOperationInProgressError extends Error {
-  constructor() {
-    super(REPOSITORY_OPERATION_IN_PROGRESS_MESSAGE);
-    this.name = "RepositoryOperationInProgressError";
-  }
+/** The canvas frame animates fullscreen changes; read it lazily because SpatialCanvas owns it. */
+function canvasFrameRef(app: RefObject<HTMLElement | null>): RefObject<Element | null> {
+  return {
+    get current() {
+      return app.current?.querySelector(".page-workspace .spatial-canvas-frame") ?? null;
+    },
+  } as RefObject<Element | null>;
 }
 
-class RepositoryOperationRetryExhaustedError extends Error {
-  constructor() {
-    super(
-      "The notebook is still being updated from its repository. Retry opening the notebook shortly.",
-    );
-    this.name = "RepositoryOperationRetryExhaustedError";
-  }
+/** A pointer held on the page canvas (ink, pan, selection or resize) blocks layout changes. */
+function canvasGestureActive(app: HTMLElement | null): boolean {
+  return app?.querySelector(".page-workspace .spatial-canvas[data-canvas-gesture]") != null;
+}
+// Matches the narrow breakpoint in responsive.css, where navigation becomes an overlay.
+const NAVIGATION_OVERLAY_QUERY = "(max-width: 900px)";
+
+function matchesNavigationOverlay(): boolean {
+  return typeof window.matchMedia === "function"
+    ? window.matchMedia(NAVIGATION_OVERLAY_QUERY).matches
+    : false;
 }
 
-function isRepositoryOperationRetryExhausted(
-  error: unknown,
-): error is RepositoryOperationRetryExhaustedError {
-  return error instanceof RepositoryOperationRetryExhaustedError;
+/** Tracks whether navigation is shown as an overlay; phones and narrow tablets start on the canvas. */
+function useNavigationOverlay(): boolean {
+  const [overlay, setOverlay] = useState(matchesNavigationOverlay);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(NAVIGATION_OVERLAY_QUERY);
+    const update = () => setOverlay(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return overlay;
 }
 
 export { HostStoppedNotification, ProjectPresenceAvatars } from "./AppChrome";
 export { HelpGuides } from "./AppSettings";
-export { moveItem } from "./AppNavigation";
+export { moveItem } from "./useNotebookHierarchy";
+export { parseLaserPointers } from "./useLivePages";
+export { parsePageRoute, resolveSelection } from "./page-routing";
 
 export function App() {
   const canvasSessionRef = useRef(new CanvasSession());
   const canvasRef = useRef<SpatialCanvasHandle>(null);
   const notebookAppRef = useRef<HTMLElement>(null);
   const markdownSearchInputRef = useRef<HTMLInputElement>(null);
-  const navigationFloatingToggleRef = useRef<HTMLButtonElement>(null);
+  const navigationToggleRef = useRef<HTMLButtonElement>(null);
   const fileMenuRef = useRef<HTMLDetailsElement>(null);
   const sectionSettingsRef = useRef<HTMLDetailsElement>(null);
+  const recycleBinRef = useRef<HTMLDetailsElement>(null);
   const lanSharingRef = useRef<HTMLDetailsElement>(null);
-  const storageDiagnosticsRef = useRef<HTMLDetailsElement>(null);
-  const hostStopRef = useRef<HTMLDetailsElement>(null);
+  const notebookHealthRef = useRef<HTMLDetailsElement>(null);
+  const saveStagesRef = useRef<HTMLDetailsElement>(null);
+  const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
-  const [hierarchy, setHierarchy] = useState<NotebookHierarchy>();
-  const [selection, setSelection] = useState<Selection>({});
-  const [applicationPreferences, setApplicationPreferences] = useState(() =>
-    loadApplicationPreferences(typeof window === "undefined" ? undefined : window.localStorage),
-  );
-  const [navigationOpen, setNavigationOpen] = useState(true);
+  const navigationOverlay = useNavigationOverlay();
+  // Docked and overlay navigation keep separate open states, so a phone session never inherits
+  // an open overlay and returning to a wide screen restores the docked choice.
+  const [dockedNavigationOpen, setDockedNavigationOpen] = useState(true);
+  const [overlayNavigationOpen, setOverlayNavigationOpen] = useState(false);
+  const navigationOpen = navigationOverlay ? overlayNavigationOpen : dockedNavigationOpen;
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [canvasFullscreenPhase, setCanvasFullscreenPhase] =
     useState<CanvasFullscreenPhase>("closed");
-  const [drawingPreferences, setDrawingPreferences] = useState<DrawingPreferences>(() =>
-    loadDrawingPreferences(typeof window === "undefined" ? undefined : window.localStorage),
-  );
-  const [palmRejection, setPalmRejection] = useState(false);
-  const [profileDrawingPalettes, setProfileDrawingPalettes] = useState<ProfileDrawingPalettes>(() =>
-    normalizeProfileDrawingPalettes(undefined),
-  );
-  const [markdownBoxAppearance, setMarkdownBoxAppearance] = useState<MarkdownBoxAppearance>(
-    DEFAULT_MARKDOWN_BOX_APPEARANCE,
-  );
-  const [markdownColorStyles, setMarkdownColorStyles] = useState<MarkdownColorStyleLibrary>(
-    EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-  );
-  const [autosaveIntervalSeconds, setAutosaveIntervalSeconds] = useState<AutosaveIntervalSeconds>(
-    DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-  );
   const [markdownSearchQuery, setMarkdownSearchQuery] = useState("");
   const [markdownSearchActiveIndex, setMarkdownSearchActiveIndex] = useState(0);
   const [markdownEditing, setMarkdownEditing] = useState(false);
@@ -271,108 +244,188 @@ export function App() {
   const [repositoryOperationError, setRepositoryOperationError] = useState(false);
   const [projectLoadAttempt, setProjectLoadAttempt] = useState(0);
   const [authenticationRequired, setAuthenticationRequired] = useState(false);
-  const [profileSettingsReady, setProfileSettingsReady] = useState(false);
   const [hostSession, setHostSession] = useState(false);
-  const [authenticatedUsername, setAuthenticatedUsername] = useState<string>();
-  const [projectPresence, setProjectPresence] = useState<readonly ProjectPresenceMember[]>([]);
-  const [canvasToolbarHeight, setCanvasToolbarHeight] = useState(DEFAULT_CANVAS_TOOLBAR_HEIGHT);
-  const [canvasToolbarHeightDraft, setCanvasToolbarHeightDraft] = useState(
-    String(DEFAULT_CANVAS_TOOLBAR_HEIGHT),
-  );
   const [exportRegionMode, setExportRegionMode] = useState<CanvasExportRegionMode>("content");
   const [canvasSelectionCount, setCanvasSelectionCount] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [eventRevisions, setEventRevisions] = useState<Partial<Record<ProjectEventDomain, number>>>(
+    {},
+  );
   const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion>();
+  const [pendingPurge, setPendingPurge] = useState<PendingPurge>();
+  // Bumped after recycle bin commands so an open bin reloads even when the hierarchy is unchanged.
+  const [recycleBinRevision, setRecycleBinRevision] = useState(0);
+  const [pageLinkPrompt, setPageLinkPrompt] = useState<PageLinkPrompt>();
+  const deletionFocusTargetRef = useRef<PendingDeletion>(undefined);
+  if (pendingDeletion !== undefined) deletionFocusTargetRef.current = pendingDeletion;
+  // The context menu that opened the confirmation is gone once it closes, so return focus to the
+  // affected row, or to the active row after the item itself was deleted.
+  const deletionDialogFallbackFocus = useCallback(() => {
+    const target = deletionFocusTargetRef.current;
+    const id = target?.kind === "section" ? target.sectionId : target?.pageId;
+    const row =
+      id === undefined
+        ? null
+        : [...document.querySelectorAll<HTMLElement>("li[data-reorder-id]")].find(
+            (candidate) => candidate.dataset.reorderId === id,
+          );
+    return (
+      row?.querySelector<HTMLElement>(".hierarchy-context-trigger") ??
+      document.querySelector<HTMLElement>("li.is-active .page-select") ??
+      document.querySelector<HTMLElement>("li.is-active .section-select")
+    );
+  }, []);
+
   const [stoppingHost, setStoppingHost] = useState(false);
   const [hostingStopped, setHostingStopped] = useState(false);
   const [clientHostingStopped, setClientHostingStopped] = useState(false);
   const [clientHostDisconnected, setClientHostDisconnected] = useState(false);
   const [hostStoppedNotificationOpen, setHostStoppedNotificationOpen] = useState(false);
-  const [pages, setPages] = useState<Readonly<Record<string, PageData>>>({});
+  const [operationFailure, setOperationFailure] = useState<OperationFailureNotice>();
+  const operationFailureIdRef = useRef(0);
+  const handleCanvasOperationError = useCallback((failure: CanvasOperationFailure) => {
+    operationFailureIdRef.current += 1;
+    setOperationFailure({ id: operationFailureIdRef.current, failure });
+  }, []);
+  const operationFailureRef = useRef(operationFailure);
+  operationFailureRef.current = operationFailure;
+  const dismissCanvasOperationFailure = useCallback(() => setOperationFailure(undefined), []);
+  const reportTagRewriteFailures = useCallback(
+    (failures: TagRewriteFailures) => {
+      const places = [
+        ...(failures.pages.length === 0 ? [] : [`pages ${failures.pages.join(", ")}`]),
+        ...(failures.profiles === 0
+          ? []
+          : [
+              `To-Do tasks of ${failures.profiles} ${failures.profiles === 1 ? "profile" : "profiles"}`,
+            ]),
+      ];
+      handleCanvasOperationError({
+        operation: "tag-rename",
+        kind: "storage",
+        title: "Some tag references were not updated",
+        explanation: `References in ${places.join(" and ")} could not be saved and still use the previous ID. Update them by hand.`,
+      });
+    },
+    [handleCanvasOperationError],
+  );
+  const retryCanvasOperation = useCallback(() => {
+    const retry = operationFailureRef.current?.failure.retry;
+    setOperationFailure(undefined);
+    // A repeated failure reports a fresh notice after this one is cleared.
+    retry?.();
+  }, []);
+  const clientReadOnlyRef = useRef(false);
+  const markdownEditingRef = useRef(false);
+  const {
+    hierarchy,
+    selection,
+    setSelection,
+    selectedSection,
+    selectedPage,
+    applyHierarchy,
+    command,
+    mutateHierarchy,
+    createSection,
+    createPage,
+    createPageFromTemplate,
+    createPageInBackground,
+    duplicateSection,
+    duplicatePage,
+    updateSectionColor,
+    setIcon,
+    setPageKey,
+    renameSourceTag,
+    setArchived,
+    reorderSection,
+    navigateToSelectedSectionPage,
+    reorderPage,
+    movePage,
+  } = useNotebookHierarchy({
+    canvasRef,
+    clientReadOnlyRef,
+    markdownEditingRef,
+    refreshRevision: eventRevisions.hierarchy,
+    busy,
+    setBusy,
+    setError,
+  });
+
+  useEffect(() => {
+    // A canvas failure and its retry belong to the page where it happened.
+    setOperationFailure(undefined);
+  }, [selection.pageId]);
+  const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
+  const [boundedPageSection, setBoundedPageSection] = useState<string>();
+  const [pageKeyTarget, setPageKeyTarget] = useState<{
+    readonly sectionId: string;
+    readonly pageId: string;
+  }>();
+  const openBoundedPageDialog = () => setBoundedPageSection(selectedSection?.manifest.id);
+  const [keyboardShortcutsOpen, setKeyboardShortcutsOpen] = useState(false);
+  /** The open page as template commands see it when they run. */
+  const templateTargetRef = useRef<{ sectionId: string; pageId: string; title: string }>(undefined);
+  templateTargetRef.current =
+    selectedSection === undefined || selectedPage === undefined
+      ? undefined
+      : {
+          sectionId: selectedSection.manifest.id,
+          pageId: selectedPage.id,
+          title: selectedPage.title,
+        };
+  const templateServices = useMemo<CanvasTemplateServices>(
+    () => ({
+      choose: (insert) =>
+        setTemplateRequest({
+          kind: "choose",
+          purpose: "insert",
+          onChoose: async (manifest) => {
+            const content = await loadTemplate(manifest.id);
+            await insert({
+              ...(content.layers === undefined ? {} : { layers: content.layers }),
+              elements: content.canvas,
+              sources: substituteTemplateMarkdown(content.markdown, {
+                date: localDateString(),
+                title: templateTargetRef.current?.title ?? "",
+              }),
+              loadAsset: (asset) => loadTemplateAsset(manifest.id, asset),
+            });
+          },
+        }),
+      saveSelection: (content) => {
+        const target = templateTargetRef.current;
+        if (target === undefined) return;
+        setTemplateRequest({
+          kind: "save",
+          defaultName: "",
+          content: {
+            scope: "selection",
+            ...(content.layers === undefined ? {} : { layers: content.layers }),
+            canvas: content.elements,
+            markdown: content.sources,
+            source: { sectionId: target.sectionId, pageId: target.pageId },
+          },
+        });
+      },
+    }),
+    [],
+  );
+  const chooseTemplateForNewPage = () =>
+    setTemplateRequest({
+      kind: "choose",
+      purpose: "page",
+      onChoose: (manifest) => createPageFromTemplate(manifest.id),
+    });
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
-  const [syncStatuses, setSyncStatuses] = useState<Readonly<Record<string, SynchronizationStatus>>>(
-    {},
-  );
   const [lanSharingEnabled, setLanSharingEnabled] = useState<boolean>();
-  const [saveStatuses, setSaveStatuses] = useState<Readonly<Record<string, SaveSnapshot>>>({});
-  const [savingPageId, setSavingPageId] = useState<string>();
-  const [storageDiagnostics, setStorageDiagnostics] = useState<StorageDiagnosticsResponse>();
-  const [cleaningRuntimeCache, setCleaningRuntimeCache] = useState(false);
-  const [readyPageIds, setReadyPageIds] = useState<ReadonlySet<string>>(new Set());
   const [synchronizationGeneration, setSynchronizationGeneration] = useState<string>();
-  const [laserPointersByPage, setLaserPointersByPage] = useState<
-    Readonly<Record<string, readonly LaserPointer[]>>
-  >({});
-  const [geometryPreviewsByPage, setGeometryPreviewsByPage] = useState<
-    Readonly<Record<string, readonly GeometryPreview[]>>
-  >({});
-  const [laserPointerSettings, setLaserPointerSettings] = useState<LaserPointerSettings>(
-    DEFAULT_LASER_POINTER_SETTINGS,
-  );
-  const [keyboardPanSpeedMultiplier, setKeyboardPanSpeedMultiplier] = useState(
-    DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
-  );
-  const profileSettingsImportRef = useRef<HTMLInputElement>(null);
   const projectSettingsImportRef = useRef<HTMLInputElement>(null);
-  const profileSettingsSaveQueueRef = useRef(Promise.resolve());
-  const profileCacheHasAuthenticatedUserRef = useRef(false);
-  const hierarchyRef = useRef<NotebookHierarchy | undefined>(undefined);
   const hostSessionRef = useRef(false);
   const clientHostingStoppedRef = useRef(false);
-  const clientReadOnlyRef = useRef(false);
-  const projectPresenceClientIdRef = useRef<string | undefined>(undefined);
-  const selectionRef = useRef(selection);
-  const markdownEditingRef = useRef(false);
-  const pagesRef = useRef<Readonly<Record<string, PageData>>>({});
-  const pageFetchesRef = useRef(new Map<string, Promise<PageData>>());
-  const livePagesRef = useRef(new Map<string, LivePage>());
-  const laserPageRef = useRef<string | undefined>(undefined);
-  const pendingMarkdownRef = useRef(new Map<string, Record<string, string>>());
-  const pendingSynchronizedMarkdownRef = useRef(new Map<string, Record<string, string>>());
-  const markdownPublisherRef = useRef<
-    LatestValuePublisher<string, { pageId: string; elementId: string; source: string }> | undefined
-  >(undefined);
-  const geometryPublisherRef = useRef<LatestValuePublisher<string, GeometryPreview> | undefined>(
-    undefined,
-  );
   const canvasFullscreenRef = useRef(false);
   const canvasFullscreenPhaseRef = useRef<CanvasFullscreenPhase>("closed");
-  const canvasFullscreenTimerRef = useRef<number | undefined>(undefined);
-  if (projectPresenceClientIdRef.current === undefined) {
-    projectPresenceClientIdRef.current = createProjectPresenceClientId();
-  }
-  if (markdownPublisherRef.current === undefined) {
-    markdownPublisherRef.current = new LatestValuePublisher(
-      LIVE_PREVIEW_INTERVAL_MS,
-      (_key, value) => {
-        if (clientReadOnlyRef.current) return;
-        const livePage = livePagesRef.current.get(value.pageId);
-        if (livePage !== undefined) {
-          const pending = pendingSynchronizedMarkdownRef.current.get(value.pageId);
-          if (pending?.[value.elementId] === value.source) {
-            const remaining = { ...pending };
-            delete remaining[value.elementId];
-            if (Object.keys(remaining).length === 0) {
-              pendingSynchronizedMarkdownRef.current.delete(value.pageId);
-            } else {
-              pendingSynchronizedMarkdownRef.current.set(value.pageId, remaining);
-            }
-          }
-          updateMarkdownSource(livePage.document, value.elementId, value.source);
-        }
-      },
-    );
-  }
-  if (geometryPublisherRef.current === undefined) {
-    geometryPublisherRef.current = new LatestValuePublisher(
-      LIVE_PREVIEW_INTERVAL_MS,
-      (pageId, preview) => {
-        if (clientReadOnlyRef.current) return;
-        livePagesRef.current.get(pageId)?.client.setPresenceField("geometry", preview);
-      },
-    );
-  }
-  const hasHierarchy = hierarchy !== undefined;
+  // Set once the closing animation has settled and native fullscreen is being exited.
+  const canvasFullscreenExitingRef = useRef(false);
   hostSessionRef.current = hostSession;
   clientHostingStoppedRef.current = clientHostingStopped;
   canvasFullscreenRef.current = canvasFullscreen;
@@ -382,7 +435,6 @@ export function App() {
     hostStopped: clientHostingStopped,
   });
   clientReadOnlyRef.current = clientReadOnly;
-  selectionRef.current = selection;
   const handleMarkdownEditingChange = useCallback((editing: boolean) => {
     markdownEditingRef.current = editing;
     setMarkdownEditing(editing);
@@ -394,7 +446,6 @@ export function App() {
     markdownEditingRef.current = false;
     setMarkdownEditing(false);
     setClientHostingStopped(true);
-    setReadyPageIds((current) => new Set([...current, ...Object.keys(pagesRef.current)]));
     setHostStoppedNotificationOpen(true);
   }, []);
   const handleRemoteHostDisconnected = useCallback(() => {
@@ -403,49 +454,274 @@ export function App() {
     markdownEditingRef.current = false;
     setMarkdownEditing(false);
     setClientHostDisconnected(true);
-    setReadyPageIds((current) => new Set([...current, ...Object.keys(pagesRef.current)]));
   }, []);
   const handleRemoteHostReconnected = useCallback(() => {
     if (hostSessionRef.current) return;
     setClientHostDisconnected(false);
     clientReadOnlyRef.current = clientHostingStoppedRef.current;
   }, []);
-  const closeNavigation = useCallback(() => {
-    setNavigationOpen(false);
-    window.requestAnimationFrame(() => navigationFloatingToggleRef.current?.focus());
+  const {
+    applicationPreferences,
+    setApplicationPreferences,
+    authenticatedUsername,
+    drawingPreferences,
+    setDrawingPreferences,
+    keyboardPanSpeedMultiplier,
+    updateKeyboardPanSpeedMultiplier,
+    palmRejection,
+    savePalmRejection,
+    profileDrawingPalettes,
+    saveProfileDrawingPalettes,
+    keyboardShortcuts,
+    saveKeyboardShortcuts,
+    canvasToolbarHeight,
+    canvasToolbarHeightDraft,
+    setCanvasToolbarHeightDraft,
+    commitCanvasToolbarHeight,
+    profileSettingsImportRef,
+    exportProfileSettings,
+    importProfileSettings,
+    invalidateProfileSession,
+    openProfileSession,
+    profileFavoritesAvailable,
+    profileFavoritePageIds,
+    saveProfileFavoritePageIds,
+    profileHomeBoardPins,
+    saveProfileHomeBoardPins,
+  } = useProfilePreferences({ clientReadOnly, clientReadOnlyRef, setBusy, setError });
+  const {
+    markdownBoxAppearance,
+    markdownColorStyles,
+    laserPointerSettings,
+    autosaveIntervalSeconds,
+    cardTemplates,
+    saveCardTemplate,
+    deleteCardTemplate,
+    markdownTemplates,
+    saveMarkdownTemplate,
+    deleteMarkdownTemplate,
+    updateMarkdownBoxAppearance,
+    updateMarkdownColorStyles,
+    updateLaserPointerSettings,
+    updateAutosaveFrequency,
+    efficiencyMode,
+    updateEfficiencyMode,
+  } = useProjectPreferences(hierarchy, command, clientReadOnlyRef, hostSessionRef);
+  const stampServices = useCanvasStamps(hierarchy, command, setError);
+  const browserActivity = useBrowserActivity(efficiencyMode);
+  /** The camera and selection of a page suspended while hidden, restored when it is shown. */
+  const [suspendedCanvasView, setSuspendedCanvasView] = useState<{
+    readonly pageId: string;
+    readonly view: CanvasView;
+  }>();
+  const captureSuspendedCanvasView = useCallback((pageId: string) => {
+    const view = canvasRef.current?.captureView();
+    setSuspendedCanvasView(view === undefined ? undefined : { pageId, view });
   }, []);
-  const completeCanvasFullscreen = useCallback(() => {
-    if (canvasFullscreenTimerRef.current !== undefined) {
-      window.clearTimeout(canvasFullscreenTimerRef.current);
-      canvasFullscreenTimerRef.current = undefined;
+  const {
+    pages,
+    readyPageIds,
+    unavailablePageIds,
+    syncStatuses,
+    saveStatuses,
+    saveProgressByPage,
+    savingPageId,
+    saveCurrentPage,
+    updatePage,
+    updateMarkdown,
+    updateLaserPointers,
+    updateGeometryPreview,
+    receiveLiveEdits,
+    laserPointersByPage,
+    geometryPreviewsByPage,
+  } = useLivePages({
+    hierarchy,
+    selection,
+    synchronizationGeneration,
+    // The session is known before the hierarchy, which the page content cache also waits for.
+    cachePrincipal:
+      authenticatedUsername !== undefined
+        ? `profile:${authenticatedUsername}`
+        : hostSession
+          ? "host"
+          : "guest",
+    persistenceRevision: eventRevisions.persistence,
+    pictureInPictures,
+    // Normal mode keeps one previous page warm while active; otherwise inactive pages are freed.
+    warmLivePageLimit: !efficiencyMode && !browserActivity.idle ? WARM_LIVE_PAGE_LIMIT : 0,
+    suspendSelectedPage:
+      efficiencyMode && browserActivity.idle && browserActivity.hidden && !markdownEditing,
+    onSuspendSelectedPage: captureSuspendedCanvasView,
+    clientReadOnly,
+    clientReadOnlyRef,
+    clientHostingStoppedRef,
+    hostSessionRef,
+    handleRemoteHostStopped,
+    handleRemoteHostDisconnected,
+    handleRemoteHostReconnected,
+    setError,
+  });
+  const unacknowledgedPageIds = Object.keys(saveProgressByPage).filter((pageId) =>
+    hasUnacknowledgedEdits(saveProgressByPage[pageId]),
+  );
+  const hasUnacknowledgedPages = unacknowledgedPageIds.length > 0;
+  const browserOnlyChanges = unacknowledgedPageIds.some(
+    (pageId) => syncStatuses[pageId] !== "synchronized",
+  );
+  // Leaving now would strand edits the host has not confirmed in this browser's storage.
+  useEffect(() => {
+    if (!hasUnacknowledgedPages) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnacknowledgedPages]);
+  const pageShortcuts = usePageShortcuts({
+    hierarchy,
+    selectedPageId: selectedPage?.id,
+    profileUsername: authenticatedUsername,
+    profileFavoritesAvailable,
+    profileFavoritePageIds,
+    saveProfileFavoritePageIds,
+    clientReadOnly,
+  });
+  const homeBoards = useHomeBoardPins({
+    projectId: hierarchy?.notebook.projectId,
+    username: authenticatedUsername,
+    profileAvailable: profileFavoritesAvailable,
+    profilePins: profileHomeBoardPins,
+    saveProfilePins: saveProfileHomeBoardPins,
+    readOnly: clientReadOnly,
+  });
+  const dashboard = useNotebookDashboard(
+    hierarchy,
+    selectedPage === undefined && selection.todo !== true,
+    homeBoards.pins,
+    eventRevisions.activity,
+  );
+  /** An element or board card to center once its page is ready. */
+  const pendingElementRevealRef = useRef<{
+    readonly pageId: string;
+    readonly objectId: string;
+    readonly cardId?: string;
+  }>(undefined);
+  const selectedPageReady = selectedPage !== undefined && readyPageIds.has(selectedPage.id);
+  // The restored canvas reads its view once on mount, so the view is dropped once it is shown.
+  useEffect(() => {
+    if (suspendedCanvasView === undefined) return;
+    if (selectedPage?.id === suspendedCanvasView.pageId && !selectedPageReady) return;
+    setSuspendedCanvasView(undefined);
+  }, [selectedPage?.id, selectedPageReady, suspendedCanvasView]);
+  useEffect(() => {
+    const pending = pendingElementRevealRef.current;
+    if (pending === undefined || selectedPage === undefined) return;
+    if (pending.pageId !== selectedPage.id) {
+      pendingElementRevealRef.current = undefined;
+      return;
     }
+    if (!selectedPageReady) return;
+    pendingElementRevealRef.current = undefined;
+    canvasRef.current?.centerElement(pending.objectId, pending.cardId);
+  }, [selectedPage, selectedPageReady]);
+  const openLinkedPage = (page: PageLinkTarget) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    setPageLinkPrompt(undefined);
+    navigateToPage(hierarchy.notebook.projectId, page.sectionId, page.pageId);
+  };
+  const tagRegistry = useTagRegistry(hierarchy?.notebook.projectId, eventRevisions.tags);
+  const canvasTags = useCanvasTagServices({
+    hierarchy,
+    selectedPageId: selectedPage?.id,
+    lookup: tagRegistry.lookup,
+    readOnly: clientReadOnly,
+    mutationDisabled: busy || markdownEditing || clientReadOnly,
+    navigationBlocked: () => markdownEditingRef.current,
+    setPageKey,
+    renameSourceTag,
+    onTagRewriteFailures: reportTagRewriteFailures,
+  });
+  const followTagFromTodo = canvasTags.services?.follow;
+  // To-Do tasks belong to no page, so their references name the page and keep no Back place.
+  const todoTagReferences = useMemo<TagReferenceServices>(
+    () => ({
+      contextPageId: undefined,
+      ...(followTagFromTodo === undefined
+        ? {}
+        : { follow: (target: string) => followTagFromTodo(target) }),
+    }),
+    [followTagFromTodo],
+  );
+  const pageKeyPage = useMemo(() => {
+    if (pageKeyTarget === undefined || hierarchy === undefined) return undefined;
+    const page = hierarchy.sections
+      .find((section) => section.manifest.id === pageKeyTarget.sectionId)
+      ?.pages.find((candidate) => candidate.id === pageKeyTarget.pageId);
+    if (page === undefined) return undefined;
+    const takenKeys = new Set<string>();
+    for (const section of hierarchy.sections) {
+      for (const other of section.pages) {
+        const key = other.id === page.id ? undefined : readPageKey(other.metadata);
+        if (key !== undefined) takenKeys.add(key);
+      }
+    }
+    return { page, pageKey: readPageKey(page.metadata), takenKeys };
+  }, [hierarchy, pageKeyTarget]);
+  // The dialog keeps showing its page while it animates closed.
+  const shownPageKeyPageRef = useRef(pageKeyPage);
+  if (pageKeyPage !== undefined) shownPageKeyPageRef.current = pageKeyPage;
+  const shownPageKeyPage = pageKeyPage ?? shownPageKeyPageRef.current;
+  const { services: pageLinkServices, trash: pageLinkTrash } = usePageLinkServices({
+    hierarchy,
+    trashRevision: recycleBinRevision,
+    onOpenPage: openLinkedPage,
+    onPrompt: setPageLinkPrompt,
+    onCreatePage: createPageInBackground,
+  });
+
+  useEffect(() => {
+    if (navigationOverlay) setOverlayNavigationOpen(false);
+  }, [navigationOverlay]);
+  const toggleNavigation = useCallback(() => {
+    if (navigationOverlay) {
+      setOverlayNavigationOpen((open) => !open);
+      return;
+    }
+    // The docked sidebar resizes the canvas, so it must not move under a held pointer.
+    if (canvasGestureActive(notebookAppRef.current)) return;
+    setDockedNavigationOpen((open) => !open);
+  }, [navigationOverlay]);
+  const closeNavigation = useCallback(
+    ({ restoreFocus }: { readonly restoreFocus: boolean }) => {
+      (navigationOverlay ? setOverlayNavigationOpen : setDockedNavigationOpen)(false);
+      if (restoreFocus) {
+        window.requestAnimationFrame(() =>
+          navigationToggleRef.current?.focus({ preventScroll: true }),
+        );
+      }
+    },
+    [navigationOverlay],
+  );
+  const completeCanvasFullscreen = useCallback(() => {
+    canvasFullscreenExitingRef.current = false;
     canvasFullscreenRef.current = false;
     canvasFullscreenPhaseRef.current = "closed";
     setCanvasFullscreen(false);
     setCanvasFullscreenPhase("closed");
   }, []);
-  const beginCanvasFullscreenOpen = useCallback(() => {
-    if (canvasFullscreenTimerRef.current !== undefined) {
-      window.clearTimeout(canvasFullscreenTimerRef.current);
-    }
-    canvasFullscreenPhaseRef.current = "opening";
-    setCanvasFullscreenPhase("opening");
-    canvasFullscreenTimerRef.current = window.setTimeout(() => {
-      canvasFullscreenTimerRef.current = undefined;
-      if (!canvasFullscreenRef.current) return;
-      canvasFullscreenPhaseRef.current = "open";
-      setCanvasFullscreenPhase("open");
-    }, CANVAS_FULLSCREEN_TRANSITION_MS);
-  }, []);
-  const beginCanvasFullscreenClose = useCallback(() => {
-    if (!canvasFullscreenRef.current || canvasFullscreenPhaseRef.current === "closing") return;
-    if (canvasFullscreenTimerRef.current !== undefined) {
-      window.clearTimeout(canvasFullscreenTimerRef.current);
-    }
-    canvasFullscreenPhaseRef.current = "closing";
-    setCanvasFullscreenPhase("closing");
-    canvasFullscreenTimerRef.current = window.setTimeout(() => {
-      canvasFullscreenTimerRef.current = undefined;
+  const fullscreenFrameRef = useMemo(() => canvasFrameRef(notebookAppRef), []);
+  const captureFullscreenReversal = useMotionSettle(
+    fullscreenFrameRef,
+    canvasFullscreenPhase,
+    (settled) => {
+      if (settled === "opening") {
+        if (!canvasFullscreenRef.current) return;
+        canvasFullscreenPhaseRef.current = "open";
+        setCanvasFullscreenPhase("open");
+        return;
+      }
+      canvasFullscreenExitingRef.current = true;
       const app = notebookAppRef.current;
       if (
         typeof document !== "undefined" &&
@@ -456,10 +732,25 @@ export function App() {
         return;
       }
       completeCanvasFullscreen();
-    }, CANVAS_FULLSCREEN_TRANSITION_MS);
-  }, [completeCanvasFullscreen]);
+    },
+    { openDurationMs: MOTION_LAYOUT_MS, closeDurationMs: MOTION_LAYOUT_MS },
+  );
+  const beginCanvasFullscreenOpen = useCallback(() => {
+    if (canvasFullscreenPhaseRef.current === "closing") captureFullscreenReversal();
+    canvasFullscreenExitingRef.current = false;
+    canvasFullscreenPhaseRef.current = "opening";
+    setCanvasFullscreenPhase("opening");
+  }, [captureFullscreenReversal]);
+  const beginCanvasFullscreenClose = useCallback(() => {
+    if (!canvasFullscreenRef.current || canvasFullscreenPhaseRef.current === "closing") return;
+    if (canvasFullscreenPhaseRef.current === "opening") captureFullscreenReversal();
+    canvasFullscreenPhaseRef.current = "closing";
+    setCanvasFullscreenPhase("closing");
+  }, [captureFullscreenReversal]);
   const toggleCanvasFullscreen = useCallback(
     (next: boolean) => {
+      // Fullscreen rescales the canvas, so it must not change under a held pointer.
+      if (canvasGestureActive(notebookAppRef.current)) return;
       if (!next) {
         beginCanvasFullscreenClose();
         return;
@@ -496,7 +787,7 @@ export function App() {
         return;
       }
       if (canvasFullscreenPhaseRef.current === "closing") {
-        if (canvasFullscreenTimerRef.current === undefined) completeCanvasFullscreen();
+        if (canvasFullscreenExitingRef.current) completeCanvasFullscreen();
         return;
       }
       beginCanvasFullscreenClose();
@@ -506,9 +797,6 @@ export function App() {
   }, [beginCanvasFullscreenClose, beginCanvasFullscreenOpen, completeCanvasFullscreen]);
   useEffect(
     () => () => {
-      if (canvasFullscreenTimerRef.current !== undefined) {
-        window.clearTimeout(canvasFullscreenTimerRef.current);
-      }
       if (
         typeof document !== "undefined" &&
         document.fullscreenElement === notebookAppRef.current &&
@@ -519,18 +807,30 @@ export function App() {
     },
     [],
   );
-  const dismissSelectionMenus = useCallback((target?: EventTarget | null) => {
-    const menus = [
+  const appMenus = useCallback(
+    () => [
       fileMenuRef.current,
       sectionSettingsRef.current,
+      recycleBinRef.current,
       lanSharingRef.current,
-      storageDiagnosticsRef.current,
-      hostStopRef.current,
-    ];
-    for (const menu of menus) {
-      dismissAnimatedMenuFromInteraction(menu, target);
-    }
-  }, []);
+      notebookHealthRef.current,
+      saveStagesRef.current,
+    ],
+    [],
+  );
+  const dismissSelectionMenus = useCallback(
+    (target?: EventTarget | null) => {
+      for (const menu of appMenus()) dismissAnimatedMenuFromInteraction(menu, target);
+    },
+    [appMenus],
+  );
+  // Escape inside an app menu closes it before the canvas can treat the key as its own.
+  const handleMenuKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      for (const menu of appMenus()) if (closeAnimatedMenuOnEscape(menu, event)) return;
+    },
+    [appMenus],
+  );
   const handleMenuPointerDown = useCallback(
     (event: PointerEvent<HTMLElement>) => dismissSelectionMenus(event.target),
     [dismissSelectionMenus],
@@ -543,149 +843,15 @@ export function App() {
     [dismissSelectionMenus],
   );
 
-  const applyProfileSettings = useCallback((settings: ProfileSettings) => {
-    setApplicationPreferences({
-      ...settings.application,
-      textScalePercent: readApplicationTextScalePercent(settings.application.textScalePercent),
-    });
-    setDrawingPreferences(settings.drawing);
-    setKeyboardPanSpeedMultiplier(
-      readKeyboardPanSpeedMultiplier(settings.keyboardPanSpeedMultiplier),
-    );
-    setPalmRejection(settings.palmRejection);
-    setProfileDrawingPalettes(normalizeProfileDrawingPalettes(settings.drawingPalettes));
-    setCanvasToolbarHeight(clampCanvasToolbarHeight(settings.toolbarHeight));
-  }, []);
-
-  const currentProfileSettings = useCallback(
-    (): ProfileSettings => ({
-      application: applicationPreferences,
-      drawing: drawingPreferences,
-      keyboardPanSpeedMultiplier,
-      toolbarHeight: canvasToolbarHeight,
-      palmRejection,
-      drawingPalettes: profileDrawingPalettes,
-    }),
-    [
-      applicationPreferences,
-      canvasToolbarHeight,
-      drawingPreferences,
-      keyboardPanSpeedMultiplier,
-      palmRejection,
-      profileDrawingPalettes,
-    ],
-  );
-
-  useEffect(() => {
-    if (authenticatedUsername === undefined && profileCacheHasAuthenticatedUserRef.current) return;
-    saveApplicationPreferences(
-      applicationPreferences,
-      typeof window === "undefined" ? undefined : window.localStorage,
-      authenticatedUsername,
-    );
-    document.documentElement.dataset.theme = applicationPreferences.theme;
-    document.documentElement.style.setProperty(
-      "--app-text-scale",
-      String(
-        readApplicationTextScalePercent(
-          applicationPreferences.textScalePercent ?? DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
-        ) / 100,
-      ),
-    );
-    const favicon = document.querySelector<HTMLLinkElement>("#squillpad-favicon");
-    if (favicon !== null) {
-      favicon.href = "./squillpad-tab-icon.png";
-    }
-  }, [applicationPreferences, authenticatedUsername]);
-
-  useEffect(() => {
-    setCanvasToolbarHeightDraft(String(canvasToolbarHeight));
-  }, [canvasToolbarHeight]);
-
   useEffect(() => {
     setCanvasSelectionCount(0);
     dismissSelectionMenus();
   }, [dismissSelectionMenus, selection.pageId, selection.sectionId]);
 
   useEffect(() => {
-    const storage = typeof window === "undefined" ? undefined : window.localStorage;
-    if (authenticatedUsername === undefined && profileCacheHasAuthenticatedUserRef.current) return;
-    saveDrawingPreferences(drawingPreferences, storage, authenticatedUsername);
-  }, [authenticatedUsername, drawingPreferences]);
-
-  useEffect(() => {
-    if (!profileSettingsReady || authenticatedUsername === undefined || clientReadOnlyRef.current) {
-      return;
-    }
-    let cancelled = false;
-    const settings = currentProfileSettings();
-    profileSettingsSaveQueueRef.current = profileSettingsSaveQueueRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        await withRepositoryOperationRetry(() =>
-          requestJson<{ readonly settings: ProfileSettings }>("/api/profile/settings", {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ settings }),
-          }),
-        );
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    authenticatedUsername,
-    currentProfileSettings,
-    drawingPreferences,
-    palmRejection,
-    profileDrawingPalettes,
-    profileSettingsReady,
-    applicationPreferences,
-    canvasToolbarHeight,
-    keyboardPanSpeedMultiplier,
-  ]);
-
-  useEffect(() => {
     setMarkdownSearchQuery("");
     setMarkdownSearchActiveIndex(0);
   }, [selection.pageId]);
-
-  const applyHierarchy = useCallback((next: NotebookHierarchy) => {
-    setHierarchy(next);
-    setMarkdownBoxAppearance(
-      readMarkdownBoxAppearance(next.notebook.settings.metadata) ?? DEFAULT_MARKDOWN_BOX_APPEARANCE,
-    );
-    setMarkdownColorStyles(
-      readMarkdownColorStyles(next.notebook.settings.metadata) ??
-        EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-    );
-    setLaserPointerSettings(
-      readLaserPointerSettings(next.notebook.settings.metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
-    );
-    setAutosaveIntervalSeconds(
-      readAutosaveIntervalSeconds(next.notebook.settings.metadata) ??
-        DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-    );
-    setSelection((current) => resolveSelection(next, current));
-    setError(undefined);
-  }, []);
-  hierarchyRef.current = hierarchy;
-  const loadCachedPage = useCallback((sectionId: string, pageId: string): Promise<PageData> => {
-    const cached = pagesRef.current[pageId];
-    if (cached !== undefined) return Promise.resolve(cached);
-    const pending = pageFetchesRef.current.get(pageId);
-    if (pending !== undefined) return pending;
-    const request = fetchPage(sectionId, pageId);
-    pageFetchesRef.current.set(pageId, request);
-    const clear = () => {
-      if (pageFetchesRef.current.get(pageId) === request) pageFetchesRef.current.delete(pageId);
-    };
-    void request.then(clear, clear);
-    return request;
-  }, []);
 
   const retryProjectLoad = useCallback(() => {
     setRepositoryOperationRetrying(false);
@@ -697,7 +863,7 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
-    setProfileSettingsReady(false);
+    invalidateProfileSession();
     void fetch("/api/auth/status", { headers: accessHeaders(), cache: "no-store" })
       .then(async (response) => {
         if (response.status === 503) return undefined;
@@ -709,38 +875,14 @@ export function App() {
         if (cancelled || needsCollaboratorLogin) {
           if (!cancelled) {
             setAuthenticationRequired(true);
-            setProfileSettingsReady(false);
+            openProfileSession(undefined);
             setLoading(false);
           }
           return undefined;
         }
         setAuthenticationRequired(false);
         setHostSession(isHostSession(status));
-        setAuthenticatedUsername(status?.username);
-        if (status?.username !== undefined) profileCacheHasAuthenticatedUserRef.current = true;
-        const storage = typeof window === "undefined" ? undefined : window.localStorage;
-        const cachedApplicationPreferences =
-          status?.username === undefined
-            ? undefined
-            : loadProfileApplicationPreferences(storage, status.username);
-        const cachedDrawingPreferences =
-          status?.username === undefined
-            ? undefined
-            : loadProfileDrawingPreferences(storage, status.username);
-        if (status?.profileSettings !== undefined) {
-          applyProfileSettings(status.profileSettings);
-        } else {
-          if (status?.username !== undefined) {
-            setApplicationPreferences(cachedApplicationPreferences!);
-            setDrawingPreferences(cachedDrawingPreferences!);
-          }
-          setPalmRejection(status?.palmRejection ?? false);
-          setProfileDrawingPalettes(normalizeProfileDrawingPalettes(status?.drawingPalettes));
-          setCanvasToolbarHeight(
-            clampCanvasToolbarHeight(status?.toolbarHeight ?? DEFAULT_CANVAS_TOOLBAR_HEIGHT),
-          );
-        }
-        setProfileSettingsReady(status?.profileSettingsAvailable === true);
+        openProfileSession(status);
         return Promise.all([
           fetchHierarchy((attempt, maximumAttempts) => {
             if (cancelled) return;
@@ -771,113 +913,87 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [applyHierarchy, applyProfileSettings, projectLoadAttempt]);
+  }, [applyHierarchy, invalidateProfileSession, openProfileSession, projectLoadAttempt]);
 
+  const { participants: projectPresence, currentMemberId: currentPresenceId } = useProjectEvents({
+    projectId: hierarchy?.notebook.projectId,
+    username: authenticatedUsername,
+    enabled: !loading && !authenticationRequired && !hostingStopped && !clientHostingStopped,
+    onEvent: ({ domains }) => {
+      const affected = domains.filter(
+        (domain) =>
+          domain === "hierarchy" ||
+          domain === "sharing" ||
+          (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
+          domain === "persistence" ||
+          domain === "health" ||
+          (domain === "todo" && selection.todo === true) ||
+          domain === "tags",
+      );
+      if (affected.length === 0) return;
+      setEventRevisions((previous) => {
+        const next = { ...previous };
+        for (const domain of affected) next[domain] = (previous[domain] ?? 0) + 1;
+        return next;
+      });
+    },
+    onHostStopped: handleRemoteHostStopped,
+    onSessionCheck: () => {
+      void requestJson<AuthenticationStatusResponse>("/api/auth/status", { method: "GET" })
+        .then((status) => {
+          if (requiresProfileAuthentication(status)) location.reload();
+        })
+        .catch(() => undefined);
+    },
+  });
+
+  // Project profiles are offered as Kanban card assignees; free text works without them.
+  const [profileNames, setProfileNames] = useState<readonly string[]>([]);
   useEffect(() => {
-    if (!hasHierarchy) return;
+    if (hierarchy?.notebook.projectId === undefined) return;
     let cancelled = false;
-    const refresh = async () => {
-      try {
-        const next = await fetchHierarchy();
-        const current = hierarchyRef.current;
-        if (
-          cancelled ||
-          current === undefined ||
-          JSON.stringify(current) === JSON.stringify(next)
-        ) {
-          return;
-        }
-        applyHierarchy(next);
-      } catch {
-        // A hierarchy refresh failure must not interrupt local notebook editing.
-      }
-    };
-    const timer = window.setInterval(() => void refresh(), 1_000);
+    requestJson<{ profiles: readonly string[] }>("/api/auth/profiles", { method: "GET" })
+      .then(({ profiles }) => {
+        if (!cancelled && Array.isArray(profiles)) setProfileNames(profiles);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [applyHierarchy, hasHierarchy]);
-
-  useEffect(() => {
-    const projectId = hierarchy?.notebook.projectId;
-    const username = authenticatedUsername;
-    const clientId = projectPresenceClientIdRef.current;
-    if (projectId === undefined || username === undefined || clientId === undefined) {
-      setProjectPresence([]);
-      return;
-    }
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const next = await requestJson<ProjectPresenceResponse>("/api/presence", {
-          method: "GET",
-          headers: { [PRESENCE_CLIENT_ID_HEADER]: clientId },
-        });
-        if (!cancelled) setProjectPresence(next.participants);
-      } catch {
-        // Presence is auxiliary; keep the last roster when a heartbeat is unavailable.
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), PROJECT_PRESENCE_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
     };
   }, [authenticatedUsername, hierarchy?.notebook.projectId]);
-
-  useEffect(() => {
-    const navigate = () => {
-      const current = hierarchyRef.current;
-      if (current === undefined) return;
-      if (markdownEditingRef.current) {
-        const route = pageRoute(current.notebook.projectId, selectionRef.current);
-        if (route !== location.hash) history.replaceState(null, "", route);
-        return;
-      }
-      const route = parsePageRoute(location.hash);
-      if (route.projectId === current.notebook.projectId && !containsRoute(current, route)) return;
-      setSelection(resolveSelection(current, route));
-    };
-    window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
-  }, []);
-
-  useEffect(() => {
-    if (hierarchy === undefined) return;
-    const resolved = resolveSelection(hierarchy, selection);
-    try {
-      sessionStorage.setItem(selectionKey(hierarchy.notebook.projectId), JSON.stringify(resolved));
-    } catch {
-      // Restricted tab storage must not interrupt notebook navigation.
-    }
-    const route = pageRoute(hierarchy.notebook.projectId, resolved);
-    if (route !== location.hash) history.replaceState(null, "", route);
-  }, [hierarchy, selection]);
-
-  useEffect(() => {
-    if (hierarchy === undefined) return;
-    let cancelled = false;
-    for (const section of hierarchy.sections) {
-      for (const page of section.pages) {
-        if (pagesRef.current[page.id] !== undefined) continue;
-        void loadCachedPage(section.manifest.id, page.id)
-          .then((next) => {
-            if (cancelled || pagesRef.current[page.id] !== undefined) return;
-            pagesRef.current = { ...pagesRef.current, [page.id]: next };
-            setPages(pagesRef.current);
-            if (clientReadOnlyRef.current) {
-              setReadyPageIds((current) => new Set(current).add(page.id));
-            }
-          })
-          .catch(() => undefined);
-      }
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [hierarchy, loadCachedPage]);
+  const { services: kanbanBoardServices, dialogs: cardTemplateDialogs } = useKanbanCardTemplates({
+    templates: cardTemplates,
+    assignees: profileNames,
+    username: authenticatedUsername,
+    canManage: !clientReadOnly,
+    onSave: saveCardTemplate,
+    onDelete: deleteCardTemplate,
+  });
+  const { pins: pinnedBoards, toggle: toggleHomePin, full: homePinsFull } = homeBoards;
+  const boardServices = useMemo(
+    () => ({
+      ...kanbanBoardServices,
+      ...(selectedPage === undefined || clientReadOnly
+        ? {}
+        : {
+            isPinnedToHome: (boardId: string) =>
+              pinnedBoards.some((pin) => pin.pageId === selectedPage.id && pin.boardId === boardId),
+            toggleHomePin: (boardId: string) => toggleHomePin(selectedPage.id, boardId),
+            homePinsFull,
+          }),
+    }),
+    [kanbanBoardServices, selectedPage, clientReadOnly, pinnedBoards, toggleHomePin, homePinsFull],
+  );
+  const [markdownTemplatesOpen, setMarkdownTemplatesOpen] = useState(false);
+  const selectedPageTitle = selectedPage?.title ?? "";
+  const markdownTemplateServices = useMemo<MarkdownTemplateServices>(
+    () => ({
+      templates: markdownTemplates,
+      pageTitle: selectedPageTitle,
+      ...(clientReadOnly ? {} : { manage: () => setMarkdownTemplatesOpen(true) }),
+    }),
+    [clientReadOnly, markdownTemplates, selectedPageTitle],
+  );
 
   useEffect(() => {
     if (hierarchy === undefined) return;
@@ -901,434 +1017,6 @@ export function App() {
     });
   }, [hierarchy]);
 
-  useEffect(() => {
-    if (hierarchy === undefined || synchronizationGeneration === undefined) return;
-    const projectId = hierarchy.notebook.projectId;
-    const sectionId = selection.sectionId;
-    const pageId = selection.pageId;
-    if (sectionId === undefined || pageId === undefined || livePagesRef.current.has(pageId)) return;
-    if (clientReadOnlyRef.current) return;
-    let cancelled = false;
-    void loadCachedPage(sectionId, pageId)
-      .then((page) => {
-        if (cancelled) return;
-        if (pagesRef.current[pageId] === undefined) {
-          pagesRef.current = { ...pagesRef.current, [pageId]: page };
-          setPages(pagesRef.current);
-        }
-        if (clientReadOnlyRef.current) return;
-        const document = createPageDocument();
-        const publishDocument = () => {
-          try {
-            const content = materializePageDocument(document);
-            const current = pagesRef.current[pageId];
-            if (current === undefined) return;
-            pagesRef.current = {
-              ...pagesRef.current,
-              [pageId]: {
-                ...current,
-                ...content,
-                markdown: {
-                  ...content.markdown,
-                  ...pendingMarkdownRef.current.get(pageId),
-                  ...pendingSynchronizedMarkdownRef.current.get(pageId),
-                },
-              },
-            };
-            setPages(pagesRef.current);
-          } catch {
-            // A remote update is projected only after it forms a complete valid page.
-          }
-        };
-        const disposePageObserver = observePageDocument(document, publishDocument);
-        const client = new PageSyncClient({
-          document,
-          pageId,
-          projectId,
-          serverUrl: synchronizationUrl(),
-          synchronizationGeneration,
-          ...(accessToken === undefined ? {} : { accessToken }),
-        });
-        const disposePresenceObserver = client.subscribePresence((presence) => {
-          const pointers = presence.flatMap((entry) =>
-            parseLaserPointers(entry.state.laser).map((pointer) => ({
-              ...pointer,
-              id: `${entry.clientId}:${pointer.id}`,
-            })),
-          );
-          const geometryPreviews = presence
-            .map((entry) => parseGeometryPreview(entry.state.geometry))
-            .filter((preview): preview is GeometryPreview => preview !== undefined);
-          setLaserPointersByPage((current) => ({ ...current, [pageId]: pointers }));
-          setGeometryPreviewsByPage((current) => ({
-            ...current,
-            [pageId]: geometryPreviews,
-          }));
-        });
-        const disposeObserver = () => {
-          disposePageObserver();
-          disposePresenceObserver();
-        };
-        client.subscribe((status) => {
-          setSyncStatuses((current) => ({ ...current, [pageId]: status }));
-          if (status === "project-reloaded") window.location.reload();
-          if (status === "host-stopped") handleRemoteHostStopped();
-          if (status === "host-disconnected") handleRemoteHostDisconnected();
-          if (status === "synchronized") {
-            handleRemoteHostReconnected();
-            publishDocument();
-            setReadyPageIds((current) => new Set(current).add(pageId));
-          }
-        });
-        void client.persistence?.whenSynced.then(() => {
-          if (!isPageDocumentEmpty(document) || page.canvas.length === 0) {
-            publishDocument();
-            setReadyPageIds((current) => new Set(current).add(pageId));
-          }
-        });
-        livePagesRef.current.set(pageId, { client, document, disposeObserver });
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) setError(errorMessage(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    handleRemoteHostDisconnected,
-    handleRemoteHostReconnected,
-    handleRemoteHostStopped,
-    hierarchy,
-    loadCachedPage,
-    selection.pageId,
-    selection.sectionId,
-    synchronizationGeneration,
-  ]);
-
-  useEffect(() => {
-    const pageId = selection.pageId;
-    if (pageId === undefined) return;
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const status = await requestJson<SynchronizationStatusResponse>("/api/sync/status", {
-          method: "GET",
-        });
-        if (!cancelled) {
-          const next = status.canonical ?? {};
-          setSaveStatuses((current) => (sameSaveStatuses(current, next) ? current : next));
-        }
-      } catch {
-        // Network synchronization status remains available when this auxiliary request fails.
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [selection.pageId]);
-
-  useEffect(() => {
-    if (hierarchy === undefined || !hostSession) {
-      setStorageDiagnostics(undefined);
-      return;
-    }
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const diagnostics = await requestJson<StorageDiagnosticsResponse>(
-          "/api/storage/diagnostics",
-          { method: "GET" },
-        );
-        if (!cancelled) setStorageDiagnostics(diagnostics);
-      } catch {
-        // Storage diagnostics are helpful telemetry and do not block notebook editing.
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 5_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [hierarchy, hostSession]);
-
-  useEffect(
-    () => () => {
-      for (const livePage of livePagesRef.current.values()) {
-        livePage.disposeObserver();
-        livePage.client.destroy();
-        livePage.document.destroy();
-      }
-      markdownPublisherRef.current?.destroy();
-      geometryPublisherRef.current?.destroy();
-      livePagesRef.current.clear();
-    },
-    [],
-  );
-
-  const updatePage = useCallback((pageId: string, update: (page: PageData) => PageData) => {
-    if (clientReadOnlyRef.current) return;
-    const current = pagesRef.current[pageId];
-    if (current === undefined) return;
-    const next = update(current);
-    const livePage = livePagesRef.current.get(pageId);
-    if (livePage === undefined) {
-      pagesRef.current = { ...pagesRef.current, [pageId]: next };
-      setPages(pagesRef.current);
-    } else {
-      const markdownIds = new Set(
-        next.canvas.filter((element) => element.kind === "markdown").map((element) => element.id),
-      );
-      const pending = pendingMarkdownRef.current.get(pageId);
-      if (pending !== undefined) {
-        const remaining = Object.fromEntries(
-          Object.entries(pending).filter(([id]) => !markdownIds.has(id)),
-        );
-        if (Object.keys(remaining).length === 0) pendingMarkdownRef.current.delete(pageId);
-        else pendingMarkdownRef.current.set(pageId, remaining);
-      }
-      replacePageContent(livePage.document, next);
-    }
-  }, []);
-
-  const updateMarkdown = useCallback(
-    (pageId: string, elementId: string, source: string, commit = false) => {
-      if (clientReadOnlyRef.current) return;
-      const livePage = livePagesRef.current.get(pageId);
-      const current = pagesRef.current[pageId];
-      if (current === undefined) return;
-      if (livePage !== undefined) {
-        if (!current.canvas.some((element) => element.id === elementId)) {
-          pendingMarkdownRef.current.set(pageId, {
-            ...pendingMarkdownRef.current.get(pageId),
-            [elementId]: source,
-          });
-        }
-        pendingSynchronizedMarkdownRef.current.set(pageId, {
-          ...pendingSynchronizedMarkdownRef.current.get(pageId),
-          [elementId]: source,
-        });
-        const key = `${pageId}\u0000${elementId}`;
-        const value = { pageId, elementId, source };
-        if (commit) markdownPublisherRef.current?.flush(key, value);
-        else markdownPublisherRef.current?.publish(key, value);
-      }
-      pagesRef.current = {
-        ...pagesRef.current,
-        [pageId]: { ...current, markdown: { ...current.markdown, [elementId]: source } },
-      };
-      setPages(pagesRef.current);
-    },
-    [],
-  );
-
-  const updateLaserPointers = useCallback((pageId: string, pointers: readonly LaserPointer[]) => {
-    if (clientHostingStoppedRef.current) return;
-    const previousPageId = laserPageRef.current;
-    if (previousPageId !== undefined && previousPageId !== pageId) {
-      livePagesRef.current.get(previousPageId)?.client.setPresenceField("laser", undefined);
-    }
-    const client = livePagesRef.current.get(pageId)?.client;
-    if (pointers.length === 0) {
-      client?.setPresenceField("laser", undefined);
-      laserPageRef.current = undefined;
-      return;
-    }
-    client?.setPresenceField("laser", pointers);
-    laserPageRef.current = pageId;
-  }, []);
-
-  const updateGeometryPreview = useCallback(
-    (pageId: string, preview: GeometryPreview | undefined) => {
-      if (clientReadOnlyRef.current) return;
-      if (preview === undefined) {
-        geometryPublisherRef.current?.cancel(pageId);
-        livePagesRef.current.get(pageId)?.client.setPresenceField("geometry", undefined);
-        return;
-      }
-      geometryPublisherRef.current?.publish(pageId, preview);
-    },
-    [],
-  );
-
-  const command = useCallback(
-    async (value: HierarchyCommand, after?: (next: NotebookHierarchy) => void) => {
-      if (clientReadOnlyRef.current) return;
-      setBusy(true);
-      try {
-        const next = await sendCommand(value);
-        if (after === undefined) {
-          applyHierarchy(next);
-        } else {
-          setHierarchy(next);
-          setMarkdownBoxAppearance(
-            readMarkdownBoxAppearance(next.notebook.settings.metadata) ??
-              DEFAULT_MARKDOWN_BOX_APPEARANCE,
-          );
-          setMarkdownColorStyles(
-            readMarkdownColorStyles(next.notebook.settings.metadata) ??
-              EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
-          );
-          setLaserPointerSettings(
-            readLaserPointerSettings(next.notebook.settings.metadata) ??
-              DEFAULT_LASER_POINTER_SETTINGS,
-          );
-          setAutosaveIntervalSeconds(
-            readAutosaveIntervalSeconds(next.notebook.settings.metadata) ??
-              DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
-          );
-          setError(undefined);
-          after(next);
-        }
-      } catch (reason) {
-        setError(errorMessage(reason));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [applyHierarchy],
-  );
-
-  const updateMarkdownBoxAppearance = useCallback(
-    (appearance: MarkdownBoxAppearance) => {
-      if (clientReadOnlyRef.current) return;
-      setMarkdownBoxAppearance(appearance);
-      void command({
-        action: "update-markdown-box-appearance",
-        opacity: appearance.opacity,
-        fontSize: appearance.fontSize,
-      });
-    },
-    [command],
-  );
-
-  const updateMarkdownColorStyles = useCallback(
-    (library: MarkdownColorStyleLibrary) => {
-      if (clientReadOnlyRef.current) return;
-      setMarkdownColorStyles(library);
-      void command({ action: "update-markdown-color-styles", library });
-    },
-    [command],
-  );
-
-  const updateLaserPointerSettings = useCallback(
-    (settings: LaserPointerSettings) => {
-      if (clientReadOnlyRef.current) return;
-      setLaserPointerSettings(settings);
-      void command({
-        action: "update-laser-pointer-settings",
-        decaySeconds: settings.decaySeconds,
-      });
-    },
-    [command],
-  );
-
-  const updateKeyboardPanSpeedMultiplier = useCallback((multiplier: number) => {
-    if (clientReadOnlyRef.current) return;
-    setKeyboardPanSpeedMultiplier(readKeyboardPanSpeedMultiplier(multiplier));
-  }, []);
-
-  const updateAutosaveFrequency = useCallback(
-    (seconds: AutosaveIntervalSeconds) => {
-      if (!hostSessionRef.current || clientReadOnlyRef.current) return;
-      setAutosaveIntervalSeconds(seconds);
-      void command({ action: "update-autosave-frequency", intervalSeconds: seconds });
-    },
-    [command],
-  );
-
-  const saveCurrentPage = useCallback(
-    async (pageId: string) => {
-      if (!hostSessionRef.current || clientReadOnlyRef.current || savingPageId !== undefined) {
-        return;
-      }
-      const key = hierarchyRef.current?.notebook.projectId;
-      if (key === undefined) return;
-      const statusKey = pageStatusKey(key, pageId);
-      setSavingPageId(pageId);
-      try {
-        await requestJson<{ readonly saved: boolean }>("/api/sync/save", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ pageId }),
-        });
-        setSaveStatuses((current) => {
-          const previous = current[statusKey];
-          return {
-            ...current,
-            [statusKey]: {
-              status: "saved",
-              revision: previous?.revision ?? 0,
-              dirty: false,
-            },
-          };
-        });
-      } catch (reason) {
-        setSaveStatuses((current) => {
-          const previous = current[statusKey];
-          return {
-            ...current,
-            [statusKey]: {
-              status: "error",
-              revision: previous?.revision ?? 0,
-              dirty: true,
-              error: errorMessage(reason),
-            },
-          };
-        });
-        setError(errorMessage(reason));
-      } finally {
-        setSavingPageId(undefined);
-      }
-    },
-    [savingPageId],
-  );
-
-  const saveCanvasToolbarHeight = useCallback((height: number) => {
-    if (clientReadOnlyRef.current) return;
-    setCanvasToolbarHeight(height);
-  }, []);
-
-  const updateApplicationTextScalePercent = useCallback((percent: number) => {
-    if (clientReadOnlyRef.current) return;
-    setApplicationPreferences((current) => ({
-      ...current,
-      textScalePercent: readApplicationTextScalePercent(percent),
-    }));
-  }, []);
-
-  const savePalmRejection = useCallback((enabled: boolean) => {
-    if (clientReadOnlyRef.current) return;
-    setPalmRejection(enabled);
-  }, []);
-
-  const saveProfileDrawingPalettes = useCallback((drawingPalettes: ProfileDrawingPalettes) => {
-    if (clientReadOnlyRef.current) return;
-    setProfileDrawingPalettes(drawingPalettes);
-  }, []);
-
-  const clearRuntimeCache = async () => {
-    if (!hostSessionRef.current || clientReadOnlyRef.current) return;
-    setCleaningRuntimeCache(true);
-    try {
-      await requestJson<RuntimeCacheCleanupResponse>("/api/storage/runtime-cache/cleanup", {
-        method: "POST",
-      });
-      setStorageDiagnostics(
-        await requestJson<StorageDiagnosticsResponse>("/api/storage/diagnostics", {
-          method: "GET",
-        }),
-      );
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setCleaningRuntimeCache(false);
-    }
-  };
-
   const stopHosting = async () => {
     setStoppingHost(true);
     setError(undefined);
@@ -1344,22 +1032,23 @@ export function App() {
   const syncNowBeforeStopping = () => {
     const synchronization = repositorySynchronizationRef.current;
     if (synchronization === null) {
-      setError("Synchronization controls are still loading. Try again in a moment.");
+      setError("GitHub snapshots are still loading. Try again in a moment.");
       return;
     }
     synchronization.syncNow();
   };
 
-  const commitCanvasToolbarHeight = () => {
-    if (clientReadOnlyRef.current) return;
-    const rawValue = canvasToolbarHeightDraft.trim();
-    const parsedValue = rawValue.length === 0 ? canvasToolbarHeight : Number(rawValue);
-    const next = Number.isFinite(parsedValue)
-      ? clampCanvasToolbarHeight(parsedValue)
-      : canvasToolbarHeight;
-    setCanvasToolbarHeightDraft(String(next));
-    if (next === canvasToolbarHeight) return;
-    saveCanvasToolbarHeight(next);
+  const appShortcutHandlersRef = useRef<AppShortcutHandlers>({});
+  useAppShortcuts(keyboardShortcuts, appShortcutHandlersRef);
+
+  const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
+  const toggleTheme = () => {
+    const preferences = { ...applicationPreferences, theme: nextTheme } as const;
+    setApplicationPreferences(preferences);
+    if (authenticatedUsername === undefined) {
+      // An explicit signed-out choice also persists after an in-place session revocation.
+      saveApplicationPreferences(preferences, window.localStorage);
+    }
   };
 
   if (loading) {
@@ -1388,12 +1077,19 @@ export function App() {
   }
 
   if (authenticationRequired)
-    return <ConnectionScreen authentication theme={applicationPreferences.theme} />;
+    return (
+      <ConnectionScreen
+        authentication
+        theme={applicationPreferences.theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
 
   if (hierarchy === undefined)
     return (
       <ConnectionScreen
         theme={applicationPreferences.theme}
+        onToggleTheme={toggleTheme}
         {...(error === undefined ? {} : { error })}
         {...(repositoryOperationError
           ? { onRetry: retryProjectLoad, transientOperation: true }
@@ -1401,13 +1097,14 @@ export function App() {
       />
     );
 
-  const selectedSection = hierarchy.sections.find(
-    (section) => section.manifest.id === selection.sectionId,
-  );
-  const selectedPage = selectedSection?.pages.find((page) => page.id === selection.pageId);
   const selectedPageData = selectedPage === undefined ? undefined : pages[selectedPage.id];
   const markdownSearch = searchMarkdown(
-    selectedPageData?.canvas ?? [],
+    selectedPageData?.canvas.filter(
+      (element) =>
+        !selectedPageData.layers?.some(
+          (layer) => !layer.visible && layer.id === layerIdOf(element),
+        ),
+    ) ?? [],
     selectedPageData?.markdown ?? {},
     markdownSearchQuery,
   );
@@ -1462,120 +1159,6 @@ export function App() {
     );
   };
 
-  const createSection = (targetIndex?: number) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    flushSync(() => setBusy(true));
-    const existingIds = new Set(hierarchy.sections.map((section) => section.manifest.id));
-    void command(
-      {
-        action: "create-section",
-        ...(targetIndex === undefined ? {} : { targetIndex }),
-      },
-      (next) => {
-        const created = next.sections.find((section) => !existingIds.has(section.manifest.id));
-        if (created === undefined) return;
-        const firstPageId = created.pages[0]?.id;
-        const nextSelection = {
-          sectionId: created.manifest.id,
-          ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
-        };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        if (firstPageId === undefined) focusEditableTitle("Section title");
-      },
-    );
-  };
-
-  const createPage = (targetIndex?: number) => {
-    if (
-      selectedSection === undefined ||
-      clientReadOnlyRef.current ||
-      busy ||
-      markdownEditingRef.current
-    )
-      return;
-    flushSync(() => setBusy(true));
-    const sectionId = selectedSection.manifest.id;
-    const existingIds = new Set(selectedSection.pages.map((page) => page.id));
-    void command(
-      {
-        action: "create-page",
-        sectionId,
-        ...(targetIndex === undefined ? {} : { targetIndex }),
-      },
-      (next) => {
-        const section = next.sections.find((candidate) => candidate.manifest.id === sectionId);
-        const created = section?.pages.find((page) => !existingIds.has(page.id));
-        if (section === undefined || created === undefined) return;
-        const nextSelection = { sectionId, pageId: created.id };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        focusEditableTitle("Page title");
-      },
-    );
-  };
-
-  const duplicateSection = (sectionId: string, targetIndex: number) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    flushSync(() => setBusy(true));
-    const existingIds = new Set(hierarchy.sections.map((section) => section.manifest.id));
-    void command(
-      { action: "duplicate-section", sourceSectionId: sectionId, targetIndex },
-      (next) => {
-        const duplicated = next.sections.find((section) => !existingIds.has(section.manifest.id));
-        if (duplicated === undefined) return;
-        const firstPageId = duplicated.pages[0]?.id;
-        const nextSelection = {
-          sectionId: duplicated.manifest.id,
-          ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
-        };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        if (firstPageId === undefined) focusEditableTitle("Section title");
-      },
-    );
-  };
-
-  const duplicatePage = (
-    sourceSectionId: string,
-    sourcePageId: string,
-    targetSectionId: string,
-    targetIndex: number,
-  ) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    const target = hierarchy.sections.find((section) => section.manifest.id === targetSectionId);
-    if (target === undefined) return;
-    flushSync(() => setBusy(true));
-    const existingIds = new Set(target.pages.map((page) => page.id));
-    void command(
-      {
-        action: "duplicate-page",
-        sourceSectionId,
-        sourcePageId,
-        targetSectionId,
-        targetIndex,
-      },
-      (next) => {
-        const nextTarget = next.sections.find((section) => section.manifest.id === targetSectionId);
-        const duplicated = nextTarget?.pages.find((page) => !existingIds.has(page.id));
-        if (nextTarget === undefined || duplicated === undefined) return;
-        const nextSelection = { sectionId: targetSectionId, pageId: duplicated.id };
-        setSelection(nextSelection);
-        history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-        focusEditableTitle("Page title");
-      },
-    );
-  };
-
-  const updateSectionColor = (sectionId: string, color: string | undefined) => {
-    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
-    void command({
-      action: "update-section-color",
-      sectionId,
-      ...(color === undefined ? {} : { color }),
-    });
-  };
-
   const requestDeleteSection = (sectionId: string) => {
     if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
     const section = hierarchy.sections.find((candidate) => candidate.manifest.id === sectionId);
@@ -1599,68 +1182,93 @@ export function App() {
   const confirmPendingDeletion = () => {
     const pending = pendingDeletion;
     if (pending === undefined || clientReadOnlyRef.current || busy) return;
-    const value: HierarchyCommand =
-      pending.kind === "section"
-        ? { action: "delete-section", sectionId: pending.sectionId, confirmed: true }
-        : {
-            action: "delete-page",
-            sectionId: pending.sectionId,
-            pageId: pending.pageId,
-            confirmed: true,
-          };
-    void command(value, (next) => {
-      applyHierarchy(next);
-      setPendingDeletion(undefined);
+    const removesCurrentPage =
+      pending.kind === "page"
+        ? pending.pageId === selectedPage?.id
+        : pending.sectionId === selectedSection?.manifest.id;
+    const remove = () => {
+      if (clientReadOnlyRef.current) return;
+      const value: HierarchyCommand =
+        pending.kind === "section"
+          ? { action: "delete-section", sectionId: pending.sectionId, confirmed: true }
+          : {
+              action: "delete-page",
+              sectionId: pending.sectionId,
+              pageId: pending.pageId,
+              confirmed: true,
+            };
+      void command(value, () => {
+        setPendingDeletion(undefined);
+        setRecycleBinRevision((revision) => revision + 1);
+      });
+    };
+    if (removesCurrentPage && canvasRef.current?.confirmLeaveInkRecording(remove) === false) return;
+    remove();
+  };
+
+  /**
+   * Restores a recycle bin item and selects it, or the first page of a restored section. A page
+   * link restoring its target selects the page the link now resolves to instead.
+   */
+  const restoreTrashItem = (item: TrashItem, linkTarget?: string) => {
+    if (clientReadOnlyRef.current || busy || markdownEditingRef.current) return;
+    void command({ action: "restore-trash-item", itemId: item.id }, (next) => {
+      setRecycleBinRevision((revision) => revision + 1);
+      if (linkTarget !== undefined) {
+        setPageLinkPrompt(undefined);
+        const resolution = createPageLinkIndex(next).resolve(linkTarget);
+        if (resolution.status === "resolved") {
+          // The route outranks a plain selection change, so navigate through it.
+          navigateToPage(
+            next.notebook.projectId,
+            resolution.target.sectionId,
+            resolution.target.pageId,
+          );
+          return;
+        }
+      }
+      const section = next.sections.find((candidate) =>
+        item.kind === "section"
+          ? candidate.manifest.id === item.id
+          : candidate.manifest.pageIds.includes(item.id),
+      );
+      if (section === undefined) return;
+      const pageId = item.kind === "page" ? item.id : section.manifest.pageIds[0];
+      if (pageId !== undefined) {
+        // The route outranks a plain selection change, so navigate through it.
+        navigateToPage(next.notebook.projectId, section.manifest.id, pageId);
+        return;
+      }
+      setSelection({ sectionId: section.manifest.id });
     });
   };
 
-  const toggleTheme = () => {
-    setApplicationPreferences((current) => ({
-      ...current,
-      theme: current.theme === "light" ? "dark" : "light",
-    }));
-  };
-  const exportProfileSettings = () => {
-    if (authenticatedUsername === undefined) return;
-    try {
-      downloadExport(
-        `${authenticatedUsername}-squillpad-profile.json`,
-        serializeProfileSettingsExport(currentProfileSettings()),
-        "application/json;charset=utf-8",
-      );
-    } catch (reason) {
-      setError(errorMessage(reason));
+  const restoreLinkedPage = (candidate: TrashedPageLinkTarget) => {
+    const item = pageLinkTrash.find((trashed) => trashed.id === candidate.itemId);
+    if (item !== undefined && pageLinkPrompt !== undefined) {
+      restoreTrashItem(item, pageLinkPrompt.target);
     }
   };
-  const importProfileSettings = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (file === undefined || authenticatedUsername === undefined) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (file.size > PROFILE_SETTINGS_IMPORT_MAX_BYTES) {
-        throw new Error("Profile-settings imports must be 256 KiB or smaller");
-      }
-      const parsed: unknown = JSON.parse(await file.text());
-      if (!isProfileSettingsExport(parsed)) {
-        throw new Error("Choose a valid SquillPad profile-settings export file");
-      }
-      const result = await withRepositoryOperationRetry(() =>
-        requestJson<{ readonly settings: ProfileSettings }>("/api/profile/settings/import", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ export: parsed }),
-        }),
-      );
-      applyProfileSettings(result.settings);
-      setProfileSettingsReady(true);
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(false);
-    }
+
+  const requestPurge = (purge: PendingPurge) => {
+    if (!hostSessionRef.current || clientReadOnlyRef.current || busy) return;
+    setPendingPurge(purge);
   };
+
+  const confirmPendingPurge = () => {
+    const pending = pendingPurge;
+    if (pending === undefined || clientReadOnlyRef.current || busy) return;
+    void command(
+      pending.kind === "item"
+        ? { action: "purge-trash-item", itemId: pending.item.id }
+        : { action: "empty-trash" },
+      () => {
+        setPendingPurge(undefined);
+        setRecycleBinRevision((revision) => revision + 1);
+      },
+    );
+  };
+
   const exportProjectSettings = async () => {
     if (!hostSessionRef.current || clientReadOnlyRef.current) return;
     setBusy(true);
@@ -1670,7 +1278,9 @@ export function App() {
         requestJson<ProjectSettingsExport>("/api/project/settings/export", { method: "GET" }),
       );
       if (!isProjectSettingsExport(exported)) {
-        throw new Error("The host returned invalid project settings");
+        throw new Error(
+          "Could not export project settings: the host sent an unreadable file. Try again.",
+        );
       }
       downloadExport(
         "squillpad-project-settings.json",
@@ -1691,35 +1301,48 @@ export function App() {
     setError(undefined);
     try {
       if (file.size > PROJECT_SETTINGS_IMPORT_MAX_BYTES) {
-        throw new Error("Project-settings imports must be 256 KiB or smaller");
+        throw new Error("Could not import project settings: the file must be 256 KiB or smaller.");
       }
       const parsed: unknown = JSON.parse(await file.text());
       if (!isProjectSettingsExport(parsed)) {
-        throw new Error("Choose a valid SquillPad project-settings export file");
+        throw new Error(
+          "Could not import project settings: choose a file made by Export project settings.",
+        );
       }
-      const next = await withRepositoryOperationRetry(() =>
-        requestJson<NotebookHierarchy>("/api/project/settings/import", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ export: parsed }),
-        }),
-      );
-      applyHierarchy(next);
+      await writeProjectSettings("/api/project/settings/import", "POST", { export: parsed });
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
       setBusy(false);
     }
   };
-  const nextTheme = applicationPreferences.theme === "light" ? "dark" : "light";
-  const logout = async () => {
-    const clientId = projectPresenceClientIdRef.current;
-    if (clientId !== undefined) {
-      await requestJson<ProjectPresenceResponse>("/api/presence", {
-        method: "POST",
-        headers: { [PRESENCE_CLIENT_ID_HEADER]: clientId },
-      }).catch(() => undefined);
+  const updatePasswordsRequired = async (passwordsRequired: boolean) => {
+    if (!hostSessionRef.current || clientReadOnlyRef.current) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await writeProjectSettings("/api/project/settings/passwords", "PUT", { passwordsRequired });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
     }
+  };
+  function writeProjectSettings(url: string, method: "POST" | "PUT", settings: object) {
+    return mutateHierarchy((isCurrent) =>
+      withRepositoryOperationRetry(() => {
+        if (!isCurrent() || clientReadOnlyRef.current) return Promise.resolve(undefined);
+        return requestJson<NotebookHierarchy>(url, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(settings),
+        });
+      }),
+    );
+  }
+  const logout = async () => {
+    invalidateProfileSession();
+    if (hierarchy !== undefined) await clearNotebookPageContent(hierarchy.notebook.projectId);
     await fetch("/api/auth/logout", { method: "POST", headers: accessHeaders() }).catch(
       () => undefined,
     );
@@ -1727,6 +1350,45 @@ export function App() {
   };
   const navigationDisabled = busy || markdownEditing;
   const mutationDisabled = navigationDisabled || clientReadOnly;
+  const openHome = () => {
+    if (hierarchy !== undefined && !markdownEditingRef.current) {
+      navigateToHome(hierarchy.notebook.projectId);
+    }
+  };
+  const openDashboardPage = (sectionId: string, pageId: string) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    pendingElementRevealRef.current = undefined;
+    navigateToPage(hierarchy.notebook.projectId, sectionId, pageId);
+  };
+  const revealHealthProblem = (target: HealthRevealTarget) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    if (target.elementId === undefined) {
+      pendingElementRevealRef.current = undefined;
+    } else if (selectedPage?.id === target.pageId && selectedPageReady) {
+      canvasRef.current?.centerElement(target.elementId, target.cardId);
+      return;
+    } else {
+      pendingElementRevealRef.current = {
+        pageId: target.pageId,
+        objectId: target.elementId,
+        ...(target.cardId === undefined ? {} : { cardId: target.cardId }),
+      };
+    }
+    navigateToPage(hierarchy.notebook.projectId, target.sectionId, target.pageId);
+  };
+  const openDashboardCard = (
+    sectionId: string,
+    pageId: string,
+    boardId: string,
+    cardId?: string,
+  ) => {
+    revealHealthProblem({
+      sectionId,
+      pageId,
+      elementId: boardId,
+      ...(cardId === undefined ? {} : { cardId }),
+    });
+  };
   const selectedSaveSnapshot =
     selectedPage === undefined
       ? undefined
@@ -1740,21 +1402,52 @@ export function App() {
   const manualSaveActive =
     lanSharingEnabled === false && selectedSaveDirty && !selectedPageIsSaving;
   const selectedSaveLabel = manualSaveActive
-    ? "Save now"
+    ? selectedSaveStatus === "error"
+      ? "Retry save"
+      : "Save now"
     : saveStatusLabel(selectedSaveStatus, selectedSaveDirty);
-  const selectedSyncStatus = synchronizationStatusForSharing(
-    syncStatuses[selectedPage?.id ?? ""] ?? "connecting",
-    lanSharingEnabled,
-  );
-  const selectedSaveTooltip = saveStatusTooltip(
+  const selectedSyncStatus = syncStatuses[selectedPage?.id ?? ""] ?? "connecting";
+  const saveTooltip = saveStatusTooltip(
     selectedSaveStatus,
     selectedSaveDirty,
     lanSharingEnabled,
     manualSaveActive,
   );
-  const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus);
+  const selectedSaveTooltip =
+    manualSaveActive && selectedSaveSnapshot?.error
+      ? `${selectedSaveSnapshot.error}\n${saveTooltip}`
+      : saveTooltip;
+  const selectedSyncTooltip = synchronizationStatusTooltip(selectedSyncStatus, lanSharingEnabled);
+  const stepSelectedPage = (step: -1 | 1) => {
+    if (selectedSection === undefined || selectedPage === undefined) return false;
+    if (navigationDisabled) return true;
+    const filter = isPageHidden(selectedSection, selectedPage) ? "archived" : "active";
+    const pages = listedPages(selectedSection, filter);
+    const index = pages.findIndex((page) => page.id === selectedPage.id);
+    const next = index < 0 ? undefined : pages[index + step];
+    if (next !== undefined) navigateToSelectedSectionPage(next.id);
+    return true;
+  };
+  appShortcutHandlersRef.current = {
+    "page.save": () => {
+      if (selectedPage === undefined) return false;
+      // The browser's own Save page dialog never applies inside a notebook page.
+      if (manualSaveActive && hostSession && !clientReadOnly) void saveCurrentPage(selectedPage.id);
+      return true;
+    },
+    "view.fullscreen": () => {
+      if (selectedPage === undefined) return false;
+      toggleCanvasFullscreen(!canvasFullscreen);
+      return true;
+    },
+    "view.sidebar": () => toggleNavigation(),
+    "navigation.home": () => openHome(),
+    "navigation.previousPage": () => stepSelectedPage(-1),
+    "navigation.nextPage": () => stepSelectedPage(1),
+    "navigation.tagBack": () => canvasTags.goBack(),
+  };
 
-  return (
+  const notebookApp = (
     <main
       ref={notebookAppRef}
       className={`notebook-app ${canvasFullscreen ? "is-canvas-fullscreen" : ""}`}
@@ -1762,6 +1455,7 @@ export function App() {
       data-fullscreen-phase={canvasFullscreenPhase}
       onPointerDownCapture={handleMenuPointerDown}
       onFocusCapture={(event) => dismissSelectionMenus(event.target)}
+      onKeyDown={handleMenuKeyDown}
     >
       <AppChrome
         theme={applicationPreferences.theme}
@@ -1769,30 +1463,39 @@ export function App() {
         projectTitleDisabled={mutationDisabled}
         onProjectTitleCommit={(title) => void command({ action: "rename-project", title })}
         projectPresence={projectPresence}
-        currentPresenceId={projectPresenceClientIdRef.current}
+        currentPresenceId={currentPresenceId}
         selectedPageId={selectedPage?.id}
         busy={busy}
         selectedSaveLabel={selectedSaveLabel}
         selectedSaveStatus={selectedSaveStatus}
         selectedSaveDirty={selectedSaveDirty}
-        selectedPageIsSaving={selectedPageIsSaving}
+        saveInProgress={savingPageId !== undefined}
         selectedSyncStatus={selectedSyncStatus}
         selectedSaveTooltip={selectedSaveTooltip}
         selectedSyncTooltip={selectedSyncTooltip}
+        selectedSectionId={selectedSection?.manifest.id}
+        selectedSaveProgress={
+          selectedPage === undefined ? undefined : saveProgressByPage[selectedPage.id]
+        }
+        selectedSaveError={selectedSaveSnapshot?.error}
+        browserOnlyChanges={browserOnlyChanges}
+        saveStagesRef={saveStagesRef}
+        snapshotRefreshKey={snapshotRefreshKey}
+        onSnapshotOperationSettled={() => setSnapshotRefreshKey((key) => key + 1)}
         lanSharingEnabled={lanSharingEnabled}
         hostSession={hostSession}
         clientReadOnly={clientReadOnly}
         saveCurrentPage={saveCurrentPage}
         lanSharingRef={lanSharingRef}
+        sharingRevision={eventRevisions.sharing}
         onLanSharingEnabledChange={setLanSharingEnabled}
-        storageDiagnosticsRef={storageDiagnosticsRef}
-        storageDiagnostics={storageDiagnostics}
-        cleaningRuntimeCache={cleaningRuntimeCache}
-        onClearRuntimeCache={() => void clearRuntimeCache()}
+        notebookHealthRef={notebookHealthRef}
+        notebookHealthAvailable={hierarchy !== undefined}
+        notebookHealthRevision={eventRevisions.health}
+        onRevealHealthProblem={revealHealthProblem}
         repositorySynchronizationRef={repositorySynchronizationRef}
         authenticatedUsername={authenticatedUsername}
         onLogout={() => void logout()}
-        hostStopRef={hostStopRef}
         stoppingHost={stoppingHost}
         onStopHosting={() => void stopHosting()}
         onSyncNowBeforeStopping={syncNowBeforeStopping}
@@ -1801,43 +1504,77 @@ export function App() {
         clientHostingStopped={clientHostingStopped}
         hostStoppedNotificationOpen={hostStoppedNotificationOpen}
         onDismissHostStoppedNotification={() => setHostStoppedNotificationOpen(false)}
+        operationFailure={operationFailure}
+        onRetryOperation={retryCanvasOperation}
+        onDismissOperationFailure={dismissCanvasOperationFailure}
       />
       <AppNavigation
         hierarchy={hierarchy}
         selectedSection={selectedSection}
         selectedPage={selectedPage}
         navigationOpen={navigationOpen}
+        navigationToggleRef={navigationToggleRef}
+        onToggleNavigation={toggleNavigation}
         mutationDisabled={mutationDisabled}
         navigationDisabled={navigationDisabled}
         theme={applicationPreferences.theme}
+        pageShortcuts={pageShortcuts}
+        homeActive={selectedPage === undefined && selection.todo !== true}
+        todoActive={selection.todo === true}
+        todoAvailable={authenticatedUsername !== undefined && !clientReadOnly}
+        onOpenTodo={() => navigateToTodo(hierarchy.notebook.projectId)}
+        onOpenHome={openHome}
+        recycleBin={{
+          detailsRef: recycleBinRef,
+          hierarchy,
+          revision: recycleBinRevision,
+          disabled: mutationDisabled,
+          onRestore: (item) => restoreTrashItem(item),
+          onRequestPurge: (item) => requestPurge({ kind: "item", item }),
+          onRequestEmpty: (count) => requestPurge({ kind: "empty", count }),
+        }}
         settings={{
           detailsRef: sectionSettingsRef,
           markdownBoxAppearance,
-          textScalePercent: applicationPreferences.textScalePercent,
           laserPointerSettings,
           keyboardPanSpeedMultiplier,
           autosaveIntervalSeconds,
+          efficiencyMode,
           drawingPreferences,
           palmRejection,
           canvasToolbarHeightDraft,
           authenticatedUsername,
+          applicationTheme: applicationPreferences.theme,
           applicationPageBackground: applicationPreferences.pageBackground,
           hostSession,
+          lanHostingEnabled: readLanHostingEnabled(hierarchy.notebook.settings.metadata),
+          passwordsRequired: readPasswordsRequired(hierarchy.notebook.settings.metadata),
           clientReadOnly,
           busy,
           profileSettingsImportRef,
           projectSettingsImportRef,
           onMarkdownBoxAppearanceChange: updateMarkdownBoxAppearance,
-          onTextScalePercentChange: updateApplicationTextScalePercent,
           onLaserPointerSettingsChange: updateLaserPointerSettings,
           onKeyboardPanSpeedMultiplierChange: updateKeyboardPanSpeedMultiplier,
           onAutosaveIntervalChange: updateAutosaveFrequency,
+          onEfficiencyModeChange: updateEfficiencyMode,
           onPenDrawsTouchNavigatesChange: (enabled) => {
             if (clientReadOnlyRef.current) return;
             setDrawingPreferences((current) => ({
               ...current,
               penDrawsTouchNavigates: enabled,
             }));
+          },
+          onRadialToolbarEnabledChange: (enabled) => {
+            if (clientReadOnlyRef.current) return;
+            setDrawingPreferences((current) => ({
+              ...current,
+              radialToolbarEnabled: enabled,
+            }));
+          },
+          onLeftHandedModeChange: (enabled) => {
+            if (clientReadOnlyRef.current) return;
+            setDrawingPreferences((current) => ({ ...current, leftHandedMode: enabled }));
           },
           onPalmRejectionChange: savePalmRejection,
           onCanvasToolbarHeightDraftChange: setCanvasToolbarHeightDraft,
@@ -1848,9 +1585,16 @@ export function App() {
           onImportProfileSettings: (event) => void importProfileSettings(event),
           onExportProjectSettings: () => void exportProjectSettings(),
           onImportProjectSettings: (event) => void importProjectSettings(event),
+          onLanHostingEnabledChange: (enabled) => {
+            if (hostSessionRef.current) void command({ action: "update-lan-hosting", enabled });
+          },
+          onPasswordsRequiredChange: (required) => void updatePasswordsRequired(required),
+          onOpenKeyboardShortcuts: () => setKeyboardShortcutsOpen(true),
         }}
         onCreateSection={createSection}
         onCreatePage={createPage}
+        onCreateBoundedPage={openBoundedPageDialog}
+        onCreatePageFromTemplate={chooseTemplateForNewPage}
         onRenameSection={(title) =>
           void command({
             action: "rename-section",
@@ -1859,208 +1603,351 @@ export function App() {
           })
         }
         onSectionColorChange={updateSectionColor}
+        onSetIcon={setIcon}
+        onEditPageKey={(sectionId, pageId) => setPageKeyTarget({ sectionId, pageId })}
+        onSetArchived={setArchived}
         onDeleteSection={requestDeleteSection}
-        onReorderSection={(fromIndex, toIndex) => {
-          if (mutationDisabled || fromIndex === toIndex) return;
-          void command({
-            action: "reorder-sections",
-            sectionIds: moveItem(hierarchy.notebook.sectionIds, fromIndex, toIndex),
-          });
-        }}
-        onNavigateToPage={(pageId) => {
-          if (selectedSection !== undefined) {
-            navigateToPage(hierarchy.notebook.projectId, selectedSection.manifest.id, pageId);
-          }
-        }}
-        onReorderPage={(fromIndex, toIndex) => {
-          if (selectedSection === undefined || mutationDisabled || fromIndex === toIndex) return;
-          void command({
-            action: "reorder-pages",
-            sectionId: selectedSection.manifest.id,
-            pageIds: moveItem(selectedSection.manifest.pageIds, fromIndex, toIndex),
-          });
-        }}
-        onMovePage={(sourceSectionId, pageId, targetSectionId) => {
-          if (mutationDisabled || sourceSectionId === targetSectionId) return;
-          const sourceSection = hierarchy.sections.find(
-            (section) => section.manifest.id === sourceSectionId,
-          );
-          if (sourceSection?.pages.some((page) => page.id === pageId) !== true) return;
-          void command(
-            {
-              action: "move-page",
-              sourceSectionId,
-              targetSectionId,
-              pageId,
-            },
-            (next) => {
-              const targetSection = next.sections.find(
-                (section) => section.manifest.id === targetSectionId,
-              );
-              if (targetSection?.pages.some((page) => page.id === pageId) !== true) return;
-              const nextSelection = { sectionId: targetSectionId, pageId };
-              setSelection(nextSelection);
-              history.replaceState(null, "", pageRoute(next.notebook.projectId, nextSelection));
-            },
-          );
-        }}
+        onReorderSection={reorderSection}
+        onNavigateToPage={navigateToSelectedSectionPage}
+        onReorderPage={reorderPage}
+        onMovePage={movePage}
         onPasteSection={(sourceSectionId, targetIndex) =>
-          duplicateSection(sourceSectionId, targetIndex)
+          duplicateSection(sourceSectionId, targetIndex, receiveLiveEdits)
         }
-        onDuplicateSection={(sectionId, targetIndex) => duplicateSection(sectionId, targetIndex)}
+        onDuplicateSection={(sectionId, targetIndex) =>
+          duplicateSection(sectionId, targetIndex, receiveLiveEdits)
+        }
         onPastePage={(sourceSectionId, sourcePageId, targetSectionId, targetIndex) =>
-          duplicatePage(sourceSectionId, sourcePageId, targetSectionId, targetIndex)
+          duplicatePage(
+            sourceSectionId,
+            sourcePageId,
+            targetSectionId,
+            targetIndex,
+            receiveLiveEdits,
+          )
         }
         onDuplicatePage={(sectionId, pageId, targetIndex) =>
-          duplicatePage(sectionId, pageId, sectionId, targetIndex)
+          duplicatePage(sectionId, pageId, sectionId, targetIndex, receiveLiveEdits)
         }
         onDeletePage={requestDeletePage}
         onSelectionChange={setSelection}
+        navigationOverlay={navigationOverlay}
         onCloseNavigation={closeNavigation}
-        onOpenNavigation={() => setNavigationOpen(true)}
-        navigationFloatingToggleRef={navigationFloatingToggleRef}
         nextTheme={nextTheme}
         onToggleTheme={toggleTheme}
       >
-        <PageWorkspace
-          selectedSection={selectedSection}
-          selectedPage={selectedPage}
-          selectedPageData={selectedPageData}
-          pages={pages}
-          pictureInPictures={pictureInPictures}
-          session={canvasSessionRef.current}
-          pageReady={selectedPage !== undefined && readyPageIds.has(selectedPage.id)}
-          mutationDisabled={mutationDisabled}
-          busy={busy}
-          clientReadOnly={clientReadOnly}
-          pageBackground={applicationPreferences.pageBackground}
-          theme={applicationPreferences.theme}
-          canvasFullscreen={canvasFullscreen}
-          canvasToolbarHeight={canvasToolbarHeight}
-          exportRegionMode={exportRegionMode}
-          canvasSelectionCount={canvasSelectionCount}
-          laserPointerDecaySeconds={laserPointerSettings.decaySeconds}
-          keyboardPanSpeedMultiplier={keyboardPanSpeedMultiplier}
-          drawingPreferences={drawingPreferences}
-          palmRejection={palmRejection}
-          profileDrawingPalettes={profileDrawingPalettes}
-          markdownSearchQuery={markdownSearchQuery}
-          markdownSearchActiveIndex={markdownSearchActiveIndex}
-          markdownSearchInputRef={markdownSearchInputRef}
-          markdownBoxAppearance={markdownBoxAppearance}
-          markdownColorStyles={markdownColorStyles}
-          geometryPreviews={geometryPreviewsByPage[selectedPage?.id ?? ""] ?? []}
-          laserPointers={laserPointersByPage[selectedPage?.id ?? ""] ?? []}
-          canvasRef={canvasRef}
-          fileMenuRef={fileMenuRef}
-          onPageTitleCommit={(title) => {
-            if (selectedSection === undefined || selectedPage === undefined) return;
-            void command({
-              action: "rename-page",
-              sectionId: selectedSection.manifest.id,
-              pageId: selectedPage.id,
-              title,
-            });
-          }}
-          onMarkdownSearchQueryChange={(query) => {
-            setMarkdownSearchQuery(query);
-            setMarkdownSearchActiveIndex(0);
-          }}
-          onMarkdownSearchActiveIndexChange={setMarkdownSearchActiveIndex}
-          onMoveMarkdownSearch={moveMarkdownSearch}
-          onExportRegionModeChange={setExportRegionMode}
-          onFullscreenChange={toggleCanvasFullscreen}
-          onSelectionChange={handleCanvasSelectionChange}
-          onPictureInPictureCapture={createPictureInPicture}
-          onPictureInPictureActivate={activatePictureInPicture}
-          onPictureInPictureChange={changePictureInPicture}
-          onPictureInPictureClose={(id) =>
-            setPictureInPictures((current) => current.filter((view) => view.id !== id))
-          }
-          onDrawingPreferencesChange={setDrawingPreferences}
-          onProfileDrawingPalettesChange={saveProfileDrawingPalettes}
-          onMarkdownColorStylesChange={updateMarkdownColorStyles}
-          onMarkdownEditingChange={handleMarkdownEditingChange}
-          onGeometryPreviewChange={(preview) => {
-            if (selectedPage !== undefined) updateGeometryPreview(selectedPage.id, preview);
-          }}
-          onLaserPointerChange={(pointers) => {
-            if (selectedPage !== undefined) updateLaserPointers(selectedPage.id, pointers);
-          }}
-          onElementsChange={(elements) => {
-            if (selectedPage === undefined) return;
-            updatePage(selectedPage.id, (page) => {
-              const markdownIds = new Set(
-                elements
-                  .filter((element) => element.kind === "markdown")
-                  .map((element) => element.id),
-              );
-              const markdown = Object.fromEntries(
-                [...markdownIds].map((id) => [id, page.markdown[id] ?? ""]),
-              );
-              return { ...page, canvas: elements, markdown };
-            });
-          }}
-          onMarkdownSourceChange={(elementId, source) => {
-            if (selectedPage !== undefined) updateMarkdown(selectedPage.id, elementId, source);
-          }}
-          onMarkdownCommit={(elementId, source) => {
-            if (selectedPage !== undefined)
-              updateMarkdown(selectedPage.id, elementId, source, true);
-          }}
-          loadImageAsset={(asset) =>
-            selectedSection === undefined || selectedPage === undefined
-              ? Promise.reject(new Error("Page is unavailable"))
-              : fetchImageAsset(selectedSection.manifest.id, selectedPage.id, asset)
-          }
-          saveImageAsset={(blob) =>
-            selectedSection === undefined || selectedPage === undefined
-              ? Promise.reject(new Error("Page is unavailable"))
-              : uploadImageAsset(selectedSection.manifest.id, selectedPage.id, blob)
-          }
-          loadPictureInPictureImageAsset={(sectionId, pageId, asset) =>
-            fetchImageAsset(sectionId, pageId, asset)
-          }
-        />
+        <PageLinkContext.Provider value={pageLinkServices}>
+          <TagRegistryContext.Provider value={tagRegistry}>
+            <CanvasTagContext.Provider value={canvasTags.services}>
+              <KanbanBoardContext.Provider value={boardServices}>
+                <MarkdownTemplateContext.Provider value={markdownTemplateServices}>
+                  {selection.todo === true ? (
+                    <TagReferenceContext.Provider value={todoTagReferences}>
+                      <TodoWorkspace
+                        key={`${hierarchy.notebook.projectId}:${authenticatedUsername ?? ""}`}
+                        username={authenticatedUsername}
+                        disabled={clientReadOnly}
+                        refreshRevision={eventRevisions.todo}
+                      />
+                    </TagReferenceContext.Provider>
+                  ) : selectedPage === undefined ? (
+                    <NotebookHome
+                      hierarchy={hierarchy}
+                      selectedSection={selectedSection}
+                      favorites={pageShortcuts.favorites}
+                      recent={pageShortcuts.recent}
+                      dashboard={dashboard}
+                      creationDisabled={mutationDisabled}
+                      navigationDisabled={navigationDisabled}
+                      homeBoards={homeBoards}
+                      onCreatePage={() => createPage()}
+                      onCreateBoundedPage={openBoundedPageDialog}
+                      onCreatePageFromTemplate={chooseTemplateForNewPage}
+                      onCreateSection={() => createSection()}
+                      onOpenPage={openDashboardPage}
+                      onOpenCard={openDashboardCard}
+                    />
+                  ) : (
+                    <PageWorkspace
+                      selectedSection={selectedSection}
+                      selectedPage={selectedPage}
+                      selectedPageData={selectedPageData}
+                      pages={pages}
+                      pictureInPictures={pictureInPictures}
+                      session={canvasSessionRef.current}
+                      pageReady={selectedPageReady}
+                      pageUnavailable={
+                        selectedPage !== undefined &&
+                        selectedPageData === undefined &&
+                        unavailablePageIds.has(selectedPage.id)
+                      }
+                      mutationDisabled={mutationDisabled}
+                      busy={busy}
+                      clientReadOnly={clientReadOnly}
+                      pageFavorite={
+                        selectedPage !== undefined && pageShortcuts.isFavorite(selectedPage.id)
+                      }
+                      favoriteDisabled={pageShortcuts.favoritesDisabled}
+                      onToggleFavorite={() => {
+                        if (selectedPage !== undefined)
+                          pageShortcuts.toggleFavorite(selectedPage.id);
+                      }}
+                      pageBackground={applicationPreferences.pageBackground}
+                      theme={applicationPreferences.theme}
+                      canvasFullscreen={canvasFullscreen}
+                      canvasToolbarHeight={canvasToolbarHeight}
+                      exportRegionMode={exportRegionMode}
+                      canvasSelectionCount={canvasSelectionCount}
+                      laserPointerDecaySeconds={laserPointerSettings.decaySeconds}
+                      keyboardPanSpeedMultiplier={keyboardPanSpeedMultiplier}
+                      drawingPreferences={drawingPreferences}
+                      palmRejection={palmRejection}
+                      profileDrawingPalettes={profileDrawingPalettes}
+                      markdownSearchQuery={markdownSearchQuery}
+                      markdownSearchActiveIndex={markdownSearchActiveIndex}
+                      markdownSearch={markdownSearch}
+                      markdownSearchInputRef={markdownSearchInputRef}
+                      markdownBoxAppearance={markdownBoxAppearance}
+                      markdownColorStyles={markdownColorStyles}
+                      geometryPreviews={geometryPreviewsByPage[selectedPage?.id ?? ""] ?? []}
+                      laserPointers={laserPointersByPage[selectedPage?.id ?? ""] ?? []}
+                      canvasRef={canvasRef}
+                      initialCanvasView={
+                        suspendedCanvasView?.pageId === selectedPage?.id
+                          ? suspendedCanvasView?.view
+                          : undefined
+                      }
+                      fileMenuRef={fileMenuRef}
+                      onPageTitleCommit={(title) => {
+                        if (selectedSection === undefined || selectedPage === undefined) return;
+                        void command({
+                          action: "rename-page",
+                          sectionId: selectedSection.manifest.id,
+                          pageId: selectedPage.id,
+                          title,
+                        });
+                      }}
+                      onMarkdownSearchQueryChange={(query) => {
+                        setMarkdownSearchQuery(query);
+                        setMarkdownSearchActiveIndex(0);
+                      }}
+                      onMarkdownSearchActiveIndexChange={setMarkdownSearchActiveIndex}
+                      onMoveMarkdownSearch={moveMarkdownSearch}
+                      onExportRegionModeChange={setExportRegionMode}
+                      onFullscreenChange={toggleCanvasFullscreen}
+                      onSelectionChange={handleCanvasSelectionChange}
+                      onPictureInPictureCapture={createPictureInPicture}
+                      onPictureInPictureActivate={activatePictureInPicture}
+                      onPictureInPictureChange={changePictureInPicture}
+                      onPictureInPictureClose={(id) =>
+                        setPictureInPictures((current) => current.filter((view) => view.id !== id))
+                      }
+                      onDrawingPreferencesChange={setDrawingPreferences}
+                      onProfileDrawingPalettesChange={saveProfileDrawingPalettes}
+                      onMarkdownColorStylesChange={updateMarkdownColorStyles}
+                      onMarkdownEditingChange={handleMarkdownEditingChange}
+                      onGeometryPreviewChange={(preview) => {
+                        if (selectedPage !== undefined)
+                          updateGeometryPreview(selectedPage.id, preview);
+                      }}
+                      onLaserPointerChange={(pointers) => {
+                        if (selectedPage !== undefined)
+                          updateLaserPointers(selectedPage.id, pointers);
+                      }}
+                      onElementsChange={(elements, layers, change) => {
+                        if (selectedPage === undefined) return;
+                        updatePage(
+                          selectedPage.id,
+                          (page) => {
+                            const markdown = Object.fromEntries(
+                              markdownSourceIds(elements).map((id) => [
+                                id,
+                                page.markdown[id] ?? "",
+                              ]),
+                            );
+                            return {
+                              ...page,
+                              ...(layers ? { layers } : {}),
+                              canvas: elements,
+                              markdown,
+                            };
+                          },
+                          change,
+                        );
+                      }}
+                      onMarkdownSourceChange={(elementId, source) => {
+                        if (selectedPage !== undefined)
+                          updateMarkdown(selectedPage.id, elementId, source);
+                      }}
+                      onMarkdownCommit={(elementId, source) => {
+                        if (selectedPage !== undefined)
+                          updateMarkdown(selectedPage.id, elementId, source, true);
+                      }}
+                      loadImageAsset={(asset) =>
+                        selectedSection === undefined || selectedPage === undefined
+                          ? Promise.reject(new Error("Page is unavailable"))
+                          : fetchImageAsset(selectedSection.manifest.id, selectedPage.id, asset)
+                      }
+                      saveImageAsset={(blob) =>
+                        selectedSection === undefined || selectedPage === undefined
+                          ? Promise.reject(new Error("Page is unavailable"))
+                          : uploadImageAsset(selectedSection.manifest.id, selectedPage.id, blob)
+                      }
+                      restoreImageAssets={(assets) =>
+                        selectedSection === undefined || selectedPage === undefined
+                          ? Promise.reject(new Error("Page is unavailable"))
+                          : restoreImageAssets(selectedSection.manifest.id, selectedPage.id, assets)
+                      }
+                      loadPictureInPictureImageAsset={(sectionId, pageId, asset) =>
+                        fetchImageAsset(sectionId, pageId, asset)
+                      }
+                      onOperationError={handleCanvasOperationError}
+                      templates={templateServices}
+                      stamps={stampServices}
+                      onSavePageAsTemplate={() => {
+                        const target = templateTargetRef.current;
+                        if (target === undefined || selectedPageData === undefined) return;
+                        setTemplateRequest({
+                          kind: "save",
+                          defaultName: target.title,
+                          content: {
+                            scope: "page",
+                            ...(selectedPageData.layers === undefined
+                              ? {}
+                              : { layers: selectedPageData.layers }),
+                            canvas: selectedPageData.canvas,
+                            markdown: selectedPageData.markdown,
+                            source: { sectionId: target.sectionId, pageId: target.pageId },
+                          },
+                        });
+                      }}
+                    />
+                  )}
+                </MarkdownTemplateContext.Provider>
+              </KanbanBoardContext.Provider>
+            </CanvasTagContext.Provider>
+          </TagRegistryContext.Provider>
+        </PageLinkContext.Provider>
       </AppNavigation>
+      <TagRegistryContext.Provider value={tagRegistry}>
+        {canvasTags.dialogs}
+      </TagRegistryContext.Provider>
+      <PageKeyDialog
+        open={pageKeyPage !== undefined && !clientReadOnly}
+        pageTitle={shownPageKeyPage?.page.title ?? ""}
+        pageKey={shownPageKeyPage?.pageKey}
+        takenKeys={shownPageKeyPage?.takenKeys ?? EMPTY_KEYS}
+        disabled={mutationDisabled}
+        onCancel={() => setPageKeyTarget(undefined)}
+        onSubmit={async (pageKey) => {
+          if (pageKeyTarget === undefined) return;
+          const failures = await setPageKey(pageKeyTarget.sectionId, pageKeyTarget.pageId, pageKey);
+          setPageKeyTarget(undefined);
+          if (failures !== undefined) reportTagRewriteFailures(failures);
+        }}
+      />
+      <BoundedPageDialog
+        open={
+          boundedPageSection !== undefined && boundedPageSection === selectedSection?.manifest.id
+        }
+        disabled={mutationDisabled}
+        onCancel={() => setBoundedPageSection(undefined)}
+        onCreate={(preset) => {
+          setBoundedPageSection(undefined);
+          if (mutationDisabled || boundedPageSection !== selectedSection?.manifest.id) return;
+          if (navigationOverlay) closeNavigation({ restoreFocus: false });
+          createPage(undefined, preset);
+        }}
+      />
+      <TemplateDialog
+        request={templateRequest}
+        theme={applicationPreferences.theme}
+        readOnly={clientReadOnly}
+        onClose={() => setTemplateRequest(undefined)}
+      />
+      <PageLinkDialog
+        prompt={pageLinkPrompt}
+        restoreDisabled={mutationDisabled}
+        busy={busy}
+        onOpenPage={openLinkedPage}
+        onRestore={restoreLinkedPage}
+        onClose={() => setPageLinkPrompt(undefined)}
+      />
+      {cardTemplateDialogs}
+      <MarkdownTemplatesDialog
+        open={markdownTemplatesOpen && !clientReadOnly}
+        templates={markdownTemplates}
+        onSave={saveMarkdownTemplate}
+        onDelete={deleteMarkdownTemplate}
+        onClose={() => setMarkdownTemplatesOpen(false)}
+      />
       <ConfirmationDialog
         open={pendingDeletion !== undefined}
         title={pendingDeletion?.kind === "section" ? "Delete section?" : "Delete page?"}
         description={
           pendingDeletion?.kind === "section" ? (
             <>
-              Delete <strong>“{pendingDeletion.title}”</strong> and all {pendingDeletion.pageCount}{" "}
-              {pendingDeletion.pageCount === 1 ? "page" : "pages"}? This cannot be undone.
+              Move <strong>“{pendingDeletion.title}”</strong> and its {pendingDeletion.pageCount}{" "}
+              {pendingDeletion.pageCount === 1 ? "page" : "pages"} to the recycle bin? You can
+              restore them from the bin in the sidebar footer.
             </>
           ) : pendingDeletion === undefined ? (
             ""
           ) : (
             <>
-              Delete <strong>“{pendingDeletion.title}”</strong>? This cannot be undone.
+              Move <strong>“{pendingDeletion.title}”</strong> to the recycle bin? You can restore it
+              from the bin in the sidebar footer.
             </>
           )
         }
         confirmLabel={pendingDeletion?.kind === "section" ? "Delete section" : "Delete page"}
+        busyLabel="Deleting…"
         busy={busy}
         onConfirm={confirmPendingDeletion}
         onCancel={() => setPendingDeletion(undefined)}
+        fallbackFocus={deletionDialogFallbackFocus}
+      />
+      <ConfirmationDialog
+        open={pendingPurge !== undefined}
+        title={pendingPurge?.kind === "empty" ? "Empty recycle bin?" : "Delete forever?"}
+        description={
+          pendingPurge === undefined ? (
+            ""
+          ) : pendingPurge.kind === "empty" ? (
+            <>
+              Permanently delete {pendingPurge.count === 1 ? "the" : `all ${pendingPurge.count}`}{" "}
+              {pendingPurge.count === 1 ? "item" : "items"} in the recycle bin? This cannot be
+              undone.
+            </>
+          ) : (
+            <>
+              Permanently delete <strong>“{pendingPurge.item.title}”</strong>
+              {pendingPurge.item.kind === "section" ? " and its pages" : ""}? This cannot be undone.
+            </>
+          )
+        }
+        confirmLabel={pendingPurge?.kind === "empty" ? "Empty bin" : "Delete forever"}
+        busyLabel="Deleting…"
+        busy={busy}
+        onConfirm={confirmPendingPurge}
+        onCancel={() => setPendingPurge(undefined)}
+        fallbackFocus={() => recycleBinRef.current?.querySelector("summary")}
+      />
+      <KeyboardShortcutsDialog
+        open={keyboardShortcutsOpen}
+        bindings={keyboardShortcuts}
+        readOnly={clientReadOnly}
+        onChange={saveKeyboardShortcuts}
+        onClose={() => setKeyboardShortcutsOpen(false)}
+        fallbackFocus={() => sectionSettingsRef.current?.querySelector("summary")}
       />
     </main>
   );
-}
 
-function focusEditableTitle(ariaLabel: string): void {
-  window.setTimeout(() => {
-    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${ariaLabel}"]`);
-    input?.focus();
-    input?.select();
-  }, 0);
-}
-
-async function fetchHierarchy(onRetry?: RepositoryRetryNotice): Promise<NotebookHierarchy> {
-  return withRepositoryOperationRetry(
-    () => requestJson<NotebookHierarchy>(API_PATH, { method: "GET" }),
-    onRetry,
+  return (
+    <KeyboardShortcutsContext.Provider value={keyboardShortcuts}>
+      {notebookApp}
+    </KeyboardShortcutsContext.Provider>
   );
 }
 
@@ -2068,107 +1955,43 @@ async function fetchSynchronizationStatus(): Promise<SynchronizationStatusRespon
   return requestJson<SynchronizationStatusResponse>("/api/sync/status", { method: "GET" });
 }
 
-export function createProjectPresenceClientId(): string {
-  try {
-    const stored = window.sessionStorage.getItem(PROJECT_PRESENCE_CLIENT_ID_KEY);
-    if (stored !== null && PROJECT_PRESENCE_CLIENT_ID_PATTERN.test(stored)) return stored;
-  } catch {
-    // Restricted tab storage must not prevent presence from being announced.
-  }
-
-  const clientId =
-    typeof globalThis.crypto?.randomUUID === "function"
-      ? globalThis.crypto.randomUUID()
-      : `client-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  try {
-    window.sessionStorage.setItem(PROJECT_PRESENCE_CLIENT_ID_KEY, clientId);
-  } catch {
-    // Restricted tab storage only forfeits refresh continuity.
-  }
-  return clientId;
-}
-
-async function fetchPage(sectionId: string, pageId: string): Promise<PageData> {
-  return withRepositoryOperationRetry(() =>
-    requestJson<PageData>(`/api/pages/${sectionId}/${pageId}`, { method: "GET" }),
-  );
-}
-
-const imageAssetCache = new Map<string, Promise<Blob>>();
-
-function fetchImageAsset(sectionId: string, pageId: string, asset: string): Promise<Blob> {
-  const filename = asset.replace(/^assets\//, "");
-  const path = `/api/pages/${sectionId}/${pageId}/assets/${filename}`;
-  const cached = imageAssetCache.get(path);
-  if (cached !== undefined) return cached;
-  const pending = fetch(path, { headers: accessHeaders() }).then(async (response) => {
-    if (!response.ok) throw new Error(`Could not load image asset (${response.status})`);
-    return response.blob();
-  });
-  imageAssetCache.set(path, pending);
-  void pending.catch(() => imageAssetCache.delete(path));
-  return pending;
-}
-
-async function uploadImageAsset(sectionId: string, pageId: string, blob: Blob): Promise<string> {
-  const response = await fetch(`/api/pages/${sectionId}/${pageId}/assets`, {
-    method: "PUT",
-    headers: { ...accessHeaders(), "content-type": blob.type },
-    body: blob,
-  });
-  const result = (await response.json()) as { readonly asset?: unknown; readonly error?: unknown };
-  if (!response.ok || typeof result.asset !== "string") {
-    throw new Error(
-      typeof result.error === "string" ? result.error : "Could not store image asset",
-    );
-  }
-  imageAssetCache.set(`/api/pages/${sectionId}/${pageId}/${result.asset}`, Promise.resolve(blob));
-  return result.asset;
-}
-
-async function sendCommand(command: HierarchyCommand): Promise<NotebookHierarchy> {
-  return withRepositoryOperationRetry(() =>
-    requestJson<NotebookHierarchy>(`${API_PATH}/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(command),
-    }),
-  );
-}
-
-function synchronizationUrl(): string {
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${location.host}/sync`;
-}
-
-export function synchronizationStatusForSharing(
-  status: SynchronizationStatus,
-  lanSharingEnabled: boolean | undefined,
-): SynchronizationStatus {
-  return lanSharingEnabled === false ? "offline" : status;
-}
-
 function synchronizationStatusDescription(status: SynchronizationStatus): string {
   switch (status) {
     case "connecting":
-      return "Connecting to the host to synchronize this page.";
+      return "Connecting to the notebook host.";
+    case "waiting-for-slot":
+      return "The host is at its connection limit. Retrying automatically.";
     case "synchronized":
-      return "This page is synchronized with the host.";
+      return "Connected to the notebook host. Page changes sync automatically.";
     case "offline":
-      return "The page is offline and changes are being kept locally.";
+      return "Connection lost. Your edits stay in this browser and sync when the host reconnects.";
     case "error":
-      return "Synchronization encountered an error.";
+      return "Unable to sync with the host. Reload the page if the problem continues.";
     case "host-disconnected":
-      return "The host disconnected, so this page is read-only until synchronization resumes.";
+      return "The host disconnected. This page is read-only until it reconnects.";
     case "project-reloaded":
-      return "The project snapshot changed; reloading into the new synchronization generation.";
+      return "Reloading this page after the project changed on the host.";
+    case "page-deleted":
+      return "This page has been deleted from the notebook.";
     case "host-stopped":
-      return "The host stopped, so this page is read-only.";
+      return "The host has stopped. This page is read-only.";
+    case "session-revoked":
+      return "You were signed out. Sign in again to continue editing.";
+    case "version-mismatch":
+      return "The host needs a SquillPad update. Your edits stay in this browser and sync after the update and page reload.";
   }
 }
 
-export function synchronizationStatusTooltip(status: SynchronizationStatus): string {
-  return `${synchronizationStatusDescription(status)}\nPossible statuses: ${SYNCHRONIZATION_STATUS_POSSIBILITIES}`;
+/** Live page connection; LAN sharing and disk saves have their own header statuses. */
+export function synchronizationStatusTooltip(
+  status: SynchronizationStatus,
+  lanSharingEnabled?: boolean,
+): string {
+  const sharing =
+    lanSharingEnabled === false && status === "synchronized"
+      ? "\nLAN sharing is off. Other devices cannot access this notebook."
+      : "";
+  return `${synchronizationStatusDescription(status)}${sharing}`;
 }
 
 function saveStatusLabel(status: SaveStatus, dirty = false): string {
@@ -2176,12 +1999,13 @@ function saveStatusLabel(status: SaveStatus, dirty = false): string {
     case "saving":
       return "Saving…";
     case "saved":
-      return dirty ? "Save" : "Saved";
+      return dirty ? "Unsaved" : "Saved";
     case "error":
-      return "Save error";
+      return "Save failed";
   }
 }
 
+/** Describes whether the selected page's changes are written to the project files on disk. */
 export function saveStatusTooltip(
   status: SaveStatus,
   dirty: boolean,
@@ -2192,183 +2016,23 @@ export function saveStatusTooltip(
   if (manualSaveActive) {
     description =
       status === "error"
-        ? "The last save failed; click to retry manually."
-        : "Pending changes can be saved manually.";
-  } else if (lanSharingEnabled === true) {
-    description = "Changes are saved automatically while LAN sharing is enabled.";
+        ? "Unable to save to disk. Select to retry."
+        : "Unsaved changes. Select to save now or wait for autosave.";
   } else {
     switch (status) {
       case "saving":
-        description = "Changes are currently being saved.";
+        description = "Saving changes to disk.";
         break;
       case "saved":
-        description = dirty ? "Changes are waiting to be saved." : "All changes are saved.";
+        description = dirty ? "Changes are waiting to be saved." : "All changes saved to disk.";
         break;
       case "error":
-        description = "The last save failed.";
+        description = "Unable to save to disk.";
         break;
     }
-  }
-  return manualSaveActive
-    ? description
-    : `${description}\nPossible statuses: ${SAVE_STATUS_POSSIBILITIES}`;
-}
-
-function autosaveIntervalLabel(seconds: AutosaveIntervalSeconds): string {
-  if (seconds === 0) return "Never";
-  if (seconds < 60) return `${seconds} seconds`;
-  return `${seconds / 60} minute${seconds === 60 ? "" : "s"}`;
-}
-
-function pageStatusKey(projectId: string, pageId: string): string {
-  return `${projectId}:${pageId}`;
-}
-
-async function requestJson<T>(url: string, init: RequestInit): Promise<T> {
-  const headers = new Headers(init.headers);
-  for (const [key, value] of Object.entries(accessHeaders())) headers.set(key, value);
-  const response = await fetch(url, { ...init, headers, cache: "no-store" });
-  const value: unknown = await response.json().catch(() => undefined);
-  if (response.status === 401)
-    throw new Error("Access denied. Open the authorized connection link shown by the host.");
-  if (!response.ok) {
-    const message =
-      typeof value === "object" && value !== null && "error" in value
-        ? String(value.error)
-        : `Request failed (${response.status})`;
-    if (response.status === 409 && message.includes("Repository snapshot operation in progress")) {
-      throw new RepositoryOperationInProgressError();
-    }
-    throw new Error(message);
-  }
-  return value as T;
-}
-
-async function withRepositoryOperationRetry<T>(
-  request: () => Promise<T>,
-  onRetry?: RepositoryRetryNotice,
-): Promise<T> {
-  const maximumAttempts = REPOSITORY_OPERATION_RETRY_DELAYS_MS.length + 1;
-  for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
-    try {
-      return await request();
-    } catch (error) {
-      if (!(error instanceof RepositoryOperationInProgressError)) throw error;
-      if (attempt === maximumAttempts) throw new RepositoryOperationRetryExhaustedError();
-      onRetry?.(attempt, maximumAttempts);
-      const delay = REPOSITORY_OPERATION_RETRY_DELAYS_MS[attempt - 1];
-      await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+    if (lanSharingEnabled === true) {
+      description += "\nSaving is automatic while LAN sharing is on.";
     }
   }
-  throw new RepositoryOperationRetryExhaustedError();
-}
-
-function containsRoute(hierarchy: NotebookHierarchy, route: PageRoute): boolean {
-  const section = hierarchy.sections.find((item) => item.manifest.id === route.sectionId);
-  return section !== undefined && section.pages.some((page) => page.id === route.pageId);
-}
-
-export function resolveSelection(hierarchy: NotebookHierarchy, candidate: Selection): Selection {
-  const parsedRoute = parsePageRoute(location.hash);
-  const route = parsedRoute.projectId === hierarchy.notebook.projectId ? parsedRoute : {};
-  const stored = readStoredSelection(hierarchy.notebook.projectId);
-  for (const selection of [route, candidate, stored]) {
-    const section = hierarchy.sections.find((item) => item.manifest.id === selection.sectionId);
-    if (section === undefined) continue;
-    if (section.pages.some((page) => page.id === selection.pageId)) {
-      return { sectionId: section.manifest.id, pageId: selection.pageId as string };
-    }
-    const firstPageId = section.pages[0]?.id;
-    return {
-      sectionId: section.manifest.id,
-      ...(firstPageId === undefined ? {} : { pageId: firstPageId }),
-    };
-  }
-  const section = hierarchy.sections[0];
-  if (section === undefined) return {};
-  const pageId = section.pages[0]?.id;
-  return { sectionId: section.manifest.id, ...(pageId === undefined ? {} : { pageId }) };
-}
-
-export function parsePageRoute(hash: string): PageRoute {
-  const match = /^#\/projects\/([0-9a-f-]+)\/sections\/([0-9a-f-]+)\/pages\/([0-9a-f-]+)$/.exec(
-    hash,
-  );
-  const projectId = match?.[1];
-  const sectionId = match?.[2];
-  const pageId = match?.[3];
-  return projectId === undefined || sectionId === undefined || pageId === undefined
-    ? {}
-    : { projectId, sectionId, pageId };
-}
-
-function pageRoute(projectId: string, selection: Selection): string {
-  return selection.sectionId !== undefined && selection.pageId !== undefined
-    ? `#/projects/${projectId}/sections/${selection.sectionId}/pages/${selection.pageId}`
-    : "#/";
-}
-
-function readStoredSelection(projectId: string): Selection {
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(selectionKey(projectId)) ?? "null");
-    if (typeof value !== "object" || value === null) return {};
-    const record = value as Record<string, unknown>;
-    return {
-      ...(typeof record.sectionId === "string" ? { sectionId: record.sectionId } : {}),
-      ...(typeof record.pageId === "string" ? { pageId: record.pageId } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function selectionKey(projectId: string): string {
-  return `squillpad:selection:${projectId}`;
-}
-
-const MAX_LASER_POINTERS = 32;
-
-export function parseLaserPointers(value: unknown): readonly LaserPointer[] {
-  const values = Array.isArray(value) ? value : [value];
-  if (values.length > MAX_LASER_POINTERS) return [];
-  return values
-    .map((candidate) => parseLaserPointer(candidate))
-    .filter((pointer): pointer is LaserPointer => pointer !== undefined);
-}
-
-function parseLaserPointer(value: unknown): LaserPointer | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.active !== "boolean" ||
-    typeof record.color !== "string" ||
-    !/^#[0-9a-f]{6}$/iu.test(record.color) ||
-    typeof record.id !== "string" ||
-    record.id.length === 0 ||
-    record.id.length > 100 ||
-    !Array.isArray(record.points) ||
-    record.points.length > MAX_LASER_TRACE_POINTS
-  ) {
-    return undefined;
-  }
-  const points = record.points.filter((point): point is { x: number; y: number } => {
-    if (typeof point !== "object" || point === null) return false;
-    const candidate = point as Record<string, unknown>;
-    const x = candidate.x;
-    const y = candidate.y;
-    return (
-      typeof x === "number" &&
-      Number.isFinite(x) &&
-      Math.abs(x) <= 10_000_000 &&
-      typeof y === "number" &&
-      Number.isFinite(y) &&
-      Math.abs(y) <= 10_000_000
-    );
-  });
-  if (points.length === 0 || points.length !== record.points.length) return undefined;
-  return { active: record.active, color: record.color, id: record.id, points };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return description;
 }

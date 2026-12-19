@@ -1,20 +1,31 @@
 import {
+  arrowFromPoints,
+  arrowHeadAngle,
   canonicalCoordinate,
   elementBounds,
+  isLockedElement,
+  isTableShape,
+  shapeOutline,
+  tableLayout,
+  tableMinimumSize,
+  tableStrokePaths,
   type CanvasElement,
   type InkCanvasRecord,
   type InkPoint,
   type InkStyle,
   type ProfileDrawingTool,
   type ProfileEraserMode,
+  type ProfileTablePreferences,
   type ShapeCanvasRecord,
+  type TableGeometry,
+  type TableShapeRecord,
   type ShapeGeometry,
   type ShapeStyle,
 } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
 import { clampInkWidth, clampShapeWidth } from "./drawing-limits";
-import { createInkRecord } from "./ink-engine";
+import { createInkRecord, strokeOutline } from "./ink-engine";
 
 export type ShapeTool = Extract<ProfileDrawingTool, "line" | "arrow" | "rectangle" | "ellipse">;
 export type EraserMode = ProfileEraserMode;
@@ -70,6 +81,170 @@ export function createShapeRecord(
   };
 }
 
+/**
+ * Creates an arrow from its placed points. Without a bend point it is straight; with one it
+ * curves through that point. Shift snaps the end to 45° steps, or a bend onto the perpendicular
+ * bisector of start and end so the curve is symmetric.
+ */
+export function createCurvedArrowRecord(
+  id: string,
+  z: number,
+  start: Point,
+  end: Point,
+  bend: Point | undefined,
+  style: ShapeStyle,
+  constrained = false,
+): ShapeCanvasRecord {
+  const via = bend === undefined ? undefined : constrained ? symmetricBend(start, end, bend) : bend;
+  const finish = bend === undefined && constrained ? constrainEnd("arrow", start, end) : end;
+  return {
+    id,
+    kind: "shape",
+    z,
+    ...arrowFromPoints("arrow", start, finish, via),
+    style: { ...style, fillColor: null, strokeWidth: clampShapeWidth(style.strokeWidth) },
+  };
+}
+
+/** Snaps the end of a curved arrow being placed to 45° steps from its start. */
+export function constrainCurvedArrowEnd(start: Point, end: Point): Point {
+  return constrainEnd("arrow", start, end);
+}
+
+function symmetricBend(start: Point, end: Point, bend: Point): Point {
+  const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  if (length === 0) return bend;
+  const normal = { x: -(end.y - start.y) / length, y: (end.x - start.x) / length };
+  const offset = (bend.x - middle.x) * normal.x + (bend.y - middle.y) * normal.y;
+  return { x: middle.x + normal.x * offset, y: middle.y + normal.y * offset };
+}
+
+/**
+ * Creates a table from a drag in world space. Shift-constrained drags make square cells; the
+ * table never shrinks below the size that keeps each cell wider than its border.
+ */
+export function createTableRecord(
+  id: string,
+  z: number,
+  start: Point,
+  end: Point,
+  preferences: ProfileTablePreferences,
+  squareCells = false,
+): TableShapeRecord {
+  const { rows, columns, gap } = preferences;
+  const strokeWidth = clampShapeWidth(preferences.strokeWidth);
+  const minimum = tableMinimumSize({ rows, columns, gap }, strokeWidth);
+  let width = Math.abs(end.x - start.x);
+  let height = Math.abs(end.y - start.y);
+  if (squareCells) {
+    const cell = Math.max(
+      (width - gap * (columns - 1)) / columns,
+      (height - gap * (rows - 1)) / rows,
+    );
+    width = cell * columns + gap * (columns - 1);
+    height = cell * rows + gap * (rows - 1);
+  }
+  width = canonicalCoordinate(Math.max(minimum.width, width));
+  height = canonicalCoordinate(Math.max(minimum.height, height));
+  const left = end.x < start.x ? start.x - width : start.x;
+  const top = end.y < start.y ? start.y - height : start.y;
+  return {
+    id,
+    kind: "shape",
+    position: [canonicalCoordinate(left), canonicalCoordinate(top)],
+    z,
+    geometry: tableGeometry({ width, height, rows, columns, gap }, preferences),
+    style: {
+      strokeColor: preferences.strokeColor,
+      strokeWidth,
+      fillColor: preferences.fillColor,
+      opacity: preferences.opacity,
+    },
+  };
+}
+
+/** Updates the border and fill style of selected tables only. */
+export function updateSelectedTableStyle(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  patch: Partial<Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "fillColor" | "opacity">>,
+): readonly CanvasElement[] {
+  return elements.map((element) => {
+    if (element.kind !== "shape" || !ids.has(element.id) || !isTableShape(element)) {
+      return element;
+    }
+    const style = {
+      ...element.style,
+      ...patch,
+      ...(patch.strokeWidth === undefined
+        ? {}
+        : { strokeWidth: clampShapeWidth(patch.strokeWidth) }),
+    };
+    // A thicker border can need more room per cell than the table currently has.
+    const minimum = tableMinimumSize(element.geometry, style.strokeWidth);
+    return {
+      ...element,
+      style,
+      geometry: {
+        ...element.geometry,
+        width: canonicalCoordinate(Math.max(minimum.width, element.geometry.width)),
+        height: canonicalCoordinate(Math.max(minimum.height, element.geometry.height)),
+      },
+    };
+  });
+}
+
+/** Grid settings that can be changed on an existing table. */
+export type TableGeometryPatch = Partial<
+  Pick<ProfileTablePreferences, "rows" | "columns" | "gap" | "border" | "cornerRadius">
+>;
+
+/**
+ * Applies grid settings to selected tables. The table keeps its top-left corner and grows only
+ * when the new grid needs more room than its current size.
+ */
+export function updateSelectedTableGeometry(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  patch: TableGeometryPatch,
+): readonly CanvasElement[] {
+  return elements.map((element) => {
+    if (element.kind !== "shape" || !ids.has(element.id) || !isTableShape(element)) {
+      return element;
+    }
+    const current = element.geometry;
+    const rows = patch.rows ?? current.rows;
+    const columns = patch.columns ?? current.columns;
+    const gap = canonicalCoordinate(Math.max(0, patch.gap ?? current.gap));
+    const minimum = tableMinimumSize({ rows, columns, gap }, element.style.strokeWidth);
+    const border = patch.border ?? (current.cornerRadius === undefined ? "sharp" : "rounded");
+    const geometry = tableGeometry(
+      {
+        width: canonicalCoordinate(Math.max(minimum.width, current.width)),
+        height: canonicalCoordinate(Math.max(minimum.height, current.height)),
+        rows,
+        columns,
+        gap,
+      },
+      { border, cornerRadius: patch.cornerRadius ?? current.cornerRadius ?? 8 },
+    );
+    return { ...element, geometry };
+  });
+}
+
+function tableGeometry(
+  size: Omit<TableGeometry, "kind" | "cornerRadius">,
+  corners: Pick<ProfileTablePreferences, "border" | "cornerRadius">,
+): TableGeometry {
+  const rounded = corners.border === "rounded" && size.gap > 0 && corners.cornerRadius > 0;
+  return {
+    kind: "table",
+    ...size,
+    ...(rounded ? { cornerRadius: canonicalCoordinate(corners.cornerRadius) } : {}),
+  };
+}
+
 /** Updates only selected ink records while preserving all canonical point data. */
 export function updateSelectedInkStyle(
   elements: readonly CanvasElement[],
@@ -98,20 +273,25 @@ export function updateSelectedShapeStyle(
   ids: ReadonlySet<string>,
   patch: Partial<Pick<ShapeStyle, "strokeColor" | "strokeWidth" | "fillColor" | "opacity">>,
 ): readonly CanvasElement[] {
-  return elements.map((element) =>
-    element.kind === "shape" && ids.has(element.id)
-      ? {
-          ...element,
-          style: {
-            ...element.style,
-            ...patch,
-            ...(patch.strokeWidth === undefined
-              ? {}
-              : { strokeWidth: clampShapeWidth(patch.strokeWidth) }),
-          },
-        }
-      : element,
-  );
+  return elements.map((element) => {
+    // Tables have their own controls; see updateSelectedTableStyle.
+    if (element.kind !== "shape" || !ids.has(element.id) || isTableShape(element)) return element;
+    const applicablePatch = { ...patch };
+    if (element.geometry.kind === "line" || element.geometry.kind === "arrow") {
+      delete applicablePatch.fillColor;
+    }
+    if (Object.keys(applicablePatch).length === 0) return element;
+    return {
+      ...element,
+      style: {
+        ...element.style,
+        ...applicablePatch,
+        ...(applicablePatch.strokeWidth === undefined
+          ? {}
+          : { strokeWidth: clampShapeWidth(applicablePatch.strokeWidth) }),
+      },
+    };
+  });
 }
 
 /** Erases intersected drawing elements or emits surviving ink fragments. */
@@ -120,12 +300,22 @@ export function eraseElements(
   path: readonly Point[],
   radius: number,
   mode: EraserMode,
+  recordedStrokeIds?: ReadonlySet<string>,
 ): readonly CanvasElement[] {
   if (path.length === 0) return elements;
   const pathBounds = paddedPointBounds(path, radius);
   const result: CanvasElement[] = [];
   for (const element of elements) {
+    if (isLockedElement(element)) {
+      result.push(element);
+      continue;
+    }
     if (element.kind === "shape") {
+      // Tables are structure for handwriting; only explicit deletion removes them.
+      if (isTableShape(element)) {
+        result.push(element);
+        continue;
+      }
       if (
         !boundsOverlap(elementBounds(element), pathBounds) ||
         !shapeIntersectsPath(element, path, radius)
@@ -145,15 +335,19 @@ export function eraseElements(
     }
     if (mode === "stroke") continue;
     const fragments = survivingFragments(absolute, path, radius + element.style.width / 2);
+    const recordedId =
+      element.inkReplaySourceId ?? (recordedStrokeIds?.has(element.id) ? element.id : undefined);
     fragments.forEach((points, index) => {
-      result.push(
-        createInkRecord(
+      result.push({
+        ...element,
+        ...createInkRecord(
           index === 0 ? element.id : deterministicFragmentId(element.id, points),
           result.length,
           points,
           element.style,
         ),
-      );
+        ...(index !== 0 && recordedId !== undefined ? { inkReplaySourceId: recordedId } : {}),
+      });
     });
   }
   return result.map((element, z) => (element.z === z ? element : { ...element, z }));
@@ -169,7 +363,42 @@ export function eraseInk(
   return eraseElements(elements, path, radius, mode);
 }
 
-/** Selects ink and semantic shapes whose geometry touches a closed lasso polygon. */
+/** Tests strokes and shape outlines, leaving their empty interiors available to selection. */
+export function elementContainsSelectionPoint(
+  element: CanvasElement,
+  point: Point,
+  tolerance = 0,
+): boolean {
+  if (element.kind === "ink") {
+    const outline = selectionInkOutline(element);
+    return pointInPolygon(point, outline) || pointNearPath(point, closePath(outline), tolerance);
+  }
+  if (element.kind === "shape" && isTableShape(element)) {
+    const radius = tolerance + element.style.strokeWidth / 2;
+    return (
+      tableStrokePaths(element).some((path) => pointNearPath(point, path, radius)) ||
+      (element.style.fillColor !== null &&
+        tableFillRegions(element).some((region) => pointInPolygon(point, region)))
+    );
+  }
+  if (element.kind === "shape") {
+    const paths = selectionShapePaths(element);
+    return paths.some((path, index) =>
+      index === 1
+        ? pointInPolygon(point, path) || pointNearPath(point, path, tolerance)
+        : pointNearPath(point, path, tolerance + element.style.strokeWidth / 2),
+    );
+  }
+  const bounds = elementBounds(element);
+  return (
+    point.x >= bounds.x &&
+    point.x <= bounds.x + bounds.width &&
+    point.y >= bounds.y &&
+    point.y <= bounds.y + bounds.height
+  );
+}
+
+/** Selects elements whose strokes or outlines are enclosed by or cross a lasso polygon. */
 export function lassoSelectElements(
   elements: readonly CanvasElement[],
   polygon: readonly Point[],
@@ -177,7 +406,22 @@ export function lassoSelectElements(
   if (polygon.length < 3) return new Set();
   const bounds = paddedPointBounds(polygon, 0);
   const selected = elements
-    .filter((element) => boundsOverlap(elementBounds(element), bounds))
+    .filter((element) => {
+      const candidate = elementBounds(element);
+      const padding =
+        element.kind === "shape" && element.geometry.kind === "arrow"
+          ? 5 * element.style.strokeWidth
+          : 0;
+      return boundsOverlap(
+        {
+          x: candidate.x - padding,
+          y: candidate.y - padding,
+          width: candidate.width + 2 * padding,
+          height: candidate.height + 2 * padding,
+        },
+        bounds,
+      );
+    })
     .filter((element) => elementTouchesPolygon(element, polygon));
   const hasOtherElement = selected.length > 1;
   return new Set(
@@ -187,21 +431,38 @@ export function lassoSelectElements(
   );
 }
 
-/** Inserts or removes vertical space by moving every object crossing or below the cut. */
-export function insertVerticalSpace(
+/**
+ * Inserts or removes space along a drag from `origin` by `vector`, with cuts perpendicular to the
+ * drag. Inserting moves every object with any part past the cut through `origin` by `vector`.
+ * Removing collapses the swept band: every object with any part past the cut through the drag end
+ * moves back by `vector`.
+ */
+export function insertSpace(
   elements: readonly CanvasElement[],
-  cutY: number,
-  distance: number,
+  origin: Point,
+  vector: Point,
+  remove = false,
 ): readonly CanvasElement[] {
-  if (!Number.isFinite(distance) || distance === 0) return elements;
-  const offset = canonicalCoordinate(distance);
-  if (offset === 0) return elements;
+  const length = Math.hypot(vector.x, vector.y);
+  if (!Number.isFinite(length) || length === 0) return elements;
+  const offsetX = canonicalCoordinate(remove ? -vector.x : vector.x);
+  const offsetY = canonicalCoordinate(remove ? -vector.y : vector.y);
+  if (offsetX === 0 && offsetY === 0) return elements;
+  const normalX = vector.x / length;
+  const normalY = vector.y / length;
+  const cut = remove ? { x: origin.x + vector.x, y: origin.y + vector.y } : origin;
   return elements.map((element) => {
     const bounds = elementBounds(element);
-    if (bounds.y + bounds.height < cutY) return element;
+    // The bounds corner farthest along the drag decides whether any part reaches the drag side.
+    const farX = normalX >= 0 ? bounds.x + bounds.width : bounds.x;
+    const farY = normalY >= 0 ? bounds.y + bounds.height : bounds.y;
+    if ((farX - cut.x) * normalX + (farY - cut.y) * normalY < 0) return element;
     return {
       ...element,
-      position: [element.position[0], canonicalCoordinate(element.position[1] + offset)],
+      position: [
+        canonicalCoordinate(element.position[0] + offsetX),
+        canonicalCoordinate(element.position[1] + offsetY),
+      ],
     };
   });
 }
@@ -238,8 +499,20 @@ function isTextBoxGroupBlock(element: CanvasElement): boolean {
 }
 
 function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]): boolean {
-  if (element.kind === "ink") return strokeTouchesPolygon(absoluteInkPoints(element), polygon);
-  if (element.kind === "markdown" || element.kind === "image") {
+  if (element.kind === "ink") {
+    const outline = selectionInkOutline(element);
+    return (
+      strokeTouchesPolygon(closePath(outline), polygon) ||
+      polygon.some((point) => pointInPolygon(point, outline))
+    );
+  }
+  if (
+    element.kind === "markdown" ||
+    element.kind === "image" ||
+    element.kind === "board" ||
+    element.kind === "source-tag" ||
+    element.kind === "tag-reference"
+  ) {
     const bounds = elementBounds(element);
     const corners = [
       { x: bounds.x, y: bounds.y },
@@ -258,13 +531,137 @@ function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]
       )
     );
   }
-  const points = shapePath(element);
-  const closed = [...points, points[0] as Point];
-  return (
-    strokeTouchesPolygon(closed, polygon) ||
-    (element.style.fillColor !== null &&
-      polygon.some((point) => shapeContainsPoint(element, point)))
+  if (isTableShape(element)) {
+    return (
+      tableStrokePaths(element).some(
+        (path) =>
+          strokeTouchesPolygon(path, polygon) ||
+          strokeIntersectsPath(path, closePath(polygon), element.style.strokeWidth / 2),
+      ) ||
+      (element.style.fillColor !== null &&
+        tableFillRegions(element).some((region) =>
+          polygon.some((point) => pointInPolygon(point, region)),
+        ))
+    );
+  }
+  return selectionShapePaths(element).some(
+    (path, index) =>
+      strokeTouchesPolygon(path, polygon) ||
+      strokeIntersectsPath(
+        path,
+        closePath(polygon),
+        index === 1 ? 0 : element.style.strokeWidth / 2,
+      ) ||
+      (index === 1 && polygon.some((point) => pointInPolygon(point, path))),
   );
+}
+
+const selectionInkOutlineCache = new WeakMap<InkCanvasRecord, readonly Point[]>();
+
+function selectionInkOutline(element: InkCanvasRecord): readonly Point[] {
+  const cached = selectionInkOutlineCache.get(element);
+  if (cached !== undefined) return cached;
+  const outline = strokeOutline(
+    element.points,
+    element.style.width,
+    element.style.smoothing ?? 0.65,
+    0,
+    element.style.highlighter,
+  ).map((point) => ({
+    x: point.x + element.position[0],
+    y: point.y + element.position[1],
+  }));
+  selectionInkOutlineCache.set(element, outline);
+  return outline;
+}
+
+function closePath(points: readonly Point[]): readonly Point[] {
+  return points.length === 0 ? points : [...points, points[0] as Point];
+}
+
+/** Table cells are tinted rather than solid so handwriting inside them stays legible. */
+export const TABLE_FILL_OPACITY = 0.2;
+
+/** One SVG primitive of a rendered table, relative to a caller-chosen origin. */
+export type TableSvgPart =
+  | {
+      readonly kind: "rect";
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+      readonly radius: number;
+    }
+  | {
+      readonly kind: "line";
+      readonly x1: number;
+      readonly y1: number;
+      readonly x2: number;
+      readonly y2: number;
+    };
+
+/** Lists a table's frame or cell rectangles followed by its dividers, offset by an origin. */
+export function tableSvgParts(element: TableShapeRecord, origin: Point): readonly TableSvgPart[] {
+  const layout = tableLayout(element);
+  const boxes = layout.frame === undefined ? layout.cells : [layout.frame];
+  return [
+    ...boxes.map(
+      (box): TableSvgPart => ({
+        kind: "rect",
+        x: box.x - origin.x,
+        y: box.y - origin.y,
+        width: box.width,
+        height: box.height,
+        radius: layout.cornerRadius,
+      }),
+    ),
+    ...layout.dividers.map(
+      ([start, end]): TableSvgPart => ({
+        kind: "line",
+        x1: start.x - origin.x,
+        y1: start.y - origin.y,
+        x2: end.x - origin.x,
+        y2: end.y - origin.y,
+      }),
+    ),
+  ];
+}
+
+function tableFillRegions(element: TableShapeRecord): readonly (readonly Point[])[] {
+  const layout = tableLayout(element);
+  return (layout.frame === undefined ? layout.cells : [layout.frame]).map((box) => [
+    { x: box.x, y: box.y },
+    { x: box.x + box.width, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height },
+  ]);
+}
+
+function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Point[])[] {
+  const { geometry, style } = element;
+  if (geometry.kind === "line" || geometry.kind === "arrow") {
+    const shaft = shapePath(element);
+    if (geometry.kind === "line") return [shaft];
+    const end = shaft[shaft.length - 1] as Point;
+    const angle = arrowHeadAngle(element);
+    const head = [
+      [-4, -2.5],
+      [1, 0],
+      [-4, 2.5],
+    ].map(([x, y]) => ({
+      x:
+        end.x +
+        ((x as number) * Math.cos(angle) - (y as number) * Math.sin(angle)) * style.strokeWidth,
+      y:
+        end.y +
+        ((x as number) * Math.sin(angle) + (y as number) * Math.cos(angle)) * style.strokeWidth,
+    }));
+    return [shaft, closePath(head)];
+  }
+  // Match the inset stroke centerline used by CanvasElementView; triangles stroke their vertices.
+  return [
+    closePath(shapeOutline(element, geometry.kind === "triangle" ? 0 : style.strokeWidth / 2)),
+  ];
 }
 
 function shapeIntersectsPath(
@@ -285,47 +682,12 @@ function shapeIntersectsPath(
 }
 
 function shapePath(element: ShapeCanvasRecord): readonly Point[] {
-  const { geometry, position } = element;
-  if (geometry.kind === "line" || geometry.kind === "arrow") {
-    return [
-      { x: position[0] + geometry.start[0], y: position[1] + geometry.start[1] },
-      { x: position[0] + geometry.end[0], y: position[1] + geometry.end[1] },
-    ];
-  }
-  if (geometry.kind === "rectangle") {
-    return [
-      { x: position[0], y: position[1] },
-      { x: position[0] + geometry.width, y: position[1] },
-      { x: position[0] + geometry.width, y: position[1] + geometry.height },
-      { x: position[0], y: position[1] + geometry.height },
-    ];
-  }
-  const center = {
-    x: position[0] + geometry.width / 2,
-    y: position[1] + geometry.height / 2,
-  };
-  return Array.from({ length: 64 }, (_, index) => {
-    const angle = (index / 64) * Math.PI * 2;
-    return {
-      x: center.x + (geometry.width / 2) * Math.cos(angle),
-      y: center.y + (geometry.height / 2) * Math.sin(angle),
-    };
-  });
+  return shapeOutline(element);
 }
 
 function shapeContainsPoint(element: ShapeCanvasRecord, point: Point): boolean {
-  const { geometry, position } = element;
-  const x = point.x - position[0];
-  const y = point.y - position[1];
-  if (geometry.kind === "rectangle") {
-    return x >= 0 && x <= geometry.width && y >= 0 && y <= geometry.height;
-  }
-  if (geometry.kind === "ellipse") {
-    const normalizedX = (x - geometry.width / 2) / Math.max(geometry.width / 2, 0.001);
-    const normalizedY = (y - geometry.height / 2) / Math.max(geometry.height / 2, 0.001);
-    return normalizedX * normalizedX + normalizedY * normalizedY <= 1;
-  }
-  return false;
+  const kind = element.geometry.kind;
+  return kind !== "line" && kind !== "arrow" && pointInPolygon(point, shapeOutline(element));
 }
 
 function survivingFragments(

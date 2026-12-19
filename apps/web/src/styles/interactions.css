@@ -5,9 +5,9 @@ summary,
 a,
 .editable-title {
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+    background-color var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    box-shadow var(--ui-motion-feedback) ease;
 }
 :where(button, select, input, textarea, summary, a):focus-visible {
   outline: 2px solid var(--app-accent);
@@ -16,41 +16,58 @@ a,
 .topbar :focus-visible {
   outline-color: var(--app-topbar-focus);
 }
+/* Pressed feedback without movement, so trigger-origin measurements stay exact. */
+.canvas-toolbar button:not(:disabled):active,
+.canvas-tool-menu > summary:active {
+  background: color-mix(in srgb, var(--app-accent) 18%, var(--app-accent-soft));
+}
+
+/* Docked chrome shares the one neutral frame color with the header and workspace; hairlines
+   separate regions and the accent marks state only. */
+.section-rail,
+.page-sidebar {
+  border-right-color: var(--app-neutral-border-color);
+  background: var(--app-background);
+}
+.canvas-toolbar {
+  border-bottom-color: var(--app-neutral-border-color);
+  background: var(--app-background);
+}
+
 .section-list li:hover,
 .page-list li:hover {
-  background: var(--app-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 24%, transparent);
+  background: var(--floating-control-fill);
 }
 .section-list li.is-active .section-select,
 .page-list li.is-active .page-select {
-  font-weight: 650;
+  font-weight: var(--type-weight-medium);
 }
 .new-navigation-button:not(:disabled):hover {
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
 }
 .page-heading {
   flex-wrap: wrap;
 }
+/* The title, search and Page menu span the canvas frame below them, edge to edge. */
 .page-heading > .editable-title {
   flex: 1 1 12rem;
+  padding-block: var(--ui-space-2);
 }
 .page-heading label {
   min-width: 0;
 }
+/* Keep the selected tool distinct even when the pointer rests on it. */
 .canvas-toolbar button.is-active,
-[data-theme="dark"] .canvas-toolbar button.is-active {
-  border-color: var(--app-accent);
+.canvas-toolbar button.is-active:not(:disabled):hover,
+.canvas-toolbar .canvas-tool-menu > summary.is-active {
+  border-color: var(--app-accent-strong);
   color: var(--app-accent-contrast);
   background: var(--app-accent);
-  box-shadow: var(--app-shadow-active);
 }
-.canvas-toolbar .tool-group:first-child,
-.canvas-toolbar .canvas-action-group {
-  padding: var(--ui-space-1) var(--ui-space-1);
-  border: 0;
-  border-radius: var(--ui-radius-group);
-  background: var(--app-toolbar-group);
+.canvas-toolbar :is(button, summary):focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
 }
 .touch-policy-toggle input {
   accent-color: var(--app-accent);
@@ -67,7 +84,10 @@ a,
 .save-status.sync-synchronized::before {
   background: var(--app-status-success);
 }
-.save-status.save-saving::before {
+.save-status.save-saving::before,
+.save-status.save-saved.is-dirty::before,
+.save-status.sync-connecting::before,
+.save-status.sync-waiting-for-slot::before {
   background: var(--app-status-warning);
 }
 .save-status.save-error::before,
@@ -75,13 +95,14 @@ a,
 .save-status.sync-error::before {
   background: var(--app-status-error);
 }
-.save-status.sync-sharing-disabled::before {
-  background: var(--app-danger);
+.save-status.has-browser-only-changes::before {
+  background: var(--app-status-warning);
 }
 .empty-message {
   padding: var(--ui-space-11) var(--ui-space-6);
-  font-size: calc(var(--app-font-size-compact) * var(--app-text-scale));
-  line-height: 1.7;
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-secondary-weight);
+  line-height: var(--type-secondary-leading);
 }
 .connection-card input {
   color: var(--app-text);
@@ -92,7 +113,7 @@ a,
 }
 .connection-card form button {
   margin-top: var(--ui-space-3);
-  font-weight: 650;
+  font-weight: var(--type-weight-strong);
 }
 [data-theme="dark"] .connection-guide-link,
 [data-theme="dark"] .markdown-editor-heading,
@@ -106,12 +127,89 @@ a,
   outline: 2px solid var(--app-accent);
   outline-offset: 2px;
 }
-.storage-diagnostics > div button {
-  color: var(--app-accent);
-  border-color: var(--app-control-border);
-  background: var(--app-surface);
+
+/* Floating panels: neutral gray fills; the accent marks state with lines and thumbs, never fills. */
+.markdown-style-editor,
+.table-settings-panel,
+.markdown-editor-popover,
+.navigation-sidebar {
+  --floating-control-fill: color-mix(in srgb, var(--app-text) 7%, transparent);
+  --floating-control-fill-strong: color-mix(in srgb, var(--app-text) 13%, transparent);
 }
-[data-theme="dark"] .canvas-toolbar button.is-active {
-  color: var(--app-accent-contrast);
-  box-shadow: var(--app-shadow-active);
+.canvas-toolbar .markdown-style-editor button:not(:disabled):hover,
+.table-settings-panel button:not(.table-settings-panel__swatch, :disabled):hover {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
+}
+.canvas-toolbar .markdown-style-editor__sidebar button.is-selected,
+.canvas-toolbar .markdown-style-editor__sidebar button.is-selected:not(:disabled):hover,
+.table-settings-panel__segments button[aria-pressed="true"],
+.table-settings-panel__segments button[aria-pressed="true"]:not(:disabled):hover {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill-strong);
+}
+/* One slider style everywhere: a neutral track with an accent thumb. Logical sizes keep it
+   correct for the vertical width slider in the floating palette. Contexts set only the length. */
+input[type="range"] {
+  --range-track: color-mix(in srgb, var(--app-text) 20%, transparent);
+  -webkit-appearance: none;
+  appearance: none;
+  block-size: 1.1rem;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  block-size: 0.25rem;
+  border-radius: var(--ui-radius-pill);
+  background: var(--range-track);
+}
+input[type="range"]::-moz-range-track {
+  block-size: 0.25rem;
+  border-radius: var(--ui-radius-pill);
+  background: var(--range-track);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  margin-block-start: -0.325rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--app-accent);
+  box-shadow: var(--app-shadow-thumb);
+  transition: box-shadow var(--ui-motion-feedback) ease;
+}
+input[type="range"]::-moz-range-thumb {
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--app-accent);
+  box-shadow: var(--app-shadow-thumb);
+  transition: box-shadow var(--ui-motion-feedback) ease;
+}
+input[type="range"]:not(:disabled):hover::-webkit-slider-thumb,
+input[type="range"]:not(:disabled):active::-webkit-slider-thumb {
+  box-shadow:
+    var(--app-shadow-thumb),
+    0 0 0 0.25rem color-mix(in srgb, var(--app-accent) 22%, transparent);
+}
+input[type="range"]:not(:disabled):hover::-moz-range-thumb,
+input[type="range"]:not(:disabled):active::-moz-range-thumb {
+  box-shadow:
+    var(--app-shadow-thumb),
+    0 0 0 0.25rem color-mix(in srgb, var(--app-accent) 22%, transparent);
+}
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+input[type="range"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

@@ -1,4 +1,5 @@
 export { AppShell } from "./AppShell";
+export { Dropdown, type DropdownOption, type DropdownProps } from "./Dropdown";
 export {
   CanvasFileMenu,
   type CanvasExportRegionMode,
@@ -11,16 +12,26 @@ export {
   CANVAS_TOOLBAR_HEIGHT_MIN,
   DEFAULT_CANVAS_TOOLBAR_HEIGHT,
   type CanvasBackground,
+  type CanvasView,
   type LaserPointer,
   type PictureInPictureCapture,
+  type RestorableImageAsset,
   type SpatialCanvasHandle,
   type SpatialCanvasProps,
 } from "./SpatialCanvas";
 export { MarkdownSearchControl, type MarkdownSearchControlProps } from "./MarkdownSearchControl";
 export {
+  CanvasOperationError,
+  describeCanvasOperationFailure,
+  type CanvasFailureKind,
+  type CanvasOperation,
+  type CanvasOperationFailure,
+} from "./canvas-operation-failure";
+export {
   ANIMATED_MENU_CLOSE,
   ANIMATED_MENU_OPEN,
   closeAnimatedMenu,
+  closeAnimatedMenuOnEscape,
   dismissAnimatedMenuFromInteraction,
   finishAnimatedMenu,
   prepareAnimatedMenu,
@@ -28,17 +39,53 @@ export {
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
 export {
-  MarkdownBlock,
+  MOTION_FEEDBACK_MS,
+  MOTION_LAYOUT_MS,
+  MOTION_MENU_ENTER_MS,
+  MOTION_MENU_EXIT_MS,
+  captureMotionProgress,
+  prefersReducedMotion,
+  resumeReversedMotion,
+} from "./motion";
+export { MarkdownBlock, type MarkdownBlockProps } from "./MarkdownBlock";
+export { PageLinkContext, type PageLinkServices } from "./page-links";
+export {
+  TagRegistryContext,
+  tagTargetCompletions,
+  useTagRegistry,
+  useTagResolution,
+  type TagRegistryServices,
+  type TagTargetCompletion,
+} from "./tag-registry";
+export {
+  TagReferenceChip,
+  TagReferenceContext,
+  TagTokenText,
+  TagTokenTextarea,
+  type TagReferenceServices,
+} from "./tag-references";
+export {
+  MarkdownTemplateContext,
+  type MarkdownTemplateServices,
+} from "./markdown-template-context";
+export {
+  BOARD_COLOR_PALETTE,
+  KanbanBoardContext,
+  type KanbanBoardServices,
+  type KanbanCardTemplateRequest,
+  type KanbanCardTemplateResult,
+} from "./KanbanCardDetails";
+export {
   MarkdownPreview,
-  type MarkdownBlockProps,
+  renderMarkdownPreviewHtml,
   type MarkdownPreviewProps,
-} from "./MarkdownBlock";
+} from "./MarkdownPreview";
 export {
   acceptsDrawingPointer,
   createShapeRecord,
   eraseElements,
   eraseInk,
-  insertVerticalSpace,
+  insertSpace,
   lassoSelectElements,
   lassoSelectInk,
   updateSelectedInkStyle,
@@ -116,18 +163,24 @@ export {
 } from "./performance-instrumentation";
 
 export {
-  CanvasHistory,
-  CanvasSession,
-  type CanvasHistorySnapshot,
-} from "./canvas-history";
+  describeElementChanges,
+  type CanvasElementUpdate,
+  type CanvasElementsChange,
+} from "./canvas-element-changes";
+export { CanvasHistory, CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
 export {
   applyGeometryPreviews,
   parseGeometryPreview,
   type GeometryPreview,
 } from "./geometry-preview";
 export {
+  assertPngExportSize,
   downloadExport,
+  exportImageAssets,
   exportPageToSvg,
+  exportSceneElements,
+  MAX_PNG_EXPORT_EDGE,
+  MAX_PNG_EXPORT_PIXELS,
   readMarkdownFile,
   rasterizeSvgToPng,
   type MarkdownFileLike,
@@ -135,3 +188,43 @@ export {
   type SvgExportOptions,
   type SvgExportResult,
 } from "./visual-export";
+export {
+  captureTemplateSelection,
+  type CanvasTemplateContent,
+  type CanvasTemplateInsertion,
+  type CanvasTemplateServices,
+} from "./canvas-templates";
+export {
+  KeyboardShortcutsContext,
+  isApplePlatform,
+  shortcutHint,
+  useShortcutBindings,
+} from "./keyboard-shortcut-context";
+export { randomId } from "./random-id";
+
+export { KanbanFilterFields } from "./KanbanBoardFilter";
+export {
+  CanvasTagContext,
+  planTagTravel,
+  type CanvasTagServices,
+  type SourceTagDraft,
+  type TagArrival,
+  type TagJumpOrigin,
+} from "./canvas-tag-navigation";
+
+export { ConfirmationDialog, type ConfirmationDialogProps } from "./ConfirmationDialog";
+
+export {
+  useModalDialog,
+  type ModalDialogOptions,
+  type ModalDialogController,
+  type ModalDialogPhase,
+} from "./useModalDialog";
+
+export {
+  useMotionSettle,
+  type MotionSettleOptions,
+  type MotionTransitionPhase,
+} from "./useMotionSettle";
+
+export type { CanvasStampServices } from "./CanvasStampsPanel";

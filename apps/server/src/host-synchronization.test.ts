@@ -1,67 +1,123 @@
-import { access, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, unlink, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import * as Y from "yjs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import {
+  addBoardCard,
+  createBoardRecord,
+  orderedBoardColumns,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
-  type InkCanvasRecord,
-  type MarkdownCanvasRecord,
+  setBoardCardDetail,
+  setBoardDoneColumn,
+  type BoardCanvasRecord,
 } from "@squillpad/core-model";
 import {
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
+  CLIENT_LIMIT_CLOSE_CODE,
+  PAGE_SYNC_SUBPROTOCOL,
+  PAGE_UNAVAILABLE_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_CODE,
   REPOSITORY_OPERATION_CLOSE_REASON,
-  PageSyncClient,
-  createPageDocument,
+  type PageSyncClient,
+  type ProjectEventDomain,
   materializePageDocument,
   replacePageContent,
   updateMarkdownSource,
 } from "@squillpad/synchronization";
 import {
-  createProject,
+  openProject,
   ProjectHierarchyService,
+  type NotebookHealthChange,
   type StoredPageContent,
   type ProjectSession,
 } from "@squillpad/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 
 import { createHostServer } from "./app.js";
 import {
   HostSynchronizationService,
   type HostSynchronizationOptions,
 } from "./host-synchronization.js";
+import { NotebookHealthMonitor } from "./notebook-health.js";
+import {
+  disposableProject,
+  eventually,
+  INK_ID,
+  inkRecord,
+  liveClient,
+  MARKDOWN_ID,
+  markdownRecord,
+  onTestCleanup,
+  rejectedSocket,
+  releaseTestResources,
+  synced,
+} from "./test-support/host-fixtures.js";
 
-const MARKDOWN_ID = "323e4567-e89b-42d3-a456-426614174002";
-const INK_ID = "423e4567-e89b-42d3-a456-426614174003";
-
-const sessions = new Set<ProjectSession>();
-const cleanups = new Set<() => Promise<void>>();
 const synchronizationGenerations = new Map<string, string>();
+const FALLBACK_INK_ID = "823e4567-e89b-42d3-a456-426614174008";
 
 afterEach(async () => {
   vi.useRealTimers();
   synchronizationGenerations.clear();
   vi.restoreAllMocks();
-  await Promise.all([...cleanups].map((cleanup) => cleanup()));
-  cleanups.clear();
-  await Promise.all([...sessions].map((session) => session.close()));
-  sessions.clear();
+  await releaseTestResources();
 });
 
 describe("host synchronization", () => {
+  it("keeps concurrent moves and resizes on a bounded page after they merge", async () => {
+    const fixture = await startHost();
+    const size = { width: 794, height: 1123 };
+    const { createdId: pageId } = await fixture.hierarchy.createPage(
+      fixture.sectionId,
+      "Bounded",
+      undefined,
+      undefined,
+      size,
+    );
+    const initial = { ...markdownRecord(), position: [210, 0] as const, width: 240 };
+    const markdown = { [MARKDOWN_ID]: "Keep the source" };
+    await fixture.hierarchy.savePageContent(fixture.sectionId, pageId, [initial], markdown);
+    const sender = client(fixture.url, fixture.projectId, pageId);
+    const observer = client(fixture.url, fixture.projectId, pageId);
+    await Promise.all([synced(sender), synced(observer)]);
+
+    const fork = new Y.Doc();
+    onTestCleanup(() => fork.destroy());
+    Y.applyUpdate(fork, Y.encodeStateAsUpdate(sender.document));
+    const base = Y.encodeStateVector(fork);
+    replacePageContent(fork, { canvas: [{ ...initial, width: 540 }], markdown });
+    const move = { ...initial, position: [550, 0] as const };
+    replacePageContent(sender.document, { canvas: [move], markdown });
+    await eventually(
+      () => materializePageDocument(observer.document).canvas[0]?.position[0] === 550,
+    );
+    Y.applyUpdate(sender.document, Y.encodeStateAsUpdate(fork, base));
+
+    const fitted = { ...initial, position: [254, 0], width: 540 };
+    for (const value of [sender, observer]) {
+      await eventually(
+        () => materializePageDocument(value.document).canvas[0]?.position[0] === 254,
+      );
+      expect(materializePageDocument(value.document)).toEqual({ canvas: [fitted], markdown });
+    }
+    await eventually(async () => {
+      const saved = await fixture.hierarchy.loadPage(fixture.sectionId, pageId);
+      return saved.canvas[0]?.position[0] === 254;
+    });
+  });
+
   it("persists the canonical baseline before accepting incremental edits", async () => {
     const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
     await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
       [MARKDOWN_ID]: "canonical baseline",
     });
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
     const directory = join(fixture.root, ".squillpad-runtime", "sync");
     const snapshot = (await readdir(directory)).find((name) => name.endsWith(".snapshot"));
@@ -102,8 +158,6 @@ describe("host synchronization", () => {
     });
     const sender = client(fixture.url, fixture.projectId, fixture.pageId);
     const receiver = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(sender.destroy()));
-    cleanups.add(() => Promise.resolve(receiver.destroy()));
     await Promise.all([synced(sender), synced(receiver)]);
     const directory = join(fixture.root, ".squillpad-runtime", "sync");
     const snapshot = (await readdir(directory)).find((name) => name.endsWith(".snapshot"));
@@ -135,8 +189,6 @@ describe("host synchronization", () => {
 
     const host = client(fixture.url, fixture.projectId, fixture.pageId);
     const collaborator = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(host.destroy()));
-    cleanups.add(() => Promise.resolve(collaborator.destroy()));
     await Promise.all([synced(host), synced(collaborator)]);
     expect(fixture.synchronization.status()).toMatchObject({
       clientLimit: 2,
@@ -145,7 +197,10 @@ describe("host synchronization", () => {
     });
 
     const room = `${fixture.url}/${fixture.synchronization.status().synchronizationGeneration}:${fixture.projectId}:${fixture.pageId}`;
-    expect(await rejectedSocket(room)).toBe(429);
+    const denied = new WebSocket(room, [PAGE_SYNC_SUBPROTOCOL]);
+    expect(await new Promise<number>((resolve) => denied.once("close", resolve))).toBe(
+      CLIENT_LIMIT_CLOSE_CODE,
+    );
 
     fixture.synchronization.setClientLimit(1);
     expect(fixture.synchronization.status()).toMatchObject({
@@ -153,7 +208,10 @@ describe("host synchronization", () => {
       connectedClients: 2,
       clientSlotsUsed: 2,
     });
-    expect(await rejectedSocket(room)).toBe(429);
+    const deniedAfterReduction = new WebSocket(room, [PAGE_SYNC_SUBPROTOCOL]);
+    expect(
+      await new Promise<number>((resolve) => deniedAfterReduction.once("close", resolve)),
+    ).toBe(CLIENT_LIMIT_CLOSE_CODE);
     expect(host.provider.wsconnected).toBe(true);
     expect(collaborator.provider.wsconnected).toBe(true);
   });
@@ -162,6 +220,7 @@ describe("host synchronization", () => {
     const fixture = await startHost();
     const socket = new WebSocket(
       `${fixture.url}/${fixture.synchronization.status().synchronizationGeneration}:00000000-0000-4000-8000-000000000000:${fixture.pageId}`,
+      [PAGE_SYNC_SUBPROTOCOL],
     );
     const closeCode = await new Promise<number>((resolve, reject) => {
       const timeout = setTimeout(
@@ -180,12 +239,14 @@ describe("host synchronization", () => {
   it("keeps repository-operation reconnects transient for live clients", async () => {
     const fixture = await startHost();
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
 
     const statuses: string[] = [];
     const unsubscribe = value.subscribe((status) => statuses.push(status));
-    const closed = new Promise<{ readonly code: number; readonly reason: string }>((resolve) => {
+    const closed = new Promise<{
+      readonly code: number;
+      readonly reason: string;
+    }>((resolve) => {
       value.provider.once("closed", resolve);
     });
     const release = await fixture.synchronization.beginRepositoryOperation();
@@ -229,12 +290,10 @@ describe("host synchronization", () => {
     const fixture = await startHost();
     const left = client(fixture.url, fixture.projectId, fixture.pageId);
     const right = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(left.destroy()));
-    cleanups.add(() => Promise.resolve(right.destroy()));
     await Promise.all([synced(left), synced(right)]);
 
     replacePageContent(left.document, {
-      canvas: [markdownRecord(), inkRecord(10)],
+      canvas: [markdownRecord(), inkRecord({ position: [10, 20] })],
       markdown: { [MARKDOWN_ID]: "shared" },
     });
     await eventually(() => materializePageDocument(right.document).canvas.length === 2);
@@ -268,9 +327,11 @@ describe("host synchronization", () => {
   it("reports an orderly host shutdown to connected clients", async () => {
     const fixture = await startHost();
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
-    const closed = new Promise<{ readonly code: number; readonly reason: string }>((resolve) => {
+    const closed = new Promise<{
+      readonly code: number;
+      readonly reason: string;
+    }>((resolve) => {
       value.provider.on("closed", resolve);
     });
 
@@ -286,7 +347,6 @@ describe("host synchronization", () => {
   it("reports an unannounced host disconnect to connected clients", async () => {
     const fixture = await startHost();
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
 
     await fixture.synchronization.close();
@@ -294,9 +354,11 @@ describe("host synchronization", () => {
     await eventually(() => value.status === "host-disconnected");
   });
 
-  it("keeps disabled-sharing edits in memory until a manual page save", async () => {
+  it("confirms manual saves including delete-only edits and retries failed canonical writes", async () => {
     let saves = 0;
+    let failSave = false;
     const save = async (sectionId: string, pageId: string, content: StoredPageContent) => {
+      if (failSave) throw new Error("Test write failed");
       saves += 1;
       const current = await fixturePromise;
       await current.hierarchy.savePageContent(sectionId, pageId, content.canvas, content.markdown);
@@ -307,7 +369,6 @@ describe("host synchronization", () => {
     });
     const fixture = await fixturePromise;
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
 
     replacePageContent(value.document, {
@@ -324,14 +385,482 @@ describe("host synchronization", () => {
       {},
     );
 
-    await fixture.synchronization.flushPage(fixture.pageId);
+    const saved = await value.save();
+    expect(saved.dirty).toBe(false);
+    expect(saved.persistedRevision).toBe(saved.revision);
     expect(saves).toBe(1);
     expect(
       (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
     ).toBe("memory only");
+    const beforeDelete = Y.encodeStateVector(value.document);
+    updateMarkdownSource(value.document, MARKDOWN_ID, "");
+    expect(Y.encodeStateVector(value.document)).toEqual(beforeDelete);
+
+    failSave = true;
+    await expect(value.save()).rejects.toThrow("Canonical save failed: Test write failed");
+    expect(await value.readPersistence()).toMatchObject({
+      dirty: true,
+      persistedRevision: saved.persistedRevision,
+      status: "error",
+    });
     expect(
-      fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`]?.dirty,
-    ).toBe(false);
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("memory only");
+
+    failSave = false;
+    const retried = await value.save();
+    expect(retried.persistedRevision).toBeGreaterThan(saved.persistedRevision);
+    expect(retried.dirty).toBe(false);
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("");
+  });
+
+  it("duplicates live pages without saving them or changing their dirty state", async () => {
+    let saves = 0;
+    const fixturePromise = startHost(
+      async (sectionId, pageId, content) => {
+        saves += 1;
+        const current = await fixturePromise;
+        await current.hierarchy.savePageContent(
+          sectionId,
+          pageId,
+          content.canvas,
+          content.markdown,
+        );
+      },
+      { sharingEnabled: false, autosaveIntervalSeconds: 0 },
+    );
+    const fixture = await fixturePromise;
+    const { sectionId, pageId: livePageId } = fixture;
+    await fixture.hierarchy.createPage(sectionId, "Second live");
+    const tree = await fixture.hierarchy.createPage(sectionId, "Unloaded");
+    const [, secondPageId, unloadedPageId] = tree.sections[0]!.manifest.pageIds as [
+      string,
+      string,
+      string,
+    ];
+    await fixture.hierarchy.savePageContent(
+      sectionId,
+      unloadedPageId,
+      [inkRecord({ position: [7, 20] })],
+      {},
+    );
+    const requester = client(fixture.url, fixture.projectId, livePageId);
+    const peer = client(fixture.url, fixture.projectId, livePageId);
+    const second = client(fixture.url, fixture.projectId, secondPageId);
+    for (const value of [requester, peer, second]) await synced(value);
+    replacePageContent(peer.document, {
+      canvas: [inkRecord({ position: [64, 20] })],
+      markdown: {},
+    });
+    await eventually(() => requester.document.getMap("objects").size === 1);
+    replacePageContent(second.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "second unsaved" },
+    });
+    await second.readPersistence();
+    // The receipt follows the edit on the same socket, so the host has applied it.
+    replacePageContent(requester.document, {
+      canvas: [inkRecord({ position: [64, 20] }), markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "requester unsaved" },
+    });
+    const receipt = await requester.readPersistence();
+    // Delayed watcher rescans of the setup writes may relabel status, so compare durable state.
+    const sourceStatuses = () =>
+      [livePageId, secondPageId].map((pageId) => {
+        const status =
+          fixture.synchronization.status().canonical?.[`${fixture.projectId}:${pageId}`];
+        return {
+          dirty: status?.dirty,
+          revision: status?.revision,
+          persistedRevision: status?.persistedRevision,
+        };
+      });
+    const statusesBefore = sourceStatuses();
+    expect(statusesBefore.every((status) => status?.dirty === true)).toBe(true);
+    const sourceCanvas = await readFile(canvasPath(fixture), "utf8");
+    const command = (body: Record<string, unknown>) =>
+      fetch(new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const stale = await command({
+      action: "duplicate-page",
+      sourceSectionId: sectionId,
+      sourcePageId: livePageId,
+      targetSectionId: sectionId,
+      receipts: { [livePageId]: receipt.revision + 1 },
+    });
+    expect(stale.status).toBe(400);
+    expect((await fixture.hierarchy.load()).sections).toHaveLength(1);
+
+    const sectionResponse = await command({
+      action: "duplicate-section",
+      sourceSectionId: sectionId,
+      receipts: { [livePageId]: receipt.revision },
+    });
+    expect(sectionResponse.ok).toBe(true);
+    const copiedSection = (await fixture.hierarchy.load()).sections[1]!;
+    expect(((await sectionResponse.json()) as { createdId?: string }).createdId).toBe(
+      copiedSection.manifest.id,
+    );
+    const [liveCopy, secondCopy, unloadedCopy] = await Promise.all(
+      copiedSection.manifest.pageIds.map((pageId) =>
+        fixture.hierarchy.loadPage(copiedSection.manifest.id, pageId),
+      ),
+    );
+    expect(liveCopy).toMatchObject({
+      canvas: [markdownRecord(), expect.objectContaining({ id: INK_ID, position: [64, 20] })],
+      markdown: { [MARKDOWN_ID]: "requester unsaved" },
+    });
+    expect(secondCopy?.markdown).toEqual({ [MARKDOWN_ID]: "second unsaved" });
+    expect(unloadedCopy?.canvas).toEqual([inkRecord({ position: [7, 20] })]);
+
+    // A hierarchy paste into another section uses the same live capture.
+    const pasteResponse = await command({
+      action: "duplicate-page",
+      sourceSectionId: sectionId,
+      sourcePageId: livePageId,
+      targetSectionId: copiedSection.manifest.id,
+      targetIndex: 0,
+      receipts: { [livePageId]: receipt.revision },
+    });
+    expect(pasteResponse.ok).toBe(true);
+    const pastedId = (await fixture.hierarchy.load()).sections[1]!.manifest.pageIds[0]!;
+    expect(((await pasteResponse.json()) as { createdId?: string }).createdId).toBe(pastedId);
+    expect(
+      (await fixture.hierarchy.loadPage(copiedSection.manifest.id, pastedId)).markdown,
+    ).toEqual({ [MARKDOWN_ID]: "requester unsaved" });
+
+    expect(saves).toBe(0);
+    expect(await readFile(canvasPath(fixture), "utf8")).toBe(sourceCanvas);
+    expect((await fixture.hierarchy.loadPage(sectionId, secondPageId)).markdown).toEqual({});
+    expect(sourceStatuses()).toEqual(statusesBefore);
+    expect(await requester.readPersistence()).toMatchObject({
+      dirty: true,
+      revision: receipt.revision,
+      persistedRevision: receipt.persistedRevision,
+    });
+  });
+
+  it("rewrites page links in open and closed pages after renames and moves", async () => {
+    const fixture = await startHost(undefined, { sharingEnabled: false });
+    const { sectionId, pageId: livePageId } = fixture;
+    await fixture.hierarchy.renameSection(sectionId, "Untitled Section");
+    await fixture.hierarchy.renamePage(sectionId, livePageId, "Live");
+    const withTarget = await fixture.hierarchy.createPage(sectionId, "Target");
+    const targetId = withTarget.createdId;
+    const closedId = (await fixture.hierarchy.createPage(sectionId, "Closed")).createdId;
+    const otherSectionId = (await fixture.hierarchy.createSection("Other")).createdId;
+    await fixture.hierarchy.savePageContent(sectionId, closedId, [markdownRecord()], {
+      [MARKDOWN_ID]: "Closed links [[Target]] and `[[Target]]`",
+    });
+    const live = client(fixture.url, fixture.projectId, livePageId);
+    await synced(live);
+    replacePageContent(live.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "Live links [[target]] and [[Untitled Section/Target]]" },
+    });
+    await live.readPersistence();
+    const command = async (body: Record<string, unknown>) => {
+      const response = await fetch(
+        new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      expect(response.ok).toBe(true);
+    };
+
+    await command({ action: "rename-page", sectionId, pageId: targetId, title: "Goal" });
+    await eventually(
+      () =>
+        materializePageDocument(live.document).markdown[MARKDOWN_ID] ===
+        "Live links [[Goal]] and [[Untitled Section/Goal]]",
+    );
+    expect((await fixture.hierarchy.loadPage(sectionId, closedId)).markdown).toEqual({
+      [MARKDOWN_ID]: "Closed links [[Goal]] and `[[Target]]`",
+    });
+
+    await command({ action: "rename-section", sectionId, title: "Work" });
+    await command({
+      action: "move-page",
+      sourceSectionId: sectionId,
+      targetSectionId: otherSectionId,
+      pageId: targetId,
+    });
+    await eventually(
+      () =>
+        materializePageDocument(live.document).markdown[MARKDOWN_ID] ===
+        "Live links [[Goal]] and [[Other/Goal]]",
+    );
+    // The host saves its own rewrite of an open page like any other edit.
+    await live.save();
+    expect((await fixture.hierarchy.loadPage(sectionId, livePageId)).markdown).toEqual({
+      [MARKDOWN_ID]: "Live links [[Goal]] and [[Other/Goal]]",
+    });
+  });
+
+  it("rewrites tag references in open, closed and unreadable pages after tag ID changes", async () => {
+    const fixture = await startHost(undefined, { sharingEnabled: false });
+    const { sectionId, pageId: liveId } = fixture;
+    const targetId = (await fixture.hierarchy.createPage(sectionId, "Target")).createdId;
+    const brokenId = (await fixture.hierarchy.createPage(sectionId, "Broken")).createdId;
+    await fixture.hierarchy.updatePageKey(sectionId, targetId, "guide");
+    const tagElementId = "00000000-0000-4000-8000-0000000000f1";
+    const CARD_ID = "00000000-0000-4000-8000-0000000000f4";
+    const COMMENT_ID = "00000000-0000-4000-8000-0000000000f5";
+    const referenceId = "00000000-0000-4000-8000-0000000000f2";
+    const board: BoardCanvasRecord = {
+      ...createBoardRecord("00000000-0000-4000-8000-0000000000f3", { x: 0, y: 400 }, () =>
+        crypto.randomUUID(),
+      ),
+      cards: {
+        [CARD_ID]: {
+          columnId: "",
+          order: "a",
+          title: "Card",
+          comments: {
+            [COMMENT_ID]: {
+              author: "a",
+              authorId: "a",
+              createdAt: "2026-12-18T00:00:00.000Z",
+              source: "See {{tag:guide/intro}}",
+            },
+          },
+        },
+      },
+    };
+    const [firstColumn] = orderedBoardColumns(board).map(([columnId]) => columnId);
+    const targetBoard = {
+      ...board,
+      cards: { [CARD_ID]: { ...board.cards[CARD_ID]!, columnId: firstColumn! } },
+    };
+    await fixture.hierarchy.savePageContent(
+      sectionId,
+      targetId,
+      [
+        { id: tagElementId, kind: "source-tag", tagId: "intro", position: [0, 0], z: 0 },
+        { id: referenceId, kind: "tag-reference", target: "intro", position: [0, 80], z: 1 },
+        markdownRecord({ z: 2 }),
+        { ...targetBoard, z: 3 },
+      ],
+      { [MARKDOWN_ID]: "Here: {{tag:intro}}" },
+    );
+    await writeFile(
+      join(fixture.root, "sections", sectionId, "pages", brokenId, "canvas.jsonl"),
+      "not canvas records\n",
+    );
+    const live = client(fixture.url, fixture.projectId, liveId);
+    await synced(live);
+    replacePageContent(live.document, {
+      canvas: [
+        markdownRecord(),
+        { id: referenceId, kind: "tag-reference", target: "guide/intro", position: [0, 0], z: 1 },
+      ],
+      markdown: { [MARKDOWN_ID]: "Live {{tag:guide/intro}}, `{{tag:guide/intro}}`, {{tag:intro}}" },
+    });
+    await live.readPersistence();
+    const response = await fetch(
+      new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")),
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "rename-source-tag",
+          sectionId,
+          pageId: targetId,
+          elementId: tagElementId,
+          tagId: "overview",
+          header: "Overview",
+        }),
+      },
+    );
+    expect(response.status).toBe(200);
+    // The unreadable page is reported; the others are rewritten.
+    expect(
+      ((await response.json()) as { tagRewriteFailures?: unknown }).tagRewriteFailures,
+    ).toEqual({ pages: ["Broken"], profiles: 0 });
+    await eventually(() => {
+      const content = materializePageDocument(live.document);
+      return (
+        content.markdown[MARKDOWN_ID] ===
+          "Live {{tag:guide/overview}}, `{{tag:guide/intro}}`, {{tag:intro}}" &&
+        content.canvas.some(
+          (record) => record.kind === "tag-reference" && record.target === "guide/overview",
+        )
+      );
+    });
+    const target = await fixture.hierarchy.loadPage(sectionId, targetId);
+    expect(target.markdown[MARKDOWN_ID]).toBe("Here: {{tag:overview}}");
+    expect(target.canvas.find((record) => record.id === tagElementId)).toMatchObject({
+      tagId: "overview",
+      header: "Overview",
+    });
+    expect(target.canvas.find((record) => record.id === referenceId)).toMatchObject({
+      target: "overview",
+    });
+    const savedBoard = target.canvas.find((record) => record.kind === "board");
+    expect(
+      savedBoard?.kind === "board"
+        ? savedBoard.cards[CARD_ID]?.comments?.[COMMENT_ID]?.source
+        : undefined,
+    ).toBe("See {{tag:guide/overview}}");
+  });
+
+  it("keeps Markdown edits in page activity without exposing notebook task tracking", async () => {
+    const fixture = await startHost(undefined, { materializeDelayMs: 0 });
+    const { sectionId, pageId } = fixture;
+    const closedId = (await fixture.hierarchy.createPage(sectionId, "Closed")).createdId;
+    await fixture.hierarchy.savePageContent(sectionId, closedId, [markdownRecord()], {
+      [MARKDOWN_ID]: "- [ ] Closed task",
+    });
+    const live = client(fixture.url, fixture.projectId, pageId);
+    await synced(live);
+    replacePageContent(live.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "- [ ] Live task" },
+    });
+    await live.save();
+    const http = (path: string) => new URL(path, fixture.url.replace("ws:", "http:"));
+    expect((await fetch(http("/api/hierarchy/tasks"))).status).toBe(404);
+    expect((await fetch(http("/api/hierarchy/tasks/check"), { method: "POST" })).status).toBe(404);
+    await eventually(async () => {
+      const { pages } = (await (await fetch(http("/api/hierarchy/activity"))).json()) as {
+        pages: { pageId: string; editor: string | null }[];
+      };
+      return pages[0]?.pageId === pageId && pages.some((page) => page.pageId === closedId);
+    });
+    expect((await fixture.hierarchy.loadPage(sectionId, pageId)).markdown[MARKDOWN_ID]).toBe(
+      "- [ ] Live task",
+    );
+  });
+
+  it("lists only requested boards on visible pages, including unsaved live edits", async () => {
+    const fixture = await startHost();
+    const { sectionId, pageId } = fixture;
+    const archivedId = (await fixture.hierarchy.createPage(sectionId, "Archived")).createdId;
+    let id = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(id++).toString(16).padStart(12, "0")}`;
+    const dueBoard = (boardId: string) => {
+      let board: BoardCanvasRecord = createBoardRecord(boardId, { x: 0, y: 0 }, nextId);
+      const [todo, , done] = orderedBoardColumns(board).map(([columnId]) => columnId);
+      board = setBoardDoneColumn(board, done);
+      const cards: [string, string, string][] = [
+        [todo!, "Soon", "2026-03-11"],
+        [todo!, "Later", "2026-03-20"],
+        [todo!, "Late", "2026-03-01"],
+        [done!, "Finished late", "2026-03-01"],
+      ];
+      for (const [columnId, title, due] of cards) {
+        const cardId = nextId();
+        board = setBoardCardDetail(
+          addBoardCard(board, columnId, cardId, title),
+          cardId,
+          "due",
+          due,
+        );
+      }
+      return board;
+    };
+    await fixture.hierarchy.savePageContent(sectionId, pageId, [dueBoard(MARKDOWN_ID)], {});
+    await fixture.hierarchy.savePageContent(sectionId, archivedId, [dueBoard(MARKDOWN_ID)], {});
+    await fixture.hierarchy.updatePageArchived(sectionId, archivedId, true);
+    const http = (path: string) => new URL(path, fixture.url.replace("ws:", "http:"));
+
+    const other = (await fixture.hierarchy.createPage(sectionId, "Unpinned")).createdId;
+    await fixture.hierarchy.savePageContent(sectionId, other, [dueBoard(MARKDOWN_ID)], {});
+    const live = client(fixture.url, fixture.projectId, pageId);
+    await synced(live);
+    const changed = { ...dueBoard(MARKDOWN_ID), title: "Live board" };
+    replacePageContent(live.document, { canvas: [changed], markdown: {} });
+    const list = async () => {
+      const response = await fetch(
+        http(
+          `/api/hierarchy/pinned-boards?pin=${pageId}:${MARKDOWN_ID}&pin=${archivedId}:${MARKDOWN_ID}`,
+        ),
+      );
+      expect(response.ok).toBe(true);
+      return (await response.json()) as { boards: { pageId: string; board: BoardCanvasRecord }[] };
+    };
+    await eventually(async () => (await list()).boards[0]?.board.title === "Live board");
+    expect((await list()).boards).toMatchObject([{ pageId, board: changed }]);
+    expect((await fetch(http("/api/hierarchy/pinned-boards?pin=invalid"))).ok).toBe(false);
+  });
+
+  it("rejects manual saves when the page has no synchronization room", async () => {
+    const fixture = await startHost();
+    const missing = client(fixture.url, fixture.projectId, MARKDOWN_ID);
+    const closed = new Promise<{ readonly code: number }>((resolve) => {
+      missing.provider.on("closed", resolve);
+    });
+    await expect(closed).resolves.toMatchObject({ code: PAGE_UNAVAILABLE_CLOSE_CODE });
+    await expect(missing.save()).rejects.toThrow("The page is unavailable");
+  });
+
+  it("acknowledges only the submitted revision when a later edit retires a card note", async () => {
+    const fixture = await startHost(undefined, {
+      sharingEnabled: false,
+      autosaveIntervalSeconds: 0,
+    });
+    const sender = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(sender);
+    let id = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(++id).toString().padStart(12, "0")}`;
+    const initialBoard = createBoardRecord(nextId(), { x: 0, y: 0 }, nextId);
+    const columnId = orderedBoardColumns(initialBoard)[0]![0];
+    const cardId = nextId();
+    const withNotes = setBoardCardDetail(
+      addBoardCard(initialBoard, columnId, cardId, "Card"),
+      cardId,
+      "notes",
+      true,
+    );
+    const withoutNotes = setBoardCardDetail(withNotes, cardId, "notes", undefined);
+    const markdown = { [MARKDOWN_ID]: "unchanged", [cardId]: "card note" };
+    replacePageContent(sender.document, {
+      canvas: [withNotes, markdownRecord(), inkRecord()],
+      markdown,
+    });
+    await sender.save();
+
+    let enter!: () => void;
+    const entered = new Promise<void>((resolve) => (enter = resolve));
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => (resume = resolve));
+    const originalSave = fixture.hierarchy.saveLivePageContent.bind(fixture.hierarchy);
+    vi.spyOn(fixture.hierarchy, "saveLivePageContent").mockImplementationOnce(async (...args) => {
+      enter();
+      await paused;
+      return originalSave(...args);
+    });
+    const moved = inkRecord({ position: [60, 70] });
+    replacePageContent(sender.document, { canvas: [withNotes, markdownRecord(), moved], markdown });
+    const firstSave = sender.save();
+    let laterRevision: number;
+    try {
+      await entered;
+      replacePageContent(sender.document, {
+        canvas: [withoutNotes, markdownRecord(), moved],
+        markdown: { [MARKDOWN_ID]: "unchanged" },
+      });
+      laterRevision = (await sender.readPersistence()).revision;
+    } finally {
+      resume();
+    }
+
+    const first = await firstSave;
+    expect(first.persistedRevision).toBeLessThan(laterRevision);
+    expect(first.dirty).toBe(true);
+    expect(await readFile(markdownPath(fixture, cardId), "utf8")).toBe("card note");
+    expect(await sender.save()).toMatchObject({ dirty: false, persistedRevision: laterRevision });
+    await expect(access(markdownPath(fixture, cardId))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(markdownPath(fixture, MARKDOWN_ID), "utf8")).toBe("unchanged");
   });
 
   it("autosaves within the selected interval during continuous editing", async () => {
@@ -357,8 +886,6 @@ describe("host synchronization", () => {
     const fixture = await fixturePromise;
     const sender = client(fixture.url, fixture.projectId, fixture.pageId);
     const receiver = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(sender.destroy()));
-    cleanups.add(() => Promise.resolve(receiver.destroy()));
     await Promise.all([synced(sender), synced(receiver)]);
     await new Promise((resolve) => setTimeout(resolve, 150));
 
@@ -393,7 +920,9 @@ describe("host synchronization", () => {
 
     const autosaveCallIndex = timeoutSpy.mock.calls.findIndex(([, delay]) => delay === 10_000);
     const callback = timeoutSpy.mock.calls[autosaveCallIndex]?.[0];
-    const timer = timeoutSpy.mock.results[autosaveCallIndex]?.value;
+    const timer = timeoutSpy.mock.results[autosaveCallIndex]?.value as
+      | ReturnType<typeof setTimeout>
+      | undefined;
     if (typeof callback !== "function" || timer === undefined) {
       throw new Error("Missing autosave timer");
     }
@@ -424,7 +953,6 @@ describe("host synchronization", () => {
     );
     const fixture = await fixturePromise;
     const value = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(value.destroy()));
     await synced(value);
 
     replacePageContent(value.document, {
@@ -455,10 +983,10 @@ describe("host synchronization", () => {
     const fixture = await startHost();
     const sender = client(fixture.url, fixture.projectId, fixture.pageId);
     const receiver = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(sender.destroy()));
-    cleanups.add(() => Promise.resolve(receiver.destroy()));
     await Promise.all([synced(sender), synced(receiver)]);
-    let remotePresence: readonly { readonly state: Readonly<Record<string, unknown>> }[] = [];
+    let remotePresence: readonly {
+      readonly state: Readonly<Record<string, unknown>>;
+    }[] = [];
     const unsubscribe = receiver.subscribePresence((presence) => {
       remotePresence = presence;
     });
@@ -533,7 +1061,6 @@ describe("host synchronization", () => {
 
     const restarted = await restartHost(fixture);
     const second = client(restarted.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(second.destroy()));
     await synced(second);
     expect(materializePageDocument(second.document).markdown[MARKDOWN_ID]).toBe("survives restart");
 
@@ -547,9 +1074,7 @@ describe("host synchronization", () => {
     if (snapshotName === undefined) throw new Error("Missing runtime snapshot");
     await writeFile(join(syncDirectory, snapshotName), "corrupt");
     const recovered = await restartHost(fixture);
-    cleanups.add(recovered.stop);
     const third = client(recovered.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(third.destroy()));
     await synced(third);
     expect(materializePageDocument(third.document).markdown[MARKDOWN_ID]).toBe("survives restart");
     await eventually(async () => {
@@ -563,11 +1088,101 @@ describe("host synchronization", () => {
     await access(join(fixture.root, ".squillpad-runtime", ".gitignore"));
   });
 
+  it("refuses version 1 clients and recovers packed and fallback runtime ink", async () => {
+    const fixture = await startHost();
+    const generation = fixture.synchronization.status().synchronizationGeneration;
+    const room = `${fixture.url}/${generation}:${fixture.projectId}:${fixture.pageId}`;
+    expect(await rejectedSocket(room, {}, ["squillpad"])).toBe(403);
+
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(first);
+    const packed = inkRecord({
+      points: [
+        [0, 0],
+        [20.125, -10.5],
+        [41, 3],
+      ],
+    });
+    replacePageContent(first.document, { canvas: [packed], markdown: {} });
+    const objects = first.document.getMap<Y.Map<unknown>>("objects");
+    expect(objects.get(INK_ID)!.get("points")).toBeInstanceOf(Uint8Array);
+    const fallback = inkRecord({
+      id: FALLBACK_INK_ID,
+      z: 2,
+      points: [
+        [1, 1],
+        [2 ** 41, 3],
+      ],
+    });
+    const expected = [packed, fallback];
+    replacePageContent(first.document, { canvas: expected, markdown: {} });
+    expect(objects.get(FALLBACK_INK_ID)!.get("points")).toBeInstanceOf(Y.Array);
+    await eventually(async () => {
+      try {
+        const canonical = await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId);
+        return isDeepStrictEqual(canonical.canvas, expected);
+      } catch {
+        return false;
+      }
+    });
+    first.destroy();
+    await fixture.stop();
+
+    const restarted = await restartHost(fixture);
+    const second = client(restarted.url, fixture.projectId, fixture.pageId);
+    await synced(second);
+    expect(materializePageDocument(second.document).canvas).toEqual(expected);
+    replacePageContent(second.document, {
+      canvas: [packed, { ...fallback, position: [5, 6] }],
+      markdown: {},
+    });
+    await eventually(
+      async () =>
+        (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).canvas[1]
+          ?.position[0] === 5,
+    );
+    // Moving the fallback stroke leaves its nested points in place.
+    expect(
+      second.document.getMap<Y.Map<unknown>>("objects").get(FALLBACK_INK_ID)!.get("points"),
+    ).toBeInstanceOf(Y.Array);
+    second.destroy();
+    await restarted.stop();
+  });
+
+  it("stops before exchanging state with a host that only speaks version 1", async () => {
+    let received = 0;
+    const legacyHost = new WebSocketServer({
+      port: 0,
+      host: "127.0.0.1",
+      handleProtocols: (protocols) => (protocols.has("squillpad") ? "squillpad" : false),
+    });
+    onTestCleanup(() => new Promise<void>((resolve) => legacyHost.close(() => resolve())));
+    // The first byte is the message type: 0 carries document state, 1 awareness.
+    legacyHost.on("connection", (socket) =>
+      socket.on("message", (message: Buffer) => {
+        if (message[0] !== 1) received += 1;
+      }),
+    );
+    await new Promise<void>((resolve) => legacyHost.once("listening", () => resolve()));
+    const address = legacyHost.address();
+    if (address === null || typeof address === "string") throw new Error("Missing legacy host");
+    const value = liveClient({
+      url: `ws://127.0.0.1:${address.port}`,
+      projectId: "018f1f2e-7c8a-7b1c-8d2e-3f4a5b6c7d8e",
+      pageId: "223e4567-e89b-42d3-a456-426614174001",
+      synchronizationGeneration: "a23e4567-e89b-42d3-a456-426614174009",
+    });
+    replacePageContent(value.document, { canvas: [inkRecord()], markdown: {} });
+    await eventually(() => value.status === "host-disconnected");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(received).toBe(0);
+    expect(value.provider.wsconnected).toBe(false);
+  });
+
   it("fences stale host and device CRDT state after a canonical snapshot replacement", async () => {
     const fixture = await startHost();
     const oldGeneration = fixture.synchronization.status().synchronizationGeneration;
     const oldClient = client(fixture.url, fixture.projectId, fixture.pageId, oldGeneration);
-    cleanups.add(() => Promise.resolve(oldClient.destroy()));
     await synced(oldClient);
     replacePageContent(oldClient.document, {
       canvas: [markdownRecord()],
@@ -590,7 +1205,6 @@ describe("host synchronization", () => {
     );
 
     const currentClient = client(fixture.url, fixture.projectId, fixture.pageId, newGeneration);
-    cleanups.add(() => Promise.resolve(currentClient.destroy()));
     await synced(currentClient);
     expect(materializePageDocument(currentClient.document).markdown[MARKDOWN_ID]).toBe(
       "authoritative remote value",
@@ -603,7 +1217,6 @@ describe("host synchronization", () => {
   it("ingests an external Markdown edit without waiting for a page reload", async () => {
     const fixture = await startHost();
     const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(clientValue.destroy()));
     await synced(clientValue);
     replacePageContent(clientValue.document, {
       canvas: [markdownRecord()],
@@ -632,12 +1245,74 @@ describe("host synchronization", () => {
     ).toBe("edited outside the app\n");
   });
 
-  it("reconciles an externally edited canvas record by stable object ID", async () => {
-    const fixture = await startHost();
+  it("keeps cached notebook health current from saves and external asset changes", async () => {
+    const changes: NotebookHealthChange[] = [];
+    const events: ProjectEventDomain[][] = [];
+    const monitor: { current?: NotebookHealthMonitor } = {};
+    const fixture = await startHost(undefined, {
+      onHealthChange: (change) => {
+        changes.push(change);
+        monitor.current?.invalidate(change);
+      },
+      onProjectChange: (domains) => events.push([...domains]),
+    });
+    const published: number[] = [];
+    const health = new NotebookHealthMonitor(
+      fixture.session,
+      () => fixture.synchronization,
+      () => published.push(Date.now()),
+    );
+    monitor.current = health;
+    onTestCleanup(() => health.close());
+    expect((await health.summary()).issueCount).toBe(0);
+
     const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(clientValue.destroy()));
     await synced(clientValue);
-    const initialInk = inkRecord(10);
+    replacePageContent(clientValue.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "See [[Nowhere]]\n" },
+    });
+    await eventually(async () => (await health.summary()).issueCount === 1);
+    expect(changes.some((change) => [...(change.pageIds ?? [])].includes(fixture.pageId))).toBe(
+      true,
+    );
+
+    // An asset written outside the app is localized to its page and publishes a health event.
+    events.length = 0;
+    const assets = join(
+      fixture.root,
+      "sections",
+      fixture.sectionId,
+      "pages",
+      fixture.pageId,
+      "assets",
+    );
+    await mkdir(assets, { recursive: true });
+    const orphan = join(assets, `${"a".repeat(64)}.png`);
+    await writeFile(orphan, Uint8Array.from([137, 80, 78, 71]));
+    const old = new Date(Date.now() - 60 * 60_000);
+    await utimes(orphan, old, old);
+    await eventually(() => events.some((domains) => domains.includes("health")));
+    expect(
+      changes.some((change) => [...(change.assetPageIds ?? [])].includes(fixture.pageId)),
+    ).toBe(true);
+    await eventually(async () => (await health.summary()).issueCount === 2);
+    expect(published).toEqual([]);
+  });
+
+  it("reconciles an externally edited canvas record by stable object ID", async () => {
+    const project = await disposableProject();
+    await project.session.close();
+    const session = await openProject(project.root);
+    onTestCleanup(() => session.close());
+    const fixture = await launch({
+      ...project,
+      session,
+      hierarchy: new ProjectHierarchyService(session),
+    });
+    const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(clientValue);
+    const initialInk = inkRecord({ position: [10, 20] });
     replacePageContent(clientValue.document, {
       canvas: [markdownRecord(), initialInk],
       markdown: { [MARKDOWN_ID]: "canvas" },
@@ -650,11 +1325,14 @@ describe("host synchronization", () => {
         return false;
       }
     });
+    expect(await readFile(canvasPath(fixture), "utf8")).toBe(
+      serializeCanvasJsonLines([markdownRecord(), initialInk]),
+    );
 
     const movedInk = { ...initialInk, position: [88, 99] as const };
     await writeFile(
       canvasPath(fixture),
-      serializeCanvasJsonLines([markdownRecord(), movedInk]),
+      serializeCanvasJsonLines([movedInk]) + serializeCanvasJsonLines([markdownRecord()]),
       "utf8",
     );
     await eventually(() => {
@@ -668,12 +1346,34 @@ describe("host synchronization", () => {
     await eventually(() => materializePageDocument(clientValue.document).canvas.length === 1);
   });
 
+  it("saves a warm live room at the new path after its page moves", async () => {
+    const fixture = await startHost(undefined, {
+      sharingEnabled: false,
+      autosaveIntervalSeconds: 0,
+    });
+    const { createdId: targetSection } = await fixture.hierarchy.createSection("Target");
+    const sender = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(sender);
+    replacePageContent(sender.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "before the move" },
+    });
+    await sender.save();
+    await fixture.synchronization.runHierarchyMutation(() =>
+      fixture.hierarchy.movePage(fixture.sectionId, targetSection, fixture.pageId),
+    );
+    updateMarkdownSource(sender.document, MARKDOWN_ID, "saved after the move");
+    await expect(sender.save()).resolves.toMatchObject({ dirty: false });
+    const moved = await fixture.hierarchy.loadPage(targetSection, fixture.pageId);
+    expect(moved.markdown[MARKDOWN_ID]).toBe("saved after the move");
+    await expect(access(canvasPath(fixture))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("coalesces a multi-file external rescan and keeps malformed files untouched", async () => {
     const fixture = await startHost();
     const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(clientValue.destroy()));
     await synced(clientValue);
-    const initialInk = inkRecord(4);
+    const initialInk = inkRecord({ position: [4, 20] });
     replacePageContent(clientValue.document, {
       canvas: [markdownRecord(), initialInk],
       markdown: { [MARKDOWN_ID]: "initial" },
@@ -715,6 +1415,167 @@ describe("host synchronization", () => {
     await expect(fixture.stop()).rejects.toThrow();
   });
 
+  it.each(["page", "section"] as const)(
+    "saves a surviving page after deleting an open %s",
+    async (kind) => {
+      const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
+      const created = await fixture.hierarchy.createSection("Surviving section");
+      const sectionId = created.sections.at(-1)!.manifest.id;
+      const tree = await fixture.hierarchy.createPage(sectionId, "Survivor");
+      const section = tree.sections.at(-1)!;
+      const survivor = section.pages[0]!;
+      const deletedClient = client(fixture.url, fixture.projectId, fixture.pageId);
+      const deletedPeer = client(fixture.url, fixture.projectId, fixture.pageId);
+      const survivorClient = client(fixture.url, fixture.projectId, survivor.id);
+      const clients = [deletedClient, deletedPeer, survivorClient];
+      const sectionPageIds = [fixture.pageId];
+      if (kind === "section") {
+        const hierarchy = await fixture.hierarchy.createPage(fixture.sectionId, "Also deleted");
+        const sibling = hierarchy.sections[0]!.pages.at(-1)!;
+        sectionPageIds.push(sibling.id);
+        clients.push(client(fixture.url, fixture.projectId, sibling.id));
+      }
+      for (const value of clients) await synced(value);
+      const survivorKey = `${fixture.projectId}:${survivor.id}`;
+      replacePageContent(survivorClient.document, {
+        canvas: [markdownRecord()],
+        markdown: { [MARKDOWN_ID]: "pending before deletion" },
+      });
+      await eventually(
+        () => fixture.synchronization.status().canonical?.[survivorKey]?.dirty === true,
+      );
+      const deletedKey = `${fixture.projectId}:${fixture.pageId}`;
+      if (kind === "page") {
+        // Unsaved edits on the deleted page are saved into the recycle bin.
+        replacePageContent(deletedClient.document, {
+          canvas: [markdownRecord()],
+          markdown: { [MARKDOWN_ID]: "unsaved when deleted" },
+        });
+        await eventually(
+          () => fixture.synchronization.status().canonical?.[deletedKey]?.dirty === true,
+        );
+      }
+      if (kind === "section") {
+        // A confirmed section deletion also clears an existing error within the section.
+        await writeFile(canvasPath(fixture), "{ malformed canvas }\n");
+        await eventually(() => fixture.synchronization.status().canonicalError !== undefined);
+      }
+      const { hierarchyRevision = 0 } = fixture.synchronization.status();
+      const response = await fetch(
+        new URL("/api/hierarchy/commands", fixture.url.replace("ws:", "http:")),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: `delete-${kind}`,
+            sectionId: fixture.sectionId,
+            pageId: fixture.pageId,
+            confirmed: true,
+          }),
+        },
+      );
+      expect(response.ok).toBe(true);
+      await eventually(
+        () => (fixture.synchronization.status().hierarchyRevision ?? 0) > hierarchyRevision,
+      );
+      await eventually(() =>
+        clients
+          .filter((value) => value !== survivorClient)
+          .every((value) => value.status === "page-deleted" && !value.provider.shouldConnect),
+      );
+      expect(fixture.synchronization.status()).toMatchObject({
+        activeRooms: 1,
+        connectedClients: 1,
+      });
+      expect(fixture.synchronization.status().canonicalError).toBeUndefined();
+      expect(survivorClient.status).toBe("synchronized");
+      if (kind === "page") {
+        expect(
+          await readFile(
+            join(fixture.root, "trash", "pages", fixture.pageId, "markdown", `${MARKDOWN_ID}.md`),
+            "utf8",
+          ),
+        ).toBe("unsaved when deleted");
+      }
+      const before = fixture.synchronization.status().canonical?.[survivorKey]?.revision ?? 0;
+      updateMarkdownSource(survivorClient.document, MARKDOWN_ID, "saved after deletion");
+      await eventually(
+        () => (fixture.synchronization.status().canonical?.[survivorKey]?.revision ?? 0) > before,
+      );
+      await fixture.synchronization.flush();
+      expect(
+        (await fixture.hierarchy.loadPage(section.manifest.id, survivor.id)).markdown[MARKDOWN_ID],
+      ).toBe("saved after deletion");
+
+      // Exercise the canonical flush and reload used by repository snapshot replacement.
+      const release = await fixture.synchronization.beginRepositoryOperation();
+      try {
+        await fixture.synchronization.reloadCanonicalProject(fixture.projectId);
+      } finally {
+        release();
+      }
+      for (const value of clients) value.destroy();
+      await fixture.stop();
+      await fixture.session.close();
+      const reopened = await openProject(fixture.root);
+      onTestCleanup(() => reopened.close());
+      const restarted = await restartHost({
+        ...fixture,
+        session: reopened,
+        hierarchy: new ProjectHierarchyService(reopened),
+      });
+      const remainingIds = (await restarted.hierarchy.load()).sections.flatMap(
+        ({ manifest }) => manifest.pageIds,
+      );
+      for (const deleted of sectionPageIds) expect(remainingIds).not.toContain(deleted);
+      if (kind === "page") {
+        await restarted.hierarchy.restoreTrashItem(fixture.pageId);
+        expect(
+          (await restarted.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[
+            MARKDOWN_ID
+          ],
+        ).toBe("unsaved when deleted");
+      }
+      expect(
+        (await restarted.hierarchy.loadPage(section.manifest.id, survivor.id)).markdown[
+          MARKDOWN_ID
+        ],
+      ).toBe("saved after deletion");
+    },
+  );
+
+  it("keeps unexpected external page file loss protected", async () => {
+    const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
+    const tree = await fixture.hierarchy.createPage(fixture.sectionId, "Survivor");
+    const survivor = tree.sections[0]!.pages.at(-1)!;
+    const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
+    const other = client(fixture.url, fixture.projectId, survivor.id);
+    for (const value of [clientValue, other]) await synced(value);
+    const path = canvasPath(fixture);
+    const original = await readFile(path);
+    await unlink(path);
+    try {
+      await eventually(() => fixture.synchronization.status().canonicalError !== undefined);
+      expect(clientValue.status).toBe("synchronized");
+      replacePageContent(other.document, {
+        canvas: [markdownRecord()],
+        markdown: { [MARKDOWN_ID]: "held until the lost file is restored" },
+      });
+      const key = `${fixture.projectId}:${survivor.id}`;
+      await eventually(() => fixture.synchronization.status().canonical?.[key]?.dirty === true);
+      await expect(fixture.synchronization.flushPage(survivor.id)).rejects.toThrow();
+      expect((await fixture.hierarchy.loadPage(fixture.sectionId, survivor.id)).canvas).toEqual([]);
+      await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await writeFile(path, original);
+      await eventually(() => fixture.synchronization.status().canonicalError === undefined);
+    }
+    await fixture.synchronization.flushPage(survivor.id);
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, survivor.id)).markdown[MARKDOWN_ID],
+    ).toBe("held until the lost file is restored");
+  });
+
   it("rescans externally changed hierarchy manifests while the host is open", async () => {
     const fixture = await startHost();
     const tree = await fixture.hierarchy.load();
@@ -740,7 +1601,6 @@ describe("host synchronization", () => {
     const fixturePromise = startHost(save, { materializeDelayMs: 60 });
     const fixture = await fixturePromise;
     const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(clientValue.destroy()));
     await synced(clientValue);
     replacePageContent(clientValue.document, {
       canvas: [markdownRecord()],
@@ -773,7 +1633,6 @@ describe("host synchronization", () => {
     const fixturePromise = startHost(save);
     const fixture = await fixturePromise;
     const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
-    cleanups.add(() => Promise.resolve(clientValue.destroy()));
     await synced(clientValue);
     replacePageContent(clientValue.document, {
       canvas: [markdownRecord()],
@@ -804,6 +1663,82 @@ describe("host synchronization", () => {
   });
 });
 
+describe("idle host rooms", () => {
+  it("releases a clean room after its last client leaves and resumes the same document", async () => {
+    const fixture = await startHost(undefined, { idleRoomReleaseMs: 30 });
+    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
+      [MARKDOWN_ID]: "first",
+    });
+    const status = () =>
+      fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`];
+    for (const text of ["second", "third"]) {
+      const value = client(fixture.url, fixture.projectId, fixture.pageId);
+      await synced(value);
+      expect(fixture.synchronization.status().activeRooms).toBe(1);
+      updateMarkdownSource(value.document, MARKDOWN_ID, text);
+      await eventually(() => status()?.status === "saved" && status()?.dirty === false);
+      value.destroy();
+      await eventually(() => fixture.synchronization.status().activeRooms === 0);
+    }
+    const value = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(value);
+    expect(materializePageDocument(value.document).markdown[MARKDOWN_ID]).toBe("third");
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("third");
+  });
+
+  it("keeps a room with unsaved edits loaded until they are saved", async () => {
+    const fixture = await startHost(undefined, {
+      idleRoomReleaseMs: 30,
+      sharingEnabled: false,
+      autosaveIntervalSeconds: 0,
+    });
+    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
+      [MARKDOWN_ID]: "saved",
+    });
+    const value = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(value);
+    updateMarkdownSource(value.document, MARKDOWN_ID, "unsaved");
+    await eventually(
+      () =>
+        fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`]
+          ?.dirty === true,
+    );
+    value.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(fixture.synchronization.status().activeRooms).toBe(1);
+    await fixture.synchronization.flush();
+    await eventually(() => fixture.synchronization.status().activeRooms === 0);
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("unsaved");
+  });
+
+  it("applies canonical changes made while a room was released", async () => {
+    const fixture = await startHost(undefined, { idleRoomReleaseMs: 30 });
+    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
+      [MARKDOWN_ID]: "before release",
+    });
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(first);
+    first.destroy();
+    await eventually(() => fixture.synchronization.status().activeRooms === 0);
+    await writeFile(markdownPath(fixture, MARKDOWN_ID), "edited externally");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const second = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(second);
+    expect(materializePageDocument(second.document).markdown[MARKDOWN_ID]).toBe(
+      "edited externally",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(
+      (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID],
+    ).toBe("edited externally");
+  });
+});
+
 async function startHost(
   materializePage?: (
     sectionId: string,
@@ -812,25 +1747,7 @@ async function startHost(
   ) => Promise<void>,
   options: HostTimingOptions = {},
 ) {
-  const root = join(await mkdtemp(join(tmpdir(), "squillpad-sync-")), "project");
-  const session = await createProject(root);
-  sessions.add(session);
-  const hierarchy = new ProjectHierarchyService(session);
-  const tree = await hierarchy.load();
-  const sectionId = tree.sections[0]?.manifest.id as string;
-  const pageId = tree.sections[0]?.pages[0]?.id as string;
-  return launch(
-    {
-      root,
-      session,
-      hierarchy,
-      sectionId,
-      pageId,
-      projectId: tree.notebook.projectId,
-    },
-    materializePage,
-    options,
-  );
+  return launch(await disposableProject(), materializePage, options);
 }
 
 async function restartHost(fixture: Awaited<ReturnType<typeof startHost>>) {
@@ -868,7 +1785,7 @@ async function launch<T extends HostFixtureBase>(
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   };
-  cleanups.add(stop);
+  onTestCleanup(stop);
   const url = `ws://127.0.0.1:${address.port}/sync`;
   synchronizationGenerations.set(url, synchronization.status().synchronizationGeneration);
   return {
@@ -898,6 +1815,9 @@ type HostTimingOptions = Pick<
   | "sharingEnabled"
   | "clientLimit"
   | "autosaveIntervalSeconds"
+  | "idleRoomReleaseMs"
+  | "onHealthChange"
+  | "onProjectChange"
 >;
 
 function client(
@@ -906,96 +1826,13 @@ function client(
   pageId: string,
   generation = fixtureSynchronizationGeneration(url),
 ): PageSyncClient {
-  return new PageSyncClient({
-    document: createPageDocument(),
-    projectId,
-    pageId,
-    synchronizationGeneration: generation,
-    serverUrl: url,
-    disableIndexedDb: true,
-    WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
-  });
+  return liveClient({ url, projectId, pageId, synchronizationGeneration: generation });
 }
 
 function fixtureSynchronizationGeneration(url: string): string {
   const generation = synchronizationGenerations.get(url);
   if (generation === undefined) throw new Error("Missing fixture synchronization generation");
   return generation;
-}
-
-function rejectedSocket(url: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url);
-    socket.on("unexpected-response", (_request, response) => {
-      response.resume();
-      socket.terminate();
-      resolve(response.statusCode ?? 0);
-    });
-    socket.on("open", () => {
-      socket.terminate();
-      reject(new Error("Client-limit connection unexpectedly opened"));
-    });
-    socket.on("error", () => undefined);
-  });
-}
-
-function synced(value: PageSyncClient): Promise<void> {
-  if (value.status === "synchronized") return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () =>
-        reject(
-          new Error(
-            `Client did not synchronize (${value.status}, connected=${value.provider.wsconnected}, connecting=${value.provider.wsconnecting}, url=${value.provider.url})`,
-          ),
-        ),
-      4_000,
-    );
-    value.provider.on("closed", (event: { code: number; reason: string }) => {
-      clearTimeout(timeout);
-      reject(new Error(`Synchronization closed (${event.code}): ${event.reason}`));
-    });
-    const unsubscribe = value.subscribe((status) => {
-      if (status !== "synchronized") return;
-      clearTimeout(timeout);
-      unsubscribe();
-      resolve();
-    });
-  });
-}
-
-async function eventually(check: () => boolean | Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 4_000;
-  while (!(await check())) {
-    if (Date.now() >= deadline) throw new Error("Condition did not become true");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
-function markdownRecord(): MarkdownCanvasRecord {
-  return {
-    id: MARKDOWN_ID,
-    kind: "markdown" as const,
-    position: [0, 0],
-    z: 0,
-    width: 320,
-    height: 160,
-    source: `markdown/${MARKDOWN_ID}.md`,
-  };
-}
-
-function inkRecord(x = 0): InkCanvasRecord {
-  return {
-    id: INK_ID,
-    kind: "ink" as const,
-    position: [x, 20],
-    z: 1,
-    points: [
-      [0, 0],
-      [20, 10],
-    ],
-    style: { color: "#000000", width: 3, opacity: 1, highlighter: false },
-  };
 }
 
 function markdownPath(fixture: HostFixtureBase, objectId: string): string {

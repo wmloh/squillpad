@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { serializeCanvasJsonLines, type CanvasRecord } from "@squillpad/core-model";
+import {
+  DEFAULT_LAYER,
+  addBoardCard,
+  createBoardRecord,
+  orderedBoardColumns,
+  renameBoardCard,
+  serializeCanvasJsonLines,
+  setBoardCardDetail,
+  type BoardCanvasRecord,
+  type CanvasRecord,
+} from "@squillpad/core-model";
 
 import { mergeCanonicalFiles, mergeCanonicalFilesWithGitHubBase } from "./repository-merge.js";
 
@@ -11,6 +21,55 @@ const CANVAS_PATH =
 const MARKDOWN_PATH = `sections/123e4567-e89b-42d3-a456-426614174001/pages/223e4567-e89b-42d3-a456-426614174004/markdown/${MARKDOWN_ID}.md`;
 
 describe("canonical repository merge", () => {
+  it("merges independent layer properties and reports conflicting names", () => {
+    const layer = { ...DEFAULT_LAYER, id: LINE_ID, order: 1 };
+    const files = (patch: Partial<typeof layer>) =>
+      new Map([
+        [
+          CANVAS_PATH,
+          Buffer.from(serializeCanvasJsonLines([], [DEFAULT_LAYER, { ...layer, ...patch }])),
+        ],
+      ]);
+    const result = mergeCanonicalFiles(
+      files({}),
+      files({ visible: false }),
+      files({ name: "Notes" }),
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.files).toEqual(files({ visible: false, name: "Notes" }));
+    expect(
+      mergeCanonicalFiles(files({}), files({ name: "A" }), files({ name: "B" })).conflicts,
+    ).toHaveLength(1);
+  });
+  it("keeps a layer move alongside a remote object edit", () => {
+    const layer = { ...DEFAULT_LAYER, id: LINE_ID, order: 1 };
+    const record: CanvasRecord = {
+      kind: "markdown",
+      id: MARKDOWN_ID,
+      position: [0, 0],
+      z: 0,
+      width: 200,
+      height: 120,
+      source: `markdown/${MARKDOWN_ID}.md`,
+    };
+    const files = (item: CanvasRecord) =>
+      new Map([
+        [CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([item], [DEFAULT_LAYER, layer]))],
+      ]);
+    const result = mergeCanonicalFiles(
+      files(record),
+      files({ ...record, layerId: layer.id }),
+      files({ ...record, width: 300 }),
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.files).toEqual(files({ ...record, width: 300, layerId: layer.id }));
+    const deleted = mergeCanonicalFiles(files(record), files(record), new Map());
+    expect(deleted.conflicts).toEqual([]);
+    expect(deleted.files.has(CANVAS_PATH)).toBe(false);
+    const sameAddition = mergeCanonicalFiles(new Map(), files(record), files(record));
+    expect(sameAddition.conflicts).toEqual([]);
+    expect(sameAddition.files).toEqual(files(record));
+  });
   it("combines independently added canvas records and Markdown files", () => {
     const line: CanvasRecord = {
       id: LINE_ID,
@@ -45,6 +104,172 @@ describe("canonical repository merge", () => {
     expect(result.files.get(CANVAS_PATH)?.toString()).toBe(
       serializeCanvasJsonLines([line, markdown]),
     );
+  });
+
+  it("merges independent rotated-shape and triangle edits and conflicts on shared ones", () => {
+    const style = { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 };
+    const box: CanvasRecord = {
+      id: LINE_ID,
+      kind: "shape",
+      position: [20, 30],
+      z: 0,
+      geometry: { kind: "rectangle", width: 100, height: 60, rotation: 15 },
+      style,
+    };
+    const triangle: CanvasRecord = {
+      id: MARKDOWN_ID,
+      kind: "shape",
+      position: [200, 30],
+      z: 1,
+      geometry: {
+        kind: "triangle",
+        vertices: [
+          [0, 60],
+          [40, 0],
+          [80, 60],
+        ],
+      },
+      style,
+    };
+    const rotated: CanvasRecord = {
+      ...box,
+      geometry: { kind: "rectangle", width: 100, height: 60, rotation: -30 },
+    };
+    const moved: CanvasRecord = {
+      ...triangle,
+      geometry: {
+        kind: "triangle",
+        vertices: [
+          [0, 60],
+          [50, 0],
+          [80, 60],
+        ],
+      },
+    };
+    const files = (...records: CanvasRecord[]) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines(records))]]);
+
+    const merged = mergeCanonicalFiles(
+      files(box, triangle),
+      files(rotated, triangle),
+      files(box, moved),
+    );
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.files.get(CANVAS_PATH)?.toString()).toBe(
+      serializeCanvasJsonLines([rotated, moved]),
+    );
+
+    const conflicting = mergeCanonicalFiles(
+      files(box, triangle),
+      files(rotated, triangle),
+      files({ ...box, geometry: { kind: "rectangle", width: 100, height: 60 } }, triangle),
+    );
+    expect(conflicting.conflicts).toMatchObject([
+      { kind: "canvas-record", path: `${CANVAS_PATH}#${LINE_ID}` },
+    ]);
+  });
+
+  it("merges a lock on one side with an edit on the other", () => {
+    const line: CanvasRecord = {
+      id: LINE_ID,
+      kind: "shape",
+      position: [20, 30],
+      z: 0,
+      geometry: { kind: "line", start: [0, 0], end: [100, 80] },
+      style: { strokeColor: "#111111", strokeWidth: 2, fillColor: null, opacity: 1 },
+    };
+    const moved: CanvasRecord = { ...line, position: [40, 50] };
+    const files = (record: CanvasRecord) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([record]))]]);
+
+    const result = mergeCanonicalFiles(files(line), files({ ...line, locked: true }), files(moved));
+    expect(result.conflicts).toEqual([]);
+    expect(result.files.get(CANVAS_PATH)?.toString()).toBe(
+      serializeCanvasJsonLines([{ ...moved, locked: true }]),
+    );
+
+    const unlocked = mergeCanonicalFiles(
+      files({ ...line, locked: true }),
+      files(line),
+      files({ ...moved, locked: true }),
+    );
+    expect(unlocked.conflicts).toEqual([]);
+    expect(unlocked.files.get(CANVAS_PATH)?.toString()).toBe(serializeCanvasJsonLines([moved]));
+
+    const withoutBase = mergeCanonicalFilesWithGitHubBase(
+      files({ ...line, locked: true }),
+      files(line),
+    );
+    expect(withoutBase.conflicts).toEqual([]);
+    expect(withoutBase.files.get(CANVAS_PATH)?.toString()).toContain('"locked":true');
+  });
+
+  it("merges independent board card edits and conflicts on the same card field", () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const card = "00000000-0000-4000-8000-0000000000aa";
+    const base = addBoardCard(
+      createBoardRecord(LINE_ID, { x: 0, y: 0 }, nextId),
+      "00000000-0000-4000-8000-000000000000",
+      card,
+      "Base",
+    );
+    const [todo, doing] = orderedBoardColumns(base).map(([id]) => id);
+    const files = (record: BoardCanvasRecord) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([record]))]]);
+    const local = addBoardCard(base, todo!, "00000000-0000-4000-8000-0000000000bb", "Local");
+    const remote = addBoardCard(
+      renameBoardCard(base, card, "Renamed"),
+      doing!,
+      "00000000-0000-4000-8000-0000000000cc",
+      "Remote",
+    );
+
+    const result = mergeCanonicalFiles(files(base), files(local), files(remote));
+    expect(result.conflicts).toEqual([]);
+    const merged = result.files.get(CANVAS_PATH)!.toString();
+    expect(merged).toContain('"Local"');
+    expect(merged).toContain('"Remote"');
+    expect(merged).toContain('"Renamed"');
+
+    const clash = mergeCanonicalFiles(
+      files(base),
+      files(renameBoardCard(base, card, "Mine")),
+      files(renameBoardCard(base, card, "Theirs")),
+    );
+    expect(clash.conflicts).toMatchObject([
+      { kind: "canvas-record", path: `${CANVAS_PATH}#${LINE_ID}`, editable: true },
+    ]);
+  });
+
+  it("merges different card detail fields and keeps card notes files", () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const card = "00000000-0000-4000-8000-0000000000aa";
+    const board = createBoardRecord(LINE_ID, { x: 0, y: 0 }, nextId);
+    const base = addBoardCard(board, orderedBoardColumns(board)[0]![0], card, "Card");
+    const notePath = CANVAS_PATH.replace("canvas.jsonl", `markdown/${card}.md`);
+    const canvas = (record: BoardCanvasRecord) => Buffer.from(serializeCanvasJsonLines([record]));
+    const local = new Map([
+      [CANVAS_PATH, canvas(setBoardCardDetail(base, card, "due", "2026-12-20"))],
+    ]);
+    const remote = new Map([
+      [
+        CANVAS_PATH,
+        canvas(
+          setBoardCardDetail(setBoardCardDetail(base, card, "priority", "5"), card, "notes", true),
+        ),
+      ],
+      [notePath, Buffer.from("Remote notes\n")],
+    ]);
+
+    const result = mergeCanonicalFiles(new Map([[CANVAS_PATH, canvas(base)]]), local, remote);
+    expect(result.conflicts).toEqual([]);
+    const merged = result.files.get(CANVAS_PATH)!.toString();
+    expect(merged).toContain('"due":"2026-12-20"');
+    expect(merged).toContain('"priority":"5"');
+    expect(merged).toContain('"notes":true');
+    expect(result.files.get(notePath)?.toString()).toBe("Remote notes\n");
   });
 
   it("reports a same-field change instead of silently selecting a winner", () => {
@@ -119,10 +344,7 @@ describe("canonical repository merge", () => {
     expect(result.conflicts).toEqual([]);
     expect(JSON.parse(result.files.get(sectionPath)!.toString("utf8"))).toMatchObject({
       title: "Remote section",
-      pageIds: [
-        "323e4567-e89b-42d3-a456-426614174002",
-        "223e4567-e89b-42d3-a456-426614174004",
-      ],
+      pageIds: ["323e4567-e89b-42d3-a456-426614174002", "223e4567-e89b-42d3-a456-426614174004"],
       metadata: {
         "remote-setting": true,
         "squillpad:section-color": "#ef4444",

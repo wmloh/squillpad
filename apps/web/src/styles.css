@@ -3,8 +3,11 @@
 @import "./styles/dialogs.css";
 @import "./styles/app-chrome.css";
 @import "./styles/navigation.css";
+@import "./styles/home.css";
+@import "./styles/todo.css";
 @import "./styles/canvas-controls.css";
 @import "./styles/canvas.css";
+@import "./styles/table-grid.css";
 @import "./styles/shared.css";
 @import "./styles/responsive.css";
 @import "./styles/themes.css";

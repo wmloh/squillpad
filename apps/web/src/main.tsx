@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { GlobalTooltips } from "./GlobalTooltips";
 import "./styles.css";
 
 const rootElement = document.querySelector<HTMLDivElement>("#root");
@@ -13,6 +14,7 @@ if (rootElement === null) {
 createRoot(rootElement).render(
   <StrictMode>
     <App />
+    <GlobalTooltips />
   </StrictMode>,
 );
 

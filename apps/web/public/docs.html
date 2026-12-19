@@ -1,42 +1,83 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#463177" />
-    <link rel="icon" href="./squillpad-tab-icon.png" type="image/png" />
+    <meta name="theme-color" content="#1f3329" />
+    <link rel="icon" sizes="16x16" href="./brand/icon-16.png" type="image/png" />
+    <link rel="icon" sizes="32x32" href="./brand/icon-32.png" type="image/png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./brand/icon-180.png" />
     <title>SquillPad — Guide</title>
+    <script src="./docs-theme.js"></script>
     <style>
+      /* Typography roles shared with the app: title, heading, body, label, secondary, caption. */
       :root {
         color-scheme: light;
-        --ink: #27252b;
-        --muted: #655e70;
-        --purple: #463177;
-        --purple-soft: #eee9f7;
-        --line: #ded8e5;
+        --ink: #242826;
+        --muted: #5b655e;
+        --accent: #2a5e45;
+        --accent-soft: #e4efe8;
+        --line: #d6ded9;
         --paper: #ffffff;
-        --wash: #f7f4fa;
-        --note-ink: #4d4359;
-        font-family:
-          Inter,
-          ui-sans-serif,
-          system-ui,
-          -apple-system,
-          BlinkMacSystemFont,
-          "Segoe UI",
-          sans-serif;
+        --wash: #f4f7f5;
+        --note-ink: #435249;
+        --note-wash: #f1f7f3;
+        --note-edge: #6f9a83;
+        --tile: #fbfcfb;
+        --control-line: #b4cbbc;
+        --kbd-line: #c6d6cc;
+        --kbd-wash: #eff6f1;
+        --on-accent: #ffffff;
+        --shade: 30 52 41;
+        --font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --type-weight-strong: 600;
+        --type-title: 600 clamp(1.75rem, 1.6rem + 0.65vw, 2rem) / 1.2 var(--font-family);
+        --type-heading: 600 1.1875rem / 1.3 var(--font-family);
+        --type-body: 400 1rem / 1.5 var(--font-family);
+        --type-label: 400 0.875rem / 1.5 var(--font-family);
+        --type-secondary: 400 0.8125rem / 1.45 var(--font-family);
+        --type-caption: 400 0.75rem / 1.4 var(--font-family);
+        font-family: var(--font-family);
         color: var(--ink);
         background: var(--wash);
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --ink: #eceeea;
+        --muted: #a4a7a1;
+        --accent: #8fcaa5;
+        --accent-soft: #1f3529;
+        --line: #3a3d39;
+        --paper: #222322;
+        --wash: #151616;
+        --note-ink: #c9d3cc;
+        --note-wash: #1a2620;
+        --note-edge: #76b58e;
+        --tile: #1b1c1b;
+        --control-line: #555a54;
+        --kbd-line: #555a54;
+        --kbd-wash: #262b28;
+        --on-accent: #0e1f16;
+        --shade: 0 0 0;
+      }
+      :root[data-theme="light"] .brand-mark--dark,
+      :root[data-theme="dark"] .brand-mark--light {
+        display: none;
       }
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
-        line-height: 1.6;
+        font: var(--type-body);
+      }
+      strong,
+      b {
+        font-weight: var(--type-weight-strong);
       }
       a {
-        color: var(--purple);
+        color: var(--accent);
       }
       .page {
         width: min(100% - 2rem, 68rem);
@@ -49,13 +90,13 @@
         border: 1px solid var(--line);
         border-radius: 0.75rem;
         background: var(--paper);
-        box-shadow: 0 8px 24px rgb(53 41 69 / 6%);
+        box-shadow: 0 8px 24px rgb(var(--shade) / 6%);
       }
       .section-nav__title {
         margin: 0 0 0.55rem;
-        color: var(--purple);
-        font-size: 0.82rem;
-        font-weight: 750;
+        color: var(--accent);
+        font: var(--type-secondary);
+        font-weight: var(--type-weight-strong);
         letter-spacing: 0.06em;
         text-transform: uppercase;
       }
@@ -75,8 +116,7 @@
         padding: 0.28rem 0.45rem 0.28rem 1.25rem;
         border-radius: 0.35rem;
         color: var(--muted);
-        font-size: 0.88rem;
-        line-height: 1.35;
+        font: var(--type-label);
         text-decoration: none;
       }
       .section-nav a::before {
@@ -86,7 +126,7 @@
         width: 0.42rem;
         height: 0.42rem;
         border-radius: 50%;
-        background: var(--purple);
+        background: var(--accent);
         content: "";
         opacity: 0;
         transform: translateY(-50%) scale(0.65);
@@ -95,20 +135,20 @@
           transform 140ms ease;
       }
       .section-nav a.is-current {
-        color: var(--purple);
-        font-weight: 700;
-        background: var(--purple-soft);
+        color: var(--accent);
+        font-weight: var(--type-weight-strong);
+        background: var(--accent-soft);
       }
       .section-nav a.is-current::before {
         opacity: 1;
         transform: translateY(-50%) scale(1);
       }
       .section-nav a:hover {
-        color: var(--purple);
-        background: var(--purple-soft);
+        color: var(--accent);
+        background: var(--accent-soft);
       }
       .section-nav a:focus-visible {
-        outline: 2px solid var(--purple);
+        outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
       .card {
@@ -126,7 +166,7 @@
         align-items: center;
         gap: 0.6rem;
         color: var(--ink);
-        font-weight: 750;
+        font-weight: var(--type-weight-strong);
         text-decoration: none;
       }
       .brand-mark {
@@ -138,10 +178,44 @@
       }
       .back-link {
         padding: 0.35rem 0.7rem;
-        border: 1px solid #bcaed0;
+        border: 1px solid var(--control-line);
         border-radius: 0.4rem;
+        font: var(--type-label);
         background: var(--paper);
         text-decoration: none;
+      }
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .theme-toggle {
+        display: grid;
+        place-items: center;
+        width: 2.125rem;
+        height: 2.125rem;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 0.4rem;
+        color: var(--ink);
+        background: transparent;
+        cursor: pointer;
+      }
+      .theme-toggle:is(:hover, :focus-visible, :active) {
+        border-color: var(--control-line);
+        background: var(--accent-soft);
+      }
+      .theme-toggle:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .theme-toggle svg {
+        width: 1.15rem;
+        height: 1.15rem;
+      }
+      :root[data-theme="light"] .theme-sun,
+      :root[data-theme="dark"] .theme-moon {
+        display: none;
       }
       .hero {
         max-width: 47rem;
@@ -149,35 +223,31 @@
       }
       .eyebrow {
         margin: 0 0 0.4rem;
-        color: var(--purple);
-        font-size: 0.78rem;
-        font-weight: 750;
+        color: var(--accent);
+        font: var(--type-secondary);
+        font-weight: var(--type-weight-strong);
         letter-spacing: 0.08em;
         text-transform: uppercase;
-      }
-      h1,
-      h2,
-      h3 {
-        line-height: 1.2;
       }
       h1 {
         max-width: 42rem;
         margin: 0;
-        font-size: clamp(2.1rem, 6vw, 4rem);
-        letter-spacing: -0.04em;
+        font: var(--type-title);
+        letter-spacing: -0.03em;
       }
       h2 {
         margin: 0 0 0.75rem;
-        font-size: clamp(1.45rem, 3vw, 2rem);
+        font: var(--type-heading);
       }
       h3 {
         margin: 0 0 0.45rem;
-        font-size: 1.08rem;
+        font: var(--type-body);
+        font-weight: var(--type-weight-strong);
       }
       h4 {
         margin: 0 0 0.4rem;
-        line-height: 1.2;
-        font-size: 0.98rem;
+        font: var(--type-label);
+        font-weight: var(--type-weight-strong);
       }
       p {
         margin-top: 0.75rem;
@@ -186,14 +256,13 @@
         max-width: 40rem;
         margin: 1rem 0 0;
         color: var(--muted);
-        font-size: 1.12rem;
       }
       .card,
       .platform-card {
         border: 1px solid var(--line);
         border-radius: 0.9rem;
         background: var(--paper);
-        box-shadow: 0 10px 30px rgb(53 41 69 / 7%);
+        box-shadow: 0 10px 30px rgb(var(--shade) / 7%);
       }
       .card {
         margin: 1.25rem 0;
@@ -216,12 +285,12 @@
       .quick-start div {
         padding: 1rem;
         border-radius: 0.65rem;
-        background: var(--purple-soft);
+        background: var(--accent-soft);
       }
       .quick-start strong {
         display: block;
         margin-bottom: 0.25rem;
-        color: var(--purple);
+        color: var(--accent);
       }
       .platforms {
         display: grid;
@@ -233,7 +302,7 @@
         padding: 1.25rem;
       }
       .platform-card h3 {
-        color: var(--purple);
+        color: var(--accent);
       }
       .section-lead {
         max-width: 52rem;
@@ -253,12 +322,12 @@
         padding: 1.25rem;
         border: 1px solid var(--line);
         border-radius: 0.75rem;
-        background: #fcfbfd;
+        background: var(--tile);
       }
       .role-card h3,
       .use-case h3,
       .workflow h3 {
-        color: var(--purple);
+        color: var(--accent);
       }
       .role-card ul,
       .use-case ul,
@@ -286,10 +355,10 @@
         height: 1.6rem;
         place-items: center;
         border-radius: 50%;
-        color: white;
-        font-size: 0.8rem;
-        font-weight: 750;
-        background: var(--purple);
+        color: var(--on-accent);
+        font: var(--type-caption);
+        font-weight: var(--type-weight-strong);
+        background: var(--accent);
       }
       .mini-steps p {
         margin: 0;
@@ -305,19 +374,19 @@
       .note {
         margin-top: 1rem;
         padding: 0.8rem 1rem;
-        border-left: 4px solid #8b73b5;
+        border-left: 4px solid var(--note-edge);
         border-radius: 0.25rem;
         color: var(--note-ink);
-        background: #f7f2fc;
+        background: var(--note-wash);
       }
       .command {
         margin: 1rem 0 0;
         padding: 1rem;
         overflow-x: auto;
         border-radius: 0.55rem;
-        color: #f8f5fc;
-        background: #30273a;
-        font-size: 0.9rem;
+        color: #f4f9f6;
+        background: #22302a;
+        font-size: 0.875rem;
       }
       .steps {
         counter-reset: step;
@@ -344,9 +413,10 @@
         height: 2rem;
         place-items: center;
         border-radius: 50%;
-        color: white;
-        font-weight: 750;
-        background: var(--purple);
+        color: var(--on-accent);
+        font: var(--type-label);
+        font-weight: var(--type-weight-strong);
+        background: var(--accent);
       }
       .steps p {
         margin: 0;
@@ -357,6 +427,10 @@
       }
       .table-wrap {
         overflow-x: auto;
+      }
+      .table-wrap + h3,
+      .role-grid + h3 {
+        margin-top: 1rem;
       }
       .button-guide {
         width: 100%;
@@ -374,29 +448,28 @@
       .shortcut-table th,
       .button-guide th {
         color: var(--muted);
-        font-size: 0.82rem;
-        font-weight: 650;
+        font: var(--type-secondary);
+        font-weight: var(--type-weight-strong);
       }
       .button-guide th:first-child {
         min-width: 13rem;
       }
       .button-guide td:first-child {
-        color: var(--purple);
-        font-weight: 700;
+        color: var(--accent);
+        font-weight: var(--type-weight-strong);
       }
       kbd {
         padding: 0.12rem 0.35rem;
-        border: 1px solid #cfc4dc;
+        border: 1px solid var(--kbd-line);
         border-bottom-width: 2px;
         border-radius: 0.25rem;
-        font-family: inherit;
-        font-size: 0.85em;
-        background: #f5f0fa;
+        font: var(--type-secondary);
+        background: var(--kbd-wash);
       }
       .footer {
         margin-top: 2rem;
         color: var(--muted);
-        font-size: 0.9rem;
+        font: var(--type-secondary);
         text-align: center;
       }
       .faq-list {
@@ -407,12 +480,12 @@
       .faq-list details {
         border: 1px solid var(--line);
         border-radius: 0.6rem;
-        background: #fcfbfd;
+        background: var(--tile);
       }
       .faq-list summary {
         padding: 0.8rem 1rem;
         cursor: pointer;
-        font-weight: 700;
+        font-weight: var(--type-weight-strong);
       }
       .faq-list details > div {
         padding: 0 1rem 1rem;
@@ -453,7 +526,7 @@
           max-height: calc(100vh - 2.5rem);
           margin: 0;
           overflow-y: auto;
-          background: color-mix(in srgb, var(--paper) 94%, var(--purple-soft));
+          background: color-mix(in srgb, var(--paper) 94%, var(--accent-soft));
           backdrop-filter: blur(10px);
           top: 50%;
           transform: translateY(-50%);
@@ -469,11 +542,58 @@
   <body>
     <main class="page">
       <nav class="topbar" aria-label="Page navigation">
-        <a class="brand" href="./">
-          <img class="brand-mark" src="./squillpad-light.png" alt="" aria-hidden="true" />
-          <span>SquillPad</span>
+        <a class="brand" href="./" aria-label="SquillPad">
+          <img
+            class="brand-mark brand-mark--light"
+            src="./brand/light.svg"
+            alt=""
+            aria-hidden="true"
+          />
+          <img
+            class="brand-mark brand-mark--dark"
+            src="./brand/dark.svg"
+            alt=""
+            aria-hidden="true"
+          />
         </a>
-        <a class="back-link" href="./">Back to the app</a>
+        <div class="topbar-actions">
+          <button
+            class="theme-toggle"
+            id="theme-toggle"
+            type="button"
+            aria-label="Switch to light mode"
+            title="Switch to light mode"
+          >
+            <svg
+              class="theme-sun"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path
+                d="M12 2.5v2M12 19.5v2M4.58 4.58l1.42 1.42M18 18l1.42 1.42M2.5 12h2M19.5 12h2M4.58 19.42 6 18M18 6l1.42-1.42"
+              />
+            </svg>
+            <svg
+              class="theme-moon"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            >
+              <path d="M20.5 15.2A8.5 8.5 0 0 1 8.8 3.5 8.5 8.5 0 1 0 20.5 15.2Z" />
+            </svg>
+          </button>
+          <a class="back-link" href="./">Back to the app</a>
+        </div>
       </nav>
 
       <nav class="section-nav" aria-label="Guide sections">
@@ -488,8 +608,12 @@
           <li><a href="#narrow-workflows">Small workflows with a big payoff</a></li>
           <li><a href="#everyday-use">Everyday use</a></li>
           <li><a href="#text-box-groups">Markdown text box groups</a></li>
+          <li><a href="#kanban-boards">Kanban boards</a></li>
+          <li><a href="#tags">Source and reference tags</a></li>
+          <li><a href="#templates">Templates</a></li>
           <li><a href="#focus-and-pip">Fullscreen and Picture in picture</a></li>
           <li><a href="#import-export">Bring things in and take things out</a></li>
+          <li><a href="#saves-and-health">Saves and notebook health</a></li>
           <li><a href="#settings">Make the notebook fit you</a></li>
           <li><a href="#shortcuts">Helpful keyboard shortcuts</a></li>
           <li><a href="#github-snapshots">GitHub snapshots</a></li>
@@ -569,7 +693,7 @@
           installer. From the repository root, you need:
         </p>
         <ul>
-          <li>Node.js 22.12 or newer. CI uses Node.js 24.20.0.</li>
+          <li>Node.js 22.12 or newer. Node.js 24.20.0 is recommended.</li>
           <li>pnpm 11. The repository uses pnpm 11.25.0.</li>
           <li>A recent Chromium, Firefox, or Safari/WebKit browser.</li>
         </ul>
@@ -587,7 +711,14 @@
             <pre class="command"><code>./scripts/create-new-project.sh \
   --name "Personal Notes" \
   --directory "$PWD/../squillpad-notes" \
-  --port 4173</code></pre>
+  --port 4173 \
+  --passwords --no-lan-hosting</code></pre>
+            <p>
+              This example requires profile passwords and accepts connections on this device only.
+              Omit the last two flags to choose interactively. New projects default to passwords off
+              and LAN hosting on. You can also choose both settings in the project manager opened by
+              <code>./start-squillpad.sh</code>.
+            </p>
           </li>
           <li>
             <p>
@@ -601,6 +732,8 @@
           If the browser does not open automatically, use the authorized URL printed by the
           launcher. The project folder must be empty or absent when you create a new project. The
           folder stays on disk after you stop the host, so use the same launcher next time.
+          The project chooser requires the generated <code>.launcher.json</code> metadata beside
+          each launcher. Regenerate the launcher if its metadata is missing or invalid.
         </p>
       </section>
 
@@ -615,8 +748,8 @@
           </li>
           <li>
             <p>
-              <strong>Add structure only when you need it.</strong> Use
-              <strong>New section</strong> and <strong>New page</strong> in the navigation panels.
+              <strong>Add structure only when you need it.</strong> Use the
+              <strong>+</strong> buttons beside the Sections and Pages headings in the sidebar.
               Rename a section or page by clicking its title, then drag items to reorder them.
             </p>
           </li>
@@ -650,9 +783,9 @@
         <ol class="steps">
           <li>
             <p>
-              <strong>Start on the host device.</strong> Run the project's launcher. LAN sharing is
-              enabled by default. Open <strong>Sharing</strong> in the top bar to see the current
-              state, the connection link, and the option to show a QR code.
+              <strong>Start on the host device.</strong> Run the project's launcher with LAN hosting
+              enabled. Open <strong>LAN sharing</strong> in the top bar to see the current state,
+              the connection link, and the option to show a QR code.
             </p>
             <p>
               If your computer has a firewall, allow the chosen port on your trusted local network
@@ -662,25 +795,25 @@
           <li>
             <p>
               <strong>Give the client device the link.</strong> Put both devices on the same trusted
-              Wi-Fi or wired network. On the host, choose <strong>Show QR code</strong> and scan it,
-              or copy the complete authorized client URL.
+              Wi-Fi or wired network. On the host, choose the QR code button next to the link and
+              scan it, or use the copy button to copy the complete authorized client URL.
             </p>
           </li>
           <li>
             <p>
               <strong>Connect from the client device.</strong> If the connection screen appears,
               paste the full authorized URL, including the access token, and choose
-              <strong>Connect</strong>. On the first visit, create a profile with a username and
-              password. On later visits, sign in with that profile; you normally do not need a new
-              access link.
+              <strong>Connect</strong>. On the sign-in screen, choose your profile or select
+              <strong>New profile</strong> and enter a name. Enter a password if the project
+              requires one. This browser remembers your last profile for the project on this host.
             </p>
           </li>
           <li>
             <p>
               <strong>Check the page status.</strong> Open the same page on both devices. When the
-              header says <strong>Synchronized</strong>, Markdown, ink, shapes, and page changes
-              appear on the other device without a reload. Presence avatars show the profiles that
-              are currently active in the project.
+              header says <strong>Synced</strong>, Markdown, ink, shapes, and page changes appear on
+              the other device without a reload. Presence avatars show the profiles that are
+              currently active in the project.
             </p>
           </li>
           <li>
@@ -696,26 +829,43 @@
           <article class="role-card">
             <h3>Sharing controls on the host</h3>
             <ul>
+              <li>
+                <strong>Allow LAN hosting</strong> in Project settings controls whether other
+                devices can connect. With it off, the host listens only on loopback. Changing it
+                takes effect when you restart the host.
+              </li>
               <li><strong>LAN sharing:</strong> turn live remote editing on or off.</li>
               <li>
-                <strong>Start with LAN sharing by default:</strong> choose what the next host start
+                <strong>Connections:</strong> see how many devices are connected, including the
+                host, and set the <strong>Limit</strong>. The limit resets to its default when the
+                host restarts.
+              </li>
+              <li>
+                <strong>Turn on when the host starts:</strong> choose what the next host start
                 should do.
               </li>
               <li>
-                <strong>Maximum clients:</strong> set the number of client slots, including the
-                host. The setting resets to its default when the host restarts.
+                With <a href="#settings">Efficiency mode</a> on, sharing turns itself off after two
+                minutes with no other devices connected, including right after the host starts. Turn
+                it on again here whenever you need it.
               </li>
+              <li>Hover over or focus a control in the menu for more detail.</li>
             </ul>
           </article>
           <article class="role-card">
             <h3>When the connection changes</h3>
             <ul>
               <li>
-                <strong>Offline — editing locally:</strong> keep working; the browser will
-                synchronize again after reconnecting.
+                The header shows three separate statuses. <strong>Saved</strong> means the page is
+                written to disk on the host, <strong>Synced</strong> means this browser is live with
+                the host, and <strong>LAN sharing on</strong> means other devices can connect.
               </li>
               <li>
-                <strong>Sharing disabled:</strong> the host can still edit locally, while remote
+                <strong>Offline:</strong> keep working; edits stay in this browser and sync again
+                after reconnecting.
+              </li>
+              <li>
+                <strong>LAN sharing off:</strong> the host can still edit locally, while remote
                 clients become read-only after they reload.
               </li>
               <li>
@@ -724,11 +874,27 @@
             </ul>
           </article>
         </div>
+        <h3>Keep a list of hosts on your network</h3>
+        <p>
+          The project manager opened by <code>./start-squillpad.sh</code> has a
+          <strong>Network hosts</strong> list for SquillPad hosts on other computers. Enter the
+          host's IP address or hostname, such as <code>192.168.1.20</code> or
+          <code>studio.local</code>, and choose <strong>Add host</strong>. Leave the port empty to
+          try the usual SquillPad ports. Only addresses on a private or local network are accepted.
+        </p>
+        <p>
+          Each saved host shows its project name, computer name, address, whether passwords are
+          required, and whether it is <strong>Online</strong>. A host appears online only while its
+          LAN sharing is on. Choose <strong>Open</strong> to open it in a new tab, where you connect
+          and sign in as usual, <strong>Refresh</strong> to check every host again, or
+          <strong>Remove</strong> to forget one. The list is kept on this computer only.
+        </p>
         <p class="note">
-          LAN sharing uses unencrypted HTTP, including password login. Use a trusted network. Treat
-          the authorized URL like a powerful key: it can create, reset, or remove profiles. Stopping
-          the host revokes its links, but a browser that already connected may still have an offline
-          copy.
+          LAN sharing uses unencrypted HTTP, including password login. Use a trusted network. Keep
+          invitation links private. With passwords off, anyone who can connect can create a profile
+          or sign in as an existing one. When passwords are required, an invitation lets a client
+          create a profile or set the first password for an existing profile. Stopping the host
+          revokes its links, but a browser that already connected may still have an offline copy.
         </p>
       </section>
 
@@ -826,8 +992,8 @@
               <li>
                 <p>
                   Each person briefly opens the other page, chooses
-                  <strong>Miscellaneous tools → Picture in picture</strong>, and draws a rectangle
-                  around the region to watch.
+                  <strong>More tools → Picture in picture</strong>, and draws a rectangle around the
+                  region to watch.
                 </p>
               </li>
               <li>
@@ -856,13 +1022,13 @@
               <li>
                 <p>
                   One person uses <strong>Text</strong> for decisions and action items while the
-                  other uses <strong>Pen</strong>, <strong>Highlight</strong>, or
+                  other uses <strong>Pen</strong>, <strong>Highlighter</strong>, or
                   <strong>Shapes</strong>.
                 </p>
               </li>
               <li>
                 <p>
-                  Use the <strong>Laser</strong> tool to point at the exact item being discussed
+                  Use <strong>More tools → Laser</strong> to point at the exact item being discussed
                   without adding permanent marks.
                 </p>
               </li>
@@ -900,10 +1066,11 @@
               </li>
               <li>
                 <p>
-                  Turn on the <strong>Radial toolbar</strong> toggle in the fullscreen canvas
-                  toolbar. With the stylus, press and hold anywhere on the canvas to open the quick
-                  tool ring at that spot, then choose Pen, Highlight, Erase, Text, Laser, or a color
-                  without reaching for the toolbar.
+                  Turn on the <strong>Radial toolbar</strong> setting. In fullscreen, press and
+                  hold anywhere on the canvas with the stylus to open the quick tool ring at that
+                  spot, then choose Pen, Highlighter, Erase, Text, Laser, or a color without
+                  reaching for the toolbar. The ring shows up to 12 colors; with more, press
+                  <strong>»</strong> to see the next ones.
                 </p>
               </li>
             </ol>
@@ -999,8 +1166,8 @@
             <ol class="mini-steps">
               <li>
                 <p>
-                  Watch the status in the header. <strong>Offline — editing locally</strong> means
-                  the browser is keeping your changes locally.
+                  Watch the status in the header. <strong>Offline</strong> means the browser is
+                  keeping your changes locally.
                 </p>
               </li>
               <li>
@@ -1012,7 +1179,7 @@
               <li>
                 <p>
                   Return to the trusted network or bring the host back, then wait for
-                  <strong>Synchronized</strong>.
+                  <strong>Synced</strong>.
                 </p>
               </li>
               <li>
@@ -1035,15 +1202,15 @@
               </li>
               <li>
                 <p>
-                  On the first host, choose <strong>Sync now</strong> to publish a reviewed local
-                  snapshot.
+                  On the first host, choose <strong>Sync with GitHub</strong> to publish a reviewed
+                  local snapshot.
                 </p>
               </li>
               <li>
                 <p>
                   On the second host, choose <strong>Previous snapshots</strong> or
-                  <strong>Sync now</strong> and inspect the side-by-side pages before applying
-                  anything.
+                  <strong>Sync with GitHub</strong> and inspect the side-by-side pages before
+                  applying anything.
                 </p>
               </li>
               <li>
@@ -1061,16 +1228,44 @@
         <h2 id="everyday-use">Everyday use</h2>
         <ul>
           <li>
-            <strong>Organize sections and pages:</strong> drag items to reorder them. Use a
-            three-dot menu or right-click to add below, copy and paste, duplicate, move, or delete.
-            A copied section or page includes its notes, drawings, and images. Deleting asks for
-            confirmation.
+            <strong>Organize sections and pages:</strong> drag items to reorder them, or press Alt+↑
+            or Alt+↓ on a focused item. Use a three-dot menu or right-click to move up or down, add
+            below, copy and paste, duplicate, move, or delete. A copied section or page includes its
+            notes, drawings, and images. Deleting asks for confirmation.
+          </li>
+          <li>
+            <strong>Recycle bin:</strong> deleted sections and pages move to the recycle bin at the
+            bottom of the sidebar instead of disappearing. Choose <em>Restore</em> to put an item
+            back where it was, or at the end of its section if that place is gone; restoring a page
+            whose section was also deleted brings the section back too. Only the host can delete
+            items forever or empty the bin. The bin stays on the host's device and is never included
+            in GitHub snapshots.
           </li>
           <li>
             <strong>Customize navigation:</strong> use a section's action menu to choose its
-            bookmark color. Drag the divider beside either navigation panel to resize it, or focus
-            the divider and use the arrow keys. Use the panels toggle when you want more room for
-            the canvas.
+            bookmark color. Drag the sidebar's outer edge to change its width, or drag the divider
+            between Sections and Pages to share the height; both also respond to the arrow keys when
+            focused. Use the panel button beside the theme switch at the bottom of the sidebar when
+            you want more room for the canvas; it stays in the bottom corner with Settings, the recycle
+            bin, and the theme switch so you can bring the sidebar back. On narrow screens the sidebar opens over
+            the canvas and closes when you choose a page.
+          </li>
+          <li>
+            <strong>Icons and archiving:</strong> choose <em>Choose icon</em> in a section or page
+            menu to search the built-in icons, type or paste a single emoji, or remove the icon.
+            <em>Archive</em> hides a section or page from the sidebar without deleting it; archiving
+            a section hides all its pages. Use the archive button beside the Sections heading to list
+            archived items, open them, and unarchive them. A page archived on its own stays archived
+            when its section is unarchived.
+          </li>
+          <li>
+            <strong>Favorites and recent pages:</strong> select the star beside the page title, or
+            choose <em>Add to favorites</em> in a page menu. Favorites and the pages you opened most
+            recently are listed at the top of the sidebar, from any section; select one to open it.
+            Select <em>Favorites &amp; recent</em> to fold the list away. Favorites are saved with
+            your profile when the notebook has profiles, and otherwise in this browser. Recent pages
+            are kept in this browser only. Pages moved to the recycle bin leave both lists, while
+            archived pages stay and are marked as archived.
           </li>
           <li>
             <strong>Write Markdown:</strong> choose <strong>Text</strong>, click the canvas, and
@@ -1081,24 +1276,122 @@
             into a <a href="#text-box-groups">Markdown text box group</a>.
           </li>
           <li>
-            <strong>Search your writing:</strong> use the <strong>Search Markdown</strong> field in
-            the toolbar. Press <kbd>Enter</kbd> for the next match and <kbd>Shift</kbd>+<kbd
-              >Enter</kbd
-            >
-            for the previous match. Press <kbd>Escape</kbd> to clear the search.
+            <strong>Insert Markdown quickly:</strong> in the editor, type <code>/</code> at the
+            start of a line, including after indentation or a list or quote marker. Type to filter
+            the menu, then choose an item or press <kbd>Enter</kbd> or <kbd>Tab</kbd> to insert it.
+            Choose headings, lists, a quote, divider, code block, table, or callout. Type a size
+            such as <code>/table4x3</code> for a table with four rows below the header and three
+            columns. Press <kbd>Escape</kbd> or space to close the menu and keep the slash as text.
+            Everything is inserted at the caret in the box you are editing, except tables, which
+            open the <a href="#table-editor">table editor</a>.
+            Callouts also work when written directly: start a quote with, for example,
+            <code>&gt; [!NOTE]</code>, then put the message on following quoted lines. Note, Tip,
+            Important, Warning, and Caution callouts appear with a title and color in the preview.
+          </li>
+          <li id="table-editor">
+            <strong>Table editor:</strong> <code>/table</code> opens a large, movable spreadsheet
+            for building the table; Markdown tables are its only output. Drag its title bar to move
+            it, or focus the title bar and use the arrow keys. Click or use the arrow
+            keys to move between cells and type to replace a cell; <kbd>F2</kbd> or a double-click
+            edits it in place. <kbd>Tab</kbd> and <kbd>Enter</kbd> move on;
+            <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd> and
+            <kbd>Ctrl</kbd>+<kbd>Z</kbd> copy, paste and undo, and ranges copied from other
+            spreadsheets paste as cells. <kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>Ctrl</kbd>+<kbd>I</kbd>,
+            <kbd>Ctrl</kbd>+<kbd>5</kbd> and <kbd>Ctrl</kbd>+<kbd>`</kbd> make whole cells bold, italic, struck through or code, and the toolbar aligns columns
+            and adds or removes rows and columns. Cells starting with <code>=</code> are formulas
+            such as <code>=SUM(B2:B5)</code>, with <code>+ - * / ^</code>, references, and SUM,
+            AVERAGE, MIN, MAX, COUNT, ROUND, ABS and IF. Typing <code>=</code> suggests all functions;
+            typing a name filters the list (<kbd>Tab</kbd> or <kbd>Enter</kbd> picks one). The open
+            function's arguments are shown. After <code>=</code> or an operator, click a cell or use
+            the arrow keys to insert its reference. Hold <kbd>Shift</kbd> with the arrows to extend
+            the reference into a range. <kbd>Enter</kbd> commits the cell and <kbd>Escape</kbd> cancels
+            the cell edit. The table in the note holds the results; the formulas and resized column
+            widths are stored in the <strong>Table metadata</strong> indicator above the table.
+            Copy or cut that indicator along with the table to preserve the metadata. In other
+            text fields the indicator pastes as an HTML comment. A result you later change by hand in
+            the Markdown keeps your value and drops that cell's formula. In ordinary cells,
+            typing <code>{{tag:</code> suggests tag references and <code>[[</code> suggests pages,
+            and the toolbar's <strong>Insert tag reference</strong> and
+            <strong>Insert link</strong> buttons add a reference or a link to the active cell. Drag the square at a selection's corner to fill: numbers, dates written as
+            <code>2026-01-31</code>, text ending in a number, and weekday or month names continue
+            their series, and anything else repeats; hold <kbd>Ctrl</kbd> to switch between a
+            series and copies. <strong>Import CSV</strong> (or dropping a CSV or TSV file) replaces
+            the cells, and <strong>Export CSV</strong> downloads them. <strong>Insert table</strong>
+            or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> writes the table into the note in one step;
+            <strong>Cancel</strong> or <kbd>Escape</kbd> leaves the note unchanged. To edit an
+            existing table, click the grid button beside it in the editor, or put the caret in it
+            and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> (changeable in Keyboard
+            shortcuts). Tables hold up to 100 rows below the header and 20 columns.
+          </li>
+          <li>
+            <strong>Markdown templates:</strong> choose <strong>Templates…</strong> in the editor
+            footer to create, edit, or delete reusable Markdown snippets for the project. Each
+            template appears in the <code>/</code> menu under its name, after the built-in items,
+            and is inserted at the caret. In a template, <code>{{cursor}}</code> sets where the
+            caret lands, and <code>{{date}}</code> and <code>{{title}}</code> become today's date
+            and the page title.
+          </li>
+          <li>
+            <strong>Check Markdown:</strong> while editing a text box, choose
+            <strong>Check Markdown</strong> in the editor footer. The check looks at that box for
+            issues such as missing or ambiguous page links, malformed links, skipped heading levels,
+            inconsistent lists, and unbalanced syntax. Hover over an underline for its message; use
+            the previous and next issue buttons or <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F8</kbd>
+            and <kbd>Alt</kbd>+<kbd>F8</kbd> to navigate. Run the check again after editing to
+            refresh the results.
+          </li>
+          <li>
+            <strong>Link pages:</strong> type <code>[[</code> in a Markdown box and choose a page to
+            insert a link such as <code>[[Roadmap]]</code>. When several pages share a title, the
+            link names its section, as in <code>[[Projects/Roadmap]]</code>. Select a link to open
+            its page. A link shared by several pages is underlined in a warning color and asks which
+            page to open; a link to a page in the recycle bin is dimmed and offers to restore it.
+            Renaming or moving a page or section updates the links that point to it. Exported
+            Markdown turns links into relative paths such as <code>../projects/roadmap.md</code>,
+            and importing a file turns such paths back into links when they match a page.
+          </li>
+          <li>
+            <strong>Search your writing:</strong> use the <strong>Search Markdown</strong> field
+            beside the page title, or press <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>F</kbd>. Search
+            matches the text the preview shows, ignoring case. A phrase can run across bold, italic,
+            links or code, but not from one paragraph, list item or table cell to the next. Markdown
+            symbols and hidden link addresses are not searched. Press <kbd>Enter</kbd> for the next
+            match and <kbd>Shift</kbd>+<kbd>Enter</kbd> for the previous match. The canvas moves to
+            each match, including boxes that are off screen. Press <kbd>Escape</kbd> to clear the
+            search.
           </li>
           <li>
             <strong>Draw:</strong> use <strong>Pen</strong> for ink and
-            <strong>Highlight</strong> for a translucent marker stroke. Custom palettes give each of
-            six slots its own color, thickness, and opacity. When Pen or Highlight is set to
-            <strong>Custom</strong>, press a color slot once to select it, then press the selected
-            slot again to edit the current slot's color, thickness, and opacity. Profile palette
-            settings can follow a signed-in profile across devices.
+            <strong>Highlighter</strong> for a translucent marker stroke. Pen, Highlighter, and
+            shapes each have their own palette, where every color keeps its own thickness and
+            opacity. Press a color once to select it, then press it again to edit its color,
+            thickness, and opacity, or delete it. Press
+            <strong>+</strong> to add a copy of the current color, up to 24 per palette. A long
+            palette scrolls sideways in the toolbar instead of widening it. Profile palette settings
+            can follow a signed-in profile across devices.
+          </li>
+          <li>
+            <strong>Hold ink to make a shape:</strong> draw a line, rectangle, ellipse, or triangle
+            in one Pen stroke with a stylus, mouse, or finger, then hold still for about 650 ms
+            without releasing. Recognized strokes snap to an editable shape. A loop may overlap its
+            start or leave a small gap, and tilted rectangles and ellipses keep their angle. Shapes
+            within a few degrees of level snap level, and nearly equal sides snap to squares and
+            circles. Keep holding and move to resize from the nearest corner, or to move the nearest
+            triangle corner, then release to confirm. Ambiguous strokes and handwriting stay as ink;
+            arrows and highlighter strokes are not converted. Press <kbd>Escape</kbd> to cancel an
+            unfinished stroke.
           </li>
           <li>
             <strong>Make diagrams:</strong> choose <strong>Shapes</strong>, then Line, Arrow,
             Rectangle, or Ellipse. Turn on Fill when a shape needs a colored interior. Select
             objects to change their color, thickness, opacity, order, or grouping.
+          </li>
+          <li>
+            <strong>Edit shapes:</strong> select a shape to show its handles. Drag an edge or corner
+            to resize along the shape's own sides; hold <kbd>Shift</kbd> to keep its proportions.
+            Drag the round handle above a rectangle, ellipse, or triangle to rotate it; hold
+            <kbd>Shift</kbd> to snap to 15° steps. Drag a triangle's corner rings to reshape it.
+            Each drag is one undo step.
           </li>
           <li>
             <strong>Use images:</strong> paste supported PNG, JPEG, GIF, or WebP images onto the
@@ -1107,30 +1400,72 @@
           <li>
             <strong>Select and move:</strong> tap an object to select it or drag across blank canvas
             to lasso ink, shapes, images, and Markdown boxes. Use two fingers to pan or zoom on a
-            touch device. Use Group/Ungroup when several objects should move together.
+            touch device, or double-tap with two fingers to undo. Use
+            <strong>Edit → Group selection</strong> when several objects should move together, and
+            Ungroup selection to separate them.
           </li>
           <li>
-            <strong>Reuse work:</strong> copy and paste selected objects, or duplicate a selection
-            with <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>D</kbd>. Markdown source, grouped text boxes,
-            and pasted images stay together when copied inside SquillPad.
+            <strong>Lock objects:</strong> select objects and choose <strong>Edit → Lock</strong>
+            to protect them from accidental edits, movement, or deletion. A locked object can still
+            be clicked to select and copy it; choose <strong>Edit → Unlock</strong> to edit it
+            again. Lasso selection skips locked objects.
           </li>
           <li>
-            <strong>Erase:</strong> remove a whole stroke or touched shape, or choose Segment to
-            erase only part of an ink stroke.
+            <strong>Organize with layers:</strong> choose <strong>Layers</strong> in the canvas
+            toolbar to open the panel and select objects. Create and rename layers, move them up or
+            down, and use their visibility and lock controls. Select a layer name to make it active:
+            new objects go there, and drawing is blocked if it is hidden or locked. Select objects
+            and choose <strong>Move here</strong> on a visible, unlocked layer to move them. Hidden
+            layers are excluded from the canvas, minimap, and visual exports; locked layers protect
+            their objects. Deleting a non-default layer offers a choice to move its objects to the
+            layer below or delete them. Layer changes can be undone. Drag the panel's grip to move
+            it: drop it near the left or right edge to dock it there at that height, or anywhere
+            else to let it float. A panel docked on the minimap's side stays above the minimap.
           </li>
           <li>
-            <strong>Make room:</strong> open <strong>Miscellaneous tools</strong>, choose
-            <strong>Insert space</strong>, and drag a horizontal cut down to move crossing and lower
-            objects. Drag it up to remove extra space.
+            <strong>Reuse work:</strong> copy and paste selected objects from the
+            <strong>Edit</strong> menu or with shortcuts, or duplicate a selection with
+            <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>D</kbd>. Markdown source, grouped text boxes, and
+            pasted images stay together when copied inside SquillPad.
           </li>
           <li>
-            <strong>Point without leaving a mark:</strong> choose <strong>Laser</strong> and drag.
-            The fading pointer is visible to page collaborators and disappears on its own.
+            <strong>Add at a spot:</strong> right-click an empty part of the canvas and choose
+            <strong>Markdown text box</strong>, <strong>Table</strong>, <strong>Board</strong>, or
+            <strong>Template…</strong> to place it with its top-left corner where you clicked. A
+            table placed this way uses the current table settings. Use the arrow keys to move
+            through the menu and <kbd>Escape</kbd> to close it.
+          </li>
+          <li>
+            <strong>Draw a table:</strong> open <strong>More tools</strong>, choose
+            <strong>Table</strong>, set the rows, columns, border color and thickness in the
+            floating Table settings panel, then drag to size it. Drag the panel by its header to
+            move it, or press <kbd>Escape</kbd> to collapse it. Hold <kbd>Shift</kbd> for square
+            cells. With a gap above zero, each cell is a separate box that can have rounded corners.
+            Resizing a table keeps its gap and border thickness. Select a table to change its
+            settings later.
+          </li>
+          <li>
+            <strong>Erase:</strong> choose <strong>Erase</strong> to remove a whole stroke or
+            touched shape, or choose Segment to erase only part of an ink stroke. The eraser skips
+            tables so you can erase handwriting inside them; select a table and delete it instead.
+          </li>
+          <li>
+            <strong>Make room:</strong> open <strong>More tools</strong>, choose
+            <strong>Insert space</strong>, and drag in any direction. Everything past a cut through
+            where you started, including objects crossing it, moves along with the drag: down for
+            vertical room, sideways for horizontal room, or diagonally. To close a gap, hold Alt or
+            switch the toolbar toggle to <strong>Remove</strong>, then drag across the gap:
+            everything past where you release slides back to where you started.
+          </li>
+          <li>
+            <strong>Point without leaving a mark:</strong> choose
+            <strong>More tools → Laser</strong> and drag. The fading pointer is visible to page
+            collaborators and disappears on its own.
           </li>
           <li>
             <strong>Move around:</strong> choose <strong>Hand</strong>, or hold
-            <kbd>Space</kbd> while dragging. On a phone or tablet, the toolbar scrolls horizontally
-            so the controls remain reachable.
+            <kbd>Space</kbd> while dragging. When the canvas is narrow, toolbar labels shrink to
+            icons and whole groups wrap onto another row, so every control stays reachable.
           </li>
         </ul>
         <p>
@@ -1197,19 +1532,245 @@
         </p>
       </section>
 
+      <section class="card" aria-labelledby="kanban-boards">
+        <h2 id="kanban-boards">Track work with Kanban boards</h2>
+        <p class="section-lead">
+          A Kanban board sits on the canvas beside your notes and ink. It starts light: a title,
+          three columns, and cards that are just a line of text until you choose to add more. The
+          board grows to fit its tallest column, so every card stays visible in exports and the
+          minimap.
+        </p>
+        <h3>Build a board</h3>
+        <ul>
+          <li>
+            <strong>Add a board:</strong> open <strong>More tools</strong> and choose
+            <strong>Board</strong>. A board with To do, Doing, and Done columns appears in the
+            middle of the view. Edit board content with <strong>Select</strong>; a locked board, or
+            a board on a locked layer, cannot be changed.
+          </li>
+          <li>
+            <strong>Cards and columns:</strong> choose <strong>Add card</strong> under a column, and
+            use the button at the right of the columns to add another. Double-click a title to
+            rename it. Card and column menus rename, move, and delete them. Drag a card to move it
+            within or between columns. With a card focused, press <kbd>Enter</kbd> to open its
+            details, <kbd>F2</kbd> to rename it, <kbd>Delete</kbd> to remove it, or <kbd>Alt</kbd>
+            with the arrow keys to move it.
+            Each change is one undo step.
+          </li>
+          <li>
+            <strong>Card details:</strong> click a card or its details button to open the right
+            pane, where you can also edit the card name. Add an optional Markdown description,
+            subtasks, and priority (P) and effort (E) scores from 1 to 5. Each subtask has its own
+            sliders. Use the plus buttons to add subtasks and labels, and <strong>Add detail</strong>
+            for the due date, assignee, and accent color. An accent color adds a colored edge to the
+            card. Score and subtask chips appear above the other details. Choose
+            <strong>Detailed</strong> to see longer label and assignee names.
+          </li>
+          <li>
+            <strong>Timeline:</strong> write a Markdown update and choose
+            <strong>Post comment</strong>. The description and comment editors render Markdown as
+            you type. Type <kbd>@</kbd> and pick a project profile to mention. The newest comments
+            appear first, with their author and time. You can edit or delete your own posts.
+          </li>
+          <li>
+            <strong>Done and WIP limits:</strong> in a column menu, choose
+            <strong>Mark as Done column</strong> for finished work. Cards there have no due
+            warnings and are not listed on Home. <strong>Set WIP limit…</strong> highlights a column
+            when it holds more cards than its limit.
+          </li>
+          <li>
+            <strong>Filter:</strong> choose <strong>Filter</strong> in the board header to match
+            cards by text, label, assignee, due window, priority, effort, or a template field's
+            choice. Cards that do not match are dimmed. The filter is yours alone and is not saved
+            with the page.
+          </li>
+          <li>
+            <strong>Link pages:</strong> a card menu can <strong>Link to page…</strong> or
+            <strong>Promote to new page</strong>, which creates a page named after the card. Select
+            the link on the card to open the page. Links survive page renames.
+          </li>
+        </ul>
+        <h3>Card templates</h3>
+        <ul>
+          <li>
+            <strong>Make a template:</strong> in the board header menu (<strong>⋯</strong>), choose
+            <strong>Card templates…</strong>. Templates belong to the project, so every board can
+            use them. A template can set a starting title (<code>{{date}}</code> becomes today),
+            mark each built-in detail as required, optional, or hidden, give defaults such as a due
+            date some days ahead, and limit priorities, labels, or assignees to a list.
+          </li>
+          <li>
+            <strong>Custom fields:</strong> add single choice, multiple choice, text, or number
+            fields. Mark a field <strong>Required</strong>, or <strong>On card</strong> to show its
+            value as a chip. Template labels are matched by name and added to a board the first
+            time a card uses them.
+          </li>
+          <li>
+            <strong>Rules:</strong> a rule forbids a combination. When all of its conditions hold,
+            its last condition must not, for example “when Severity is S1, deny an empty
+            assignee”. A message can explain the rule.
+          </li>
+          <li>
+            <strong>Add a card from a template:</strong> open the arrow beside
+            <strong>Add card</strong> and choose <strong>Blank card</strong> or a template. The
+            form lists what is still missing and creates the card once everything is in order.
+          </li>
+          <li>
+            <strong>Stay valid:</strong> an edit that would break a card's template is refused
+            with the reason. A card that no longer follows its template, after the template
+            changed or a collaborator's edit, shows a red <strong>!</strong> and lists the problems
+            in its details. Deleting a template keeps its cards' values, shown read-only.
+          </li>
+        </ul>
+        <h3>Move work between the board and the canvas</h3>
+        <ul>
+          <li>
+            Drag a card beyond the board's edge to turn it into a Markdown note with its details,
+            notes, and checklist. A card made from a template keeps its template and fields when
+            the note is dragged back onto a board.
+          </li>
+          <li>
+            Drag a single Markdown box onto a column to turn it into a card: the first line becomes
+            the title and the rest becomes notes. Hold <kbd>Alt</kbd> while dropping to keep it as
+            a box. Dragging selected text, such as open task lines, from a Markdown editor onto a
+            column creates one card per task.
+          </li>
+          <li>
+            Home lists cards that are due soon or overdue from every board, outside Done columns
+            and archived pages. Select one to jump to it on its board.
+          </li>
+        </ul>
+        <p class="note">
+          When zoomed far out, cards appear as simple bars. Zoom in to edit them. Exported page
+          Markdown includes each board as a heading with its columns and cards as lists.
+        </p>
+      </section>
+
+      <section class="card" aria-labelledby="tags">
+        <h2 id="tags">Jump to places with source and reference tags</h2>
+        <p class="section-lead">
+          A source tag marks a spot on a page. References point at it from anywhere in the
+          notebook and take you straight there, on the same page or another one.
+        </p>
+        <h3>Mark a place</h3>
+        <ul>
+          <li>
+            <strong>Add a source tag:</strong> right-click the canvas and choose
+            <strong>Source tag…</strong>. Give it an optional header and a tag ID such as
+            <code>introduction</code>, in lowercase letters, digits and single hyphens. A tag ID is
+            unique on its page. Choose one of eight colors. The source pill shows its header, if
+            supplied, and a target icon. Hover over it to see its tag ID. Select the source tag
+            and drag either side handle to adjust its width. Its header follows the rendered
+            Markdown subsection font size.
+          </li>
+          <li>
+            <strong>Page IDs:</strong> a page needs a page ID, such as <code>guide</code>, before it
+            can hold source tags, and SquillPad asks for one the first time. Set, change or clear
+            it from the page menu in the sidebar; it shows as a faint <code>#guide</code> badge in
+            the page heading. A page ID cannot be cleared while the page has source tags.
+          </li>
+          <li>
+            <strong>Edit a source tag:</strong> double-click it with <strong>Select</strong>, or
+            select it, right-click the canvas and choose <strong>Edit source tag…</strong>.
+            Header and color changes can be undone like other canvas edits.
+          </li>
+        </ul>
+        <h3>Point at it</h3>
+        <ul>
+          <li>
+            <strong>On the canvas:</strong> right-click and choose <strong>Reference tag…</strong>,
+            then pick a page ID and a tag. References inherit the source color and show its header;
+            the arrow button takes you there.
+          </li>
+          <li>
+            <strong>In text:</strong> type <code>/tag</code> in a Markdown box to insert a token
+            such as <code>{{tag:guide/introduction}}</code>, or <code>{{tag:introduction}}</code>
+            for a tag on the same page. Tokens also work in Kanban card descriptions and comments,
+            and in To-Do task descriptions, which always name the page.
+          </li>
+          <li>
+            <strong>Go back:</strong> after a jump, choose the <strong>Back</strong> pill or press
+            <kbd>Alt</kbd>+<kbd>←</kbd> to return to where you were.
+          </li>
+        </ul>
+        <p class="note">
+          Changing a page ID or a tag ID updates every reference that pointed at it: on open and
+          closed pages, on Kanban boards, and in everyone's To-Do tasks. If a page cannot be
+          saved, SquillPad names it so you can fix its references by hand. Deleting a source tag
+          that references still use asks first; those references then show as broken.
+        </p>
+      </section>
+
+      <section class="card" aria-labelledby="templates">
+        <h2 id="templates">Reuse layouts with templates</h2>
+        <p class="section-lead">
+          Templates save a page or a selection so you can start the next one from it. They are
+          stored in the project, so everyone using the notebook, and anyone restoring it from a
+          GitHub snapshot, shares the same library.
+        </p>
+        <ul>
+          <li>
+            <strong>Save a template:</strong> choose <strong>Page → Save page as template</strong>
+            to keep a whole page at its positions, or select objects and choose
+            <strong>Edit → Save as template</strong>. Images, layers, grouped text boxes, and board
+            card notes are included. To update a template, insert it, edit it, then save it again
+            and choose <em>Replace</em> in the <strong>Save as</strong> list.
+          </li>
+          <li>
+            <strong>Insert a template:</strong> choose <strong>More tools → Template…</strong>. The
+            content lands at the pointer, or in the middle of the view, as one undo step. Objects
+            on named layers join the page's layer with the same name, or a new layer when there is
+            none. For text inside a Markdown box, use a
+            <a href="#everyday-use">Markdown template</a> instead.
+          </li>
+          <li>
+            <strong>Start a page from a template:</strong> use the <strong>New page from
+            template</strong> button in the sidebar's Pages panel or <strong>From template</strong>
+            on Home. The new page
+            keeps the template's layout.
+          </li>
+          <li>
+            <strong>Fill in the date and title:</strong> write <code>{{date}}</code> or
+            <code>{{title}}</code> in a template's Markdown. Inserting it fills in today's date and
+            the page title.
+          </li>
+          <li>
+            <strong>Manage templates:</strong> the template picker previews the selected template
+            and can rename or delete it. Deleting removes it for everyone.
+          </li>
+          <li>
+            <strong>Starters:</strong> SquillPad includes <em>Kanban board</em>,
+            <em>Meeting notes</em>, and <em>Cornell notes</em> starters, marked
+            <em>Starter</em> in the picker. They cannot be renamed, replaced, or deleted. To make
+            your own version, insert one, change it, and save it as a new template.
+          </li>
+        </ul>
+        <p class="note">
+          Template previews leave images out. Older SquillPad versions cannot read GitHub snapshots
+          that contain templates.
+        </p>
+      </section>
+
       <section class="card" aria-labelledby="focus-and-pip">
         <h2 id="focus-and-pip">Fullscreen and Picture in picture</h2>
         <p>
           Use the fullscreen button at the end of the canvas toolbar when you want the page to fill
-          the screen. Press <kbd>Escape</kbd> to leave fullscreen. In fullscreen, turn on the
-          <strong>Radial toolbar</strong> toggle in the canvas toolbar for quick access to common
-          tools from the canvas itself.
+          the screen. Press <kbd>Escape</kbd> to leave fullscreen. In fullscreen, the
+          <strong>Radial toolbar</strong> setting gives quick access to common tools from the canvas
+          itself. Press <strong>Float palette</strong> beside the colors to move them, with
+          <strong>+</strong> and the thickness slider, into a small panel you can drag near your
+          pen; its arrows button switches between a column and a row, and
+          <strong>Dock</strong> returns the colors to the toolbar. The panel remembers its place in
+          this browser; until you move it, it sits beside the layers panel. Turn on
+          <strong>Minimap</strong> for an overview in the bottom-left corner, with a rectangle
+          showing the current view. Click the map to center the canvas there, or drag on it to
+          navigate.
         </p>
         <h3>Keep another page in view</h3>
         <ol class="steps">
           <li>
             <p>
-              Open the page you want to watch. Choose <strong>Miscellaneous tools</strong>, then
+              Open the page you want to watch. Choose <strong>More tools</strong>, then
               <strong>Picture in picture</strong>.
             </p>
           </li>
@@ -1271,44 +1832,136 @@
         </ul>
       </section>
 
+      <section class="card" aria-labelledby="saves-and-health">
+        <h2 id="saves-and-health">Check saves and notebook health</h2>
+        <p class="section-lead">
+          Two controls in the top bar answer “is my work safe?” and “is anything wrong with this
+          notebook?” without leaving the page.
+        </p>
+        <h3>See where a page's changes are saved</h3>
+        <p>
+          Select the small arrow beside the save status to open <strong>Save details</strong> for
+          the current page. It follows your latest changes through four stages, each with the time
+          they first got there:
+        </p>
+        <ul>
+          <li>
+            <strong>In this browser:</strong> the changes are stored on this device and survive a
+            reload or a lost connection.
+          </li>
+          <li><strong>Received by host:</strong> the host has confirmed it has the changes.</li>
+          <li>
+            <strong>Written to disk:</strong> the changes are in the project folder on the host.
+          </li>
+          <li>
+            <strong>In last snapshot:</strong> the page matches the latest GitHub snapshot, or shows
+            that it changed since then. Other devices see that this stage is shown on the host.
+          </li>
+        </ul>
+        <p>
+          The save status turns amber while a page has changes the host has not confirmed and the
+          connection is lost. While any page has unconfirmed changes, the browser asks before you
+          close or leave the tab. The save status itself still saves the page when you select it.
+        </p>
+        <h3>Check the notebook's health</h3>
+        <p>
+          Select <strong>Health</strong> in the top bar. It shows the number of problems found, if
+          any, and refreshes on its own every half minute.
+        </p>
+        <ul>
+          <li>
+            <strong>Overview:</strong> page and section counts, page content by kind of element, and
+            the space used by project files, the recycle bin, and the runtime cache.
+          </li>
+          <li>
+            <strong>Pages:</strong> each page's element count and approximate size, with pages in
+            the recycle bin listed separately. Select a column heading to sort.
+          </li>
+          <li>
+            <strong>Issues:</strong> missing images, broken or ambiguous page links, links to pages
+            in the recycle bin, failed saves, unreadable pages, image files no page uses, and
+            unfinished page operations. Choose <strong>Show</strong> to jump to the affected object
+            or <strong>Open page</strong> to go to its page.
+          </li>
+        </ul>
+        <p>
+          Anyone signed in can read the report. Fixes are host-only and ask for confirmation first:
+          <strong>Retry save</strong> for a failed save, <strong>Remove unused images</strong>, and
+          <strong>Clear runtime cache</strong>, which removes stored sync history but keeps project
+          files and the recycle bin. Images added in the last few minutes are never treated as
+          unused.
+        </p>
+      </section>
+
       <section class="card" aria-labelledby="settings">
         <h2 id="settings">Make the notebook fit you</h2>
         <p>
-          Open <strong>Settings</strong> in the top bar for preferences that make long sessions and
-          different devices more comfortable.
+          Open <strong>Settings</strong> with the gear at the bottom of the sidebar for preferences
+          that make long sessions and different devices more comfortable. Settings are grouped by
+          where they are kept: <strong>Your preferences</strong> are saved to your profile, or to
+          this browser when nobody is signed in, and <strong>This project</strong>
+          applies to everyone who opens the project.
         </p>
         <ul>
           <li><strong>Page background:</strong> choose Blank, Ruled, or Grid.</li>
           <li>
-            <strong>Readable text:</strong> adjust Markdown box opacity, rendered Markdown font
-            size, and the overall app text scale.
+            <strong>Readable text:</strong> set Markdown box opacity and rendered Markdown font size
+            for the whole project.
           </li>
           <li>
             <strong>Touch and stylus work:</strong> choose whether pen input draws while touch
             navigates. Turn on <strong>Touch input lock</strong> when you want fullscreen touch to
-            be blocked while stylus input continues to work; hold the patterned bottom-right button
-            when you need to pan or zoom with a finger.
+            be blocked while stylus input continues to work; hold the patterned bottom-left button
+            when you need to pan or zoom with a finger. <strong>Left-handed mode</strong> moves the
+            minimap, that button, the drawing layer picker, and the layers panel's default side to
+            the right edge.
           </li>
           <li>
             <strong>Drawing comfort:</strong> set laser trace decay, arrow-key panning speed, and
             the canvas toolbar height.
           </li>
           <li>
+            <strong>Keyboard shortcuts:</strong> choose <strong>Keyboard shortcuts</strong> under
+            Canvas to change the keys for tools, colors, editing, and navigation. See
+            <a href="#shortcuts">Helpful keyboard shortcuts</a>.
+          </li>
+          <li>
             <strong>Autosave:</strong> when LAN sharing is disabled, a host can choose how often
-            pending changes are saved. You can also use the Save control in the header.
+            pending changes are saved to disk. You can also choose <strong>Save now</strong> in the
+            header.
+          </li>
+          <li>
+            <strong>Efficiency mode:</strong> a host-only setting under
+            <strong>Saving and access</strong> that lowers memory and background work on every
+            browser using the notebook. Normally a browser counts as idle after three minutes
+            without your input and keeps the previous page ready while you work. In Efficiency mode
+            it counts as idle after one minute and keeps only the page you are viewing loaded. A
+            fully saved page in a hidden or minimized tab is also freed once idle and reloads with
+            the same view when you return. Collaborators' changes and saves continue either way, and
+            the page you are looking at always stays ready to edit. Efficiency mode also turns LAN
+            sharing off after two minutes with no other devices connected.
           </li>
           <li>
             <strong>Profile settings:</strong> signed-in profiles can carry drawing palettes across
-            devices. Settings also offer <strong>Export profile</strong> and
-            <strong>Import profile</strong>; these transfer settings only, never passwords,
-            sessions, or access tokens.
+            devices. <strong>Export</strong> and <strong>Import</strong> at the end of
+            <strong>Your preferences</strong> transfer settings only, never passwords, sessions, or
+            access tokens.
           </li>
           <li>
-            <strong>Project settings:</strong> hosts can use <strong>Export project</strong> and
-            <strong>Import project</strong> to transfer notebook-wide preferences such as default
-            zoom, Markdown appearance and named styles, ink colors, laser decay, LAN-sharing
-            defaults, and autosave frequency. Project, section, and page names and content are not
-            included. Imported Markdown styles are merged with existing styles.
+            <strong>Project settings:</strong> hosts can use <strong>Export</strong> and
+            <strong>Import</strong> at the end of <strong>This project</strong> to transfer
+            project-wide preferences such as default zoom, Markdown appearance and named styles, ink
+            colors, laser decay, LAN-sharing defaults, password requirements, autosave frequency,
+            card templates, and Markdown templates. Project, section, and page names and content
+            are not included. Imported Markdown styles and templates are merged with existing ones
+            by name; a template with the same name is replaced, and cards already made from a card
+            template stay linked.
+          </li>
+          <li>
+            <strong>Require profile passwords</strong> is a host-only project setting. With it off,
+            anyone who can connect can create or select a profile without a password. Turning it on
+            signs out passwordless sessions. To set a first password for an existing profile, open a
+            current invitation or host link and select that profile at sign-in.
           </li>
           <li>
             <strong>Named Markdown styles:</strong> press <strong>Text</strong>; the
@@ -1322,8 +1975,9 @@
       <section class="card" aria-labelledby="shortcuts">
         <h2 id="shortcuts">Helpful keyboard shortcuts</h2>
         <p>
-          Shortcuts apply when the canvas has focus. Inside the Markdown editor, text-editing
-          shortcuts take over.
+          These are the default keys. Canvas shortcuts apply when the canvas has focus, while page,
+          sidebar, and save shortcuts work anywhere in the notebook. Inside the Markdown editor,
+          text-editing shortcuts take over.
         </p>
         <div class="table-wrap">
           <table class="shortcut-table">
@@ -1379,12 +2033,17 @@
                 <td>Focus Markdown search</td>
               </tr>
               <tr>
+                <td><kbd>Alt</kbd>+<kbd>←</kbd></td>
+                <td>Go back after a tag jump</td>
+              </tr>
+              <tr>
                 <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd></td>
-                <td>Undo</td>
+                <td>Undo (or double-tap the canvas with two fingers)</td>
               </tr>
               <tr>
                 <td>
-                  <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Y</kbd>
+                  <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or
+                  <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Y</kbd>
                 </td>
                 <td>Redo</td>
               </tr>
@@ -1399,6 +2058,22 @@
               <tr>
                 <td><kbd>Delete</kbd> or <kbd>Backspace</kbd></td>
                 <td>Delete selected objects</td>
+              </tr>
+              <tr>
+                <td><kbd>F</kbd></td>
+                <td>Enter or leave fullscreen</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>\</kbd></td>
+                <td>Show or hide the sidebar</td>
+              </tr>
+              <tr>
+                <td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>↓</kbd></td>
+                <td>Open the previous or next page</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd></td>
+                <td>Save the page now</td>
               </tr>
               <tr>
                 <td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>B</kbd></td>
@@ -1423,6 +2098,41 @@
             </tbody>
           </table>
         </div>
+        <h3>Choose your own keys</h3>
+        <p>
+          Open <strong>Settings</strong>, then choose <strong>Keyboard shortcuts</strong> under
+          Canvas. Search by command or key, select a key to record a new one, or use the buttons
+          beside it to add another key, remove one, or reset the command to its default. A command
+          can also be left without a key; <strong>Open Home</strong> starts that way.
+        </p>
+        <ul>
+          <li>
+            <strong>Conflicts:</strong> if the key already belongs to another command, SquillPad
+            asks whether to move it. Keys the browser usually keeps, and text-formatting keys that
+            still format text while a text box is being edited, show a warning.
+          </li>
+          <li>
+            <strong>Fixed keys:</strong> <kbd>Escape</kbd>, <kbd>Tab</kbd>, <kbd>Space</kbd>, the
+            arrow keys, and <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>C</kbd>, <kbd>V</kbd>, and
+            <kbd>X</kbd> keep their usual jobs and cannot be assigned. The Markdown editor's
+            formatting keys are not changed by this dialog.
+          </li>
+          <li>
+            <strong>Presets:</strong> <strong>Default</strong> uses single letters for tools and
+            digits for colors. <strong>Modifier-safe</strong> moves tools, colors, and fullscreen to
+            <kbd>Alt</kbd>+<kbd>Shift</kbd> combinations, so stray typing changes nothing.
+            <strong>Reset all</strong> returns to the defaults.
+          </li>
+          <li>
+            <strong>Profile files:</strong> <strong>Export</strong> downloads your shortcuts as a
+            file, and <strong>Import</strong> loads one, for example on another notebook.
+          </li>
+        </ul>
+        <p>
+          Your shortcuts are saved with your profile and included in profile settings exports.
+          Without a signed-in profile, changes last until the page is reloaded. Toolbar tooltips
+          show the keys currently assigned.
+        </p>
       </section>
 
       <section class="card" id="github-snapshots" aria-labelledby="github-heading">
@@ -1452,9 +2162,9 @@
           </li>
           <li>
             <p>
-              <strong>Open the host-only Sync control.</strong> Choose the circular-arrow
-              <strong>Sync</strong> button in the top bar. Connected clients do not see this
-              control. Enter the GitHub SSH repository URL
+              <strong>Open GitHub snapshots on the host.</strong> Choose the circular-arrow
+              <strong>GitHub snapshots</strong> button in the top bar. Connected clients do not see
+              this control. Enter the GitHub SSH repository URL
               <code>git@github.com:owner/repository.git</code> and, if useful, an optional first
               snapshot note.
             </p>
@@ -1480,7 +2190,7 @@
           treated as a live notebook connection. Use LAN sharing when people need to edit together
           in real time.
         </p>
-        <h3>What happens when you choose Sync now</h3>
+        <h3>What happens when you choose Sync with GitHub</h3>
         <p>
           SquillPad first flushes pending notebook changes, may make a local snapshot, fetches the
           configured GitHub branch, and compares the two sides. If the local side is newer, it can
@@ -1522,7 +2232,7 @@
                 </td>
               </tr>
               <tr>
-                <td>Sync now</td>
+                <td>Sync with GitHub</td>
                 <td>
                   Saves pending local project changes, fetches GitHub, and performs the next
                   synchronization. It may publish local work, show that everything is current, or
@@ -1690,24 +2400,26 @@ pnpm build
                 Make sure the launcher terminal is still open, sharing is enabled, and both devices
                 are on the same trusted network. Paste the complete authorized URL, including the
                 access token. A client device cannot use a host-only <code>localhost</code> URL; use
-                the network URL printed by the launcher or shown in Sharing.
+                the network URL printed by the launcher or shown in LAN sharing.
               </p>
               <ul>
                 <li>
                   <strong>Check the host's network setting.</strong> Set the host computer's current
-                  Wi-Fi or Ethernet network to <strong>Private</strong> or <strong>Trusted</strong>
-                  only if you trust that network. On Windows, open <strong>Settings → Network &amp;
-                  internet</strong>, select the connected network, and set its network profile to
-                  <strong>Private</strong>. A Public profile may block incoming connections.
+                  Wi-Fi or Ethernet network to <strong>Private</strong> or
+                  <strong>Trusted</strong> only if you trust that network. On Windows, open
+                  <strong>Settings → Network &amp; internet</strong>, select the connected network,
+                  and set its network profile to <strong>Private</strong>. A Public profile may
+                  block incoming connections.
                 </li>
                 <li>
-                  <strong>Allow the host port.</strong> Check the port in the launcher or Sharing
-                  link (for example, <code>4173</code>), then allow inbound TCP traffic to that port
-                  in the host's firewall for the trusted local network. On Windows, open
-                  <strong>Windows Security → Firewall &amp; network protection → Advanced settings
-                  → Inbound Rules → New Rule</strong>, and create a port rule for TCP and the chosen
-                  port on the Private profile. Do not expose the port through your router to the
-                  public internet.
+                  <strong>Allow the host port.</strong> Check the port in the launcher or LAN
+                  sharing link (for example, <code>4173</code>), then allow inbound TCP traffic to
+                  that port in the host's firewall for the trusted local network. On Windows, open
+                  <strong
+                    >Windows Security → Firewall &amp; network protection → Advanced settings →
+                    Inbound Rules → New Rule</strong
+                  >, and create a port rule for TCP and the chosen port on the Private profile. Do
+                  not expose the port through your router to the public internet.
                 </li>
                 <li>
                   <strong>If the host runs in WSL 2, check Windows as well.</strong> Allow the same
@@ -1715,7 +2427,9 @@ pnpm build
                   firewall may also need an inbound rule for WSL and that port. With WSL's default
                   NAT networking, access from another device additionally requires a Windows port
                   forwarding rule to the WSL address. See
-                  <a href="https://learn.microsoft.com/en-us/windows/wsl/networking">Microsoft's WSL networking guide</a>
+                  <a href="https://learn.microsoft.com/en-us/windows/wsl/networking"
+                    >Microsoft's WSL networking guide</a
+                  >
                   for the steps that match your networking mode.
                 </li>
               </ul>
@@ -1725,9 +2439,10 @@ pnpm build
             <summary>The QR code or link does not work.</summary>
             <div>
               <p>
-                Open Sharing on the host and show a fresh QR code. Check that the client is on the
-                same network, then try copying the complete link into the connection screen instead.
-                Do not remove the part after the <code>#</code>; it carries the access token.
+                Open LAN sharing on the host and show a fresh QR code. Check that the client is on
+                the same network, then try copying the complete link into the connection screen
+                instead. Do not remove the part after the <code>#</code>; it carries the access
+                token.
               </p>
             </div>
           </details>
@@ -1746,21 +2461,33 @@ pnpm build
             <div>
               <p>
                 Check that both people opened the same page and that the header says
-                <strong>Synchronized</strong>. Collaboration updates are page-scoped. If one person
-                is looking at a different page, use Picture in picture to keep that page visible and
+                <strong>Synced</strong>. Collaboration updates are page-scoped. If one person is
+                looking at a different page, use Picture in picture to keep that page visible and
                 live. A Picture-in-picture view is read-only, so edit from the main canvas.
               </p>
             </div>
           </details>
           <details>
-            <summary>The status says “Offline — editing locally.”</summary>
+            <summary>The status says “Offline.”</summary>
             <div>
               <p>
                 Keep working if you are comfortable doing so. The browser is holding the edits
                 locally. Restore the network or restart the host, keep the notebook tab open, and
-                wait for <strong>Synchronized</strong>. Avoid clearing the browser's site data while
+                wait for <strong>Synced</strong>. Avoid clearing the browser's site data while
                 offline edits are waiting. If the host was deliberately stopped, the page is
                 read-only instead; restart the host first.
+              </p>
+              <p>
+                While the host is unreachable, you can still open pages this browser opened before.
+                A page it has never opened shows as unavailable until the host can be reached again.
+              </p>
+              <p>
+                When upgrading SquillPad, synchronize offline edits first and reload browser tabs
+                after updating the host. Live collaboration requires matching synchronization
+                versions. Offline edits from older versions need a compatible host to synchronize.
+                Older Kanban scores, Markdown color styles, and profile settings require a
+                compatible SquillPad release. Signed-in preferences use profile files and
+                profile-specific browser caches.
               </p>
             </div>
           </details>
@@ -1771,7 +2498,10 @@ pnpm build
                 Check that you are on the host and that its terminal is still running. If LAN
                 sharing is disabled, the host uses the autosave frequency in Settings and can also
                 save the current page with the header's <strong>Save</strong> control. Click it
-                again after checking the error message. Keep a copy of the project folder before
+                again after checking the error message. Open
+                <a href="#saves-and-health">Save details</a> to see which stage the changes have
+                reached, and check <strong>Health</strong> for failed saves; the host can choose
+                <strong>Retry save</strong> there. Keep a copy of the project folder before
                 investigating unusual storage problems.
               </p>
             </div>
@@ -1795,9 +2525,9 @@ pnpm build
                 key or agent must work outside SquillPad. Check that the remote uses the form
                 <code>git@github.com:owner/repository.git</code>, is dedicated to SquillPad, and is
                 empty or has a valid SquillPad project at its root. If both the host and GitHub
-                changed, use the review rather than starting a second sync.
-                SquillPad does not intentionally overwrite remote history when an operation stops;
-                correct the problem and try again.
+                changed, use the review rather than starting a second sync. SquillPad does not
+                intentionally overwrite remote history when an operation stops; correct the problem
+                and try again.
               </p>
             </div>
           </details>
@@ -1806,9 +2536,9 @@ pnpm build
             <div>
               <p>
                 Another sync may have changed the local or GitHub snapshot. Close or finish the old
-                review, choose <strong>Sync now</strong> or <strong>Refresh</strong>, and reopen the
-                review from the new comparison. Do not rely on an old review after either side has
-                moved on.
+                review, choose <strong>Sync with GitHub</strong> or <strong>Refresh</strong>, and
+                reopen the review from the new comparison. Do not rely on an old review after either
+                side has moved on.
               </p>
             </div>
           </details>

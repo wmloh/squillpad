@@ -1,3 +1,11 @@
+import {
+  countCanvasWork,
+  layerIdOf,
+  DEFAULT_LAYERS,
+  orderedLayers,
+  type CanvasLayer,
+} from "@squillpad/core-model";
+import type { CanvasElementsChange } from "./canvas-element-changes";
 import type {
   CanvasElement,
   MarkdownColorStyleLibrary,
@@ -5,6 +13,7 @@ import type {
 } from "@squillpad/core-model";
 
 export interface PageSnapshot {
+  readonly layers?: readonly CanvasLayer[];
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
   readonly imageData?: Readonly<Record<string, string>>;
@@ -23,12 +32,26 @@ interface CanvasEntry {
   group?: string | undefined;
   time: number;
 }
-const serialize = (value: unknown) =>
-  JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
-    // Markdown height is derived from rendered content, not an editable field.
-    return key === "height" && this.kind === "markdown" ? undefined : item;
+function omitDerivedHeight(this: Record<string, unknown>, key: string, item: unknown): unknown {
+  // Markdown height is derived from rendered content.
+  return key === "height" && this.kind === "markdown" ? undefined : item;
+}
+
+const serialize = (value: unknown) => {
+  const work = globalThis.__squillpadCanvasMeasurement?.work;
+  if (work === undefined) return JSON.stringify(value, omitDerivedHeight);
+  let records = 0;
+  let points = 0;
+  const json = JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
+    if (item && typeof item === "object" && "kind" in item && "id" in item) records += 1;
+    if (key === "points" && this.kind === "ink" && Array.isArray(item)) points += item.length;
+    return omitDerivedHeight.call(this, key, item);
   });
-const equal = (a: unknown, b: unknown) => serialize(a) === serialize(b);
+  countCanvasWork(work, "history.recordsSerialized", records);
+  countCanvasWork(work, "history.pointsSerialized", points);
+  return json;
+};
+const equal = (a: unknown, b: unknown) => a === b || serialize(a) === serialize(b);
 type MutableContainer = Record<string, unknown> | unknown[];
 const container = (value: unknown): value is MutableContainer =>
   value !== null && typeof value === "object";
@@ -39,33 +62,80 @@ const setValueAt = (value: MutableContainer, key: string, item: unknown): void =
   else value[key] = item;
 };
 const deleteValueAt = (value: MutableContainer, key: string): void => {
-  if (Array.isArray(value)) delete value[Number(key)];
+  if (Array.isArray(value)) value[Number(key)] = undefined;
   else delete value[key];
 };
 
 function diff(before: unknown, after: unknown, path: string[] = []): Change[] {
-  if (equal(before, after)) return [];
+  if (before === after) return [];
   if (container(before) && container(after)) {
     if (Array.isArray(before) !== Array.isArray(after)) return [{ path, before, after }];
     if (Array.isArray(before) && before.length !== (after as unknown[]).length) {
       return [{ path, before, after }];
     }
-    return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) =>
-      diff(valueAt(before, key), valueAt(after, key), [...path, key]),
-    );
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) => {
+      if (
+        key === "height" &&
+        valueAt(before, "kind") === "markdown" &&
+        valueAt(after, "kind") === "markdown"
+      )
+        return [];
+      return diff(valueAt(before, key), valueAt(after, key), [...path, key]);
+    });
   }
   return [{ path, before, after }];
 }
 function state(snapshot: PageSnapshot) {
   return {
+    layers: Object.fromEntries(
+      (snapshot.layers ?? DEFAULT_LAYERS).map((layer) => [layer.id, layer]),
+    ),
     elements: Object.fromEntries(snapshot.elements.map((element) => [element.id, element])),
     sources: snapshot.sources,
   };
 }
 
-export interface CanvasHistorySnapshot extends PageSnapshot {
+interface SharedHistoryValues {
   readonly markdownColorStyles: MarkdownColorStyleLibrary;
   readonly profileDrawingPalettes: ProfileDrawingPalettes;
+}
+
+type CanvasHistoryValues = SharedHistoryValues & Pick<PageSnapshot, "sources">;
+
+export interface CanvasHistorySnapshot extends PageSnapshot, SharedHistoryValues {}
+
+function mutationChanges(
+  pageId: string,
+  mutation: CanvasElementsChange,
+  before: CanvasHistoryValues,
+  after: CanvasHistoryValues,
+): CanvasChange[] {
+  const elements = ["page", "elements"];
+  return [
+    ...mutation.inserted.map((record) => ({
+      pageId,
+      path: [...elements, record.id],
+      before: undefined,
+      after: record,
+    })),
+    ...mutation.updated.flatMap(({ before, after }) =>
+      diff(before, after, [...elements, after.id]).map((change) => ({ ...change, pageId })),
+    ),
+    ...mutation.removed.map((record) => ({
+      pageId,
+      path: [...elements, record.id],
+      before: record,
+      after: undefined,
+    })),
+    ...diff(before.sources, after.sources, ["page", "sources"]).map((change) => ({
+      ...change,
+      pageId,
+    })),
+    ...diff(before.markdownColorStyles, after.markdownColorStyles, ["markdownColorStyles"]),
+    ...diff(before.profileDrawingPalettes, after.profileDrawingPalettes, [
+      "profileDrawingPalettes",
+    ]),
+  ];
 }
 
 function canvasState(snapshot: CanvasHistorySnapshot) {
@@ -78,6 +148,9 @@ function canvasState(snapshot: CanvasHistorySnapshot) {
 
 function canvasSnapshot(value: ReturnType<typeof canvasState>): CanvasHistorySnapshot {
   return {
+    ...(equal(value.page.layers, { default: DEFAULT_LAYERS[0] })
+      ? {}
+      : { layers: orderedLayers(Object.values(value.page.layers)) }),
     elements: Object.values(value.page.elements),
     sources: value.page.sources,
     markdownColorStyles: value.markdownColorStyles,
@@ -145,7 +218,43 @@ export class CanvasHistory {
     group?: string,
     time = Date.now(),
   ): void {
-    const changes = canvasChanges(pageId, before, after);
+    this.recordChanges(pageId, canvasChanges(pageId, before, after), group, time);
+  }
+
+  /** Records an element mutation with any accompanying source or shared-setting changes. */
+  recordMutation(
+    pageId: string,
+    mutation: CanvasElementsChange,
+    before: CanvasHistoryValues,
+    after: CanvasHistoryValues,
+    group?: string,
+    time = Date.now(),
+  ): void {
+    this.recordChanges(pageId, mutationChanges(pageId, mutation, before, after), group, time);
+  }
+
+  recordMarkdownSource(
+    pageId: string,
+    id: string,
+    before: string | undefined,
+    after: string,
+    time = Date.now(),
+  ): void {
+    if (before === after) return;
+    this.recordChanges(
+      pageId,
+      [{ pageId, path: ["page", "sources", id], before, after }],
+      `typing:${pageId}:${id}`,
+      time,
+    );
+  }
+
+  private recordChanges(
+    pageId: string,
+    changes: CanvasChange[],
+    group: string | undefined,
+    time: number,
+  ): void {
     if (changes.length === 0) return;
     const previous = this.past.at(-1);
     if (group !== undefined && previous?.group === group && time - previous.time < 750) {
@@ -159,9 +268,7 @@ export class CanvasHistory {
     } else {
       this.future = this.future.filter(
         (entry) =>
-          !entry.changes.some(
-            (change) => change.pageId === undefined || change.pageId === pageId,
-          ),
+          !entry.changes.some((change) => change.pageId === undefined || change.pageId === pageId),
       );
     }
   }
@@ -174,9 +281,33 @@ export class CanvasHistory {
     return this.apply(pageId, current, this.future, this.past);
   }
 
+  /** Returns the snapshot an undo or redo would produce now, without changing history. */
+  preview(pageId: string, current: CanvasHistorySnapshot, redo: boolean): CanvasHistorySnapshot {
+    const entries = redo ? this.future : this.past;
+    const entry = entries[this.findApplicableIndex(entries, pageId)];
+    return entry === undefined ? current : applyEntry(entry, current).snapshot;
+  }
+
   clear(): void {
     this.past = [];
     this.future = [];
+  }
+
+  /** Image assets that an undo or redo on any page could bring back. */
+  imageAssets(): Set<string> {
+    const assets = new Set<string>();
+    for (const entry of [...this.past, ...this.future]) {
+      for (const change of entry.changes) {
+        if (change.path.at(-1) === "asset") {
+          for (const value of [change.before, change.after]) {
+            if (typeof value === "string") assets.add(value);
+          }
+        }
+        collectImageAssets(change.before, assets);
+        collectImageAssets(change.after, assets);
+      }
+    }
+    return assets;
   }
 
   private findApplicableIndex(entries: readonly CanvasEntry[], pageId: string): number {
@@ -196,29 +327,65 @@ export class CanvasHistory {
     if (index < 0) return current;
     const [entry] = from.splice(index, 1);
     if (entry === undefined) return current;
-    const next = structuredClone(canvasState(current));
-    const applied: CanvasChange[] = [];
-    for (const change of entry.changes) {
-      let target: MutableContainer = next;
-      let reachable = true;
-      for (const key of change.path.slice(0, -1)) {
-        const child = valueAt(target, key);
-        if (!container(child)) {
-          reachable = false;
-          break;
-        }
-        target = child;
-      }
-      if (!reachable) continue;
-      const key = change.path.at(-1)!;
-      if (!equal(valueAt(target, key), change.after)) continue;
-      if (change.before === undefined) deleteValueAt(target, key);
-      else setValueAt(target, key, structuredClone(change.before));
-      applied.push({ ...change, before: change.after, after: change.before });
-    }
+    const { snapshot, applied } = applyEntry(entry, current);
     if (applied.length > 0) to.push({ changes: applied, time: Date.now() });
-    return canvasSnapshot(next);
+    return snapshot;
   }
+}
+
+function collectImageAssets(value: unknown, assets: Set<string>): void {
+  if (!container(value)) return;
+  if (!Array.isArray(value) && value.kind === "image" && typeof value.asset === "string") {
+    assets.add(value.asset);
+  }
+  for (const item of Object.values(value)) collectImageAssets(item, assets);
+}
+
+/** Reverts each change of an entry that still matches the current state. */
+function applyEntry(
+  entry: CanvasEntry,
+  current: CanvasHistorySnapshot,
+): { readonly snapshot: CanvasHistorySnapshot; readonly applied: CanvasChange[] } {
+  const next = canvasState(current);
+  const applied: CanvasChange[] = [];
+  const owned = new WeakSet<MutableContainer>([
+    next,
+    next.page,
+    next.page.elements,
+    next.page.layers,
+  ]);
+  for (const change of entry.changes) {
+    let target: MutableContainer = next;
+    const ancestors: [string, MutableContainer][] = [];
+    for (const key of change.path.slice(0, -1)) {
+      const child = valueAt(target, key);
+      if (!container(child)) break;
+      ancestors.push([key, child]);
+      target = child;
+    }
+    if (ancestors.length !== change.path.length - 1) continue;
+    const key = change.path.at(-1)!;
+    if (!equal(valueAt(target, key), change.after)) continue;
+    // Copy only the shared containers along the path of a change that passed its conflict check.
+    target = next;
+    for (const [parentKey, child] of ancestors) {
+      let writable = child;
+      if (!owned.has(child)) {
+        writable = Array.isArray(child) ? [...child] : { ...child };
+        setValueAt(target, parentKey, writable);
+        owned.add(writable);
+      }
+      target = writable;
+    }
+    if (change.before === undefined) deleteValueAt(target, key);
+    else setValueAt(target, key, change.before);
+    applied.push({ ...change, before: change.after, after: change.before });
+  }
+  // A remote edit may have created a new dependency on a layer or removed its target.
+  if (Object.values(next.page.elements).some((element) => !next.page.layers[layerIdOf(element)])) {
+    return { snapshot: current, applied: [] };
+  }
+  return { snapshot: canvasSnapshot(next), applied };
 }
 
 /** Transient project session state survives page component unmounts. */

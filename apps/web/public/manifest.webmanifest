@@ -4,18 +4,18 @@
   "description": "A local-first spatial Markdown and vector ink notebook.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f7f7f9",
-  "theme_color": "#463177",
+  "background_color": "#f4f6f4",
+  "theme_color": "#1f3329",
   "icons": [
     {
-      "src": "./squillpad-light.png",
-      "sizes": "144x48",
+      "src": "./brand/icon-192.png",
+      "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./squillpad-dark.png",
-      "sizes": "144x48",
+      "src": "./brand/icon-512.png",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     }

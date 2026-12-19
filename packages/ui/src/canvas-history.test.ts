@@ -1,17 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_LAYER,
   moveElements,
   resizeElement,
   bringToFront,
   MARKDOWN_COLOR_KEYS,
+  addBoardCard,
+  boardColumnCards,
+  createBoardRecord,
+  moveBoardCard,
+  orderedBoardColumns,
+  type BoardCanvasRecord,
   type CanvasElement,
   type MarkdownColors,
 } from "@squillpad/core-model";
-import {
-  CanvasHistory,
-  type CanvasHistorySnapshot,
-  type PageSnapshot,
-} from "./canvas-history";
+import { deleteLayer, layerView, orderWithinLayers } from "./canvas-layers";
+import { describeElementChanges, reconcileElementSources } from "./canvas-element-changes";
+import { CanvasHistory, type CanvasHistorySnapshot, type PageSnapshot } from "./canvas-history";
 import { createInkRecord, DEFAULT_INK_STYLE } from "./ink-engine";
 import { createShapeRecord } from "./drawing-tools";
 import { DEFAULT_PROFILE_DRAWING_PALETTES } from "./drawing-preferences";
@@ -60,6 +65,101 @@ const canvasSnapshot = (snapshot: PageSnapshot): CanvasHistorySnapshot => ({
 });
 
 describe("canvas history", () => {
+  it("undoes one board action at a time and keeps a collaborator's card", () => {
+    let counter = 0;
+    const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+    const board = createBoardRecord("board", { x: 0, y: 0 }, nextId);
+    const [todo, doing] = orderedBoardColumns(board).map(([id]) => id);
+    const history = new CanvasHistory();
+    const snapshotOf = (record: BoardCanvasRecord) =>
+      canvasSnapshot({ elements: [record], sources: {} });
+    const titles = (snapshot: CanvasHistorySnapshot, columnId: string) =>
+      boardColumnCards(snapshot.elements[0] as BoardCanvasRecord, columnId).map(
+        ([, card]) => card.title,
+      );
+
+    const added = addBoardCard(board, todo!, "mine", "Mine");
+    history.record("page", snapshotOf(board), snapshotOf(added));
+    const moved = moveBoardCard(added, "mine", doing!, 0);
+    history.record("page", snapshotOf(added), snapshotOf(moved));
+    const remote = addBoardCard(moved, todo!, "theirs", "Theirs");
+
+    const afterMoveUndo = history.undo("page", snapshotOf(remote));
+    expect(titles(afterMoveUndo, todo!)).toEqual(["Mine", "Theirs"]);
+    const afterAddUndo = history.undo("page", afterMoveUndo);
+    expect(titles(afterAddUndo, todo!)).toEqual(["Theirs"]);
+    expect(titles(history.redo("page", afterAddUndo), todo!)).toEqual(["Mine", "Theirs"]);
+  });
+
+  it("stacks layers before z, orders within a layer and keeps effective locks transient", () => {
+    const layer = { ...DEFAULT_LAYER, id: "notes", order: 1 };
+    const top = { ...text, layerId: layer.id };
+    const elements = [top, ink, shape];
+    const view = layerView(elements, [DEFAULT_LAYER, { ...layer, locked: true }]);
+    expect(view.display(view.elements).map((e) => e.id)).toEqual(["ink", "shape", "text"]);
+    expect(view.elements[0]?.locked).toBe(true);
+    expect(view.canonical([...view.elements], "default")).toEqual(elements);
+    const next = orderWithinLayers(elements, new Set(["ink"]), bringToFront);
+    expect(next[0]).toBe(top);
+    expect(view.display(next).map((e) => e.id)).toEqual(["shape", "ink", "text"]);
+    const hidden = layerView(elements, [DEFAULT_LAYER, { ...layer, visible: false }]);
+    expect(hidden.elements).toEqual([ink, shape]);
+    expect(hidden.canonical([shape], "default")).toEqual([shape, top]);
+  });
+  it("undoes moving or deleting a layer with Markdown and protects the default", () => {
+    const layer = { ...DEFAULT_LAYER, id: "notes", order: 1 };
+    const layers = [DEFAULT_LAYER, layer],
+      elements = [{ ...text, layerId: layer.id }];
+    expect(deleteLayer(layers, elements, "default", false)).toEqual({ layers, elements });
+    for (const move of [true, false]) {
+      const history = new CanvasHistory();
+      const before = { ...canvasInitial, layers, elements };
+      const next = deleteLayer(layers, elements, layer.id, move);
+      expect(next.elements).toEqual(move ? [text] : []);
+      const after = { ...before, ...next, sources: move ? before.sources : {} };
+      history.record("page", before, after);
+      expect(history.undo("page", after)).toEqual(before);
+    }
+  });
+  it("previews an undo or redo without consuming history", () => {
+    const history = new CanvasHistory();
+    const without = canvasSnapshot({ elements: [text, ink], sources: initial.sources });
+    history.record("page-a", canvasInitial, without);
+
+    expect(history.preview("page-a", without, false)).toEqual(canvasInitial);
+    expect(history.preview("page-a", without, true)).toEqual(without);
+    expect(history.preview("page-b", without, false)).toEqual(without);
+    expect(history.canUndo("page-a")).toBe(true);
+    expect(history.undo("page-a", without)).toEqual(canvasInitial);
+    expect(history.preview("page-a", canvasInitial, true)).toEqual(without);
+  });
+
+  it("reports image assets that undo or redo on any page can restore", () => {
+    const image = (id: string, asset: string): CanvasElement => ({
+      id,
+      kind: "image",
+      position: [0, 0],
+      width: 10,
+      height: 10,
+      z: 3,
+      asset,
+    });
+    const history = new CanvasHistory();
+    const deleted = canvasSnapshot({ elements: [text, image("a", "assets/a.png")], sources: {} });
+    history.record("page-a", deleted, canvasSnapshot({ elements: [text], sources: {} }));
+    const replaced = canvasSnapshot({ elements: [image("b", "assets/b.png")], sources: {} });
+    history.record(
+      "page-b",
+      replaced,
+      canvasSnapshot({ elements: [image("b", "assets/c.png")], sources: {} }),
+    );
+    expect(history.imageAssets()).toEqual(
+      new Set(["assets/a.png", "assets/b.png", "assets/c.png"]),
+    );
+    history.clear();
+    expect(history.imageAssets()).toEqual(new Set());
+  });
+
   it("undoes and redoes a complete mixed drag as one transaction", () => {
     const history = new CanvasHistory();
     const ids = new Set(["text", "ink", "shape"]);
@@ -111,14 +211,42 @@ describe("canvas history", () => {
 
   it("groups nearby typing and splits pauses", () => {
     const history = new CanvasHistory();
-    const a = { ...initial, sources: { text: "a" } };
     const ab = { ...initial, sources: { text: "ab" } };
     const abc = { ...initial, sources: { text: "abc" } };
-    history.record("page-a", canvasSnapshot(initial), canvasSnapshot(a), "typing:text", 0);
-    history.record("page-a", canvasSnapshot(a), canvasSnapshot(ab), "typing:text", 100);
-    history.record("page-a", canvasSnapshot(ab), canvasSnapshot(abc), "typing:text", 1000);
+    history.recordMarkdownSource("page-a", "text", initial.sources.text, "a", 0);
+    history.recordMarkdownSource("page-a", "text", "a", "ab", 100);
+    history.recordMarkdownSource("page-a", "text", "ab", "abc", 1000);
     expect(history.undo("page-a", canvasSnapshot(abc))).toEqual(canvasSnapshot(ab));
     expect(history.undo("page-a", canvasSnapshot(ab))).toEqual(canvasSnapshot(initial));
+  });
+
+  it("rebases grouped typing after a remote edit and preserves unrelated remote changes", () => {
+    const history = new CanvasHistory();
+    history.recordMarkdownSource("page-a", "text", initial.sources.text, "Local", 0);
+    history.recordMarkdownSource("page-a", "text", "Remote", "Remote plus local", 100);
+    const remoteElements = [{ ...text, height: 200 }, shape, ink];
+    const latest = canvasSnapshot({
+      elements: remoteElements,
+      sources: { text: "Remote plus local", other: "Another remote edit" },
+    });
+    const undone = history.undo("page-a", latest);
+    expect(undone.elements).toEqual(remoteElements);
+    expect(undone.sources).toEqual({ ...latest.sources, text: "Remote" });
+    expect(history.redo("page-a", undone)).toEqual(latest);
+
+    const conflict = { ...latest, sources: { ...latest.sources, text: "A later remote edit" } };
+    expect(history.undo("page-a", conflict)).toEqual(conflict);
+    expect(history.canRedo("page-a")).toBe(false);
+  });
+
+  it("keeps consecutive typing on different pages in separate undo entries", () => {
+    const history = new CanvasHistory();
+    history.recordMarkdownSource("page-a", "text", undefined, "First page", 0);
+    history.recordMarkdownSource("page-b", "text", undefined, "Second page", 100);
+    const second = { ...canvasInitial, sources: { text: "Second page" } };
+    expect(history.undo("page-b", second).sources).toEqual({});
+    expect(history.canUndo("page-a")).toBe(true);
+    expect(history.redo("page-b", { ...second, sources: {} })).toEqual(second);
   });
 
   it("preserves remote objects and unrelated fields and skips conflicting fields", () => {
@@ -127,21 +255,58 @@ describe("canvas history", () => {
       ...initial,
       elements: moveElements(initial.elements, new Set(["text"]), { x: 10, y: 10 }),
     };
-    history.record("page-a", canvasSnapshot(initial), canvasSnapshot(moved));
+    history.recordMutation(
+      "page-a",
+      describeElementChanges(initial.elements, moved.elements),
+      canvasSnapshot(initial),
+      canvasSnapshot(moved),
+    );
     const remote = {
       ...moved,
       elements: moved.elements.map((element) =>
         element.id === "text"
-          ? { ...element, position: [999, element.position[1]] as const }
+          ? { ...element, height: 123, position: [999, element.position[1]] as const }
           : element,
       ),
       sources: { text: "Remote typing" },
     };
     const undone = history.undo("page-a", canvasSnapshot(remote));
     expect(undone.elements[0]?.position).toEqual([999, 20]);
+    expect(undone.elements[0]).toMatchObject({ height: 123 });
+    expect(undone.elements[1]).toBe(ink);
     expect(undone.sources.text).toBe("Remote typing");
     expect(history.redo("page-a", undone).elements[0]?.position).toEqual([999, 30]);
   });
+});
+
+it("restores a removed board and its card notes from mutation history", () => {
+  let counter = 0;
+  const nextId = () => `00000000-0000-4000-8000-${(counter++).toString(16).padStart(12, "0")}`;
+  const board = createBoardRecord("board", { x: 0, y: 0 }, nextId);
+  const [column] = orderedBoardColumns(board);
+  const withCard = addBoardCard(board, column![0], "card", "With notes");
+  const withNotes: BoardCanvasRecord = {
+    ...withCard,
+    cards: { card: { ...withCard.cards.card!, notes: true } },
+  };
+  const before = canvasSnapshot({
+    elements: [withNotes, text],
+    sources: { card: "Notes", text: "Text" },
+  });
+  const change = describeElementChanges(before.elements, [text]);
+  const after = {
+    ...before,
+    elements: [text],
+    sources: reconcileElementSources(change, before.sources),
+  };
+  const history = new CanvasHistory();
+  history.recordMutation("page", change, before, after);
+
+  expect(after.sources).toEqual({ text: "Text" });
+  const undone = history.undo("page", after);
+  expect(undone.elements.find((element) => element.id === board.id)).toBe(withNotes);
+  expect(undone.sources).toEqual(before.sources);
+  expect(history.redo("page", undone)).toEqual(after);
 });
 
 it("records only local deltas when external changes arrive during a long gesture", () => {
@@ -150,13 +315,27 @@ it("records only local deltas when external changes arrive during a long gesture
     ...initial,
     elements: moveElements(initial.elements, new Set(["text"]), { x: 5, y: 0 }),
   };
-  history.record("page-a", canvasSnapshot(initial), canvasSnapshot(first), "gesture", 0);
+  history.recordMutation(
+    "page-a",
+    describeElementChanges(initial.elements, first.elements),
+    canvasSnapshot(initial),
+    canvasSnapshot(first),
+    "gesture",
+    0,
+  );
   const external = { ...first, sources: { text: "Remote edit during drag" } };
   const last = {
     ...external,
     elements: moveElements(external.elements, new Set(["text"]), { x: 5, y: 0 }),
   };
-  history.record("page-a", canvasSnapshot(external), canvasSnapshot(last), "gesture", 0);
+  history.recordMutation(
+    "page-a",
+    describeElementChanges(external.elements, last.elements),
+    canvasSnapshot(external),
+    canvasSnapshot(last),
+    "gesture",
+    0,
+  );
   const undone = history.undo("page-a", canvasSnapshot(last));
   expect(undone.elements).toEqual(initial.elements);
   expect(undone.sources.text).toBe("Remote edit during drag");
@@ -187,7 +366,6 @@ describe("session canvas history", () => {
     const history = new CanvasHistory();
     const customPen = {
       ...canvasInitial.profileDrawingPalettes.pen,
-      custom: true,
       slots: canvasInitial.profileDrawingPalettes.pen.slots.map((slot, index) =>
         index === 0 ? { ...slot, color: "#ff0000" } : slot,
       ),

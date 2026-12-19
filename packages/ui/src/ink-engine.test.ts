@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { canonicalCoordinate, elementBounds } from "@squillpad/core-model";
 
 import {
+  ActiveInkStroke,
   createInkRecord,
   decimateInkPoints,
+  DEFAULT_INK_STYLE,
   outlineToSvgPath,
   pointerSampleToWorld,
   renderInkPath,
@@ -10,6 +13,45 @@ import {
 } from "./ink-engine";
 
 describe("ink engine", () => {
+  it.each([false, true])(
+    "matches a full preview rebuild for growing strokes (highlighter: %s)",
+    (highlighter) => {
+      const stroke = new ActiveInkStroke("ink", 1, {
+        ...DEFAULT_INK_STYLE,
+        highlighter,
+        smoothing: 0.8,
+      });
+      const points = Array.from(
+        { length: 1_000 },
+        (_, index) =>
+          [
+            canonicalCoordinate(index * 0.735 - 1700.25),
+            canonicalCoordinate(Math.sin(index * 0.14) * 5 - 12.437),
+          ] as const,
+      );
+      // Repeated and revisited samples exercise deduplication and degenerate tangents.
+      points.splice(6, 0, points[5]!, points[4]!, points[5]!);
+      const check = (tolerance: number) => {
+        const record = createInkRecord("ink", 0, stroke.samples, stroke.style);
+        const bounds = elementBounds(record);
+        expect(stroke.preview(tolerance)).toEqual({
+          bounds,
+          path: renderInkPath(record, bounds, tolerance),
+        });
+      };
+
+      let offset = 0;
+      for (const end of [1, 2, 4, 7, 10, 12, 20, 48, 100, 200, 400, 800, points.length]) {
+        expect(stroke.append(points.slice(offset, end))).toBe(true);
+        check(0.15 / 2.5);
+        check(0);
+        offset = end;
+      }
+      expect(stroke.samples).toHaveLength(points.length - 1);
+      expect(stroke.append([points.at(-1)!])).toBe(false);
+    },
+  );
+
   it("records device-independent canonical world coordinates at any zoom", () => {
     expect(
       pointerSampleToWorld(
@@ -62,6 +104,31 @@ describe("ink engine", () => {
     expect(
       Math.max(...left.map((point, index) => Math.abs(point.x - (right[index]?.x ?? point.x)))),
     ).toBeLessThan(4.1);
+  });
+
+  it.each([2, 20])(
+    "keeps the tip of a fast retraced stem with %s samples per direction",
+    (samples) => {
+      // A "d" stem drawn up and back down; decimation reduces straight runs to their ends.
+      const points = [
+        ...Array.from({ length: samples + 1 }, (_, i) => [0, (-30 * i) / samples] as const),
+        ...Array.from(
+          { length: samples },
+          (_, i) => [0.5, (-30 * (samples - 1 - i)) / samples] as const,
+        ),
+      ];
+      const top = Math.min(...strokeOutline(points, 4, 0.65, 0.15).map((point) => point.y));
+      expect(top).toBeLessThan(-29.5);
+    },
+  );
+
+  it("still smooths small pen jitter", () => {
+    const points = Array.from({ length: 9 }, (_, i) => [i * 0.4, i % 2 === 0 ? 0 : 0.4] as const);
+    // Interior left-edge vertices; reversals this small must not disable smoothing.
+    const left = strokeOutline(points, 4)
+      .slice(2, points.length - 2)
+      .map((point) => point.y);
+    expect(Math.max(...left) - Math.min(...left)).toBeLessThan(0.15);
   });
 
   it("renders a single accepted sample as a vector dot", () => {

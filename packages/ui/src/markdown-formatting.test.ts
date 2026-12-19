@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { createMarkdownInlineFormattingEdit, createMarkdownLinkEdit } from "./markdown-formatting";
+import {
+  createMarkdownIndentEdit,
+  createMarkdownInlineFormattingEdit,
+  createMarkdownLinkEdit,
+} from "./markdown-formatting";
 
 describe("Markdown inline formatting", () => {
   it("wraps a selection and keeps the formatted text selected", () => {
@@ -32,5 +36,40 @@ describe("Markdown inline formatting", () => {
       changes: [{ from: 0, to: 4, insert: "[Read](url)" }],
       selection: { anchor: 7, head: 10 },
     });
+  });
+});
+
+describe("Markdown indentation", () => {
+  const apply = (source: string, anchor: number, head: number, direction: "indent" | "outdent") => {
+    const edit = createMarkdownIndentEdit(source, anchor, head, direction);
+    let result = source;
+    for (const change of [...edit.changes].reverse()) {
+      result = result.slice(0, change.from) + change.insert + result.slice(change.to);
+    }
+    return { result, selection: edit.selection };
+  };
+
+  it("nests list items and checkboxes under the previous sibling's content column", () => {
+    expect(apply("- one\n- [ ] two", 13, 13, "indent")).toEqual({
+      result: "- one\n  - [ ] two",
+      selection: { anchor: 15, head: 15 },
+    });
+    expect(apply("10. one\n11. two", 10, 10, "indent").result).toBe("10. one\n    11. two");
+  });
+
+  it("outdents a nested item to its parent's column", () => {
+    expect(apply("1. one\n   - two", 12, 12, "outdent")).toEqual({
+      result: "1. one\n- two",
+      selection: { anchor: 9, head: 9 },
+    });
+  });
+
+  it("moves every selected line and two spaces for plain text", () => {
+    expect(apply("a\nb\nc", 0, 4, "indent").result).toBe("  a\n  b\nc");
+    expect(apply("   a\nb", 4, 4, "outdent")).toEqual({
+      result: " a\nb",
+      selection: { anchor: 2, head: 2 },
+    });
+    expect(apply("a", 1, 1, "outdent").selection).toEqual({ anchor: 1, head: 1 });
   });
 });

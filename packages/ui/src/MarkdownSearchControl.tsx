@@ -1,5 +1,7 @@
 import type { KeyboardEvent, RefObject } from "react";
 
+import { ToolIcon } from "./ToolIcon";
+
 export interface MarkdownSearchControlProps {
   readonly activeMatchIndex: number;
   readonly className?: string;
@@ -45,6 +47,8 @@ export function MarkdownSearchControl({
         ref={inputRef}
         type="search"
         aria-label="Search Markdown text"
+        aria-keyshortcuts="Control+F Meta+F"
+        title="Search Markdown; Enter for next match, Shift+Enter for previous, Escape to clear (Ctrl/Cmd+F)"
         placeholder="Search Markdown"
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
@@ -53,20 +57,24 @@ export function MarkdownSearchControl({
       <button
         type="button"
         aria-label="Previous Markdown match"
-        title="Previous Markdown match"
+        title="Previous Markdown match (Shift+Enter)"
         disabled={matchCount === 0}
         onClick={() => onMove(-1)}
       >
-        ↑
+        <ToolIcon>
+          <path d="M12 20V4M6 10l6-6 6 6" />
+        </ToolIcon>
       </button>
       <button
         type="button"
         aria-label="Next Markdown match"
-        title="Next Markdown match"
+        title="Next Markdown match (Enter)"
         disabled={matchCount === 0}
         onClick={() => onMove(1)}
       >
-        ↓
+        <ToolIcon>
+          <path d="M12 4v16m-6-6 6 6 6-6" />
+        </ToolIcon>
       </button>
       <output aria-live="polite">{status}</output>
     </div>

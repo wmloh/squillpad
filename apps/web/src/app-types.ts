@@ -1,16 +1,36 @@
 import type {
+  BoardCanvasRecord,
   CanvasElement,
+  CanvasLayer,
+  NotebookHierarchy,
   PageManifest,
-  ProfileDrawingPalettes,
   ProfileSettings,
 } from "@squillpad/core-model";
-import type { PageSyncClient } from "@squillpad/synchronization";
+import type { createPageDocument, PageSyncClient } from "@squillpad/synchronization";
 
 export type HierarchyCommand = Readonly<Record<string, unknown>> & { readonly action: string };
 
+/** A hierarchy command response; create and duplicate commands also name the item they added. */
+export type HierarchyCommandResult = NotebookHierarchy & {
+  readonly createdId?: string;
+  readonly tagRewriteFailures?: TagRewriteFailures;
+};
+
+/** What a page ID or tag ID change could not update: page titles and a count of profiles. */
+export interface TagRewriteFailures {
+  readonly pages: readonly string[];
+  readonly profiles: number;
+}
+
+/**
+ * The open section and page. `home` opens the notebook dashboard instead of a page; its section
+ * stays selected in the sidebar so pages can still be created there.
+ */
 export interface Selection {
   readonly sectionId?: string;
   readonly pageId?: string;
+  readonly home?: true;
+  readonly todo?: true;
 }
 
 export interface PageRoute extends Selection {
@@ -18,6 +38,7 @@ export interface PageRoute extends Selection {
 }
 
 export interface PageData {
+  readonly layers?: readonly CanvasLayer[];
   readonly canvas: readonly CanvasElement[];
   readonly manifest: PageManifest;
   readonly markdown: Readonly<Record<string, string>>;
@@ -25,7 +46,7 @@ export interface PageData {
 
 export interface LivePage {
   readonly client: PageSyncClient;
-  readonly document: ReturnType<typeof import("@squillpad/synchronization").createPageDocument>;
+  readonly document: ReturnType<typeof createPageDocument>;
   readonly disposeObserver: () => void;
 }
 
@@ -33,47 +54,50 @@ export type SaveStatus = "saving" | "saved" | "error";
 
 export interface SaveSnapshot {
   readonly status: SaveStatus;
-  readonly revision: number;
-  readonly dirty?: boolean;
+  readonly dirty: boolean;
   readonly error?: string;
+  readonly manualFailure?: boolean;
 }
 
 export interface SynchronizationStatusResponse {
-  readonly canonical?: Readonly<Record<string, SaveSnapshot>>;
-  readonly synchronizationGeneration: string;
-}
-
-export interface StorageDiagnosticsResponse {
-  readonly canonicalBytes: number;
-  readonly canonicalFileCount: number;
-  readonly runtimeCacheBytes: number;
-  readonly runtimeCacheFileCount: number;
-}
-
-export interface RuntimeCacheCleanupResponse {
-  readonly removedBytes: number;
-  readonly removedFileCount: number;
+  readonly synchronizationGeneration?: string;
 }
 
 export interface AuthenticationStatusResponse {
   readonly authenticated: boolean;
+  readonly canRegister?: boolean;
   readonly hostAuthorized: boolean;
+  readonly passwordsRequired?: boolean;
+  readonly projectId?: string;
   readonly profileSettingsAvailable?: boolean;
   readonly profileSettings?: ProfileSettings;
-  readonly palmRejection?: boolean;
-  readonly drawingPalettes?: ProfileDrawingPalettes;
   readonly username?: string;
-  readonly toolbarHeight?: number;
 }
 
-export interface ProjectPresenceMember {
-  readonly id: string;
-  readonly username: string;
-  readonly ipAddress: string;
-}
-
-export interface ProjectPresenceResponse {
-  readonly participants: readonly ProjectPresenceMember[];
-}
+export type { ProjectPresenceMember } from "@squillpad/synchronization";
 
 export type CanvasFullscreenPhase = "closed" | "opening" | "open" | "closing";
+
+/** When a page last changed and who changed it, from the host's activity index. */
+export interface PageActivityEntry {
+  readonly pageId: string;
+  readonly modifiedAt: string;
+  readonly editor: string | null;
+}
+
+export interface PageActivityResponse {
+  readonly revision: number;
+  readonly pages: readonly PageActivityEntry[];
+}
+
+/** Current contents of a board pinned to Home, including searchable card notes. */
+export interface NotebookPinnedBoard {
+  readonly sectionId: string;
+  readonly pageId: string;
+  readonly board: BoardCanvasRecord;
+  readonly notes: Readonly<Record<string, string>>;
+}
+
+export interface NotebookPinnedBoardsResponse {
+  readonly boards: readonly NotebookPinnedBoard[];
+}

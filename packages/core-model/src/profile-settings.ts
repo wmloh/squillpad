@@ -1,11 +1,33 @@
+import { isTodoData, type TodoData } from "./todo.js";
 import {
   serializeCanonicalJson,
+  BOARD_CARD_PRIORITIES,
+  BOARD_COLUMN_MAX,
+  BOARD_TEXT_MAX,
   type InkStyle,
   type ShapeStyle,
+  TABLE_DIMENSION_MAX,
+  TABLE_DIMENSION_MIN,
   type ValidationIssue,
   type ValidationResult,
 } from "./canonical-format.js";
-import { DRAWING_PALETTE_SLOT_COUNT, type ProfileDrawingPalettes } from "./profile-preferences.js";
+import type { BoardFilter } from "./kanban-workflow.js";
+import {
+  isShortcutCommandId,
+  validateShortcutOverrides,
+  type ShortcutOverrides,
+} from "./keyboard-shortcuts.js";
+import {
+  DRAWING_PALETTE_MAX_SLOTS,
+  DRAWING_PALETTE_MIN_SLOTS,
+  type ProfileDrawingPalettes,
+} from "./profile-preferences.js";
+import {
+  isHexColor,
+  isIntegerInRange,
+  isPositiveFiniteNumber,
+  isUnitInterval,
+} from "./value-normalization.js";
 
 /** Version of the canonical per-profile settings record. */
 export const PROFILE_SETTINGS_SCHEMA_VERSION = 1 as const;
@@ -16,11 +38,10 @@ export const KEYBOARD_PAN_SPEED_MULTIPLIER_MAX = 4;
 export const KEYBOARD_PAN_SPEED_MULTIPLIER_STEP = 0.25;
 export const DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER = 1;
 
-/** Bounds and default for the app-wide text scale percentage. */
-export const APPLICATION_TEXT_SCALE_PERCENT_MIN = 80;
-export const APPLICATION_TEXT_SCALE_PERCENT_MAX = 120;
-export const APPLICATION_TEXT_SCALE_PERCENT_STEP = 5;
-export const DEFAULT_APPLICATION_TEXT_SCALE_PERCENT = 100;
+/** Most favorite pages one profile keeps in a project. */
+export const FAVORITE_PAGES_MAX = 100;
+
+const PAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Identifies a portable SquillPad profile-settings export. */
 export const PROFILE_SETTINGS_EXPORT_FORMAT = "squillpad-profile-settings" as const;
@@ -43,17 +64,40 @@ export type ProfileDrawingTool =
   | "eraser"
   | "line"
   | "arrow"
+  | "curved-arrow"
   | "rectangle"
-  | "ellipse";
+  | "ellipse"
+  | "table";
 
 /** The eraser behavior remembered by a profile. */
 export type ProfileEraserMode = "stroke" | "segment";
 
+/** Whether new tables draw sharp or rounded cell corners. */
+export type ProfileTableBorder = "sharp" | "rounded";
+
+/** Inclusive limits for the table tool's cell gap and rounded corner radius. */
+export const TABLE_GAP_MIN = 0;
+export const TABLE_GAP_MAX = 64;
+export const TABLE_CORNER_RADIUS_MIN = 2;
+export const TABLE_CORNER_RADIUS_MAX = 32;
+
+/** Settings applied to tables drawn with the table tool. */
+export interface ProfileTablePreferences {
+  readonly strokeColor: string;
+  readonly strokeWidth: number;
+  readonly fillColor: string | null;
+  readonly opacity: number;
+  readonly rows: number;
+  readonly columns: number;
+  readonly gap: number;
+  /** Rounded corners apply only while the gap is positive. */
+  readonly border: ProfileTableBorder;
+  readonly cornerRadius: number;
+}
+
 export interface ProfileApplicationPreferences {
   readonly theme: ProfileApplicationTheme;
   readonly pageBackground: ProfilePageBackground;
-  /** Optional while reading settings written before the app-wide text scale existed. */
-  readonly textScalePercent?: number;
 }
 
 export interface ProfileDrawingPreferences {
@@ -62,20 +106,33 @@ export interface ProfileDrawingPreferences {
   readonly highlighter: InkStyle;
   readonly penDrawsTouchNavigates: boolean;
   readonly radialToolbarEnabled: boolean;
+  /** Shows the fullscreen canvas minimap. */
+  readonly minimapEnabled: boolean;
+  /** Moves the canvas layers panel default, minimap, touch release and layer picker to the right. */
+  readonly leftHandedMode: boolean;
   readonly eraserMode: ProfileEraserMode;
   readonly eraserWidth: number;
   readonly shape: ShapeStyle;
+  readonly table: ProfileTablePreferences;
 }
 
 /** Complete profile preferences that may be synchronized and exported. */
 export interface ProfileSettings {
   readonly application: ProfileApplicationPreferences;
   readonly drawing: ProfileDrawingPreferences;
-  /** Optional while reading schema-v1 records written before this setting existed. */
-  readonly keyboardPanSpeedMultiplier?: number;
+  readonly keyboardPanSpeedMultiplier: number;
   readonly toolbarHeight: number;
   readonly palmRejection: boolean;
   readonly drawingPalettes: ProfileDrawingPalettes;
+  /**
+   * The profile's favorite pages in this project, in the order they were added. Exports leave it
+   * out because page IDs belong to one project.
+   */
+  readonly favoritePageIds?: readonly string[];
+  readonly homeBoardPins?: readonly HomeBoardPin[];
+  readonly todo?: TodoData;
+  /** Keyboard shortcut changes from the defaults; optional, and absent means all defaults. */
+  readonly keyboardShortcuts?: ShortcutOverrides;
 }
 
 /** Canonical file contents for one profile under `profiles/<username>.json`. */
@@ -92,12 +149,11 @@ export interface ProfileSettingsExport {
   readonly settings: ProfileSettings;
 }
 
-/** Defaults used when migrating an existing account or initializing a new profile record. */
+/** Defaults used when initializing a new profile record. */
 export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   application: {
-    theme: "light",
+    theme: "dark",
     pageBackground: "grid",
-    textScalePercent: DEFAULT_APPLICATION_TEXT_SCALE_PERCENT,
   },
   drawing: {
     lastTool: "select",
@@ -111,9 +167,22 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
     },
     penDrawsTouchNavigates: true,
     radialToolbarEnabled: true,
+    minimapEnabled: false,
+    leftHandedMode: false,
     eraserMode: "stroke",
     eraserWidth: 14,
     shape: { strokeColor: "#38245f", strokeWidth: 3, fillColor: null, opacity: 1 },
+    table: {
+      strokeColor: "#9ca3af",
+      strokeWidth: 2,
+      fillColor: null,
+      opacity: 1,
+      rows: 3,
+      columns: 3,
+      gap: 0,
+      border: "sharp",
+      cornerRadius: 8,
+    },
   },
   keyboardPanSpeedMultiplier: DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
   toolbarHeight: 44,
@@ -125,13 +194,26 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   },
 };
 
+const OPTIONAL_PROFILE_FIELDS = [
+  "favoritePageIds",
+  "homeBoardPins",
+  "keyboardShortcuts",
+  "todo",
+] as const;
+
 /** Creates a settings-only export document from complete profile settings. */
 export function createProfileSettingsExport(settings: ProfileSettings): ProfileSettingsExport {
   if (!isProfileSettings(settings)) throw new Error("Profile settings are invalid");
+  const {
+    favoritePageIds: _favoritePageIds,
+    homeBoardPins: _homeBoardPins,
+    todo: _todo,
+    ...portable
+  } = settings;
   return {
     format: PROFILE_SETTINGS_EXPORT_FORMAT,
     schemaVersion: PROFILE_SETTINGS_SCHEMA_VERSION,
-    settings,
+    settings: portable,
   };
 }
 
@@ -152,10 +234,17 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
 
   exactKeys(
     value,
-    ["application", "drawing", "drawingPalettes", "palmRejection", "toolbarHeight"],
+    [
+      "application",
+      "drawing",
+      "drawingPalettes",
+      "palmRejection",
+      "toolbarHeight",
+      "keyboardPanSpeedMultiplier",
+    ],
     "$",
     issues,
-    ["keyboardPanSpeedMultiplier"],
+    OPTIONAL_PROFILE_FIELDS,
   );
   validateApplication(value.application, "$.application", issues);
   validateDrawing(value.drawing, "$.drawing", issues);
@@ -171,23 +260,119 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
   ) {
     issues.push({ path: "$.toolbarHeight", message: "must be an integer between 24 and 120" });
   }
-  if (value.keyboardPanSpeedMultiplier !== undefined) {
-    if (
-      typeof value.keyboardPanSpeedMultiplier !== "number" ||
-      !Number.isFinite(value.keyboardPanSpeedMultiplier) ||
-      value.keyboardPanSpeedMultiplier < KEYBOARD_PAN_SPEED_MULTIPLIER_MIN ||
-      value.keyboardPanSpeedMultiplier > KEYBOARD_PAN_SPEED_MULTIPLIER_MAX
-    ) {
-      issues.push({
-        path: "$.keyboardPanSpeedMultiplier",
-        message: `must be between ${KEYBOARD_PAN_SPEED_MULTIPLIER_MIN} and ${KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}`,
-      });
-    }
+  if (
+    typeof value.keyboardPanSpeedMultiplier !== "number" ||
+    !Number.isFinite(value.keyboardPanSpeedMultiplier) ||
+    value.keyboardPanSpeedMultiplier < KEYBOARD_PAN_SPEED_MULTIPLIER_MIN ||
+    value.keyboardPanSpeedMultiplier > KEYBOARD_PAN_SPEED_MULTIPLIER_MAX
+  ) {
+    issues.push({
+      path: "$.keyboardPanSpeedMultiplier",
+      message: `must be between ${KEYBOARD_PAN_SPEED_MULTIPLIER_MIN} and ${KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}`,
+    });
+  }
+  if (value.keyboardShortcuts !== undefined) {
+    validateShortcutOverrides(value.keyboardShortcuts, "$.keyboardShortcuts", issues);
+  }
+  if (value.favoritePageIds !== undefined && !isFavoritePageIds(value.favoritePageIds)) {
+    issues.push({
+      path: "$.favoritePageIds",
+      message: `must list at most ${FAVORITE_PAGES_MAX} distinct page IDs`,
+    });
+  }
+  if (value.homeBoardPins !== undefined && !isHomeBoardPins(value.homeBoardPins)) {
+    issues.push({
+      path: "$.homeBoardPins",
+      message: "must list valid, distinct board pins and filters",
+    });
+  }
+  if (value.todo !== undefined && !isTodoData(value.todo)) {
+    issues.push({ path: "$.todo", message: "must contain valid personal task groups" });
   }
   return result<ProfileSettings>(value, issues);
 }
 
-/** Resolves the arrow-key pan multiplier, including the default for older profiles. */
+/** A personal Home board tab, keyed by page and board so moves and renames keep its filter. */
+export interface HomeBoardPin {
+  readonly pageId: string;
+  readonly boardId: string;
+  readonly filter: BoardFilter;
+}
+
+export const HOME_BOARD_PINS_MAX = 100;
+
+export function homeBoardPinKey(pin: Pick<HomeBoardPin, "pageId" | "boardId">): string {
+  return `${pin.pageId}:${pin.boardId}`;
+}
+
+function isHomeBoardPins(value: unknown): value is readonly HomeBoardPin[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= HOME_BOARD_PINS_MAX &&
+    value.every(isHomeBoardPin) &&
+    new Set(value.map(homeBoardPinKey)).size === value.length
+  );
+}
+
+function isHomeBoardPin(value: unknown): value is HomeBoardPin {
+  if (
+    !isRecord(value) ||
+    typeof value.pageId !== "string" ||
+    !PAGE_ID_PATTERN.test(value.pageId) ||
+    typeof value.boardId !== "string" ||
+    !PAGE_ID_PATTERN.test(value.boardId) ||
+    !isRecord(value.filter)
+  )
+    return false;
+  const filter = value.filter;
+  const smallText = (text: unknown) => typeof text === "string" && text.length <= BOARD_TEXT_MAX;
+  return (
+    smallText(filter.text) &&
+    (filter.labelId === undefined || smallText(filter.labelId)) &&
+    (filter.assignee === undefined || filter.assignee === null || smallText(filter.assignee)) &&
+    (filter.due === undefined ||
+      ["overdue", "soon", "week", "none"].some((window) => window === filter.due)) &&
+    (filter.priority === undefined ||
+      BOARD_CARD_PRIORITIES.some((priority) => priority === filter.priority)) &&
+    (filter.effort === undefined || isIntegerInRange(filter.effort, 1, 5)) &&
+    (filter.columnIds === undefined ||
+      (Array.isArray(filter.columnIds) &&
+        filter.columnIds.length <= BOARD_COLUMN_MAX &&
+        filter.columnIds.every(smallText))) &&
+    (filter.field === undefined ||
+      (isRecord(filter.field) &&
+        smallText(filter.field.templateId) &&
+        smallText(filter.field.fieldId) &&
+        smallText(filter.field.optionId)))
+  );
+}
+
+export function readHomeBoardPins(value: unknown): readonly HomeBoardPin[] {
+  return isHomeBoardPins(value) ? value : [];
+}
+
+/** Checks a favorite page list: distinct page IDs, at most {@link FAVORITE_PAGES_MAX}. */
+export function isFavoritePageIds(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= FAVORITE_PAGES_MAX &&
+    value.every((id) => typeof id === "string" && PAGE_ID_PATTERN.test(id)) &&
+    new Set(value).size === value.length
+  );
+}
+
+/** Resolves a profile's favorite pages, keeping valid distinct IDs from a loose value. */
+export function readFavoritePageIds(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = new Set<string>();
+  for (const id of value) {
+    if (ids.size >= FAVORITE_PAGES_MAX) break;
+    if (typeof id === "string" && PAGE_ID_PATTERN.test(id)) ids.add(id);
+  }
+  return [...ids];
+}
+
+/** Resolves the arrow-key pan multiplier, using the default for invalid or missing values. */
 export function readKeyboardPanSpeedMultiplier(value: unknown): number {
   if (
     typeof value !== "number" ||
@@ -230,6 +415,46 @@ export function validateProfileSettingsRecord(
   return result<ProfileSettingsRecord>(value, issues);
 }
 
+/** Repairs field additions and removals in saved profiles before validating them on load. */
+export function repairProfileSettingsRecord(value: unknown): ValidationResult<ProfileSettingsRecord> {
+  const validation = validateProfileSettingsRecord(value);
+  if (validation.success || !isRecord(value)) return validation;
+
+  const settings = matchProfileDefaults(value.settings, DEFAULT_PROFILE_SETTINGS);
+  if (isRecord(settings) && isRecord(value.settings)) {
+    for (const key of OPTIONAL_PROFILE_FIELDS) {
+      if (Object.hasOwn(value.settings, key)) settings[key] = value.settings[key];
+    }
+    if (isRecord(settings.keyboardShortcuts)) {
+      settings.keyboardShortcuts = Object.fromEntries(
+        Object.entries(settings.keyboardShortcuts).filter(([id]) => isShortcutCommandId(id)),
+      );
+    }
+  }
+  return validateProfileSettingsRecord({
+    schemaVersion: value.schemaVersion,
+    username: value.username,
+    settings,
+  });
+}
+
+function matchProfileDefaults(value: unknown, defaults: unknown): unknown {
+  if (value === undefined) return structuredClone(defaults);
+  if (isRecord(value) && isRecord(defaults)) {
+    return Object.fromEntries(
+      Object.entries(defaults).map(([key, fallback]) => [
+        key,
+        matchProfileDefaults(Object.hasOwn(value, key) ? value[key] : undefined, fallback),
+      ]),
+    );
+  }
+  if (Array.isArray(value) && Array.isArray(defaults)) {
+    // Palettes may have a custom slot count. Keep every saved slot.
+    return value.map((entry, index) => matchProfileDefaults(entry, defaults[index] ?? defaults[0]));
+  }
+  return value;
+}
+
 /** Checks a settings-only export document without coercing user input. */
 export function isProfileSettingsExport(value: unknown): value is ProfileSettingsExport {
   return validateProfileSettingsExport(value).success;
@@ -270,7 +495,6 @@ export function isProfileUsername(value: unknown): value is string {
 function defaultPalette(width: number, opacity: number): ProfileDrawingPalettes["pen"] {
   const colors = ["#9ca3af", "#60a5fa", "#fb923c", "#4ade80", "#f87171", "#c4b5fd"];
   return {
-    custom: false,
     selectedIndex: 0,
     slots: colors.map((color) => ({ color, width, opacity })),
   };
@@ -281,7 +505,7 @@ function validateApplication(value: unknown, path: string, issues: ValidationIss
     issues.push({ path, message: "must be an object" });
     return;
   }
-  exactKeys(value, ["pageBackground", "theme"], path, issues, ["textScalePercent"]);
+  exactKeys(value, ["pageBackground", "theme"], path, issues);
   if (value.theme !== "light" && value.theme !== "dark") {
     issues.push({ path: `${path}.theme`, message: "must be light or dark" });
   }
@@ -292,30 +516,6 @@ function validateApplication(value: unknown, path: string, issues: ValidationIss
   ) {
     issues.push({ path: `${path}.pageBackground`, message: "must be blank, ruled, or grid" });
   }
-  if (
-    value.textScalePercent !== undefined &&
-    !isApplicationTextScalePercent(value.textScalePercent)
-  ) {
-    issues.push({
-      path: `${path}.textScalePercent`,
-      message: `must be an integer between ${APPLICATION_TEXT_SCALE_PERCENT_MIN} and ${APPLICATION_TEXT_SCALE_PERCENT_MAX} in ${APPLICATION_TEXT_SCALE_PERCENT_STEP}% steps`,
-    });
-  }
-}
-
-/** Resolves the app-wide text scale, including the default for older profiles. */
-export function readApplicationTextScalePercent(value: unknown): number {
-  return isApplicationTextScalePercent(value) ? value : DEFAULT_APPLICATION_TEXT_SCALE_PERCENT;
-}
-
-function isApplicationTextScalePercent(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= APPLICATION_TEXT_SCALE_PERCENT_MIN &&
-    value <= APPLICATION_TEXT_SCALE_PERCENT_MAX &&
-    (value - APPLICATION_TEXT_SCALE_PERCENT_MIN) % APPLICATION_TEXT_SCALE_PERCENT_STEP === 0
-  );
 }
 
 function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]): void {
@@ -334,6 +534,9 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
       "penDrawsTouchNavigates",
       "radialToolbarEnabled",
       "shape",
+      "leftHandedMode",
+      "minimapEnabled",
+      "table",
     ],
     path,
     issues,
@@ -349,6 +552,12 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
   if (typeof value.radialToolbarEnabled !== "boolean") {
     issues.push({ path: `${path}.radialToolbarEnabled`, message: "must be a boolean" });
   }
+  if (typeof value.minimapEnabled !== "boolean") {
+    issues.push({ path: `${path}.minimapEnabled`, message: "must be a boolean" });
+  }
+  if (typeof value.leftHandedMode !== "boolean") {
+    issues.push({ path: `${path}.leftHandedMode`, message: "must be a boolean" });
+  }
   if (value.eraserMode !== "stroke" && value.eraserMode !== "segment") {
     issues.push({ path: `${path}.eraserMode`, message: "must be stroke or segment" });
   }
@@ -360,6 +569,65 @@ function validateDrawing(value: unknown, path: string, issues: ValidationIssue[]
     issues.push({ path: `${path}.eraserWidth`, message: "must be a positive finite number" });
   }
   validateShapeStyle(value.shape, `${path}.shape`, issues);
+  validateTable(value.table, `${path}.table`, issues);
+}
+
+function validateTable(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isRecord(value)) {
+    issues.push({ path, message: "must be an object" });
+    return;
+  }
+  exactKeys(
+    value,
+    [
+      "border",
+      "columns",
+      "cornerRadius",
+      "fillColor",
+      "gap",
+      "opacity",
+      "rows",
+      "strokeColor",
+      "strokeWidth",
+    ],
+    path,
+    issues,
+  );
+  hexColor(value.strokeColor, `${path}.strokeColor`, issues);
+  if (value.fillColor !== null) hexColor(value.fillColor, `${path}.fillColor`, issues);
+  positiveFinite(value.strokeWidth, `${path}.strokeWidth`, issues);
+  unitInterval(value.opacity, `${path}.opacity`, issues);
+  integerInRange(value.rows, TABLE_DIMENSION_MIN, TABLE_DIMENSION_MAX, `${path}.rows`, issues);
+  integerInRange(
+    value.columns,
+    TABLE_DIMENSION_MIN,
+    TABLE_DIMENSION_MAX,
+    `${path}.columns`,
+    issues,
+  );
+  integerInRange(value.gap, TABLE_GAP_MIN, TABLE_GAP_MAX, `${path}.gap`, issues);
+  integerInRange(
+    value.cornerRadius,
+    TABLE_CORNER_RADIUS_MIN,
+    TABLE_CORNER_RADIUS_MAX,
+    `${path}.cornerRadius`,
+    issues,
+  );
+  if (value.border !== "sharp" && value.border !== "rounded") {
+    issues.push({ path: `${path}.border`, message: "must be sharp or rounded" });
+  }
+}
+
+function integerInRange(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  path: string,
+  issues: ValidationIssue[],
+): void {
+  if (!isIntegerInRange(value, minimum, maximum)) {
+    issues.push({ path, message: `must be an integer from ${minimum} to ${maximum}` });
+  }
 }
 
 function validateInkStyle(value: unknown, path: string, issues: ValidationIssue[]): void {
@@ -391,7 +659,7 @@ function validateShapeStyle(value: unknown, path: string, issues: ValidationIssu
 
 function validateDrawingPalettes(value: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isRecord(value)) {
-    issues.push({ path, message: "must contain three valid six-slot palettes" });
+    issues.push({ path, message: "must contain three valid palettes" });
     return;
   }
   exactKeys(value, ["highlighter", "pen", "shape"], path, issues);
@@ -402,30 +670,31 @@ function validateDrawingPalettes(value: unknown, path: string, issues: Validatio
 
 function validatePalette(value: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isRecord(value)) {
-    issues.push({ path, message: "must be a six-slot palette" });
+    issues.push({ path, message: "must be a palette" });
     return;
   }
-  exactKeys(value, ["custom", "selectedIndex", "slots"], path, issues);
-  if (typeof value.custom !== "boolean") {
-    issues.push({ path: `${path}.custom`, message: "must be a boolean" });
+  exactKeys(value, ["selectedIndex", "slots"], path, issues);
+  if (
+    !Array.isArray(value.slots) ||
+    value.slots.length < DRAWING_PALETTE_MIN_SLOTS ||
+    value.slots.length > DRAWING_PALETTE_MAX_SLOTS
+  ) {
+    issues.push({
+      path: `${path}.slots`,
+      message: `must contain ${DRAWING_PALETTE_MIN_SLOTS} to ${DRAWING_PALETTE_MAX_SLOTS} slots`,
+    });
+    return;
   }
   if (
     typeof value.selectedIndex !== "number" ||
     !Number.isSafeInteger(value.selectedIndex) ||
     value.selectedIndex < 0 ||
-    value.selectedIndex >= DRAWING_PALETTE_SLOT_COUNT
+    value.selectedIndex >= value.slots.length
   ) {
     issues.push({
       path: `${path}.selectedIndex`,
-      message: `must be an integer between 0 and ${DRAWING_PALETTE_SLOT_COUNT - 1}`,
+      message: `must be an integer between 0 and ${value.slots.length - 1}`,
     });
-  }
-  if (!Array.isArray(value.slots) || value.slots.length !== DRAWING_PALETTE_SLOT_COUNT) {
-    issues.push({
-      path: `${path}.slots`,
-      message: `must contain ${DRAWING_PALETTE_SLOT_COUNT} slots`,
-    });
-    return;
   }
   value.slots.forEach((slot, index) =>
     validatePaletteSlot(slot, `${path}.slots[${index}]`, issues),
@@ -449,19 +718,19 @@ function username(value: unknown, path: string, issues: ValidationIssue[]): void
 }
 
 function hexColor(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value !== "string" || !/^#[0-9a-fA-F]{6}$/.test(value)) {
+  if (!isHexColor(value)) {
     issues.push({ path, message: "must be a six-digit hexadecimal color" });
   }
 }
 
 function positiveFinite(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+  if (!isPositiveFiniteNumber(value)) {
     issues.push({ path, message: "must be a positive finite number" });
   }
 }
 
 function unitInterval(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+  if (!isUnitInterval(value)) {
     issues.push({ path, message: "must be between zero and one" });
   }
 }
@@ -478,8 +747,10 @@ function isDrawingTool(value: unknown): value is ProfileDrawingTool {
     value === "eraser" ||
     value === "line" ||
     value === "arrow" ||
+    value === "curved-arrow" ||
     value === "rectangle" ||
-    value === "ellipse"
+    value === "ellipse" ||
+    value === "table"
   );
 }
 

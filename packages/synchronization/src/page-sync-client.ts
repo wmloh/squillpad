@@ -2,25 +2,52 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
 
-import { pageRoomId } from "./index.js";
+import { CLIENT_LIMIT_CLOSE_CODE, PAGE_SYNC_SUBPROTOCOL, pageRoomId } from "./index.js";
+import { browserReplicaName } from "./browser-replica.js";
+import {
+  decodePagePersistencePayload,
+  encodePagePersistenceMessage,
+  PAGE_PERSISTENCE_MESSAGE,
+  type PagePersistenceRequest,
+  type PagePersistenceResponse,
+  type PagePersistenceSnapshot,
+} from "./page-persistence.js";
+import {
+  initialSaveProgress,
+  recordBrowserRetained,
+  recordHostSnapshot,
+  recordLocalEdit,
+  hasUnacknowledgedEdits,
+  type PageSaveProgress,
+} from "./save-stages.js";
 
 export type SynchronizationStatus =
   | "connecting"
+  | "waiting-for-slot"
   | "synchronized"
   | "offline"
   | "error"
   | "host-disconnected"
   | "project-reloaded"
-  | "host-stopped";
+  | "page-deleted"
+  | "session-revoked"
+  | "host-stopped"
+  | "version-mismatch";
 
 export const HOST_STOPPED_CLOSE_CODE = 4401;
 export const HOST_STOPPED_CLOSE_REASON = "Host stopped";
+export const SESSION_REVOKED_CLOSE_REASON = "Session revoked";
 export const REPOSITORY_OPERATION_CLOSE_CODE = 4423;
 export const REPOSITORY_OPERATION_CLOSE_REASON = "Repository snapshot operation in progress";
 export const PROJECT_RELOADED_CLOSE_CODE = 4409;
 export const PROJECT_RELOADED_CLOSE_REASON = "Project snapshot replaced";
+export const PAGE_DELETED_CLOSE_CODE = 4410;
+export const PAGE_UNAVAILABLE_CLOSE_CODE = 4404;
 const RECONNECT_INITIAL_DELAY_MS = 250;
 const RECONNECT_MAX_DELAY_MS = 5_000;
+const PAGE_PERSISTENCE_TIMEOUT_MS = 15_000;
+/** Quiet period after a local edit before confirming it reached IndexedDB and the host. */
+const SAVE_CONFIRMATION_DELAY_MS = 300;
 
 export interface PagePresence {
   readonly clientId: number;
@@ -46,37 +73,60 @@ export class PageSyncClient {
   readonly #listeners = new Set<(status: SynchronizationStatus) => void>();
   readonly #offlineHandler: (() => void) | undefined;
   readonly #onlineHandler: (() => void) | undefined;
+  readonly #persistenceRequests = new Map<number, (response: PagePersistenceResponse) => void>();
+  #nextPersistenceRequest = 0;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   #reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
+  #clientLimitRefusals = 0;
   #clientOffline = false;
   #hostDisconnected = false;
-  #hostStopped = false;
-  #projectReloaded = false;
+  #stopped = false;
   #status: SynchronizationStatus = "connecting";
+  readonly #saveProgressListeners = new Set<(progress: PageSaveProgress) => void>();
+  readonly #documentUpdateHandler: (update: Uint8Array, origin: unknown) => void;
+  #saveProgress: PageSaveProgress;
+  #browserConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
+  #hostConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: PageSyncClientOptions) {
     this.document = options.document;
     const roomId = pageRoomId(options.synchronizationGeneration, options.projectId, options.pageId);
     this.persistence = options.disableIndexedDb
       ? undefined
-      : new IndexeddbPersistence(`squillpad:${roomId}`, options.document);
+      : new IndexeddbPersistence(browserReplicaName(roomId), options.document);
+    this.#saveProgress = initialSaveProgress(this.persistence !== undefined);
+    const protocols = [PAGE_SYNC_SUBPROTOCOL];
+    if (options.accessToken !== undefined) protocols.push(`squillpad-token.${options.accessToken}`);
     this.provider = new WebsocketProvider(options.serverUrl, roomId, options.document, {
+      connect: false,
       disableBc: options.accessToken !== undefined,
-      protocols:
-        options.accessToken === undefined
-          ? []
-          : ["squillpad", `squillpad-token.${options.accessToken}`],
+      protocols,
       ...(options.WebSocketPolyfill === undefined
         ? {}
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
     });
+    // Keep same-browser synchronization scoped to the current protocol.
+    this.provider.bcChannel = `${this.provider.bcChannel}#${PAGE_SYNC_SUBPROTOCOL}`;
+    this.provider.connect();
+    this.provider.messageHandlers[PAGE_PERSISTENCE_MESSAGE] = (_encoder, decoder) => {
+      const response = decodePagePersistencePayload(
+        decoder.arr.subarray(decoder.pos),
+      ) as PagePersistenceResponse;
+      this.#persistenceRequests.get(response.id)?.(response);
+    };
     this.provider.on("status", ({ status }: { status: string }) => {
-      if (this.#hostStopped || this.#projectReloaded) return;
+      if (this.#stopped) return;
       if (status === "connected") {
-        this.#reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
         this.#clearReconnectTimer();
+        // The provider sends its first sync message after this event. Disconnecting sends only
+        // an awareness removal, and a closing socket neither sends nor delivers sync messages.
+        if (this.provider.ws?.protocol !== PAGE_SYNC_SUBPROTOCOL) {
+          this.#stopForVersionMismatch();
+          return;
+        }
       }
       const next = status === "connecting" || status === "connected" ? "connecting" : "offline";
+      if (next === "offline" && this.#status === "waiting-for-slot") return;
       if (next === "offline" && this.#hostDisconnected && !this.#clientOffline) {
         this.#setStatus("host-disconnected");
         this.#scheduleReconnect();
@@ -86,38 +136,68 @@ export class PageSyncClient {
       this.#setStatus(next);
     });
     this.provider.on("sync", (synced: boolean) => {
-      if (synced && !this.#hostStopped && !this.#projectReloaded) {
+      if (synced && !this.#stopped) {
+        this.#clientLimitRefusals = 0;
+        this.#reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
         this.#hostDisconnected = false;
         this.#setStatus("synchronized");
+        this.#scheduleHostConfirmation(0);
       }
     });
+    // Registered after IndexedDB persistence, so its write is already queued when this runs.
+    this.#documentUpdateHandler = (_update, origin) => {
+      if (this.#stopped || origin === this.provider || origin === this.persistence) return;
+      this.#updateSaveProgress(recordLocalEdit(this.#saveProgress));
+      this.#scheduleBrowserConfirmation();
+      this.#scheduleHostConfirmation(SAVE_CONFIRMATION_DELAY_MS);
+    };
+    options.document.on("update", this.#documentUpdateHandler);
+    void this.persistence?.whenSynced.then(() => this.#confirmBrowserRetention());
     this.provider.on("connection-error", () => {
-      if (!this.#hostStopped && !this.#projectReloaded) {
+      if (!this.#stopped) {
         this.#hostDisconnected = true;
         this.#setStatus("host-disconnected");
         this.#scheduleReconnect();
       }
     });
     this.provider.on("closed", (event: { readonly code: number; readonly reason: string }) => {
-      if (this.#hostStopped || this.#projectReloaded) return;
+      if (this.#stopped) return;
       if (this.#clientOffline) {
         this.#setStatus("offline");
         return;
       }
-      if (event.code === PROJECT_RELOADED_CLOSE_CODE) {
-        this.#projectReloaded = true;
+      const terminalStatus =
+        event.code === PROJECT_RELOADED_CLOSE_CODE
+          ? "project-reloaded"
+          : event.code === HOST_STOPPED_CLOSE_CODE
+            ? event.reason === SESSION_REVOKED_CLOSE_REASON
+              ? "session-revoked"
+              : "host-stopped"
+            : event.code === PAGE_DELETED_CLOSE_CODE
+              ? "page-deleted"
+              : undefined;
+      if (terminalStatus !== undefined) {
+        this.#stopped = true;
+        this.#clearReconnectTimer();
         this.provider.disconnect();
-        this.#setStatus("project-reloaded");
+        this.#setStatus(terminalStatus);
         return;
       }
-      if (event.code === HOST_STOPPED_CLOSE_CODE) {
-        this.#hostStopped = true;
+      if (event.code === CLIENT_LIMIT_CLOSE_CODE) {
+        this.#clientLimitRefusals += 1;
+        this.#hostDisconnected = false;
+        this.#setStatus("waiting-for-slot");
         this.provider.disconnect();
-        this.#setStatus("host-stopped");
+        this.#scheduleReconnect();
         return;
       }
       if (event.code === REPOSITORY_OPERATION_CLOSE_CODE) {
         this.#setStatus("connecting");
+        this.#scheduleReconnect();
+        return;
+      }
+      if (event.code === PAGE_UNAVAILABLE_CLOSE_CODE) {
+        this.#setStatus("error");
         this.#scheduleReconnect();
         return;
       }
@@ -130,15 +210,16 @@ export class PageSyncClient {
       this.#onlineHandler = undefined;
     } else {
       this.#offlineHandler = () => {
-        if (this.#hostStopped || this.#projectReloaded) return;
+        if (this.#stopped) return;
         this.#clientOffline = true;
+        this.#clientLimitRefusals = 0;
         this.#hostDisconnected = false;
         this.#clearReconnectTimer();
         this.provider.disconnect();
         this.#setStatus("offline");
       };
       this.#onlineHandler = () => {
-        if (this.#hostStopped || this.#projectReloaded) return;
+        if (this.#stopped) return;
         this.#clientOffline = false;
         this.#hostDisconnected = false;
         this.#setStatus("connecting");
@@ -155,6 +236,32 @@ export class PageSyncClient {
 
   get status(): SynchronizationStatus {
     return this.#status;
+  }
+
+  /** Give ordinary inactive-page releases a chance to free a slot before dropping a warm page. */
+  get waitingForSlotAfterRetry(): boolean {
+    return this.#status === "waiting-for-slot" && this.#clientLimitRefusals > 1;
+  }
+
+  /** Save confirmations for this page's local edits; see `deriveSaveStages`. */
+  get saveProgress(): PageSaveProgress {
+    return this.#saveProgress;
+  }
+
+  subscribeSaveProgress(listener: (progress: PageSaveProgress) => void): () => void {
+    this.#saveProgressListeners.add(listener);
+    listener(this.#saveProgress);
+    return () => this.#saveProgressListeners.delete(listener);
+  }
+
+  /** Observes host persistence after the preceding updates on this connection. */
+  readPersistence(): Promise<PagePersistenceSnapshot> {
+    return this.#requestPersistence("status");
+  }
+
+  /** Saves the host revision reached after the preceding updates on this connection. */
+  save(): Promise<PagePersistenceSnapshot> {
+    return this.#requestPersistence("save");
   }
 
   subscribe(listener: (status: SynchronizationStatus) => void): () => void {
@@ -186,6 +293,12 @@ export class PageSyncClient {
   }
 
   destroy(): void {
+    this.#stopped = true;
+    this.document.off("update", this.#documentUpdateHandler);
+    clearTimeout(this.#browserConfirmationTimer);
+    clearTimeout(this.#hostConfirmationTimer);
+    this.#saveProgressListeners.clear();
+    this.#interruptPersistenceRequests();
     this.#clearReconnectTimer();
     if (typeof window !== "undefined") {
       if (this.#offlineHandler !== undefined)
@@ -198,10 +311,133 @@ export class PageSyncClient {
     this.#listeners.clear();
   }
 
+  /** Stops syncing with a host of another version; edits stay in the browser replica. */
+  #stopForVersionMismatch(): void {
+    this.#stopped = true;
+    this.#clearReconnectTimer();
+    this.provider.disconnect();
+    this.#setStatus("version-mismatch");
+  }
+
   #setStatus(status: SynchronizationStatus): void {
     if (this.#status === status) return;
     this.#status = status;
+    if (status !== "synchronized") this.#interruptPersistenceRequests();
     for (const listener of this.#listeners) listener(status);
+  }
+
+  #updateSaveProgress(progress: PageSaveProgress): void {
+    if (progress === this.#saveProgress) return;
+    const onStage = globalThis.__squillpadCanvasMeasurement?.saveStage;
+    if (onStage !== undefined) {
+      for (const stage of ["browser", "host", "disk"] as const) {
+        const mark = progress[stage];
+        if (mark !== undefined && mark.version > (this.#saveProgress[stage]?.version ?? 0)) {
+          onStage(stage, mark.version);
+        }
+      }
+    }
+    this.#saveProgress = progress;
+    for (const listener of this.#saveProgressListeners) listener(progress);
+  }
+
+  #scheduleBrowserConfirmation(): void {
+    if (this.persistence === undefined || this.#browserConfirmationTimer !== undefined) return;
+    this.#browserConfirmationTimer = setTimeout(() => {
+      this.#browserConfirmationTimer = undefined;
+      void this.#confirmBrowserRetention();
+    }, SAVE_CONFIRMATION_DELAY_MS);
+  }
+
+  /**
+   * IndexedDB runs transactions on one store in creation order, so a read transaction that
+   * completes proves every update write queued before it has committed.
+   */
+  async #confirmBrowserRetention(): Promise<void> {
+    const database = this.persistence?.db;
+    if (this.#stopped || database === null || database === undefined) return;
+    const version = this.#saveProgress.localVersion;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = database.transaction(database.objectStoreNames, "readonly");
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB failed"));
+        transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB aborted"));
+      });
+    } catch {
+      return;
+    }
+    if (!this.#stopped) {
+      this.#updateSaveProgress(recordBrowserRetained(this.#saveProgress, version, Date.now()));
+    }
+  }
+
+  /** Asks the host to acknowledge local edits that no other persistence request has covered. */
+  #scheduleHostConfirmation(delay: number): void {
+    clearTimeout(this.#hostConfirmationTimer);
+    this.#hostConfirmationTimer = setTimeout(() => {
+      this.#hostConfirmationTimer = undefined;
+      if (this.#stopped || this.#status !== "synchronized") return;
+      if (!hasUnacknowledgedEdits(this.#saveProgress)) return;
+      this.readPersistence().catch(() => undefined);
+    }, delay);
+  }
+
+  async #requestPersistence(
+    action: PagePersistenceRequest["action"],
+  ): Promise<PagePersistenceSnapshot> {
+    const socket = this.provider.ws;
+    if (
+      this.#stopped ||
+      this.#status !== "synchronized" ||
+      socket === null ||
+      socket.readyState !== socket.OPEN
+    ) {
+      throw new Error("The page is unavailable. Retry after it reconnects.");
+    }
+    const id = ++this.#nextPersistenceRequest;
+    const version = this.#saveProgress.localVersion;
+    return new Promise((resolve, reject) => {
+      const finish = (response: PagePersistenceResponse) => {
+        clearTimeout(timeout);
+        this.#persistenceRequests.delete(id);
+        if ("error" in response) reject(new Error(response.error));
+        else if (socket !== this.provider.ws || socket.readyState !== socket.OPEN) {
+          reject(new Error("The page connection changed. Retry after it reconnects."));
+        } else {
+          this.#updateSaveProgress(
+            recordHostSnapshot(this.#saveProgress, version, response.snapshot, Date.now()),
+          );
+          resolve(response.snapshot);
+        }
+      };
+      const timeout = setTimeout(
+        () =>
+          finish({
+            id,
+            error: "The host did not confirm the request. Try again.",
+          }),
+        PAGE_PERSISTENCE_TIMEOUT_MS,
+      );
+      this.#persistenceRequests.set(id, finish);
+      try {
+        socket.send(encodePagePersistenceMessage({ id, action }));
+      } catch {
+        finish({
+          id,
+          error: "The page connection was interrupted. Try again.",
+        });
+      }
+    });
+  }
+
+  #interruptPersistenceRequests(): void {
+    for (const [id, finish] of this.#persistenceRequests) {
+      finish({
+        id,
+        error: "The page connection was interrupted. Retry after it reconnects.",
+      });
+    }
   }
 
   #scheduleReconnect(): void {
@@ -210,7 +446,7 @@ export class PageSyncClient {
     this.#reconnectDelayMs = Math.min(delay * 2, RECONNECT_MAX_DELAY_MS);
     this.#reconnectTimer = setTimeout(() => {
       this.#reconnectTimer = undefined;
-      if (this.#hostStopped || this.#projectReloaded) return;
+      if (this.#stopped) return;
       this.provider.connect();
     }, delay);
   }

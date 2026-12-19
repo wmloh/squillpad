@@ -37,6 +37,48 @@ describe("geometry previews", () => {
     expect(markdown).toMatchObject({ position: [10, 20], width: 320, height: 160 });
   });
 
+  it("keeps locked objects in place under move and inserted-space previews", () => {
+    const locked = { ...markdown, locked: true };
+    expect(
+      applyGeometryPreviews(
+        [locked],
+        [
+          { kind: "move", elementIds: [MARKDOWN_ID], delta: { x: 5, y: -2 } },
+          { kind: "space", origin: { x: 0, y: 0 }, vector: { x: 0, y: 40 }, remove: false },
+        ],
+      ),
+    ).toEqual([locked]);
+  });
+
+  it("keeps a moving selection together at a bounded page edge", () => {
+    const second = { ...markdown, id: "second", position: [400, 50] as const };
+    const moved = applyGeometryPreviews(
+      [markdown, second],
+      [{ kind: "move", elementIds: [MARKDOWN_ID, second.id], delta: { x: 240, y: -100 } }],
+      { width: 800, height: 600 },
+    );
+    expect(moved.map((element) => element.position)).toEqual([
+      [90, 0],
+      [480, 30],
+    ]);
+  });
+
+  it("keeps the opposite resize edge anchored when a resize hits the page edge", () => {
+    const [block] = applyGeometryPreviews(
+      [markdown],
+      [
+        {
+          kind: "resize",
+          elementId: MARKDOWN_ID,
+          bounds: { x: 10, y: 20, width: 1600, height: 160 },
+        },
+      ],
+      { width: 800, height: 600 },
+    );
+    expect(block?.position).toEqual(markdown.position);
+    expect(block?.kind === "markdown" && block.position[0] + block.width).toBeCloseTo(800, 1);
+  });
+
   it("rejects malformed awareness payloads", () => {
     expect(
       parseGeometryPreview({
@@ -62,10 +104,27 @@ describe("geometry previews", () => {
     expect(
       parseGeometryPreview({ kind: "text-group-move", elementId: MARKDOWN_ID, deltaY: "18" }),
     ).toBe(undefined);
-    expect(parseGeometryPreview({ kind: "vertical-space", cutY: 120, distance: -24 })).toEqual({
-      kind: "vertical-space",
-      cutY: 120,
-      distance: -24,
-    });
+    const rotated = {
+      kind: "shape",
+      elementId: MARKDOWN_ID,
+      position: [4, 5],
+      geometry: { kind: "rectangle", width: 40, height: 20, rotation: 30 },
+    };
+    expect(parseGeometryPreview(rotated)).toEqual(rotated);
+    expect(
+      parseGeometryPreview({ ...rotated, geometry: { kind: "triangle", vertices: [[0, 0]] } }),
+    ).toBe(undefined);
+    expect(applyGeometryPreviews([markdown], [parseGeometryPreview(rotated)!])).toEqual([markdown]);
+    const space = {
+      kind: "space",
+      origin: { x: 10, y: 120 },
+      vector: { x: 16, y: -24 },
+      remove: true,
+    } as const;
+    expect(parseGeometryPreview(space)).toEqual(space);
+    expect(parseGeometryPreview({ ...space, remove: "yes" })).toBe(undefined);
+    expect(parseGeometryPreview({ kind: "vertical-space", cutY: 120, distance: -24 })).toBe(
+      undefined,
+    );
   });
 });

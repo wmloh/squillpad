@@ -1,353 +1,33 @@
-import {
-  defaultKeymap,
-  history,
-  historyKeymap,
-  redo,
-  redoDepth,
-  undo,
-  undoDepth,
-} from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
-import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
-import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
-import "katex/dist/katex.min.css";
-import {
-  DEFAULT_MARKDOWN_FONT_SIZE,
-  type MarkdownColorStyle,
-} from "@squillpad/core-model";
+import { DEFAULT_MARKDOWN_FONT_SIZE, type MarkdownColorStyle } from "@squillpad/core-model";
 import {
   useEffect,
   useLayoutEffect,
-  memo,
   useRef,
   useState,
-  type ComponentProps,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 
 import { markdownBlockHeightFromContent } from "./markdown-layout";
-import { insertMarkdownLink, toggleMarkdownInlineFormatting } from "./markdown-formatting";
+import { Dropdown } from "./Dropdown";
+import { MarkdownPreview } from "./MarkdownPreview";
+import {
+  useMarkdownEditor,
+  type MarkdownCheckStatus,
+  type MarkdownEditorPhase,
+} from "./useMarkdownEditor";
 import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
+import { MOTION_LAYOUT_MS } from "./motion";
+import { TemplateIcon } from "./canvas-tool-icons";
+import { TableGridEditor } from "./TableGridEditor";
+import { ToolIcon } from "./ToolIcon";
 
-const KATEX_OPTIONS = {
-  errorColor: "#a3203e",
-  output: "htmlAndMathml" as const,
-  strict: "error" as const,
-  throwOnError: false,
-  trust: false,
-};
-
-const MARKDOWN_EDITOR_SETUP = [
-  highlightSpecialChars(),
-  history(),
-  drawSelection(),
-  syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-  syntaxHighlighting(
-    HighlightStyle.define([{ tag: tags.meta, color: "var(--markdown-editor-markup-color)" }]),
-  ),
-  keymap.of([
-    { key: "Shift-Enter", run: insertMarkdownHardBreak },
-    { key: "Mod-b", run: (view) => toggleMarkdownInlineFormatting(view, "**") },
-    { key: "Mod-i", run: (view) => toggleMarkdownInlineFormatting(view, "*") },
-    { key: "Mod-Shift-x", run: (view) => toggleMarkdownInlineFormatting(view, "~~") },
-    { key: "Mod-`", run: (view) => toggleMarkdownInlineFormatting(view, "`") },
-    { key: "Mod-k", run: insertMarkdownLink },
-    ...defaultKeymap,
-    ...historyKeymap,
-  ]),
-];
-const MARKDOWN_EDITOR_ENTER_DURATION_MS = 420;
-const MARKDOWN_EDITOR_EXIT_DURATION_MS = 360;
-const MARKDOWN_HARD_BREAK = "\\" + "\n";
+const MARKDOWN_EDITOR_ENTER_DURATION_MS = MOTION_LAYOUT_MS;
+const MARKDOWN_EDITOR_EXIT_DURATION_MS = MOTION_LAYOUT_MS;
 const MARKDOWN_EDITOR_KEYBOARD_OFFSET_PROPERTY = "--markdown-editor-keyboard-offset-y";
 const MARKDOWN_EDITOR_KEYBOARD_MAX_HEIGHT_PROPERTY = "--markdown-editor-keyboard-max-height";
 
-function insertMarkdownHardBreak(view: EditorView): boolean {
-  const selection = view.state.selection.main;
-  view.dispatch({
-    changes: {
-      from: selection.from,
-      to: selection.to,
-      insert: MARKDOWN_HARD_BREAK,
-    },
-    selection: { anchor: selection.from + MARKDOWN_HARD_BREAK.length },
-    userEvent: "input",
-  });
-  return true;
-}
-
-type MarkdownEditorPhase = "closed" | "opening" | "open" | "closing";
-
-interface MarkdownSearchNode {
-  type: string;
-  value?: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: MarkdownSearchNode[];
-}
-
-interface MarkdownAstNode {
-  type: string;
-  value?: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  data?: {
-    hName?: string;
-    hChildren?: MarkdownAstNode[];
-    hProperties?: Record<string, unknown>;
-  };
-  position?: { start?: { offset?: number }; end?: { offset?: number } };
-  children?: MarkdownAstNode[];
-}
-
-function remarkMarkdownHardBreaks() {
-  return (tree: MarkdownAstNode, file: { readonly value: unknown }): void => {
-    if (typeof file.value !== "string") return;
-    normalizeMarkdownHardBreaks(tree, file.value);
-  };
-}
-
-/** Adds explicit `{#id}` attributes to Markdown headings. */
-function remarkMarkdownHeadingIds() {
-  return (tree: MarkdownAstNode): void => {
-    addMarkdownHeadingIds(tree);
-  };
-}
-
-function addMarkdownHeadingIds(node: MarkdownAstNode): void {
-  if (node.type === "heading" && node.children !== undefined && node.children.length > 0) {
-    const lastIndex = node.children.length - 1;
-    const last = node.children[lastIndex];
-    if (last?.type === "text" && last.value !== undefined) {
-      const match = last.value.match(/(?:^|\s)\{#([A-Za-z][A-Za-z0-9._:-]*)\}\s*$/u);
-      const id = match?.[1];
-      const matchIndex = match?.index;
-      if (id !== undefined && matchIndex !== undefined) {
-        const label = last.value.slice(0, matchIndex).replace(/\s+$/u, "");
-        if (label.length === 0) node.children.splice(lastIndex, 1);
-        else node.children[lastIndex] = { ...last, value: label };
-        node.data = {
-          ...node.data,
-          hProperties: { ...node.data?.hProperties, id },
-        };
-      }
-    }
-  }
-  node.children?.forEach(addMarkdownHeadingIds);
-}
-
-const MARKDOWN_CARET_TARGET_TYPES = new Set([
-  "heading",
-  "paragraph",
-  "math",
-  "inlineMath",
-  "code",
-  "inlineCode",
-  "listItem",
-  "blockquote",
-  "tableCell",
-]);
-
-/** Keeps edit locations on rendered constructs without changing notebook source. */
-function remarkMarkdownEditPositions() {
-  return (tree: MarkdownAstNode): void => {
-    addMarkdownEditPositions(tree);
-  };
-}
-
-function addMarkdownEditPositions(node: MarkdownAstNode): void {
-  const endOffset = node.position?.end?.offset;
-  if (MARKDOWN_CARET_TARGET_TYPES.has(node.type) && endOffset !== undefined) {
-    node.data = {
-      ...node.data,
-      hProperties: {
-        ...node.data?.hProperties,
-        "data-markdown-source-end": String(endOffset),
-      },
-    };
-  }
-  node.children?.forEach(addMarkdownEditPositions);
-}
-
-/** KaTeX replaces math nodes, so retain their source ends on a surrounding element. */
-function rehypeWrapMarkdownMath() {
-  return (tree: MarkdownAstNode): void => {
-    wrapMarkdownMath(tree);
-  };
-}
-
-function wrapMarkdownMath(node: MarkdownAstNode): void {
-  if (node.children === undefined) return;
-  node.children = node.children.map((child) => {
-    let mathCode: MarkdownAstNode | undefined;
-    if (child.tagName === "pre") mathCode = child.children?.find(isMarkdownMathCode);
-    else if (isMarkdownMathCode(child)) mathCode = child;
-    const endOffset = child.properties?.["data-markdown-source-end"] ??
-      mathCode?.properties?.["data-markdown-source-end"];
-    if (mathCode !== undefined && endOffset !== undefined) {
-      return {
-        type: "element",
-        tagName: child.tagName === "pre" ? "div" : "span",
-        properties: {
-          className: ["markdown-math-source-position"],
-          "data-markdown-source-end": endOffset,
-        },
-        children: [child],
-      };
-    }
-    wrapMarkdownMath(child);
-    return child;
-  });
-}
-
-function isMarkdownMathCode(node: MarkdownAstNode): boolean {
-  if (node.tagName !== "code") return false;
-  const className = node.properties?.className;
-  return Array.isArray(className) && className.includes("language-math");
-}
-
-/** Converts `==text==` spans to semantic HTML marks after Markdown parsing. */
-function rehypeMarkdownHighlights() {
-  return (tree: MarkdownAstNode): void => {
-    transformMarkdownHighlights(tree, false);
-  };
-}
-
-function transformMarkdownHighlights(node: MarkdownAstNode, insideCode: boolean): void {
-  if (node.children === undefined) return;
-  const skipChildren = insideCode || node.tagName === "code" || node.tagName === "pre";
-  const children: MarkdownAstNode[] = [];
-  for (const child of node.children) {
-    if (!skipChildren && child.type === "text" && child.value !== undefined) {
-      children.push(...highlightMarkdownText(child.value));
-      continue;
-    }
-    transformMarkdownHighlights(child, skipChildren);
-    children.push(child);
-  }
-  node.children = children;
-}
-
-function highlightMarkdownText(value: string): MarkdownAstNode[] {
-  const pattern = /(^|[^\\=])==([^=\n]+)==/gu;
-  const highlighted: MarkdownAstNode[] = [];
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(value)) !== null) {
-    const content = match[2];
-    const matchIndex = match.index;
-    const markerStart = matchIndex + (match[1]?.length ?? 0);
-    if (content === undefined || markerStart < cursor) continue;
-    if (markerStart > cursor) {
-      highlighted.push({ type: "text", value: value.slice(cursor, markerStart) });
-    }
-    highlighted.push({
-      type: "element",
-      tagName: "mark",
-      properties: { className: ["markdown-highlight"] },
-      children: [{ type: "text", value: content }],
-    });
-    cursor = markerStart + content.length + 4;
-  }
-  if (highlighted.length === 0) return [{ type: "text", value }];
-  if (cursor < value.length) highlighted.push({ type: "text", value: value.slice(cursor) });
-  return highlighted;
-}
-
-/** Promotes standalone same-line double-dollar math to the display-math AST shape. */
-function remarkSingleLineDisplayMath() {
-  return (tree: MarkdownAstNode, file: { readonly value: unknown }): void => {
-    if (typeof file.value !== "string") return;
-    promoteSingleLineDisplayMath(tree, file.value);
-  };
-}
-
-function promoteSingleLineDisplayMath(node: MarkdownAstNode, source: string): void {
-  if (node.children === undefined) return;
-  node.children = node.children.map((child) => {
-    const displayMath = singleLineDisplayMathNode(child, source);
-    if (displayMath !== undefined) return displayMath;
-    promoteSingleLineDisplayMath(child, source);
-    return child;
-  });
-}
-
-function singleLineDisplayMathNode(
-  node: MarkdownAstNode,
-  source: string,
-): MarkdownAstNode | undefined {
-  if (node.type !== "paragraph" || node.children?.length !== 1) return undefined;
-  const child = node.children[0];
-  if (child === undefined || child.type !== "inlineMath" || child.value === undefined) {
-    return undefined;
-  }
-  const startOffset = child.position?.start?.offset;
-  const endOffset = child.position?.end?.offset;
-  if (startOffset === undefined || endOffset === undefined) return undefined;
-  const raw = source.slice(startOffset, endOffset);
-  if (!raw.startsWith("$$") || !raw.endsWith("$$")) return undefined;
-  return {
-    type: "math",
-    value: child.value,
-    data: {
-      hName: "pre",
-      hChildren: [
-        {
-          type: "element",
-          tagName: "code",
-          properties: { className: ["language-math", "math-display"] },
-          children: [{ type: "text", value: child.value }],
-        },
-      ],
-    },
-    ...(node.position === undefined ? {} : { position: node.position }),
-  };
-}
-
-function normalizeMarkdownHardBreaks(node: MarkdownAstNode, source: string): void {
-  if (node.children === undefined) return;
-  const children: MarkdownAstNode[] = [];
-  for (const child of node.children) {
-    if (isTrailingMarkdownHardBreak(child, source)) {
-      const value = child.value ?? "";
-      if (value.length > 1) children.push({ ...child, value: value.slice(0, -1) });
-      children.push({ type: "break" });
-      continue;
-    }
-    normalizeMarkdownHardBreaks(child, source);
-    children.push(child);
-  }
-  node.children = children;
-}
-
-function isTrailingMarkdownHardBreak(node: MarkdownAstNode, source: string): boolean {
-  if (node.type !== "text" || node.value === undefined || !node.value.endsWith("\\")) {
-    return false;
-  }
-  const endOffset = node.position?.end?.offset;
-  if (endOffset === undefined) return false;
-  const slashOffset = endOffset - 1;
-  if (source[slashOffset] !== "\\") return false;
-  if (source[slashOffset + 1] !== "\n" && source[slashOffset + 1] !== "\r") return false;
-
-  let slashCount = 0;
-  for (let offset = slashOffset; offset >= 0 && source[offset] === "\\"; offset -= 1) {
-    slashCount += 1;
-  }
-  return slashCount % 2 === 1;
-}
-
-const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:"]);
 const MARKDOWN_EDITOR_LAYOUT_PREFIX = "squillpad:markdown-editor-layout:";
 
 interface MarkdownEditorLayout {
@@ -364,7 +44,11 @@ function readMarkdownEditorLayout(key: string): MarkdownEditorLayout | undefined
     const value: unknown = JSON.parse(raw);
     if (value === null || typeof value !== "object") return undefined;
     const layout = value as Record<string, unknown>;
-    if ([layout.left, layout.top, layout.width, layout.height].some((part) => typeof part !== "number" || !Number.isFinite(part)))
+    if (
+      [layout.left, layout.top, layout.width, layout.height].some(
+        (part) => typeof part !== "number" || !Number.isFinite(part),
+      )
+    )
       return undefined;
     return layout as unknown as MarkdownEditorLayout;
   } catch {
@@ -380,7 +64,11 @@ function writeMarkdownEditorLayout(key: string, layout: MarkdownEditorLayout): v
   }
 }
 
-function clampMarkdownEditorLayout(layout: MarkdownEditorLayout, surfaceWidth: number, surfaceHeight: number): MarkdownEditorLayout {
+function clampMarkdownEditorLayout(
+  layout: MarkdownEditorLayout,
+  surfaceWidth: number,
+  surfaceHeight: number,
+): MarkdownEditorLayout {
   const width = Math.min(Math.max(layout.width, Math.min(280, surfaceWidth)), surfaceWidth);
   const height = Math.min(Math.max(layout.height, Math.min(180, surfaceHeight)), surfaceHeight);
   return {
@@ -399,7 +87,6 @@ function markdownEditorLayoutsDiffer(a: MarkdownEditorLayout, b: MarkdownEditorL
     Math.abs(a.height - b.height) > 0.5
   );
 }
-
 
 export interface MarkdownBlockProps {
   readonly editorLayoutKey?: string;
@@ -425,160 +112,6 @@ export interface MarkdownBlockProps {
   readonly colorStyles?: readonly MarkdownColorStyle[];
   readonly markdownStyleId?: string;
   readonly onMarkdownStyleChange?: (styleId: string | undefined) => void;
-}
-
-/** Renders portable Markdown, GFM, and non-throwing KaTeX math. */
-export interface MarkdownPreviewProps {
-  readonly activeSearchMatch?: number;
-  readonly contentRef?: RefObject<HTMLDivElement | null>;
-  readonly searchMatchOffset?: number;
-  readonly searchQuery?: string;
-  readonly source: string;
-}
-
-export const MarkdownPreview = memo(function MarkdownPreview({
-  activeSearchMatch,
-  contentRef,
-  searchMatchOffset = 0,
-  searchQuery = "",
-  source,
-}: MarkdownPreviewProps) {
-  const searchPlugin =
-    searchQuery.trim().length === 0
-      ? undefined
-      : createMarkdownSearchPlugin(searchQuery, searchMatchOffset, activeSearchMatch);
-  return (
-    <div ref={contentRef} className="markdown-content">
-      {source.length === 0 ? (
-        <p className="markdown-empty">Double-click to edit Markdown</p>
-      ) : (
-        <ReactMarkdown
-          remarkPlugins={[
-            remarkGfm,
-            remarkMath,
-            remarkMarkdownHeadingIds,
-            remarkSingleLineDisplayMath,
-            remarkMarkdownHardBreaks,
-            remarkMarkdownEditPositions,
-          ]}
-          rehypePlugins={[
-            [rehypeHighlight, { detect: true }],
-            rehypeMarkdownHighlights,
-            rehypeWrapMarkdownMath,
-            [rehypeKatex, KATEX_OPTIONS],
-            ...(searchPlugin === undefined ? [] : [searchPlugin]),
-          ]}
-          skipHtml
-          components={{ a: SafeMarkdownLink }}
-        >
-          {source}
-        </ReactMarkdown>
-      )}
-    </div>
-  );
-});
-
-function createMarkdownSearchPlugin(
-  query: string,
-  matchOffset: number,
-  activeMatch: number | undefined,
-) {
-  const needle = query.trim().toLocaleLowerCase();
-  return () =>
-    (tree: MarkdownSearchNode): void => {
-      if (needle.length === 0) return;
-      let nextMatch = matchOffset;
-      transformChildren(tree);
-
-      function transformChildren(node: MarkdownSearchNode): void {
-        if (node.children === undefined) return;
-        const children: MarkdownSearchNode[] = [];
-        for (const child of node.children) {
-          if (
-            child.type === "text" &&
-            typeof child.value === "string" &&
-            node.tagName !== "script" &&
-            node.tagName !== "style"
-          ) {
-            children.push(...highlightTextNode(child.value));
-          } else {
-            transformChildren(child);
-            children.push(child);
-          }
-        }
-        node.children = children;
-      }
-
-      function highlightTextNode(value: string): MarkdownSearchNode[] {
-        const lowerValue = value.toLocaleLowerCase();
-        const highlighted: MarkdownSearchNode[] = [];
-        let cursor = 0;
-        while (cursor < value.length) {
-          const matchStart = lowerValue.indexOf(needle, cursor);
-          if (matchStart < 0) break;
-          if (matchStart > cursor) {
-            highlighted.push({ type: "text", value: value.slice(cursor, matchStart) });
-          }
-          const matchIndex = nextMatch;
-          nextMatch += 1;
-          highlighted.push({
-            type: "element",
-            tagName: "mark",
-            properties: {
-              "data-markdown-search-match": String(matchIndex),
-              className: [
-                "markdown-search-match",
-                ...(matchIndex === activeMatch ? ["is-active"] : []),
-              ],
-            },
-            children: [
-              { type: "text", value: value.slice(matchStart, matchStart + needle.length) },
-            ],
-          });
-          cursor = matchStart + needle.length;
-        }
-        if (cursor === 0) return [{ type: "text", value }];
-        if (cursor < value.length) highlighted.push({ type: "text", value: value.slice(cursor) });
-        return highlighted;
-      }
-    };
-}
-
-/** Keeps Markdown links in the unprivileged renderer and rejects active URL schemes. */
-function SafeMarkdownLink({
-  href,
-  children,
-  node,
-  ...props
-}: ComponentProps<"a"> & { node?: unknown }) {
-  void node;
-  const safeHref = href === undefined ? undefined : sanitizeMarkdownHref(href);
-  if (href !== undefined && safeHref === undefined) return <span {...props}>{children}</span>;
-
-  const external = safeHref !== undefined && isExternalHttpUrl(safeHref);
-  return (
-    <a
-      {...props}
-      {...(safeHref === undefined ? {} : { href: safeHref })}
-      {...(external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
-    >
-      {children}
-    </a>
-  );
-}
-
-function sanitizeMarkdownHref(value: string): string | undefined {
-  try {
-    const parsed = new URL(value, "https://squillpad.invalid");
-    if (parsed.origin === "https://squillpad.invalid") return value;
-    return SAFE_LINK_PROTOCOLS.has(parsed.protocol) ? parsed.href : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function isExternalHttpUrl(value: string): boolean {
-  return /^https?:\/\//iu.test(value);
 }
 
 /** Source editor and rendered view for one spatial Markdown object. */
@@ -614,7 +147,9 @@ export function MarkdownBlock({
   const onHeightChangeRef = useRef(onHeightChange);
   onHeightChangeRef.current = onHeightChange;
   const [editorLayout, setEditorLayout] = useState<MarkdownEditorLayout | undefined>(() =>
-    editing && editorLayoutKey !== undefined ? readMarkdownEditorLayout(editorLayoutKey) : undefined,
+    editing && editorLayoutKey !== undefined
+      ? readMarkdownEditorLayout(editorLayoutKey)
+      : undefined,
   );
   const editorDragRef = useRef<
     | {
@@ -627,10 +162,15 @@ export function MarkdownBlock({
       }
     | undefined
   >(undefined);
-  const [editorPhase, setEditorPhase] = useState<MarkdownEditorPhase>(editing ? "opening" : "closed");
+  const [editorPhase, setEditorPhase] = useState<MarkdownEditorPhase>(
+    editing ? "opening" : "closed",
+  );
 
   useLayoutEffect(() => {
-    if (editing) setEditorLayout(editorLayoutKey === undefined ? undefined : readMarkdownEditorLayout(editorLayoutKey));
+    if (editing)
+      setEditorLayout(
+        editorLayoutKey === undefined ? undefined : readMarkdownEditorLayout(editorLayoutKey),
+      );
   }, [editing, editorLayoutKey]);
 
   useEffect(() => {
@@ -639,7 +179,12 @@ export function MarkdownBlock({
 
   const editorSurface = () => {
     const editor = editorRef.current;
-    return editorPortalTarget ?? (editor?.offsetParent instanceof HTMLElement ? editor.offsetParent : blockRef.current?.parentElement);
+    return (
+      editorPortalTarget ??
+      (editor?.offsetParent instanceof HTMLElement
+        ? editor.offsetParent
+        : blockRef.current?.parentElement)
+    );
   };
   const editorBounds = (): MarkdownEditorLayout | undefined => {
     const editor = editorRef.current;
@@ -690,10 +235,17 @@ export function MarkdownBlock({
     const next = clampMarkdownEditorLayout(
       {
         ...drag.layout,
-        left: drag.mode === "move" ? drag.layout.left + event.clientX - drag.startX : drag.layout.left,
+        left:
+          drag.mode === "move" ? drag.layout.left + event.clientX - drag.startX : drag.layout.left,
         top: drag.mode === "move" ? drag.layout.top + event.clientY - drag.startY : drag.layout.top,
-        width: drag.mode === "resize" ? drag.layout.width + event.clientX - drag.startX : drag.layout.width,
-        height: drag.mode === "resize" ? drag.layout.height + event.clientY - drag.startY : drag.layout.height,
+        width:
+          drag.mode === "resize"
+            ? drag.layout.width + event.clientX - drag.startX
+            : drag.layout.width,
+        height:
+          drag.mode === "resize"
+            ? drag.layout.height + event.clientY - drag.startY
+            : drag.layout.height,
       },
       surface.clientWidth,
       surface.clientHeight,
@@ -800,10 +352,16 @@ export function MarkdownBlock({
   useLayoutEffect(() => {
     if (editorPhase === "closed" || editorLayout === undefined) return;
     const editor = editorRef.current;
-    const surface = editorPortalTarget ??
-      (editor?.offsetParent instanceof HTMLElement ? editor.offsetParent : blockRef.current?.parentElement);
+    const surface =
+      editorPortalTarget ??
+      (editor?.offsetParent instanceof HTMLElement
+        ? editor.offsetParent
+        : blockRef.current?.parentElement);
     if (surface === null || surface === undefined) return;
-    const update = () => applyEditorLayout(clampMarkdownEditorLayout(editorLayout, surface.clientWidth, surface.clientHeight));
+    const update = () =>
+      applyEditorLayout(
+        clampMarkdownEditorLayout(editorLayout, surface.clientWidth, surface.clientHeight),
+      );
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
@@ -931,6 +489,7 @@ export function MarkdownBlock({
         onMovePointerMove={moveEditorDrag}
         onMovePointerUp={finishEditorDrag}
         source={source}
+        tableEditorPortalTarget={editorPortalTarget ?? null}
         onChange={onChange}
         onCommit={onCommit}
         onFinishEditing={onFinishEditing}
@@ -1103,6 +662,47 @@ function MarkdownCloseIcon() {
   );
 }
 
+function MarkdownIssueArrowIcon({ direction }: { readonly direction: "up" | "down" }) {
+  return (
+    <svg className="markdown-editor-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d={direction === "up" ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"}
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.8"
+      />
+    </svg>
+  );
+}
+
+function MarkdownCheckIcon() {
+  return (
+    <ToolIcon>
+      <path d="M10 20H5V3h10l4 4v5M15 3v4h4M8 10h7M8 14h3" />
+      <path d="m13 17 3 3 5-6" />
+    </ToolIcon>
+  );
+}
+
+function CreateTextGroupIcon() {
+  return (
+    <ToolIcon>
+      <rect x="7" y="3.5" width="14" height="6.5" rx="1" />
+      <rect x="7" y="14" width="14" height="6.5" rx="1" />
+      <path d="M10 6.75h8M10 17.25h8M5 3.5H3v17h2" />
+    </ToolIcon>
+  );
+}
+
+function markdownCheckLabel(check: MarkdownCheckStatus | undefined): string {
+  if (check === undefined) return "";
+  if (check.found === 0) return "No issues";
+  if (check.remaining === 0) return "Edited; check again";
+  return `${check.remaining} ${check.remaining === 1 ? "issue" : "issues"}`;
+}
+
 function CodeMirrorEditor({
   initialCaretOffset,
   editorPhase,
@@ -1116,11 +716,13 @@ function CodeMirrorEditor({
   onCreateTextGroup,
   onDetachTextGroupBlock,
   source,
+  tableEditorPortalTarget,
   textGroupId,
   colorStyles,
   markdownStyleId,
   onMarkdownStyleChange,
 }: {
+  readonly tableEditorPortalTarget: HTMLElement | null;
   readonly initialCaretOffset?: number;
   readonly editorPhase: MarkdownEditorPhase;
   readonly onMovePointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
@@ -1138,187 +740,61 @@ function CodeMirrorEditor({
   readonly markdownStyleId?: string;
   readonly onMarkdownStyleChange?: (styleId: string | undefined) => void;
 }) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const initialSourceRef = useRef(source);
-  const viewRef = useRef<EditorView | undefined>(undefined);
-  const destroyingRef = useRef(false);
-  const footerPointerDownRef = useRef(false);
-  const callbacksRef = useRef({ onChange, onCommit, onFinishEditing });
-  const [historyAvailability, setHistoryAvailability] = useState({
-    canRedo: false,
-    canUndo: false,
+  const {
+    hostRef,
+    historyAvailability,
+    markdownCheck,
+    checkMarkdown,
+    previousMarkdownIssue,
+    nextMarkdownIssue,
+    finishEditing,
+    runTextGroupAction,
+    keepEditorOpenForFooterInteraction,
+    manageMarkdownTemplates,
+    tableEditor,
+    finishTableEditor,
+    closeTableEditor,
+    undo,
+    redo,
+  } = useMarkdownEditor({
+    initialCaretOffset,
+    editorPhase,
+    onChange,
+    onCommit,
+    onFinishEditing,
+    source,
   });
-  callbacksRef.current = { onChange, onCommit, onFinishEditing };
 
+  // The source editor stays locked, and out of the tab order, while the table editor is open.
+  const tableEditorOpen = tableEditor !== undefined && !tableEditor.closing;
   useEffect(() => {
-    const view = viewRef.current;
-    if (view === undefined || view.state.doc.toString() === source) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
-  }, [source]);
-
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (host === null) return;
-    const view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: initialSourceRef.current,
-        ...(initialCaretOffset === undefined
-          ? {}
-          : {
-              selection: {
-                anchor: Math.max(0, Math.min(initialCaretOffset, initialSourceRef.current.length)),
-              },
-            }),
-        extensions: [
-          MARKDOWN_EDITOR_SETUP,
-          markdown(),
-          EditorView.lineWrapping,
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
-              callbacksRef.current.onChange(update.state.doc.toString());
-              const historyCommand = update.transactions.some(
-                (transaction) => transaction.isUserEvent("undo") || transaction.isUserEvent("redo"),
-              );
-              if (historyCommand) {
-                setHistoryAvailability({
-                  canRedo: redoDepth(update.state) > 0,
-                  canUndo: undoDepth(update.state) > 0,
-                });
-                return;
-              }
-              setHistoryAvailability({ canRedo: false, canUndo: true });
-              return;
-            }
-            setHistoryAvailability({
-              canRedo: redoDepth(update.state) > 0,
-              canUndo: undoDepth(update.state) > 0,
-            });
-          }),
-          EditorView.domEventHandlers({
-            blur: (event, currentView) => {
-              if (destroyingRef.current) return false;
-              const editor = currentView.dom.closest(".markdown-editor-popover");
-              if (
-                footerPointerDownRef.current ||
-                (event.relatedTarget instanceof Node && editor?.contains(event.relatedTarget))
-              ) {
-                return false;
-              }
-              if (currentView.state.doc.toString().trim().length === 0) {
-                callbacksRef.current.onCommit(currentView.state.doc.toString());
-                callbacksRef.current.onFinishEditing();
-              }
-              return false;
-            },
-            keydown: (event, currentView) => {
-              if (
-                event.key === "Escape" ||
-                (event.key === "Enter" && (event.metaKey || event.ctrlKey))
-              ) {
-                event.preventDefault();
-                callbacksRef.current.onCommit(currentView.state.doc.toString());
-                callbacksRef.current.onFinishEditing();
-                return true;
-              }
-              return false;
-            },
-          }),
-        ],
-      }),
-    });
-    viewRef.current = view;
-    setHistoryAvailability({
-      canRedo: redoDepth(view.state) > 0,
-      canUndo: undoDepth(view.state) > 0,
-    });
-    view.focus();
+    const popover = hostRef.current?.closest(".markdown-editor-popover");
+    if (!(popover instanceof HTMLElement)) return;
+    popover.inert = tableEditorOpen;
+    popover.classList.toggle("is-table-editor-open", tableEditorOpen);
     return () => {
-      destroyingRef.current = true;
-      viewRef.current = undefined;
-      view.destroy();
-      destroyingRef.current = false;
+      popover.inert = false;
+      popover.classList.remove("is-table-editor-open");
     };
-  }, []);
-
-  useLayoutEffect(() => {
-    const view = viewRef.current;
-    if (view === undefined || initialCaretOffset === undefined) return;
-    const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
-    view.dispatch({
-      selection: { anchor },
-      effects: EditorView.scrollIntoView(anchor, { y: "center" }),
-      scrollIntoView: true,
-    });
-    view.focus();
-  }, [initialCaretOffset]);
-
-  useEffect(() => {
-    if (editorPhase !== "open" || initialCaretOffset === undefined) return;
-    const view = viewRef.current;
-    if (view === undefined) return;
-    const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
-    let frame: number;
-    let attempts = 0;
-    // Wrapped lines in a long document can change CodeMirror's height estimate after the first scroll.
-    const revealCaret = () => {
-      if (viewRef.current !== view) return;
-      if (view.state.selection.main.head !== anchor) return;
-      const caret = view.coordsAtPos(anchor);
-      const viewport = view.scrollDOM.getBoundingClientRect();
-      if (caret !== null) {
-        const offsetFromCenter = (caret.top + caret.bottom) / 2 - viewport.top - viewport.height / 2;
-        const atStart = view.scrollDOM.scrollTop <= 1;
-        const atEnd = view.scrollDOM.scrollTop >= view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight - 1;
-        if (
-          caret.top >= viewport.top + 8 &&
-          caret.bottom <= viewport.bottom - 8 &&
-          (Math.abs(offsetFromCenter) <= viewport.height * 0.2 ||
-            (offsetFromCenter < 0 && atStart) ||
-            (offsetFromCenter > 0 && atEnd))
-        ) {
-          return;
-        }
-        if (attempts++ >= 16) return;
-        view.scrollDOM.scrollTop += offsetFromCenter;
-      } else {
-        if (attempts++ >= 16) return;
-        view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
-      }
-      frame = window.requestAnimationFrame(revealCaret);
-    };
-    frame = window.requestAnimationFrame(revealCaret);
-    return () => window.cancelAnimationFrame(frame);
-  }, [editorPhase, initialCaretOffset]);
-
-  const finishEditing = () => {
-    onCommit(viewRef.current?.state.doc.toString() ?? source);
-    onFinishEditing();
-  };
-  const runTextGroupAction = (action: (() => void) | undefined) => {
-    if (action === undefined) return;
-    const currentSource = viewRef.current?.state.doc.toString() ?? source;
-    if (currentSource.trim().length > 0) onCommit(currentSource);
-    action();
-  };
-  const keepEditorOpenForFooterInteraction = () => {
-    footerPointerDownRef.current = true;
-    window.setTimeout(() => {
-      footerPointerDownRef.current = false;
-    }, 0);
-  };
-  const runHistoryCommand = (command: typeof undo) => {
-    const view = viewRef.current;
-    if (view === undefined || !command(view)) return;
-    view.focus();
-    setHistoryAvailability({
-      canRedo: redoDepth(view.state) > 0,
-      canUndo: undoDepth(view.state) > 0,
-    });
-  };
+  }, [hostRef, tableEditorOpen]);
 
   return (
     <>
+      {tableEditor !== undefined && (
+        <TableGridEditor
+          key={tableEditor.key}
+          initialGrid={tableEditor.request.grid}
+          {...(tableEditor.request.columnWidths === undefined
+            ? {}
+            : { initialColumnWidths: tableEditor.request.columnWidths })}
+          mode={tableEditor.request.mode}
+          origin={tableEditor.request.origin}
+          portalTarget={tableEditorPortalTarget}
+          onFinish={finishTableEditor}
+          onClosed={closeTableEditor}
+          returnFocus={() => hostRef.current?.querySelector<HTMLElement>(".cm-content")}
+        />
+      )}
       <div className="markdown-editor-heading">
         <button
           className="markdown-editor-move-handle"
@@ -1329,9 +805,7 @@ function CodeMirrorEditor({
           onPointerMove={onMovePointerMove}
           onPointerUp={onMovePointerUp}
           onPointerCancel={onMovePointerUp}
-        >
-          Markdown source
-        </button>
+        />
         <div className="markdown-editor-actions">
           <button
             className="markdown-editor-history-button"
@@ -1341,7 +815,7 @@ function CodeMirrorEditor({
             title="Undo Markdown changes (Ctrl/Cmd+Z)"
             disabled={!historyAvailability.canUndo}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => runHistoryCommand(undo)}
+            onClick={undo}
           >
             <MarkdownUndoIcon />
           </button>
@@ -1353,7 +827,7 @@ function CodeMirrorEditor({
             title="Redo Markdown changes (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
             disabled={!historyAvailability.canRedo}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => runHistoryCommand(redo)}
+            onClick={redo}
           >
             <MarkdownRedoIcon />
           </button>
@@ -1377,24 +851,82 @@ function CodeMirrorEditor({
       >
         <label className="markdown-editor-style-select">
           <span>Color style</span>
-          <select
-            aria-label="Markdown color style"
+          <Dropdown
+            ariaLabel="Markdown color style"
             value={markdownStyleId ?? ""}
-            onChange={(event) => onMarkdownStyleChange?.(event.target.value || undefined)}
-          >
-            <option value="">Original</option>
-            {colorStyles.map((style) => (
-              <option key={style.id} value={style.id}>{style.name}</option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "Original" },
+              ...colorStyles.map((style) => ({ value: style.id, label: style.name })),
+            ]}
+            onChange={(value) => onMarkdownStyleChange?.(value || undefined)}
+          />
         </label>
+        <div className="markdown-editor-check" role="group" aria-label="Markdown checks">
+          <button
+            className="markdown-editor-icon-button"
+            type="button"
+            aria-label="Check Markdown"
+            title="Check Markdown for issues in this text box"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={checkMarkdown}
+          >
+            <MarkdownCheckIcon />
+          </button>
+          <span
+            className={`markdown-editor-check-status${
+              (markdownCheck?.remaining ?? 0) > 0 ? " has-issues" : ""
+            }`}
+            role="status"
+          >
+            {markdownCheckLabel(markdownCheck)}
+          </span>
+          <button
+            className="markdown-editor-icon-button"
+            type="button"
+            aria-keyshortcuts="Shift+Alt+F8"
+            aria-label="Previous Markdown issue"
+            title="Previous issue (Shift+Alt+F8)"
+            disabled={(markdownCheck?.remaining ?? 0) === 0}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={previousMarkdownIssue}
+          >
+            <MarkdownIssueArrowIcon direction="up" />
+          </button>
+          <button
+            className="markdown-editor-icon-button"
+            type="button"
+            aria-keyshortcuts="Alt+F8"
+            aria-label="Next Markdown issue"
+            title="Next issue (Alt+F8)"
+            disabled={(markdownCheck?.remaining ?? 0) === 0}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={nextMarkdownIssue}
+          >
+            <MarkdownIssueArrowIcon direction="down" />
+          </button>
+        </div>
+        {manageMarkdownTemplates !== undefined && (
+          <button
+            className="markdown-editor-icon-button"
+            type="button"
+            aria-label="Templates…"
+            title="Manage Markdown templates for the / menu"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={manageMarkdownTemplates}
+          >
+            <TemplateIcon />
+          </button>
+        )}
         {textGroupId === undefined ? (
           <button
+            className="markdown-editor-icon-button"
             type="button"
+            aria-label="Create text box group"
+            title="Create text box group"
             disabled={onCreateTextGroup === undefined}
             onClick={() => runTextGroupAction(onCreateTextGroup)}
           >
-            Create text box group
+            <CreateTextGroupIcon />
           </button>
         ) : (
           <>

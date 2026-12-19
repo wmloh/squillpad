@@ -1,4 +1,13 @@
 import { serializeCanonicalJson, type NotebookSettings } from "./canonical-format.js";
+import { CARD_TEMPLATE_MAX, parseCardTemplate, type CardTemplate } from "./card-template-format.js";
+import { readCardTemplates, sortCardTemplates, withCardTemplates } from "./card-templates.js";
+import {
+  isMarkdownTemplateList,
+  mergeMarkdownTemplates,
+  readMarkdownTemplates,
+  withMarkdownTemplates,
+  type MarkdownTemplate,
+} from "./markdown-templates.js";
 import {
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   DEFAULT_LAN_SHARING_ENABLED,
@@ -14,13 +23,17 @@ import {
   readLanSharingDefault,
   readLaserPointerSettings,
   readMarkdownBoxAppearance,
+  readEfficiencyMode,
   readMarkdownColorStyles,
+  readPasswordsRequired,
   readSynchronizedInkColors,
   withAutosaveIntervalSeconds,
+  withEfficiencyMode,
   withLanSharingDefault,
   withLaserPointerSettings,
   withMarkdownBoxAppearance,
   withMarkdownColorStyles,
+  withPasswordsRequired,
   withSynchronizedInkColors,
   type AutosaveIntervalSeconds,
   type LaserPointerSettings,
@@ -41,7 +54,13 @@ export interface PortableProjectSettings {
   readonly markdownColorStyles?: MarkdownColorStyleLibrary;
   readonly laserPointerSettings?: LaserPointerSettings;
   readonly lanSharingDefault?: boolean;
+  readonly passwordsRequired?: boolean;
   readonly autosaveIntervalSeconds?: AutosaveIntervalSeconds;
+  readonly efficiencyMode?: boolean;
+  /** Project card templates; omitted when the project has none. */
+  readonly cardTemplates?: readonly CardTemplate[];
+  /** Project Markdown templates; omitted when the project has none. */
+  readonly markdownTemplates?: readonly MarkdownTemplate[];
 }
 
 export interface ProjectSettingsExport {
@@ -53,6 +72,8 @@ export interface ProjectSettingsExport {
 /** Builds a portable document from the known notebook-level settings only. */
 export function createProjectSettingsExport(settings: NotebookSettings): ProjectSettingsExport {
   const synchronizedInkColors = readSynchronizedInkColors(settings.metadata);
+  const cardTemplates = readCardTemplates(settings.metadata);
+  const markdownTemplates = readMarkdownTemplates(settings.metadata);
   return {
     format: PROJECT_SETTINGS_EXPORT_FORMAT,
     schemaVersion: PROJECT_SETTINGS_EXPORT_SCHEMA_VERSION,
@@ -65,10 +86,13 @@ export function createProjectSettingsExport(settings: NotebookSettings): Project
         readMarkdownColorStyles(settings.metadata) ?? EMPTY_MARKDOWN_COLOR_STYLE_LIBRARY,
       laserPointerSettings:
         readLaserPointerSettings(settings.metadata) ?? DEFAULT_LASER_POINTER_SETTINGS,
-      lanSharingDefault:
-        readLanSharingDefault(settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED,
+      lanSharingDefault: readLanSharingDefault(settings.metadata) ?? DEFAULT_LAN_SHARING_ENABLED,
+      passwordsRequired: readPasswordsRequired(settings.metadata),
       autosaveIntervalSeconds:
         readAutosaveIntervalSeconds(settings.metadata) ?? DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
+      efficiencyMode: readEfficiencyMode(settings.metadata),
+      ...(cardTemplates.length === 0 ? {} : { cardTemplates }),
+      ...(markdownTemplates.length === 0 ? {} : { markdownTemplates }),
     },
   };
 }
@@ -91,15 +115,23 @@ export function isProjectSettingsExport(value: unknown): value is ProjectSetting
 export function isPortableProjectSettings(value: unknown): value is PortableProjectSettings {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, [], [
-      "defaultZoom",
-      "synchronizedInkColors",
-      "markdownBoxAppearance",
-      "markdownColorStyles",
-      "laserPointerSettings",
-      "lanSharingDefault",
-      "autosaveIntervalSeconds",
-    ])
+    !hasExactKeys(
+      value,
+      [],
+      [
+        "defaultZoom",
+        "synchronizedInkColors",
+        "markdownBoxAppearance",
+        "markdownColorStyles",
+        "laserPointerSettings",
+        "lanSharingDefault",
+        "passwordsRequired",
+        "autosaveIntervalSeconds",
+        "efficiencyMode",
+        "cardTemplates",
+        "markdownTemplates",
+      ],
+    )
   ) {
     return false;
   }
@@ -114,8 +146,12 @@ export function isPortableProjectSettings(value: unknown): value is PortableProj
     (value.laserPointerSettings === undefined ||
       isLaserPointerSettings(value.laserPointerSettings)) &&
     (value.lanSharingDefault === undefined || typeof value.lanSharingDefault === "boolean") &&
+    (value.passwordsRequired === undefined || typeof value.passwordsRequired === "boolean") &&
     (value.autosaveIntervalSeconds === undefined ||
-      isAutosaveIntervalSeconds(value.autosaveIntervalSeconds))
+      isAutosaveIntervalSeconds(value.autosaveIntervalSeconds)) &&
+    (value.efficiencyMode === undefined || typeof value.efficiencyMode === "boolean") &&
+    (value.cardTemplates === undefined || isCardTemplateList(value.cardTemplates)) &&
+    (value.markdownTemplates === undefined || isMarkdownTemplateList(value.markdownTemplates))
   );
 }
 
@@ -147,8 +183,26 @@ export function mergePortableProjectSettings(
   if (imported.lanSharingDefault !== undefined) {
     metadata = withLanSharingDefault(metadata, imported.lanSharingDefault);
   }
+  if (imported.passwordsRequired !== undefined) {
+    metadata = withPasswordsRequired(metadata, imported.passwordsRequired);
+  }
   if (imported.autosaveIntervalSeconds !== undefined) {
     metadata = withAutosaveIntervalSeconds(metadata, imported.autosaveIntervalSeconds);
+  }
+  if (imported.efficiencyMode !== undefined) {
+    metadata = withEfficiencyMode(metadata, imported.efficiencyMode);
+  }
+  if (imported.cardTemplates !== undefined) {
+    metadata = withCardTemplates(
+      metadata,
+      mergeCardTemplates(readCardTemplates(metadata), imported.cardTemplates),
+    );
+  }
+  if (imported.markdownTemplates !== undefined) {
+    metadata = withMarkdownTemplates(
+      metadata,
+      mergeMarkdownTemplates(readMarkdownTemplates(metadata), imported.markdownTemplates),
+    );
   }
   return {
     defaultZoom: imported.defaultZoom ?? current.defaultZoom,
@@ -205,6 +259,63 @@ export function mergeMarkdownColorStyleLibraries(
   return merged;
 }
 
+/** Templates with distinct IDs and names, within the project limit. */
+function isCardTemplateList(value: unknown): value is readonly CardTemplate[] {
+  if (!Array.isArray(value) || value.length > CARD_TEMPLATE_MAX) return false;
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const entry of value) {
+    const template = parseCardTemplate(entry);
+    if (template === undefined) return false;
+    const name = template.name.trim().toLowerCase();
+    if (ids.has(template.id) || names.has(name)) return false;
+    ids.add(template.id);
+    names.add(name);
+  }
+  return true;
+}
+
+/**
+ * Merges imported card templates by normalized name first and stable ID second. A matched
+ * template takes the imported content but keeps the destination ID, so cards already made from it
+ * stay linked; unmatched templates are added. Returns the merged templates.
+ */
+export function mergeCardTemplates(
+  current: readonly CardTemplate[],
+  imported: readonly CardTemplate[],
+): readonly CardTemplate[] {
+  if (!isCardTemplateList(imported)) throw new Error("Imported card templates are invalid");
+  const templates = [...current];
+  const claimed = new Set<string>();
+  for (const entry of imported) {
+    const template = parseCardTemplate(entry)!;
+    const name = template.name.trim().toLowerCase();
+    const nameIndex = templates.findIndex((item) => item.name.trim().toLowerCase() === name);
+    const idIndex = templates.findIndex((item) => item.id === template.id);
+    const targetIndex = nameIndex >= 0 ? nameIndex : idIndex;
+    if (targetIndex < 0) {
+      templates.push(template);
+      claimed.add(template.id);
+      continue;
+    }
+    const target = templates[targetIndex]!;
+    if (claimed.has(target.id)) {
+      throw new Error("Imported card templates have an ambiguous name and ID collision");
+    }
+    claimed.add(target.id);
+    templates[targetIndex] = { ...template, id: target.id };
+  }
+  if (templates.length > CARD_TEMPLATE_MAX) {
+    throw new Error(`A project can have at most ${CARD_TEMPLATE_MAX} card templates`);
+  }
+  // An ID match may take a name another destination template still uses.
+  const names = new Set(templates.map((item) => item.name.trim().toLowerCase()));
+  if (names.size !== templates.length) {
+    throw new Error("Imported card templates would give two templates the same name");
+  }
+  return sortCardTemplates(templates);
+}
+
 function cloneMarkdownStyle(style: MarkdownColorStyle): MarkdownColorStyle {
   return {
     id: style.id,
@@ -227,7 +338,9 @@ function hasExactKeys(
   optional: readonly string[] = [],
 ): boolean {
   const allowed = new Set([...required, ...optional]);
-  return required.every((key) => key in value) && Object.keys(value).every((key) => allowed.has(key));
+  return (
+    required.every((key) => key in value) && Object.keys(value).every((key) => allowed.has(key))
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

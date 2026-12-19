@@ -24,6 +24,11 @@ export function consumeAccessToken(): string | undefined {
 
 export let accessToken = consumeAccessToken();
 
+// Opening a notebook invitation in the current tab may only change the fragment.
+window.addEventListener("hashchange", () => {
+  if (new URLSearchParams(location.hash.slice(1)).has("access_token")) location.reload();
+});
+
 export function clearAccessToken(): void {
   accessToken = undefined;
   try {
