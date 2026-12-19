@@ -168,19 +168,7 @@ An optional first line holds the ordered layer list. Shared templates use the sa
 
 ### Compact canvas records
 
-The host reads both encodings and defaults to writing compact records. When an existing notebook
-has legacy records that can be compacted, the project manager or interactive terminal asks for
-approval before editing. Declining opens the saved notebook locally for browsing and export. LAN
-sharing and offline edit replay resume on a later writable launch. For unattended launches, pass
-`--migrate-canvas` to approve or `--open-canvas-read-only` to view the saved notebook.
-
-Migration covers live and archived pages, shared templates, and the recycle bin. SquillPad saves
-the original canvas files that will change in a sibling `.canvas-backup-*` directory and prints its
-path. The recovery journal finishes an interrupted approved migration on reopening. Existing Git
-commits and deliberately restored snapshots retain their original bytes. Later saves use the
-compact writer.
-
-- Legacy lines have no `v` field. Images, shapes, and boards always use these lines.
+- Unversioned lines have no `v` field. Images, shapes, boards, tags, and unpacked ink use these lines.
 - A Markdown line with `"v":1` omits `source`. Readers derive `markdown/<id>.md` after checking that
   the ID is a valid lowercase UUID.
 - An ink line with `"v":1` stores `points` as padded standard Base64. The payload starts with codec
@@ -188,16 +176,11 @@ compact writer.
   deltas in coordinate thousandths, starting from the origin. The codec accepts 1 to 100,000 points
   with absolute coordinates up to 2⁵⁰ thousandths. Compact v1 ink defaults omitted
   `style.opacity` to `1` and `style.highlighter` to `false`. The writer uses this line only when
-  the codec can preserve every point and the complete UTF-8 line is smaller than the legacy line.
+  the codec can preserve every point and the complete UTF-8 line is smaller than the unpacked line.
 
-Pre-compact hosts and tools reject compact lines, including in historical snapshots that contain
-them. To downgrade the working notebook while retaining later edits, use the current reader on a
-stopped, recovered copy and reserialize each
-canvas with the legacy writer, including shared templates and pages in the recycle bin. Storage
-tools can use `validateCanvasLines` followed by `serializeCanvasJsonLines(canvas, layers, "legacy")`.
-Verify the entire copy before switching hosts. Compact snapshots in Git still require an updated
-reader. Browser clients receive ordinary canvas records through the current host, and the live
-synchronization protocol has its own version.
+Older manifest versions and unversioned Markdown lines are unsupported, including in snapshots.
+A notebook with these records requires a compatible SquillPad version. Browser clients receive
+ordinary canvas records through the host, and live synchronization has its own version.
 
 Host-side runtime synchronization, locks, caches, and sessions live under `.squillpad-runtime/`.
 Browser offline state is kept separately. Multi-file page saves and page moves stage their files

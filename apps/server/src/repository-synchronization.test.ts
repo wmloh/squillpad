@@ -155,10 +155,9 @@ describe("repository synchronization", () => {
       canvas: [record, lineRecord()],
       markdown: { [record.id]: "# {{title}}" },
     });
-    await writeFile(
-      join(fixture.projectRoot, "templates", template.id, "canvas.jsonl"),
-      serializeCanvasJsonLines([record, lineRecord()], undefined, "compact"),
-    );
+    expect(
+      await readFile(join(fixture.projectRoot, "templates", template.id, "canvas.jsonl"), "utf8"),
+    ).toBe(serializeCanvasJsonLines([record, lineRecord()]));
     const service = fixture.service();
     await expect(service.configure(fixture.remoteUrl)).resolves.toMatchObject({
       outcome: "synced",
@@ -623,7 +622,7 @@ describe("repository synchronization", () => {
 
   it("combines independent local and GitHub canvas changes into one published snapshot", async () => {
     const fixture = await createFixture();
-    const service = fixture.service({ canvasRecordEncoding: "compact" });
+    const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
     const hierarchy = new ProjectHierarchyService(fixture.session);
@@ -677,9 +676,7 @@ describe("repository synchronization", () => {
       join(fixture.projectRoot, "sections", section.manifest.id, "pages", page.id, "canvas.jsonl"),
       "utf8",
     );
-    expect(combinedSource).toBe(
-      serializeCanvasJsonLines(combined.canvas, combined.layers, "compact"),
-    );
+    expect(combinedSource).toBe(serializeCanvasJsonLines(combined.canvas, combined.layers));
     expect(combined.canvas.map((record) => record.id)).toEqual([lineId, textId]);
     expect(combined.markdown[textId]).toBe("# GitHub text\n");
     expect((await service.history())[0]?.message).toContain("Combine local and GitHub snapshots");

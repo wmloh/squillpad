@@ -7,7 +7,6 @@ import {
   layerIdOf,
   type CanvasLayer,
   type CanvasRecord,
-  type CanvasRecordEncoding,
   type RepositoryMergeConflict,
 } from "@squillpad/core-model";
 
@@ -25,21 +24,13 @@ export function mergeCanonicalFiles(
   base: ReadonlyMap<string, Buffer>,
   local: ReadonlyMap<string, Buffer>,
   remote: ReadonlyMap<string, Buffer>,
-  encoding: CanvasRecordEncoding = "legacy",
 ): CanonicalMergeResult {
   const conflicts: RepositoryMergeConflict[] = [];
   const files = new Map<string, Buffer>();
   const paths = new Set([...base.keys(), ...local.keys(), ...remote.keys()]);
 
   for (const path of [...paths].sort()) {
-    const merged = mergeFile(
-      path,
-      base.get(path),
-      local.get(path),
-      remote.get(path),
-      conflicts,
-      encoding,
-    );
+    const merged = mergeFile(path, base.get(path), local.get(path), remote.get(path), conflicts);
     if (merged !== undefined) files.set(path, merged);
   }
   return { files, conflicts };
@@ -56,20 +47,13 @@ export function mergeCanonicalFiles(
 export function mergeCanonicalFilesWithGitHubBase(
   local: ReadonlyMap<string, Buffer>,
   remote: ReadonlyMap<string, Buffer>,
-  encoding: CanvasRecordEncoding = "legacy",
 ): CanonicalMergeResult {
   const conflicts: RepositoryMergeConflict[] = [];
   const files = new Map<string, Buffer>();
   const paths = new Set([...local.keys(), ...remote.keys()]);
 
   for (const path of [...paths].sort()) {
-    const merged = mergeGitHubBaseFile(
-      path,
-      local.get(path),
-      remote.get(path),
-      conflicts,
-      encoding,
-    );
+    const merged = mergeGitHubBaseFile(path, local.get(path), remote.get(path), conflicts);
     if (merged !== undefined) files.set(path, merged);
   }
   return { files, conflicts };
@@ -81,11 +65,10 @@ function mergeFile(
   local: Buffer | undefined,
   remote: Buffer | undefined,
   conflicts: RepositoryMergeConflict[],
-  encoding: CanvasRecordEncoding,
 ): Buffer | undefined {
   if (path.endsWith("/canvas.jsonl")) {
     if (base !== undefined && local !== undefined && remote !== undefined) {
-      return mergeCanvas(path, base, local, remote, conflicts, encoding);
+      return mergeCanvas(path, base, local, remote, conflicts);
     }
     if (sameCanvasFile(local, remote, path)) return cloneBytes(local);
     if (sameCanvasFile(local, base, path)) return cloneBytes(remote);
@@ -150,7 +133,6 @@ function mergeCanvas(
   local: Buffer,
   remote: Buffer,
   conflicts: RepositoryMergeConflict[],
-  encoding: CanvasRecordEncoding,
 ): Buffer {
   const basePage = canvasRecords(base, path);
   if (base.equals(local) && base.equals(remote)) return Buffer.from(base);
@@ -179,7 +161,6 @@ function mergeCanvas(
     localPage.layers,
     remotePage.layers,
     conflicts,
-    encoding,
   );
 }
 
@@ -255,14 +236,13 @@ function mergeGitHubBaseFile(
   local: Buffer | undefined,
   remote: Buffer | undefined,
   conflicts: RepositoryMergeConflict[],
-  encoding: CanvasRecordEncoding,
 ): Buffer | undefined {
   if (local === undefined) return cloneBytes(remote);
   if (remote === undefined) return cloneBytes(local);
   if (sameBytes(local, remote)) return cloneBytes(remote);
 
   if (path.endsWith("/canvas.jsonl")) {
-    return mergeGitHubBaseCanvas(path, local, remote, conflicts, encoding);
+    return mergeGitHubBaseCanvas(path, local, remote, conflicts);
   }
   if (path === "notebook.json") {
     return mergeGitHubBaseNotebook(local, remote);
@@ -294,7 +274,6 @@ function mergeGitHubBaseCanvas(
   local: Buffer,
   remote: Buffer,
   conflicts: RepositoryMergeConflict[],
-  encoding: CanvasRecordEncoding,
 ): Buffer {
   const localPage = canvasRecords(local, path);
   const localRecords = localPage.records;
@@ -325,15 +304,7 @@ function mergeGitHubBaseCanvas(
       records.push(remoteRecord);
     }
   }
-  return mergeLayers(
-    path,
-    records,
-    undefined,
-    localPage.layers,
-    remotePage.layers,
-    conflicts,
-    encoding,
-  );
+  return mergeLayers(path, records, undefined, localPage.layers, remotePage.layers, conflicts);
 }
 
 function mergeGitHubBaseNotebook(local: Buffer, remote: Buffer): Buffer {
@@ -388,10 +359,9 @@ function mergeLayers(
   local: readonly CanvasLayer[] | undefined,
   remote: readonly CanvasLayer[] | undefined,
   conflicts: RepositoryMergeConflict[],
-  encoding: CanvasRecordEncoding,
 ) {
   if (!base && !local && !remote) {
-    return Buffer.from(serializeCanvasJsonLines(records, undefined, encoding));
+    return Buffer.from(serializeCanvasJsonLines(records));
   }
   const index = (layers: readonly CanvasLayer[] = DEFAULT_LAYERS) =>
     Object.fromEntries(
@@ -420,7 +390,7 @@ function mergeLayers(
       ? { ...layer, inkReplayTakes }
       : layer,
   );
-  return Buffer.from(serializeCanvasJsonLines(records, layers, encoding));
+  return Buffer.from(serializeCanvasJsonLines(records, layers));
 }
 function canvasRecords(source: Buffer, path: string) {
   const text = source.toString("utf8");

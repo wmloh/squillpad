@@ -23,8 +23,6 @@ import { HostSynchronizationService } from "../src/host-synchronization.js";
 import { canvasBaselineStorage, seedCanvasBaseline } from "./canvas-baseline.js";
 
 const directory = resolve("../../.squillpad-runtime/e2e");
-const canvasRecordEncoding =
-  process.env.SQUILLPAD_CANVAS_FORMAT === "compact" ? "compact" : "legacy";
 const lanAddress = process.env.SQUILLPAD_E2E_LAN_ADDRESS;
 const lanToken = process.env.SQUILLPAD_E2E_LAN_TOKEN;
 if (lanAddress !== undefined && lanToken === undefined) {
@@ -144,7 +142,7 @@ const server = createServer((request, response) => {
     localProjectEvents?.close(false);
     await synchronization.close();
     await session.close();
-    session = await openProject(root, { canvasRecordEncoding });
+    session = await openProject(root);
     host = await createE2eHost();
     response.end("Reopened canonical project");
   })().catch((error: unknown) => {
@@ -183,10 +181,7 @@ async function temporaryProjectRoot(prefix: string): Promise<string> {
 }
 
 async function createE2eProject() {
-  const created = await createProject(root);
-  if (canvasRecordEncoding === "legacy") return created;
-  await created.close();
-  return openProject(root, { canvasRecordEncoding, decideCanvasMigration: () => "migrate" });
+  return createProject(root);
 }
 
 async function createSecuredHost() {
@@ -270,7 +265,6 @@ async function createE2eHost() {
     hierarchy,
     projectId: notebook.projectId,
     projectRoot: session.projectRoot,
-    canvasRecordEncoding,
     sharingEnabled: lanHostingAvailable && sharingEnabled,
     onProjectChange: (domains) => projectEvents.invalidate(domains),
     onHealthChange: (change) => health.invalidate(change),

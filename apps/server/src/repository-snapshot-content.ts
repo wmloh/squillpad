@@ -12,7 +12,6 @@ import {
   validateSectionManifest,
   validateTemplateManifest,
   type CanvasRecord,
-  type CanvasRecordEncoding,
   type NotebookHierarchy,
   type PageManifest,
   type ValidationResult,
@@ -223,7 +222,6 @@ export async function readSnapshotFiles(
 export function applyMergePageOverride(
   files: Map<string, Buffer>,
   override: RepositoryMergePageOverride,
-  encoding?: CanvasRecordEncoding,
 ): void {
   assertId(override.sectionId, "section ID");
   assertId(override.pageId, "page ID");
@@ -257,7 +255,6 @@ export function applyMergePageOverride(
     override.sectionId,
     override.pageId,
     content.data,
-    encoding,
   )) {
     files.set(path, Buffer.from(contents, "utf8"));
   }

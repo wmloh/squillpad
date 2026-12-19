@@ -136,7 +136,6 @@ export type { ProjectPresenceMember } from "./app-types";
 export function requiresProfileAuthentication(
   status: AuthenticationStatusResponse | undefined,
 ): boolean {
-  if (status?.readOnly === true) return !status.authenticated || !status.hostAuthorized;
   return (
     status !== undefined &&
     (!status.authenticated || (status.hostAuthorized && status.username === undefined))
@@ -420,7 +419,6 @@ export function App() {
   const [pictureInPictures, setPictureInPictures] = useState<readonly PictureInPictureView[]>([]);
   const [lanSharingEnabled, setLanSharingEnabled] = useState<boolean>();
   const [synchronizationGeneration, setSynchronizationGeneration] = useState<string>();
-  const [canvasMigrationReadOnly, setCanvasMigrationReadOnly] = useState(false);
   const projectSettingsImportRef = useRef<HTMLInputElement>(null);
   const hostSessionRef = useRef(false);
   const clientHostingStoppedRef = useRef(false);
@@ -432,12 +430,10 @@ export function App() {
   clientHostingStoppedRef.current = clientHostingStopped;
   canvasFullscreenRef.current = canvasFullscreen;
   canvasFullscreenPhaseRef.current = canvasFullscreenPhase;
-  const clientReadOnly =
-    canvasMigrationReadOnly ||
-    isClientReadOnly({
-      hostDisconnected: clientHostDisconnected,
-      hostStopped: clientHostingStopped,
-    });
+  const clientReadOnly = isClientReadOnly({
+    hostDisconnected: clientHostDisconnected,
+    hostStopped: clientHostingStopped,
+  });
   clientReadOnlyRef.current = clientReadOnly;
   const handleMarkdownEditingChange = useCallback((editing: boolean) => {
     markdownEditingRef.current = editing;
@@ -885,7 +881,6 @@ export function App() {
           return undefined;
         }
         setAuthenticationRequired(false);
-        setCanvasMigrationReadOnly(status?.readOnly === true);
         setHostSession(isHostSession(status));
         openProfileSession(status);
         return Promise.all([
@@ -1502,7 +1497,6 @@ export function App() {
         onStopHosting={() => void stopHosting()}
         onSyncNowBeforeStopping={syncNowBeforeStopping}
         error={error}
-        canvasMigrationReadOnly={canvasMigrationReadOnly}
         onDismissError={() => setError(undefined)}
         clientHostingStopped={clientHostingStopped}
         hostStoppedNotificationOpen={hostStoppedNotificationOpen}

@@ -66,7 +66,6 @@ export interface SynchronizationStatusResponse {
 
 export interface AuthenticationStatusResponse {
   readonly authenticated: boolean;
-  readonly readOnly?: boolean;
   readonly canRegister?: boolean;
   readonly hostAuthorized: boolean;
   readonly passwordsRequired?: boolean;

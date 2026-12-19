@@ -1,7 +1,6 @@
 import {
   markdownSourceIds,
   serializeCanvasJsonLines,
-  type CanvasRecordEncoding,
   validateCanvasContent,
   type CanvasRecord,
   type CanvasLayer,
@@ -15,7 +14,6 @@ import type { CanonicalFileObservation } from "./canonical-file-observation.js";
 
 /** Exact text, its SHA-256 digest and source IDs from the last successfully saved canvas. */
 export interface SavedCanvasRevision {
-  readonly encoding: CanvasRecordEncoding;
   readonly contents: string;
   readonly digest: string;
   readonly sourceIds: readonly string[];
@@ -26,7 +24,7 @@ export interface SavedCanvasRevision {
 /** Optional revision-scoped inputs for saves from an open live room. */
 export interface CanonicalPageSaveOptions {
   readonly previousCanvas?: SavedCanvasRevision | undefined;
-  readonly serializeRecord?: Parameters<typeof serializeCanvasJsonLines>[3];
+  readonly serializeRecord?: Parameters<typeof serializeCanvasJsonLines>[2];
   readonly observedFile: (path: string) => CanonicalFileObservation | undefined;
   readonly onPlan: (
     changes: readonly {
@@ -128,7 +126,6 @@ export function serializePageContentFiles(
   sectionId: string,
   pageId: string,
   content: StoredPageContent,
-  encoding?: CanvasRecordEncoding,
 ): ReadonlyMap<string, string> {
   const files = new Map<string, string>();
   for (const objectId of markdownRecordIds(content.canvas)) {
@@ -139,7 +136,7 @@ export function serializePageContentFiles(
   }
   files.set(
     canvasPath(sectionId, pageId),
-    serializeCanvasJsonLines(content.canvas, content.layers, encoding),
+    serializeCanvasJsonLines(content.canvas, content.layers),
   );
   return files;
 }
@@ -147,13 +144,12 @@ export function serializePageContentFiles(
 /** Serializes validated content to paths relative to its own directory, as templates store it. */
 export function serializeStoredContentFiles(
   content: StoredPageContent,
-  encoding?: CanvasRecordEncoding,
 ): ReadonlyMap<string, string> {
   const files = new Map<string, string>();
   for (const objectId of markdownRecordIds(content.canvas)) {
     files.set(`markdown/${objectId}.md`, canonicalMarkdown(content.markdown[objectId] as string));
   }
-  files.set("canvas.jsonl", serializeCanvasJsonLines(content.canvas, content.layers, encoding));
+  files.set("canvas.jsonl", serializeCanvasJsonLines(content.canvas, content.layers));
   return files;
 }
 

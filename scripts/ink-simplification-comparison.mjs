@@ -318,7 +318,7 @@ try {
       strokes.push({
         name: fixture.name,
         points: candidate.points.length,
-        canonicalBytes: measureCanonicalCanvasRecordBytes([candidate], "compact")[candidate.id],
+        canonicalBytes: measureCanonicalCanvasRecordBytes([candidate])[candidate.id],
         updateBytes: updateBytes[index],
         centerlineMax,
         boundsEdgeMax: Math.max(

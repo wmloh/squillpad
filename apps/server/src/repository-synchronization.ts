@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { groupPageLineChanges } from "@squillpad/core-model";
 import type {
-  CanvasRecordEncoding,
   HistoricalSnapshot,
   NotebookHierarchy,
   RepositoryAffectedPage,
@@ -59,7 +58,6 @@ const SYNC_BRANCH_KEY = "squillpad.syncBranch";
 
 export interface RepositorySynchronizationOptions {
   readonly projectRoot: string;
-  readonly canvasRecordEncoding?: CanvasRecordEncoding;
   readonly flushCanonical: () => Promise<void>;
   readonly flushProfileSettings?: () => Promise<void>;
   readonly cleanupOrphanImageAssets: () => Promise<unknown>;
@@ -448,7 +446,7 @@ export class RepositorySynchronizationService {
           [...candidate.files].map(([path, contents]) => [path, Buffer.from(contents)] as const),
         );
         for (const override of pageOverrides) {
-          applyMergePageOverride(files, override, this.#options.canvasRecordEncoding);
+          applyMergePageOverride(files, override);
         }
         const tree = await this.#git.writeTree(files);
         const selected = await loadSnapshotHierarchy(this.#git, tree);
@@ -790,16 +788,11 @@ export class RepositorySynchronizationService {
     ]);
     const merged =
       commonBase === undefined
-        ? mergeCanonicalFilesWithGitHubBase(
-            localFiles,
-            remoteFiles,
-            this.#options.canvasRecordEncoding,
-          )
+        ? mergeCanonicalFilesWithGitHubBase(localFiles, remoteFiles)
         : mergeCanonicalFiles(
             await readSnapshotFiles(this.#git, commonBase),
             localFiles,
             remoteFiles,
-            this.#options.canvasRecordEncoding,
           );
     const tree = await this.#git.writeTree(merged.files);
     let hierarchy: NotebookHierarchy | undefined;

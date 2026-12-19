@@ -6,16 +6,10 @@ import {
   STARTER_TEMPLATES,
   type CanvasLayer,
   type CanvasRecord,
-  type CanvasRecordEncoding,
 } from "@squillpad/core-model";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  ProjectHierarchyService,
-  createProject,
-  openProject,
-  validatePageContent,
-} from "./index.js";
+import { ProjectHierarchyService, createProject, validatePageContent } from "./index.js";
 import { removeTemporaryDirectories, temporaryProjectRoot } from "./test-support.js";
 
 const NOTE_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -25,13 +19,9 @@ const IMAGE_BYTES = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 7]);
 
 afterEach(removeTemporaryDirectories);
 
-async function setup(encoding?: CanvasRecordEncoding) {
+async function setup() {
   const projectRoot = await temporaryProjectRoot("squillpad-templates-");
-  let session = await createProject(projectRoot, { starterPageTitle: "Source" });
-  if (encoding !== undefined) {
-    await session.close();
-    session = await openProject(projectRoot, { canvasRecordEncoding: encoding });
-  }
+  const session = await createProject(projectRoot, { starterPageTitle: "Source" });
   const hierarchy = new ProjectHierarchyService(session);
   const initial = await hierarchy.load();
   const sectionId = initial.sections[0]!.manifest.id;
@@ -69,7 +59,7 @@ async function setup(encoding?: CanvasRecordEncoding) {
 describe("project templates", () => {
   it("stores a template with its Markdown and copied assets, then lists, renames and deletes it", async () => {
     const { projectRoot, session, hierarchy, sectionId, pageId, asset, layers, canvas, markdown } =
-      await setup("compact");
+      await setup();
     const manifest = await hierarchy.templates.save({
       name: "  Weekly   review ",
       scope: "page",

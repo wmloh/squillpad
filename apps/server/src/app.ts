@@ -67,10 +67,7 @@ export function createHostServer(options: HostServerOptions = {}): Server {
             _credential: string | undefined,
             request: IncomingMessage,
             websocket: boolean,
-          ) =>
-            options.readOnly === true
-              ? options.authentication!.isHostRequest(request, websocket)
-              : options.authentication!.acceptsRequest(request, websocket),
+          ) => options.authentication!.acceptsRequest(request, websocket),
         }),
   });
   const context: HostRouteContext = { options, loginAttempts: new Map() };
@@ -176,15 +173,6 @@ function admitRoute(
   response: ServerResponse,
   options: HostServerOptions,
 ): boolean {
-  if (
-    options.readOnly === true &&
-    request.method !== "GET" &&
-    request.method !== "HEAD" &&
-    route !== stopHostRoute
-  ) {
-    sendJson(response, 403, { error: "This notebook is open read-only pending canvas migration" });
-    return false;
-  }
   if (
     options.repositorySynchronization?.mutationActive === true &&
     route.pausedDuringSnapshot?.(request.url ?? "") === true

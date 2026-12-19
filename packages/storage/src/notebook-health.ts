@@ -35,7 +35,6 @@ const RECOVERY_JOURNAL_GRACE_MS = 60 * 1000;
 const OPERATION_DIRECTORY_PATTERN =
   /^\d{13}-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const OPERATION_LABELS: Readonly<Record<string, string>> = {
-  "canvas-migration": "canvas migration",
   "page-save": "page save",
   "page-move": "page move",
   "trash-move": "move to the recycle bin",

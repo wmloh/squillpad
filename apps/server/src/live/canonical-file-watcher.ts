@@ -2,7 +2,6 @@ import { watch, type FSWatcher } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { CanvasRecordEncoding } from "@squillpad/core-model";
 import {
   contentDigest,
   observeCanonicalFile,
@@ -41,7 +40,6 @@ export interface CanonicalRescan {
 
 export interface CanonicalFileWatcherOptions {
   readonly projectRoot: string;
-  readonly canvasRecordEncoding: CanvasRecordEncoding;
   readonly rescanDelayMs: number;
   /** Whether events still matter; the owner stops reacting before it closes the watcher. */
   readonly isActive: () => boolean;
@@ -142,9 +140,7 @@ export class CanonicalFileWatcher {
     content: SynchronizedPageContent,
     previous: SynchronizedPageContent,
   ): CanonicalFileMap {
-    return this.#expectFiles(
-      expectedPageFiles(sectionId, pageId, content, previous, this.#options.canvasRecordEncoding),
-    );
+    return this.#expectFiles(expectedPageFiles(sectionId, pageId, content, previous));
   }
 
   observedFile(path: string): CanonicalFileObservation | undefined {
@@ -312,18 +308,12 @@ function expectedPageFiles(
   pageId: string,
   content: SynchronizedPageContent,
   previous: SynchronizedPageContent,
-  encoding: CanvasRecordEncoding,
 ): CanonicalFileMap {
   const files: CanonicalFileMap = new Map();
   const valid = validatePageContent(content);
   // Storage rejects invalid content before writing, so it produces no file changes to expect.
   if (!valid.success) return files;
-  for (const [path, contents] of serializePageContentFiles(
-    sectionId,
-    pageId,
-    valid.data,
-    encoding,
-  )) {
+  for (const [path, contents] of serializePageContentFiles(sectionId, pageId, valid.data)) {
     files.set(path, presentFileState(contentDigest(contents)));
   }
   for (const objectId of Object.keys(previous.markdown)) {

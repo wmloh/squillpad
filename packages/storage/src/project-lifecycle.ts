@@ -20,14 +20,12 @@ import {
   CANONICAL_SCHEMA_VERSION,
   serializeCanonicalJson,
   validateCanvasLines,
-  type CanvasRecordEncoding,
   validateNotebookManifest,
   validatePageManifest,
   validateProfileSettingsRecord,
   validateSectionManifest,
   withLanHostingEnabled,
   withPasswordsRequired,
-  type CanonicalMigrationRegistry,
   type CanvasRecord,
   type NotebookHealthReport,
   type NotebookManifest,
@@ -89,8 +87,6 @@ export type ProjectLifecycleErrorCode =
   | "project-locked"
   | "session-closed"
   | "target-not-empty"
-  | "canvas-migration-required"
-  | "read-only"
   | "unsupported-schema";
 
 /** Actionable failure raised while creating, opening, or closing a project. */
@@ -117,28 +113,6 @@ export interface CreateProjectOptions {
   readonly lanHostingEnabled?: boolean;
 }
 
-export interface OpenProjectOptions {
-  readonly migrations?: CanonicalMigrationRegistry;
-  readonly canvasRecordEncoding?: CanvasRecordEncoding;
-  readonly readOnly?: boolean;
-  readonly decideCanvasMigration?: (
-    affectedFiles: number,
-  ) => "migrate" | "read-only" | Promise<"migrate" | "read-only">;
-}
-
-export class CanvasMigrationRequiredError extends ProjectLifecycleError {
-  constructor(
-    filePath: string,
-    readonly affectedFiles: number,
-  ) {
-    super(
-      "canvas-migration-required",
-      "Canvas migration requires approval before editing.",
-      filePath,
-    );
-  }
-}
-
 interface LockRecord {
   readonly createdAt: string;
   readonly hostname: string;
@@ -160,13 +134,7 @@ export class ProjectSession implements ProjectStorage {
   #state: "open" | "closing" | "closed" = "open";
   #closePromise: Promise<void> | undefined;
 
-  constructor(
-    projectRoot: string,
-    storage: FileSystemProjectStorage,
-    lock: HeldLock,
-    readonly readOnly = false,
-    readonly canvasBackupDirectory?: string,
-  ) {
+  constructor(projectRoot: string, storage: FileSystemProjectStorage, lock: HeldLock) {
     this.projectRoot = projectRoot;
     this.#storage = storage;
     this.#lock = lock;
@@ -322,13 +290,13 @@ export class ProjectSession implements ProjectStorage {
 
   /** Removes only disposable synchronization history while preserving the project lock. */
   cleanupRuntimeCache(): Promise<RuntimeCacheCleanupResult> {
-    this.#assertWritable();
+    this.#assertOpen();
     return cleanupProjectRuntimeCache(this.projectRoot);
   }
 
   /** Removes verified unreferenced page-local image assets across the project. */
   cleanupOrphanImageAssets(options?: OrphanImageCleanupOptions): Promise<OrphanAssetCleanupResult> {
-    this.#assertWritable();
+    this.#assertOpen();
     return cleanupProjectOrphanImageAssets(this.projectRoot, options);
   }
 
@@ -370,19 +338,8 @@ export class ProjectSession implements ProjectStorage {
     }
   }
 
-  #assertWritable(): void {
-    this.#assertOpen();
-    if (this.readOnly) {
-      throw new ProjectLifecycleError(
-        "read-only",
-        "This project is open read-only.",
-        this.projectRoot,
-      );
-    }
-  }
-
   #trackWrite<T>(operation: () => Promise<T>): Promise<T> {
-    this.#assertWritable();
+    this.#assertOpen();
     const pending = operation();
     this.#pendingWrites.add(pending);
     void pending.then(
@@ -465,46 +422,24 @@ async function initializeGitRepository(root: string): Promise<void> {
 }
 
 /** Opens and fully validates a project before exposing a locked writable session. */
-export async function openProject(
-  projectRoot: string,
-  options: OpenProjectOptions = {},
-): Promise<ProjectSession> {
+export async function openProject(projectRoot: string): Promise<ProjectSession> {
   const root = validateAbsoluteRoot(projectRoot);
   await assertExistingProjectRoot(root);
   const lock = await acquireLock(root);
-  const storage = new FileSystemProjectStorage(root, options.migrations, {
-    ...(options.canvasRecordEncoding === undefined
-      ? {}
-      : { canvasRecordEncoding: options.canvasRecordEncoding }),
-  });
+  const storage = new FileSystemProjectStorage(root);
   try {
     // Journaled operations reference staged data that temporary-file cleanup must not see first.
     await recoverInterruptedOperations(root);
     await recoverInterruptedWrites(root);
-    const notebook = await validateProject(storage);
-    if (options.readOnly === true) return new ProjectSession(root, storage, lock, true);
-    const migration =
-      options.canvasRecordEncoding === "compact"
-        ? await storage.planCanvasMigration(notebook)
-        : undefined;
-    if (migration === undefined) return new ProjectSession(root, storage, lock);
-
-    if (migration.changes.length > 0) {
-      const decision = await options.decideCanvasMigration?.(migration.changes.length);
-      if (decision === "read-only") return new ProjectSession(root, storage, lock, true);
-      if (decision !== "migrate") {
-        throw new CanvasMigrationRequiredError(root, migration.changes.length);
-      }
-    }
-    const backupDirectory = await storage.applyCanvasMigration(migration);
-    return new ProjectSession(root, storage, lock, false, backupDirectory);
+    await validateProject(storage);
+    return new ProjectSession(root, storage, lock);
   } catch (error) {
     await releaseLock(lock).catch(() => undefined);
     throw lifecycleError(error, root, "open the project");
   }
 }
 
-async function validateProject(storage: FileSystemProjectStorage): Promise<NotebookManifest> {
+async function validateProject(storage: FileSystemProjectStorage): Promise<void> {
   const notebook = await storage.loadNotebook();
   const pageIds = new Set<string>();
   for (const sectionId of notebook.sectionIds) {
@@ -520,7 +455,6 @@ async function validateProject(storage: FileSystemProjectStorage): Promise<Noteb
       await storage.loadPage(sectionId, pageId);
     }
   }
-  return notebook;
 }
 
 async function prepareEmptyProjectRoot(root: string): Promise<void> {
@@ -907,11 +841,13 @@ function lifecycleError(
   }
   if (error instanceof CanonicalStorageError) {
     const unsupported = error.message.startsWith("Unsupported ");
+    const issue = error.issues[0];
+    const reason = issue === undefined ? error.message : `${error.message}: ${issue.message}`;
     return new ProjectLifecycleError(
       unsupported ? "unsupported-schema" : "malformed-project",
       unsupported
         ? `${error.message}. Upgrade SquillPad or open the project with a compatible version.`
-        : `${error.message}. Repair the referenced canonical file and try again.`,
+        : `${reason}. Repair the referenced canonical file and try again.`,
       error.filePath,
       error,
     );

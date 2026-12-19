@@ -62,7 +62,7 @@ apps/:
 packages/:
   core-model/:
     src/:
-      "{index,canonical-format,hierarchy}.ts": Shared canonical records and hierarchy
+      "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer headers, and hierarchy
       todo.ts: Personal task records, lifecycle commands and calendar clearing
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
@@ -85,9 +85,9 @@ packages/:
   storage/:
     src/:
       index.ts: Public storage exports
-      filesystem-storage.ts: Canonical file reads and atomic or journaled writes
+      filesystem-storage.ts: Current canonical file reads and atomic or journaled writes
       "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
-      project-lifecycle.ts: Project creation, sessions, locking, and recovery
+      project-lifecycle.ts: Project creation, writable sessions, locking, and save recovery
       hierarchy.ts: Cached hierarchy manifests and section and page operations, including templates and recycle bin
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves

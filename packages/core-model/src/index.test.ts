@@ -121,11 +121,9 @@ describe("canvas records", () => {
     asset: `assets/${"a".repeat(64)}.png`,
   };
 
-  it("reads legacy records as default and validates layer headers and membership", () => {
-    expect(validateCanvasLines([markdown])).toEqual({
-      success: true,
-      data: { canvas: [markdown] },
-    });
+  it("reads unversioned records and default layers and validates layer headers and membership", () => {
+    expect(validateCanvasLines([markdown]).success).toBe(false);
+    expect(validateCanvasLines([shape])).toEqual({ success: true, data: { canvas: [shape] } });
     expect(layerIdOf(markdown)).toBe(DEFAULT_LAYER.id);
     const layer = { ...DEFAULT_LAYER, id: SECTION_ID, name: "Notes", order: 1 };
     const layers = [DEFAULT_LAYER, layer];
@@ -162,7 +160,7 @@ describe("canvas records", () => {
     expect(validateCanvasRecord({ ...ink, textGroupId: SECTION_ID }).success).toBe(false);
   });
 
-  it("writes smaller versioned lines, preserving nonzero ink starts and the legacy fallback", () => {
+  it("writes smaller versioned lines, preserving nonzero ink starts and the unpacked fallback", () => {
     const longInk = {
       ...ink,
       points: Array.from({ length: 100 }, (_, i) => [-20 + i / 10, -0.125] as const),
@@ -177,7 +175,7 @@ describe("canvas records", () => {
     };
     const records = [image, shape, markdown, longInk, tap];
     const layers = [DEFAULT_LAYER];
-    const compact = serializeCanvasJsonLines(records, layers, "compact");
+    const compact = serializeCanvasJsonLines(records, layers);
     const lines = compact
       .trimEnd()
       .split("\n")
@@ -199,27 +197,33 @@ describe("canvas records", () => {
       success: true,
       data: { canvas: [...records].reverse(), layers },
     });
-    expect(compact).toBe(serializeCanvasJsonLines([...records].reverse(), layers, "compact"));
-    const bytes = measureCanonicalCanvasRecordBytes(records, "compact");
-    const legacyBytes = measureCanonicalCanvasRecordBytes(records);
-    expect(bytes[INK_ID]).toBeLessThan(legacyBytes[INK_ID]! * 0.7);
-    expect(bytes[MARKDOWN_ID]).toBeLessThan(legacyBytes[MARKDOWN_ID]!);
-    expect(bytes[PROJECT_ID]).toBe(legacyBytes[PROJECT_ID]);
-    expect(measureCanonicalCanvasBytes(records, layers, "compact")).toBe(
+    expect(compact).toBe(serializeCanvasJsonLines([...records].reverse(), layers));
+    const bytes = measureCanonicalCanvasRecordBytes(records);
+    const unpackedBytes = Object.fromEntries(
+      records.map((record) => [
+        record.id,
+        new TextEncoder().encode(JSON.stringify(record) + "\n").byteLength,
+      ]),
+    );
+    expect(bytes[INK_ID]).toBeLessThan(unpackedBytes[INK_ID]! * 0.7);
+    expect(bytes[MARKDOWN_ID]).toBeLessThan(unpackedBytes[MARKDOWN_ID]!);
+    expect(bytes[PROJECT_ID]).toBe(unpackedBytes[PROJECT_ID]);
+    expect(measureCanonicalCanvasBytes(records, layers)).toBe(
       new TextEncoder().encode(compact).byteLength,
     );
-    expect(measureCanonicalCanvasBytes(records, layers, "compact")).toBe(
+    expect(measureCanonicalCanvasBytes(records, layers)).toBe(
       Object.values(bytes).reduce((sum, length) => sum + length, 0) +
         measureCanonicalCanvasBytes([], layers),
     );
     const outOfRange = { ...ink, points: [[2 ** 41, 0] as const] };
-    expect(serializeCanvasJsonLines([outOfRange], undefined, "compact")).toBe(
-      serializeCanvasJsonLines([outOfRange]),
-    );
+    const unpacked = JSON.parse(serializeCanvasJsonLines([outOfRange])) as unknown;
+    expect(unpacked).toEqual(outOfRange);
+    expect(validateCanvasLines([unpacked])).toEqual({
+      success: true,
+      data: { canvas: [outOfRange] },
+    });
     const highlighter = { ...longInk, style: tap.style };
-    const encoded = JSON.parse(
-      serializeCanvasJsonLines([highlighter], undefined, "compact"),
-    ) as unknown;
+    const encoded = JSON.parse(serializeCanvasJsonLines([highlighter])) as unknown;
     expect(encoded).toMatchObject({ v: 1, style: tap.style });
     expect(validateCanvasLines([encoded])).toEqual({
       success: true,

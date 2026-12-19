@@ -401,9 +401,9 @@ process.exit(3);`);
   assert.equal(result.output, "");
 });
 
-test("returns the migration prompt after the host releases its project lock", async () => {
+test("reports a failed launch when no host URL is announced", async () => {
   const launch = simulateLauncher('console.log("SquillPad canvas migration required: 4");');
-  assert.deepEqual(await launch.hostUrlReady, { migrationFiles: 4 });
+  await assert.rejects(launch.hostUrlReady, /did not report its authorized host URL/);
   assert.equal((await launch.command).code, 0);
 });
 

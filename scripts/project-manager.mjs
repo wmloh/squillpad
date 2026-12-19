@@ -384,7 +384,7 @@ function parseHostAnnouncement(line) {
 
 /**
  * Runs a project launcher, forwarding its output, and resolves `hostUrlReady`
- * with a complete host announcement or a migration request after host exit.
+ * with a complete host announcement.
  * Keeps only a bounded output tail for failures.
  */
 export function startProjectLauncher(command, args, options = {}) {
@@ -392,7 +392,6 @@ export function startProjectLauncher(command, args, options = {}) {
   const stderr = options.stderr ?? process.stderr;
   const diagnostics = createTextTail(launcherDiagnosticLimit);
   let hostUrl;
-  let migrationFiles;
   let exited = false;
   let resolveHostUrl;
   let rejectHostUrl;
@@ -405,11 +404,6 @@ export function startProjectLauncher(command, args, options = {}) {
     diagnostics.append(`${line}${truncated ? "…" : ""}\n`);
     // An unterminated final line may be cut short, and its host is gone.
     if (truncated || exited) return;
-    const migration = /^SquillPad canvas migration required: ([1-9]\d*)$/.exec(line.trimEnd());
-    if (migration !== null) {
-      migrationFiles = Number(migration[1]);
-      return;
-    }
     const url = parseHostAnnouncement(line);
     if (url === undefined) return;
     hostUrl = url;
@@ -425,7 +419,6 @@ export function startProjectLauncher(command, args, options = {}) {
     env: {
       ...process.env,
       SQUILLPAD_OPEN_BROWSER: "0",
-      SQUILLPAD_CANVAS_LAUNCHER: "1",
       ...options.env,
     },
     outputLimit: 0,
@@ -433,15 +426,10 @@ export function startProjectLauncher(command, args, options = {}) {
     onStderr: forward(stderr, framers[1]),
   });
   result
-    .then(({ code }) => {
+    .then(() => {
       exited = true;
       for (const framer of framers) framer.end();
       if (hostUrl !== undefined) return;
-      if (code === 0 && Number.isSafeInteger(migrationFiles)) {
-        diagnostics.clear();
-        resolveHostUrl({ migrationFiles });
-        return;
-      }
       const details = redactCredentials(diagnostics.toString().trim());
       diagnostics.clear();
       rejectHostUrl(
@@ -567,13 +555,6 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         const body = await readJson(request);
         if (body === null || typeof body.id !== "string")
           throw new Error("Project id is required.");
-        if (
-          body.canvasMigration !== undefined &&
-          body.canvasMigration !== "migrate" &&
-          body.canvasMigration !== "read-only"
-        ) {
-          throw new Error("Invalid canvas migration choice.");
-        }
         const projects = await listProjects();
         const project = projects.find((candidate) => candidate.id === body.id);
         if (project === undefined) throw new Error("Project launcher was not found.");
@@ -585,18 +566,10 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         const launch = startProjectLauncher(join(launcherDirectory, `${project.id}.sh`), [
           "--port",
           String(launchPort.port),
-          ...(body.canvasMigration === "migrate" ? ["--migrate-canvas"] : []),
-          ...(body.canvasMigration === "read-only" ? ["--open-canvas-read-only"] : []),
         ]);
         pendingLaunch = { project, launchPort, command: launch.command };
         try {
           const hostUrl = await launch.hostUrlReady;
-          if (typeof hostUrl !== "string") {
-            pendingLaunch = undefined;
-            handoffStarted = false;
-            sendJson(response, 200, hostUrl);
-            return;
-          }
           sendJson(response, 202, {
             project: project.name,
             ...launchPort,

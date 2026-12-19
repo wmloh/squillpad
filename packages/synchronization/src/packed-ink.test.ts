@@ -101,10 +101,10 @@ describe("packed live ink", () => {
     expect(observed.read()).toEqual(content);
     expect(materializePageDocument(left)).toEqual(content);
     expect(materializePageDocument(right)).toEqual(content);
-    const lines = serializeCanvasJsonLines(content.canvas, content.layers, "compact")
+    const lines = serializeCanvasJsonLines(content.canvas, content.layers)
       .trimEnd()
       .split("\n")
-      .map((line) => JSON.parse(line));
+      .map((line) => JSON.parse(line) as unknown);
     expect(validateCanvasLines(lines)).toEqual({
       success: true,
       data: { canvas: content.canvas, layers: content.layers },

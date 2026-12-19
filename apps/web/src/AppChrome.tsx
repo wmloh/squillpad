@@ -51,7 +51,6 @@ export interface AppChromeProps {
   readonly lanSharingEnabled: boolean | undefined;
   readonly hostSession: boolean;
   readonly clientReadOnly: boolean;
-  readonly canvasMigrationReadOnly?: boolean;
   readonly saveCurrentPage: (pageId: string) => Promise<void> | void;
   readonly lanSharingRef: RefObject<HTMLDetailsElement | null>;
   readonly sharingRevision?: number | undefined;
@@ -111,7 +110,6 @@ export function AppChrome({
   lanSharingEnabled,
   hostSession,
   clientReadOnly,
-  canvasMigrationReadOnly,
   saveCurrentPage,
   lanSharingRef,
   sharingRevision,
@@ -217,7 +215,7 @@ export function AppChrome({
                 </div>
               </>
             )}
-            {hostSession && !canvasMigrationReadOnly && (
+            {hostSession && (
               <LanSharing
                 detailsRef={lanSharingRef}
                 host
@@ -258,28 +256,21 @@ export function AppChrome({
             <HostStopControl
               detailsRef={hostStopRef}
               onStopHosting={onStopHosting}
-              onSyncNow={canvasMigrationReadOnly ? undefined : onSyncNowBeforeStopping}
+              onSyncNow={onSyncNowBeforeStopping}
               stopping={stoppingHost}
               theme={theme}
             />
           )}
         </div>
       </header>
-      {(error !== undefined || canvasMigrationReadOnly) && (
+      {error !== undefined && (
         <aside className="notification-area" aria-label="Notifications" aria-live="polite">
-          {canvasMigrationReadOnly && (
-            <div className="error-banner" role="status">
-              Notebook opened read-only. Reopen and approve canvas migration to edit.
-            </div>
-          )}
-          {error !== undefined && (
-            <div className="error-banner" role="alert">
-              <span>{error}</span>
-              <button type="button" aria-label="Dismiss notification" onClick={onDismissError}>
-                Dismiss
-              </button>
-            </div>
-          )}
+          <div className="error-banner" role="alert">
+            <span>{error}</span>
+            <button type="button" aria-label="Dismiss notification" onClick={onDismissError}>
+              Dismiss
+            </button>
+          </div>
         </aside>
       )}
       {clientHostingStopped && hostStoppedNotificationOpen && (

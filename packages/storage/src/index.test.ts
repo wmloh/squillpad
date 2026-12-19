@@ -42,7 +42,6 @@ import {
   orderedBoardColumns,
   setBoardCardDetail,
   type CanvasRecord,
-  type CanvasRecordEncoding,
   type NotebookHierarchy,
   type NotebookManifest,
   type SectionManifest,
@@ -55,7 +54,6 @@ import {
   cleanupOrphanImageAssets,
   cleanupRuntimeCache,
   FileSystemProjectStorage,
-  migrateCanonicalDocument,
   ProjectHierarchyService,
   ProjectLifecycleError,
   createProject,
@@ -335,7 +333,7 @@ describe("filesystem canonical persistence", () => {
 
   it("materializes page content incrementally without rewriting unrelated Markdown", async () => {
     const writes: string[] = [];
-    storage = new FileSystemProjectStorage(projectRoot, [], {
+    storage = new FileSystemProjectStorage(projectRoot, {
       beforeAtomicWrite: (relativePath) => {
         writes.push(relativePath);
       },
@@ -361,7 +359,7 @@ describe("filesystem canonical persistence", () => {
   it("preserves a file edited externally after an atomic save planned its replacement", async () => {
     await storage.savePage(SECTION_ID, page);
     const path = `sections/${SECTION_ID}/pages/${PAGE_ID}/markdown/${MARKDOWN_ID}.md`;
-    const racingStorage = new FileSystemProjectStorage(projectRoot, [], {
+    const racingStorage = new FileSystemProjectStorage(projectRoot, {
       beforeAtomicWrite: async (relativePath) => {
         if (relativePath === path) await writeFile(join(projectRoot, path), "external");
       },
@@ -458,7 +456,7 @@ describe("filesystem canonical persistence", () => {
     expect(await readFile(markdownFile, "utf8")).toBe(canonicalMarkdown(markdown[MARKDOWN_ID]));
 
     await observe();
-    const racing = new FileSystemProjectStorage(projectRoot, [], {
+    const racing = new FileSystemProjectStorage(projectRoot, {
       beforeAtomicWrite: async (path) => {
         if (path.endsWith("canvas.jsonl")) await writeFile(canvasFile, "external\n");
       },
@@ -484,20 +482,9 @@ describe("filesystem canonical persistence", () => {
     });
     await writeFile(join(projectRoot, "notebook.json"), oldSource, "utf8");
     await expect(new FileSystemProjectStorage(projectRoot).loadNotebook()).rejects.toThrow(
-      "No unambiguous notebook migration",
+      "Unsupported notebook schema version",
     );
     expect(await readFile(join(projectRoot, "notebook.json"), "utf8")).toBe(oldSource);
-  });
-
-  it("rejects ambiguous, skipped, and future schema migrations", () => {
-    expect(() =>
-      migrateCanonicalDocument("notebook", { schemaVersion: 0 }, [
-        { documentKind: "notebook", fromVersion: 0, toVersion: 2, migrate: (value) => value },
-      ]),
-    ).toThrow("No unambiguous notebook migration");
-    expect(() =>
-      migrateCanonicalDocument("notebook", { schemaVersion: CANONICAL_SCHEMA_VERSION + 1 }, []),
-    ).toThrow("Unsupported notebook schema version");
   });
 
   it("rejects malformed records without rewriting their source", async () => {
@@ -550,7 +537,7 @@ describe("filesystem canonical persistence", () => {
   it("keeps the previous canvas readable when writing a new Markdown source fails", async () => {
     const storage = new FileSystemProjectStorage(projectRoot);
     await storage.savePage(SECTION_ID, { ...page, canvas: [], markdown: {} });
-    const failing = new FileSystemProjectStorage(projectRoot, [], {
+    const failing = new FileSystemProjectStorage(projectRoot, {
       beforeAtomicWrite: (path) => {
         if (path.endsWith(".md")) throw new Error("injected Markdown failure");
       },
@@ -579,119 +566,6 @@ describe("project lifecycle", () => {
   beforeEach(async () => {
     parentDirectory = await temporaryDirectory("squillpad-lifecycle-");
     projectRoot = join(parentDirectory, "project");
-  });
-
-  it("asks before migration and backs up every changed canvas in the working notebook", async () => {
-    const session = await createProject(projectRoot);
-    const hierarchy = new ProjectHierarchyService(session);
-    const { sections } = await hierarchy.load();
-    const sectionId = sections[0]!.manifest.id;
-    const pageId = sections[0]!.pages[0]!.id;
-    const markdown = { [markdownRecord.id]: "Preserve source text\n" };
-    const save = (section: string, page: string) =>
-      session.savePageContent(section, page, { canvas: [markdownRecord, shapeRecord], markdown });
-    await save(sectionId, pageId);
-    await hierarchy.updatePageArchived(sectionId, pageId, true);
-    const { createdId: trashPageId } = await hierarchy.createPage(sectionId, "Trashed page");
-    await save(sectionId, trashPageId);
-    await hierarchy.deletePage(sectionId, trashPageId, true);
-    const { createdId: trashSectionId } = await hierarchy.createSection("Trashed section");
-    const { createdId: sectionPageId } = await hierarchy.createPage(
-      trashSectionId,
-      "Trashed with section",
-    );
-    await save(trashSectionId, sectionPageId);
-    await hierarchy.deleteSection(trashSectionId, true);
-    const template = await hierarchy.templates.save({
-      name: "Legacy",
-      scope: "selection",
-      canvas: [markdownRecord, shapeRecord],
-      markdown,
-    });
-    await session.close();
-
-    const paths = [
-      `sections/${sectionId}/pages/${pageId}/canvas.jsonl`,
-      `templates/${template.id}/canvas.jsonl`,
-      `trash/pages/${trashPageId}/canvas.jsonl`,
-      `trash/sections/${trashSectionId}/pages/${sectionPageId}/canvas.jsonl`,
-    ];
-    const oldBytes = await Promise.all(paths.map((path) => readFile(join(projectRoot, path))));
-    await expect(
-      openProject(projectRoot, { canvasRecordEncoding: "compact" }),
-    ).rejects.toMatchObject({
-      code: "canvas-migration-required",
-      affectedFiles: 4,
-    });
-    const preview = await openProject(projectRoot, {
-      canvasRecordEncoding: "compact",
-      decideCanvasMigration: (count) => {
-        expect(count).toBe(4);
-        return "read-only";
-      },
-    });
-    expect(preview.readOnly).toBe(true);
-    expect((await preview.loadPage(sectionId, pageId)).markdown).toEqual(markdown);
-    expect(() => preview.saveMarkdown(sectionId, pageId, markdownRecord.id, "edited")).toThrow(
-      /read-only/,
-    );
-    await preview.close();
-    expect(await Promise.all(paths.map((path) => readFile(join(projectRoot, path))))).toEqual(
-      oldBytes,
-    );
-    expect(await readdir(parentDirectory)).toEqual(["project"]);
-
-    const migrated = await openProject(projectRoot, {
-      canvasRecordEncoding: "compact",
-      decideCanvasMigration: () => "migrate",
-    });
-    expect(migrated.readOnly).toBe(false);
-    expect(
-      await Promise.all(paths.map((path) => readFile(join(migrated.canvasBackupDirectory!, path)))),
-    ).toEqual(oldBytes);
-    for (const path of paths) {
-      expect(await readFile(join(projectRoot, path), "utf8")).toContain('"v":1');
-    }
-    expect((await migrated.loadPage(sectionId, pageId)).markdown).toEqual(markdown);
-    expect((await migrated.loadTemplate(template.id)).markdown).toEqual(markdown);
-    await migrated.close();
-
-    // A deliberate restore keeps its exact JSONL bytes until the next save.
-    await writeFile(join(projectRoot, paths[0]!), oldBytes[0]!);
-    const restored = await openProject(projectRoot, { canvasRecordEncoding: "compact" });
-    expect(await readFile(join(projectRoot, paths[0]!))).toEqual(oldBytes[0]);
-    await restored.saveCanvas(sectionId, pageId, [markdownRecord, shapeRecord]);
-    expect(await readFile(join(projectRoot, paths[0]!), "utf8")).toContain('"v":1');
-    await restored.close();
-  });
-
-  it("recovers an approved notebook migration interrupted before the final marker", async () => {
-    const session = await createProject(projectRoot);
-    const notebook = await session.loadNotebook();
-    const sectionId = notebook.sectionIds[0]!;
-    const pageId = (await session.loadSection(sectionId)).pageIds[0]!;
-    await session.savePageContent(sectionId, pageId, {
-      canvas: [markdownRecord],
-      markdown: { [markdownRecord.id]: "Keep me" },
-    });
-    await session.close();
-    const storage = new FileSystemProjectStorage(projectRoot, [], {
-      beforeOperationStep: ({ phase, path }) => {
-        if (phase === "apply" && path?.endsWith("/canvas-format.json")) {
-          throw new Error("Interrupted migration");
-        }
-      },
-    });
-    const plan = (await storage.planCanvasMigration(notebook))!;
-    expect(plan.changes).toHaveLength(1);
-    await expect(storage.applyCanvasMigration(plan)).rejects.toThrow("Interrupted migration");
-    const recovered = await openProject(projectRoot, { canvasRecordEncoding: "compact" });
-    expect((await recovered.loadPage(sectionId, pageId)).canvas).toEqual([markdownRecord]);
-    expect(await readdir(join(projectRoot, RECOVERY_DIRECTORY))).toEqual([]);
-    expect(
-      (await readdir(parentDirectory)).some((entry) => entry.startsWith("project.canvas-backup-")),
-    ).toBe(true);
-    await recovered.close();
   });
 
   it("creates a valid starter hierarchy in a missing or empty directory", async () => {
@@ -769,6 +643,36 @@ describe("project lifecycle", () => {
     await opened.close();
 
     expect(await canonicalSnapshot(projectRoot)).toEqual(before);
+  });
+
+  it("rejects unversioned Markdown canvas records without rewriting the notebook", async () => {
+    const created = await createProject(projectRoot);
+    const notebook = await created.loadNotebook();
+    const sectionId = notebook.sectionIds[0]!;
+    const pageId = (await created.loadSection(sectionId)).pageIds[0]!;
+    await created.savePageContent(sectionId, pageId, {
+      canvas: [markdownRecord, shapeRecord],
+      markdown: { [markdownRecord.id]: "Keep me" },
+    });
+    await created.close();
+    const path = join(projectRoot, "sections", sectionId, "pages", pageId, "canvas.jsonl");
+    const current = await readFile(path, "utf8");
+    expect(current).toContain('"v":1');
+    const legacy = JSON.stringify(markdownRecord) + "\n";
+    await writeFile(path, legacy);
+    const error = await openProject(projectRoot).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ code: "malformed-project" });
+    expect((error as Error).message).toContain("Markdown records require canvas record version 1");
+    expect(await readFile(path, "utf8")).toBe(legacy);
+    expect(await readdir(parentDirectory)).toEqual(["project"]);
+    await writeFile(path, current);
+    const reopened = await openProject(projectRoot);
+    expect((await reopened.loadPage(sectionId, pageId)).canvas).toEqual(
+      [markdownRecord, shapeRecord].sort((left, right) => left.z - right.z),
+    );
+    await reopened.close();
+    expect(await readFile(path, "utf8")).toBe(current);
+    expect(await readdir(parentDirectory)).toEqual(["project"]);
   });
 
   it("prevents concurrent sessions and releases the lock on close", async () => {
@@ -1236,6 +1140,43 @@ describe("project hierarchy", () => {
     await session.close();
   });
 
+  it.each(["page", "section"] as const)(
+    "keeps an unsupported recycled %s outside the active notebook",
+    async (kind) => {
+      const session = await createProject(projectRoot);
+      const hierarchy = new ProjectHierarchyService(session);
+      const initial = await hierarchy.load();
+      const sectionId = initial.sections[0]!.manifest.id;
+      const pageId = initial.sections[0]!.pages[0]!.id;
+      await session.savePageContent(sectionId, pageId, {
+        canvas: [markdownRecord],
+        markdown: { [markdownRecord.id]: "Keep me" },
+      });
+      const id = kind === "page" ? pageId : sectionId;
+      if (kind === "page") await hierarchy.deletePage(sectionId, pageId, true);
+      else await hierarchy.deleteSection(sectionId, true);
+      const path = join(
+        projectRoot,
+        "trash",
+        kind === "page"
+          ? `pages/${pageId}/canvas.jsonl`
+          : `sections/${sectionId}/pages/${pageId}/canvas.jsonl`,
+      );
+      const current = await readFile(path, "utf8");
+      const legacy = JSON.stringify(markdownRecord) + "\n";
+      await writeFile(path, legacy);
+      const before = await hierarchy.load();
+      await expect(hierarchy.restoreTrashItem(id)).rejects.toThrow();
+      expect(await hierarchy.load()).toEqual(before);
+      expect(await hierarchy.loadTrash()).toContainEqual(expect.objectContaining({ id }));
+      expect(await readFile(path, "utf8")).toBe(legacy);
+      await writeFile(path, current);
+      await hierarchy.restoreTrashItem(id);
+      expect((await session.loadPage(sectionId, pageId)).canvas).toEqual([markdownRecord]);
+      await session.close();
+    },
+  );
+
   it("refuses conflicting recycle bin moves and empties the bin with leftovers", async () => {
     const session = await createProject(projectRoot);
     const hierarchy = new ProjectHierarchyService(session);
@@ -1646,16 +1587,13 @@ describe("interrupted operation recovery", () => {
     return await temporaryProjectRoot("squillpad-journal-");
   }
 
-  async function savedPageProject(encoding: CanvasRecordEncoding = "legacy") {
+  async function savedPageProject() {
     const root = await newProjectRoot();
     const session = await createProject(root);
     const sectionId = (await session.loadNotebook()).sectionIds[0] as string;
     const pageId = (await session.loadSection(sectionId)).pageIds[0] as string;
     await session.close();
-    await new FileSystemProjectStorage(root, [], { canvasRecordEncoding: encoding }).savePage(
-      sectionId,
-      pageRevision(pageId, "old"),
-    );
+    await new FileSystemProjectStorage(root).savePage(sectionId, pageRevision(pageId, "old"));
     return { root, sectionId, pageId };
   }
 
@@ -1687,10 +1625,9 @@ describe("interrupted operation recovery", () => {
     }
   }
 
-  async function interruptedSave(target: number, encoding: CanvasRecordEncoding = "legacy") {
-    const fixture = await savedPageProject(encoding);
-    const storage = new FileSystemProjectStorage(fixture.root, [], {
-      canvasRecordEncoding: encoding,
+  async function interruptedSave(target: number) {
+    const fixture = await savedPageProject();
+    const storage = new FileSystemProjectStorage(fixture.root, {
       beforeOperationStep: interruptAt(target),
     });
     await expect(
@@ -1699,51 +1636,40 @@ describe("interrupted operation recovery", () => {
     return fixture;
   }
 
-  async function countedSaveSteps(
-    encoding: CanvasRecordEncoding = "legacy",
-  ): Promise<OperationStep[]> {
-    const { root, sectionId, pageId } = await savedPageProject(encoding);
+  async function countedSaveSteps(): Promise<OperationStep[]> {
+    const { root, sectionId, pageId } = await savedPageProject();
     const steps: OperationStep[] = [];
-    await new FileSystemProjectStorage(root, [], {
-      canvasRecordEncoding: encoding,
+    await new FileSystemProjectStorage(root, {
       beforeOperationStep: recordSteps(steps),
     }).savePage(sectionId, pageRevision(pageId, "new"));
     return steps;
   }
 
-  it.each(["legacy", "compact"] as const)(
-    "recovers a complete %s page after interruption at every save step",
-    async (encoding) => {
-      const steps = await countedSaveSteps(encoding);
-      expect(steps.map((step) => step.phase)).toEqual([
-        ...Array<string>(4).fill("stage"),
-        "commit",
-        ...Array<string>(4).fill("apply"),
-        "complete",
-      ]);
+  it("recovers a complete page after interruption at every save step", async () => {
+    const steps = await countedSaveSteps();
+    expect(steps.map((step) => step.phase)).toEqual([
+      ...Array<string>(4).fill("stage"),
+      "commit",
+      ...Array<string>(4).fill("apply"),
+      "complete",
+    ]);
 
-      for (const [index, step] of steps.entries()) {
-        const { root, sectionId, pageId } = await interruptedSave(index, encoding);
-        const committed = step.phase === "apply" || step.phase === "complete";
-        const revision = committed ? "new" : "old";
-        await expectCompleteRevision(root, sectionId, pageId, revision);
-        expect(
-          await readFile(
-            join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl"),
-            "utf8",
-          ),
-        ).toBe(
-          serializeCanvasJsonLines(pageRevision(pageId, revision).canvas, undefined, encoding),
-        );
-      }
-    },
-  );
+    for (const [index, step] of steps.entries()) {
+      const { root, sectionId, pageId } = await interruptedSave(index);
+      const committed = step.phase === "apply" || step.phase === "complete";
+      const revision = committed ? "new" : "old";
+      await expectCompleteRevision(root, sectionId, pageId, revision);
+      expect(
+        await readFile(join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl"), "utf8"),
+      ).toBe(serializeCanvasJsonLines(pageRevision(pageId, revision).canvas));
+    }
+  });
 
   it("fails a live journaled save when an external edit wins before commit", async () => {
     const { root, sectionId, pageId } = await savedPageProject();
     const canvasFile = join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl");
     const external = serializeCanvasJsonLines([shapeRecord]);
-    const storage = new FileSystemProjectStorage(root, [], {
+    const storage = new FileSystemProjectStorage(root, {
       beforeOperationStep: async ({ phase }) => {
         if (phase === "commit") await writeFile(canvasFile, external);
       },
@@ -1753,42 +1679,6 @@ describe("interrupted operation recovery", () => {
     );
     expect(await readFile(canvasFile, "utf8")).toBe(external);
     expect(await readdir(join(root, RECOVERY_DIRECTORY))).toEqual([]);
-  });
-
-  it("recovers a mixed canvas upgrade atomically with its Markdown sources", async () => {
-    const steps = await countedSaveSteps();
-    for (const phase of ["commit", "apply"] as const) {
-      const { root, sectionId, pageId } = await savedPageProject();
-      const path = join(root, "sections", sectionId, "pages", pageId, "canvas.jsonl");
-      const before = await readFile(path, "utf8");
-      const storage = new FileSystemProjectStorage(root, [], {
-        canvasRecordEncoding: "compact",
-        beforeOperationStep: interruptAt(steps.findIndex((step) => step.phase === phase)),
-      });
-      await expect(storage.savePage(sectionId, pageRevision(pageId, "new"))).rejects.toBeInstanceOf(
-        Interruption,
-      );
-      await expectCompleteRevision(root, sectionId, pageId, phase === "commit" ? "old" : "new");
-      const after = await readFile(path, "utf8");
-      if (phase === "commit") {
-        expect(after).toBe(before);
-      } else {
-        const lines = after
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line) as unknown);
-        expect(lines).toContainEqual(expect.objectContaining({ kind: "markdown", v: 1 }));
-        expect(lines.find((line) => (line as CanvasRecord).kind === "shape")).not.toHaveProperty(
-          "v",
-        );
-        const session = await openProject(root, { canvasRecordEncoding: "legacy" });
-        const page = await session.loadPage(sectionId, pageId);
-        expect(await readFile(path, "utf8")).toBe(after);
-        await session.saveCanvas(sectionId, pageId, page.canvas);
-        expect(await readFile(path, "utf8")).toBe(serializeCanvasJsonLines(page.canvas));
-        await session.close();
-      }
-    }
   });
 
   it("finishes a save when recovery itself is interrupted at each step", async () => {
@@ -1837,7 +1727,7 @@ describe("interrupted operation recovery", () => {
 
     const steps: OperationStep[] = [];
     const counted = await createFixture();
-    await new FileSystemProjectStorage(counted.root, [], {
+    await new FileSystemProjectStorage(counted.root, {
       beforeOperationStep: recordSteps(steps),
     }).movePage(counted.moved.source, counted.moved.target, counted.pageId);
     expect(steps.map((step) => step.phase)).toEqual([
@@ -1854,7 +1744,7 @@ describe("interrupted operation recovery", () => {
       const committed = step.phase === "apply" || step.phase === "complete";
       for (const interruptRecoveryAt of committed ? [undefined, 0, 1, 2] : [undefined]) {
         const fixture = await createFixture();
-        const storage = new FileSystemProjectStorage(fixture.root, [], {
+        const storage = new FileSystemProjectStorage(fixture.root, {
           beforeOperationStep: interruptAt(index),
         });
         await expect(
@@ -1940,7 +1830,7 @@ describe("interrupted operation recovery", () => {
       const steps: OperationStep[] = [];
       const counted = await createFixture();
       await counted.run(
-        new FileSystemProjectStorage(counted.root, [], { beforeOperationStep: recordSteps(steps) }),
+        new FileSystemProjectStorage(counted.root, { beforeOperationStep: recordSteps(steps) }),
       );
       expect(steps).toHaveLength(7);
 
@@ -1950,7 +1840,7 @@ describe("interrupted operation recovery", () => {
           const fixture = await createFixture();
           await expect(
             fixture.run(
-              new FileSystemProjectStorage(fixture.root, [], {
+              new FileSystemProjectStorage(fixture.root, {
                 beforeOperationStep: interruptAt(index),
               }),
             ),
@@ -2015,7 +1905,7 @@ describe("interrupted operation recovery", () => {
     const steps = await countedSaveSteps();
     const secondApply = steps.findIndex((step) => step.phase === "apply") + 1;
     const { root, sectionId, pageId } = await savedPageProject();
-    const storage = new FileSystemProjectStorage(root, [], {
+    const storage = new FileSystemProjectStorage(root, {
       beforeOperationStep: interruptAt(secondApply),
     });
     await expect(storage.savePage(sectionId, pageRevision(pageId, "new"))).rejects.toBeInstanceOf(

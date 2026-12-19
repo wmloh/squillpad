@@ -392,18 +392,7 @@ export type ValidationResult<T> =
   | { readonly success: true; readonly data: T }
   | { readonly success: false; readonly issues: readonly ValidationIssue[] };
 
-export type CanonicalDocumentKind = "notebook" | "section" | "page" | "canvas";
-
-/** One adjacent, non-destructive canonical schema migration. */
-export interface CanonicalMigrationStep {
-  readonly documentKind: CanonicalDocumentKind;
-  readonly fromVersion: number;
-  readonly toVersion: number;
-  readonly migrate: (document: unknown) => unknown;
-}
-
-/** Ordered adjacent migration steps, executed from lowest to highest version. */
-export type CanonicalMigrationRegistry = readonly CanonicalMigrationStep[];
+export type CanonicalDocumentKind = "notebook" | "section" | "page";
 
 /** Quantizes a world coordinate to its canonical precision and removes negative zero. */
 export function canonicalCoordinate(value: number): number {
@@ -667,9 +656,6 @@ export function serializeCanonicalJson(value: unknown): string {
   return `${JSON.stringify(sortJsonValue(value), null, 2)}\n`;
 }
 
-/** Selects the canvas writer independently of the notebook manifest schema. */
-export type CanvasRecordEncoding = "legacy" | "compact";
-
 const COMPACT_RECORD_VERSION = 1;
 const COMPACT_V1_INK_DEFAULTS = { opacity: 1, highlighter: false } as const;
 const UTF8_ENCODER = new TextEncoder();
@@ -678,13 +664,12 @@ const UTF8_ENCODER = new TextEncoder();
 export function serializeCanvasJsonLines(
   records: readonly CanvasRecord[],
   layers?: readonly CanvasLayer[],
-  encoding: CanvasRecordEncoding = "legacy",
   serializeRecord = serializeCanvasRecord,
 ): string {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
   );
-  const lines = ordered.map((record) => serializeRecord(record, encoding)).join("\n");
+  const lines = ordered.map((record) => serializeRecord(record)).join("\n");
   const header =
     layers === undefined
       ? ""
@@ -692,18 +677,14 @@ export function serializeCanvasJsonLines(
   return header + (lines.length > 0 ? `${lines}\n` : "");
 }
 
-/** Reuses record lines across immutable snapshots, with an independent cache per writer format. */
+/** Reuses record lines across immutable snapshots. */
 export function createCanvasRecordSerializer(): typeof serializeCanvasRecord {
-  const cache = {
-    legacy: new WeakMap<CanvasRecord, string>(),
-    compact: new WeakMap<CanvasRecord, string>(),
-  };
-  return (record, encoding) => {
-    const lines = cache[encoding];
-    let line = lines.get(record);
+  const cache = new WeakMap<CanvasRecord, string>();
+  return (record) => {
+    let line = cache.get(record);
     if (line === undefined) {
-      line = serializeCanvasRecord(record, encoding);
-      lines.set(record, line);
+      line = serializeCanvasRecord(record);
+      cache.set(record, line);
     }
     return line;
   };
@@ -713,15 +694,13 @@ export function createCanvasRecordSerializer(): typeof serializeCanvasRecord {
 export function measureCanonicalCanvasBytes(
   records: readonly CanvasRecord[],
   layers?: readonly CanvasLayer[],
-  encoding: CanvasRecordEncoding = "legacy",
 ): number {
-  return UTF8_ENCODER.encode(serializeCanvasJsonLines(records, layers, encoding)).byteLength;
+  return UTF8_ENCODER.encode(serializeCanvasJsonLines(records, layers)).byteLength;
 }
 
 /** Measures each canonical canvas record as an independent JSONL line. */
 export function measureCanonicalCanvasRecordBytes(
   records: readonly CanvasRecord[],
-  encoding: CanvasRecordEncoding = "legacy",
 ): Readonly<Record<string, number>> {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
@@ -729,24 +708,25 @@ export function measureCanonicalCanvasRecordBytes(
   return Object.fromEntries(
     ordered.map((record) => [
       record.id,
-      UTF8_ENCODER.encode(`${serializeCanvasRecord(record, encoding)}\n`).byteLength,
+      UTF8_ENCODER.encode(`${serializeCanvasRecord(record)}\n`).byteLength,
     ]),
   );
 }
 
-function serializeCanvasRecord(value: CanvasRecord, encoding: CanvasRecordEncoding): string {
+function serializeCanvasRecord(value: CanvasRecord): string {
   const record = canonicalCanvasRecord(value);
-  const legacy = JSON.stringify(sortJsonValue(record));
-  if (encoding !== "compact") return legacy;
-
   if (record.kind === "markdown") {
     const { source, ...fields } = record;
-    if (STABLE_ID_PATTERN.test(record.id) && source === `markdown/${record.id}.md`) {
-      return JSON.stringify(sortJsonValue({ ...fields, v: COMPACT_RECORD_VERSION }));
+    if (!STABLE_ID_PATTERN.test(record.id) || source !== `markdown/${record.id}.md`) {
+      throw new Error("Invalid Markdown source for canvas record");
     }
-  } else if (record.kind === "ink") {
+    return JSON.stringify(sortJsonValue({ ...fields, v: COMPACT_RECORD_VERSION }));
+  }
+
+  const unpacked = JSON.stringify(sortJsonValue(record));
+  if (record.kind === "ink") {
     const points = encodeInkPointsBase64(record.points);
-    if (points === undefined) return legacy;
+    if (points === undefined) return unpacked;
     const { opacity, highlighter, ...requiredStyle } = record.style;
     const compact = JSON.stringify(
       sortJsonValue({
@@ -760,11 +740,11 @@ function serializeCanvasRecord(value: CanvasRecord, encoding: CanvasRecordEncodi
         },
       }),
     );
-    if (UTF8_ENCODER.encode(compact).byteLength < UTF8_ENCODER.encode(legacy).byteLength) {
+    if (UTF8_ENCODER.encode(compact).byteLength < UTF8_ENCODER.encode(unpacked).byteLength) {
       return compact;
     }
   }
-  return legacy;
+  return unpacked;
 }
 
 /** Omits an explicit unlocked flag so locking and unlocking round-trip to the same bytes. */
@@ -1500,7 +1480,16 @@ export function validateCanvasLines(lines: unknown): ValidationResult<CanvasCont
 }
 
 function decodeCanvasRecord(value: unknown, path: string, issues: ValidationIssue[]): unknown {
-  if (!isRecord(value) || !("v" in value)) return value;
+  if (!isRecord(value)) return value;
+  if (!("v" in value)) {
+    if (value.kind === "markdown") {
+      issues.push({
+        path: `${path}.v`,
+        message: "Markdown records require canvas record version 1",
+      });
+    }
+    return value;
+  }
   const { v, ...record } = value;
   if (v !== COMPACT_RECORD_VERSION) {
     issues.push({ path: `${path}.v`, message: "unsupported canvas record version" });

@@ -249,9 +249,7 @@ for (const { name, viewport, ...seed } of workloads) {
       environment: {
         browser: browser.version(),
         mode: "headless Chromium, Vite development build, LAN-sharing autosave",
-        ...(process.env.SQUILLPAD_CANVAS_FORMAT === "compact"
-          ? { canonicalFormat: "compact" }
-          : {}),
+        canonicalFormat: "compact",
         revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
         node: process.version,
         platform: platform(),

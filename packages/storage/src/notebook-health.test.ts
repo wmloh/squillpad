@@ -39,7 +39,7 @@ describe("notebook health report", () => {
       starterPageTitle: "Alpha",
     });
     await starter.close();
-    const session = await openProject(projectRoot, { canvasRecordEncoding: "compact" });
+    const session = await openProject(projectRoot);
     const hierarchy = new ProjectHierarchyService(session);
     const initial = await hierarchy.load();
     const sectionId = initial.sections[0]!.manifest.id;

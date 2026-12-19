@@ -1,5 +1,5 @@
 // Public storage API. Implementations live in the modules re-exported here.
-export { CanonicalStorageError, migrateCanonicalDocument } from "./canonical-documents.js";
+export { CanonicalStorageError } from "./canonical-documents.js";
 export {
   contentDigest,
   observeCanonicalFile,

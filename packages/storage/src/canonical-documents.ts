@@ -1,13 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 
-import {
-  CANONICAL_SCHEMA_VERSION,
-  type CanonicalDocumentKind,
-  type CanonicalMigrationRegistry,
-  type ValidationIssue,
-  type ValidationResult,
-} from "@squillpad/core-model";
+import type { ValidationIssue, ValidationResult } from "@squillpad/core-model";
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
@@ -22,45 +16,6 @@ export class CanonicalStorageError extends Error {
     this.filePath = filePath;
     this.issues = issues;
   }
-}
-
-/** Executes adjacent migrations without mutating the supplied document. */
-export function migrateCanonicalDocument(
-  documentKind: CanonicalDocumentKind,
-  document: unknown,
-  registry: CanonicalMigrationRegistry,
-): unknown {
-  let migrated = document;
-  let version = readSchemaVersion(document, documentKind);
-  if (version > CANONICAL_SCHEMA_VERSION) {
-    throw new CanonicalStorageError(
-      `Unsupported ${documentKind} schema version ${version}`,
-      documentKind,
-    );
-  }
-
-  while (version < CANONICAL_SCHEMA_VERSION) {
-    const candidates = registry.filter(
-      (step) => step.documentKind === documentKind && step.fromVersion === version,
-    );
-    const step = candidates[0];
-    if (candidates.length !== 1 || step?.toVersion !== version + 1) {
-      throw new CanonicalStorageError(
-        `No unambiguous ${documentKind} migration from schema version ${version}`,
-        documentKind,
-      );
-    }
-    migrated = step.migrate(migrated);
-    const nextVersion = readSchemaVersion(migrated, documentKind);
-    if (nextVersion !== version + 1) {
-      throw new CanonicalStorageError(
-        `${documentKind} migration ${version} -> ${version + 1} produced version ${nextVersion}`,
-        documentKind,
-      );
-    }
-    version = nextVersion;
-  }
-  return migrated;
 }
 
 export function parseJsonLines(source: string, filePath: string): unknown[] {
@@ -128,18 +83,4 @@ export function isMissingFileError(error: unknown): boolean {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function readSchemaVersion(document: unknown, documentKind: CanonicalDocumentKind): number {
-  if (typeof document !== "object" || document === null || Array.isArray(document)) {
-    throw new CanonicalStorageError(`${documentKind} document must be an object`, documentKind);
-  }
-  const version = (document as Record<string, unknown>).schemaVersion;
-  if (!Number.isSafeInteger(version) || (version as number) < 0) {
-    throw new CanonicalStorageError(
-      `${documentKind} schema version must be a non-negative integer`,
-      documentKind,
-    );
-  }
-  return version as number;
 }

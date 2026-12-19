@@ -2,7 +2,6 @@ import { constants as fsConstants } from "node:fs";
 import {
   lstat,
   mkdir,
-  mkdtemp,
   open,
   readdir,
   readFile,
@@ -12,26 +11,24 @@ import {
   unlink,
 } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
   EMPTY_TRASH_MANIFEST,
   TEMPLATES_DIRECTORY,
-  TRASH_DIRECTORY,
   TRASH_MANIFEST_PATH,
   elementFitsPage,
   parseTrashManifest,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
-  type CanvasRecordEncoding,
   validateCanvasLines,
   validateCanvasContent,
   validateNotebookManifest,
   validatePageManifest,
   validateSectionManifest,
   validateTemplateManifest,
+  CANONICAL_SCHEMA_VERSION,
   type CanonicalDocumentKind,
-  type CanonicalMigrationRegistry,
   type CanvasRecord,
   type CanvasContent,
   type NotebookManifest,
@@ -49,7 +46,6 @@ import {
   identityMismatch,
   isMissingFileError,
   isWithin,
-  migrateCanonicalDocument,
   parseJsonLines,
   readUtf8,
   validated,
@@ -67,12 +63,9 @@ import {
   templateManifestPath,
 } from "./canonical-paths.js";
 import {
-  CANVAS_MIGRATION_MARKER,
   completeOperation,
   isOperationCommitted,
   prepareOperation,
-  syncDirectory,
-  writeDurable,
   type FileDigest,
   type JournaledOperationKind,
   type OperationStepHook,
@@ -97,16 +90,9 @@ const TEMPLATE_STAGING_DIRECTORY = ".squillpad-runtime/template-staging";
 
 /** Optional hooks used by tests and host integrations around atomic canonical writes. */
 export interface FileSystemProjectStorageOptions {
-  readonly canvasRecordEncoding?: CanvasRecordEncoding;
   readonly beforeAtomicWrite?: (relativePath: string, contents: string) => void | Promise<void>;
   /** Called before each staging, commit, replacement and completion step of a journaled save. */
   readonly beforeOperationStep?: OperationStepHook;
-}
-
-export interface CanvasMigrationPlan {
-  /** Each change keeps its prior bytes for the backup written before migration. */
-  readonly changes: readonly (PlannedFileChange & { readonly before: Uint8Array })[];
-  readonly marker: PlannedFileChange;
 }
 
 /** Typed persistence contract independent of browser UI code. */
@@ -136,114 +122,22 @@ export interface ProjectStorage {
 /** Node filesystem implementation of canonical project persistence. */
 export class FileSystemProjectStorage implements ProjectStorage {
   readonly #projectRoot: string;
-  readonly #migrations: CanonicalMigrationRegistry;
   readonly #options: FileSystemProjectStorageOptions;
   readonly #unresolvedOperations: PreparedOperation[] = [];
   #operationQueue: Promise<void> = Promise.resolve();
   #realProjectRoot: string | undefined;
 
-  constructor(
-    projectRoot: string,
-    migrations: CanonicalMigrationRegistry = [],
-    options: FileSystemProjectStorageOptions = {},
-  ) {
+  constructor(projectRoot: string, options: FileSystemProjectStorageOptions = {}) {
     if (!isAbsolute(projectRoot)) {
       throw new CanonicalStorageError("Project root must be an absolute path", projectRoot);
     }
     this.#projectRoot = resolve(projectRoot);
-    this.#migrations = migrations;
     this.#options = options;
   }
 
   async loadNotebook(): Promise<NotebookManifest> {
     const filePath = await this.#safeExistingPath("notebook.json");
     return this.#loadJson(filePath, "notebook", validateNotebookManifest);
-  }
-
-  /** Plans the one-time upgrade from the exact bytes inspected under the project lock. */
-  async planCanvasMigration(notebook: NotebookManifest): Promise<CanvasMigrationPlan | undefined> {
-    const markerPath = await this.#safeWritePath(CANVAS_MIGRATION_MARKER);
-    await this.#assertNoSymlinks(markerPath);
-    const previousMarker = await readFile(markerPath).catch((error: unknown) => {
-      if (!isMissingFileError(error)) throw error;
-      return undefined;
-    });
-    const marker = serializeCanonicalJson({ version: 1, projectId: notebook.projectId });
-    if (previousMarker?.toString("utf8") === marker) return undefined;
-
-    const paths: string[] = [];
-    for (const sectionId of notebook.sectionIds) {
-      for (const pageId of (await this.loadSection(sectionId)).pageIds) {
-        paths.push(canvasPath(sectionId, pageId));
-      }
-    }
-    for (const id of await this.listTemplateIds())
-      paths.push(`${templateDirectory(id)}/canvas.jsonl`);
-    for (const item of (await this.loadTrashManifest()).items) {
-      if (item.kind === "page") paths.push(`${TRASH_DIRECTORY}/pages/${item.id}/canvas.jsonl`);
-      else {
-        for (const pageId of (await this.loadTrashedSection(item.id)).pageIds) {
-          paths.push(`${TRASH_DIRECTORY}/sections/${item.id}/pages/${pageId}/canvas.jsonl`);
-        }
-      }
-    }
-    const changes: CanvasMigrationPlan["changes"][number][] = [];
-    for (const path of paths) {
-      const file = await this.#safeExistingPath(path);
-      const before = await readFile(file);
-      const lines = parseJsonLines(decodeUtf8(before), file);
-      const { canvas, layers } = validated(file, validateCanvasLines(lines));
-      const storedRecords = lines.slice(lines.length - canvas.length);
-      const needsMigration = canvas.some((record, i) => {
-        if (record.kind !== "markdown" && record.kind !== "ink") return false;
-        if (Object.hasOwn(storedRecords[i] as object, "v")) return false;
-        return (
-          serializeCanvasJsonLines([record], undefined, "compact") !==
-          serializeCanvasJsonLines([record])
-        );
-      });
-      if (needsMigration) {
-        changes.push({ path, before, after: serializeCanvasJsonLines(canvas, layers, "compact") });
-      }
-    }
-    return {
-      changes,
-      marker: { path: CANVAS_MIGRATION_MARKER, before: previousMarker, after: marker },
-    };
-  }
-
-  /** Backs up changed canvases and applies the staged migration before returning the session. */
-  async applyCanvasMigration(plan: CanvasMigrationPlan): Promise<string | undefined> {
-    const root = await this.#getRealProjectRoot();
-    let backup: string | undefined;
-    if (plan.changes.length > 0) {
-      backup = await mkdtemp(`${root}.canvas-backup-`);
-      const directories = new Set([backup, dirname(backup)]);
-      for (const { path, before } of plan.changes) {
-        const target = join(backup, path);
-        await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-        await writeDurable(target, before);
-        for (let dir = dirname(target); dir !== backup; dir = dirname(dir)) directories.add(dir);
-      }
-      for (const directory of directories) await syncDirectory(directory);
-    }
-    const prepared = await prepareOperation(
-      root,
-      "canvas-migration",
-      [...plan.changes, plan.marker],
-      undefined,
-      {
-        beforeStep: this.#options.beforeOperationStep,
-      },
-    );
-    await completeOperation(root, prepared, {
-      mode: "live",
-      beforeStep: this.#options.beforeOperationStep,
-    });
-    const marker = await readUtf8(await this.#safeExistingPath(CANVAS_MIGRATION_MARKER));
-    if (marker !== plan.marker.after)
-      throw new CanonicalStorageError("Notebook changed during migration", root);
-    return backup;
   }
 
   async loadSection(sectionId: string): Promise<SectionManifest> {
@@ -255,14 +149,19 @@ export class FileSystemProjectStorage implements ProjectStorage {
   }
 
   async loadPage(sectionId: string, pageId: string): Promise<StoredPage> {
-    const manifest = await this.loadPageManifest(sectionId, pageId);
-    const content = await this.#loadCanvasContent(sectionId, pageId);
+    validateHierarchyIds(sectionId, pageId);
+    return this.#loadPageAt(pageDirectory(sectionId, pageId), pageId);
+  }
+
+  async #loadPageAt(directory: string, pageId: string): Promise<StoredPage> {
+    const manifest = await this.#loadPageManifestAt(directory, pageId);
+    const content = await this.#loadCanvasAt(directory);
     const { canvas } = content;
-    assertPageBounds(sectionId, pageId, canvas, manifest.canvasSize);
+    assertPageBounds(`${directory}/canvas.jsonl`, canvas, manifest.canvasSize);
     const markdownEntries: readonly (readonly [string, string])[] = await Promise.all(
       markdownRecordIds(canvas).map(async (objectId) => {
-        const source = await this.loadMarkdown(sectionId, pageId, objectId);
-        return [objectId, source] as const;
+        const filePath = await this.#safeExistingPath(`${directory}/markdown/${objectId}.md`);
+        return [objectId, await readUtf8(filePath)] as const;
       }),
     );
     const markdown: Record<string, string> = {};
@@ -272,7 +171,11 @@ export class FileSystemProjectStorage implements ProjectStorage {
 
   async loadPageManifest(sectionId: string, pageId: string): Promise<PageManifest> {
     validateHierarchyIds(sectionId, pageId);
-    const filePath = await this.#safeExistingPath(pageManifestPath(sectionId, pageId));
+    return this.#loadPageManifestAt(pageDirectory(sectionId, pageId), pageId);
+  }
+
+  async #loadPageManifestAt(directory: string, pageId: string): Promise<PageManifest> {
+    const filePath = await this.#safeExistingPath(`${directory}/page.json`);
     const page = await this.#loadJson(filePath, "page", validatePageManifest);
     if (page.id !== pageId) throw identityMismatch(filePath, pageId, page.id);
     return page;
@@ -290,7 +193,11 @@ export class FileSystemProjectStorage implements ProjectStorage {
   }
   async #loadCanvasContent(sectionId: string, pageId: string) {
     validateHierarchyIds(sectionId, pageId);
-    const filePath = await this.#safeExistingPath(canvasPath(sectionId, pageId));
+    return this.#loadCanvasAt(pageDirectory(sectionId, pageId));
+  }
+
+  async #loadCanvasAt(directory: string): Promise<CanvasContent> {
+    const filePath = await this.#safeExistingPath(`${directory}/canvas.jsonl`);
     const source = await readUtf8(filePath);
     const records = parseJsonLines(source, filePath);
     return validated(filePath, validateCanvasLines(records));
@@ -337,7 +244,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     assertStableId(sectionId, "section ID");
     const manifest = validated("page.json", validatePageManifest(page.manifest));
     const content = validatedPageContent(sectionId, manifest.id, page);
-    assertPageBounds(sectionId, manifest.id, content.canvas, manifest.canvasSize);
+    assertPageBounds(canvasPath(sectionId, manifest.id), content.canvas, manifest.canvasSize);
     await this.#savePageRevision(sectionId, manifest.id, manifest, content);
   }
 
@@ -348,7 +255,11 @@ export class FileSystemProjectStorage implements ProjectStorage {
   ): Promise<void> {
     validateHierarchyIds(sectionId, pageId);
     const valid = validatedPageContent(sectionId, pageId, content);
-    assertPageBounds(sectionId, pageId, valid.canvas, await this.#loadPageSize(sectionId, pageId));
+    assertPageBounds(
+      canvasPath(sectionId, pageId),
+      valid.canvas,
+      await this.#loadPageSize(sectionId, pageId),
+    );
     await this.#savePageRevision(sectionId, pageId, undefined, valid);
   }
 
@@ -361,7 +272,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
   ): Promise<SavedCanvasRevision> {
     validateHierarchyIds(sectionId, page.id);
     const valid = validatedPageContent(sectionId, page.id, content);
-    assertPageBounds(sectionId, page.id, valid.canvas, page.canvasSize);
+    assertPageBounds(canvasPath(sectionId, page.id), valid.canvas, page.canvasSize);
     return this.#savePageRevision(sectionId, page.id, undefined, content, options);
   }
 
@@ -468,6 +379,18 @@ export class FileSystemProjectStorage implements ProjectStorage {
   ): Promise<void> {
     await this.#journaled(async () => {
       await this.#assertRealDirectory(move.from);
+      if (operation === "trash-restore") {
+        const id = basename(move.from);
+        assertStableId(id, "recycle bin item ID");
+        if (move.from === `trash/pages/${id}`) {
+          await this.#loadPageAt(move.from, id);
+        } else if (move.from === trashedSectionDirectory(id)) {
+          const section = await this.loadTrashedSection(id);
+          for (const pageId of section.pageIds) {
+            await this.#loadPageAt(`${move.from}/pages/${pageId}`, pageId);
+          }
+        }
+      }
       const targetPath = await this.#safeWritePath(move.to);
       await this.#assertNoSymlinks(targetPath);
       try {
@@ -535,10 +458,14 @@ export class FileSystemProjectStorage implements ProjectStorage {
     validateHierarchyIds(sectionId, pageId);
     const previous = await this.#loadOptionalCanvas(sectionId, pageId);
     const valid = validated("canvas.jsonl", validateCanvasContent(records, previous?.layers));
-    assertPageBounds(sectionId, pageId, valid.canvas, await this.#loadPageSize(sectionId, pageId));
+    assertPageBounds(
+      canvasPath(sectionId, pageId),
+      valid.canvas,
+      await this.#loadPageSize(sectionId, pageId),
+    );
     await this.#atomicWrite(
       canvasPath(sectionId, pageId),
-      serializeCanvasJsonLines(valid.canvas, valid.layers, this.#options.canvasRecordEncoding),
+      serializeCanvasJsonLines(valid.canvas, valid.layers),
     );
   }
 
@@ -581,7 +508,6 @@ export class FileSystemProjectStorage implements ProjectStorage {
     assertStableId(templateId, "template ID");
     const directory = templateDirectory(templateId);
     const manifestPath = await this.#safeExistingPath(templateManifestPath(templateId));
-    // Templates have their own schema version, so canonical migrations do not apply.
     const manifest = validated(
       manifestPath,
       validateTemplateManifest(parseJsonDocument(await readUtf8(manifestPath), manifestPath)),
@@ -631,10 +557,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const staging = `${TEMPLATE_STAGING_DIRECTORY}/${randomUUID()}`;
     const target = templateDirectory(manifest.id);
     try {
-      for (const [path, contents] of serializeStoredContentFiles(
-        content.data,
-        this.#options.canvasRecordEncoding,
-      )) {
+      for (const [path, contents] of serializeStoredContentFiles(content.data)) {
         await this.#atomicWrite(`${staging}/${path}`, contents);
       }
       for (const [asset, bytes] of assets) {
@@ -718,19 +641,10 @@ export class FileSystemProjectStorage implements ProjectStorage {
       }
       const sourceIds = Object.keys(content.markdown).sort();
       const retained = new Set(sourceIds);
-      const encoding = this.#options.canvasRecordEncoding ?? "legacy";
-      const reused =
-        previous?.encoding === encoding &&
-        previous.canvas === content.canvas &&
-        previous.layers === content.layers;
+      const reused = previous?.canvas === content.canvas && previous.layers === content.layers;
       const contents = reused
         ? previous.contents
-        : serializeCanvasJsonLines(
-            content.canvas,
-            content.layers,
-            encoding,
-            options?.serializeRecord,
-          );
+        : serializeCanvasJsonLines(content.canvas, content.layers, options?.serializeRecord);
       const digest = reused ? previous.digest : contentDigest(contents);
       const changes: {
         readonly path: string;
@@ -761,7 +675,6 @@ export class FileSystemProjectStorage implements ProjectStorage {
         options,
       });
       return {
-        encoding,
         contents,
         digest,
         sourceIds,
@@ -928,8 +841,21 @@ export class FileSystemProjectStorage implements ProjectStorage {
         filePath,
       );
     }
-    const migrated = migrateCanonicalDocument(documentKind, parsed, this.#migrations);
-    return validated(filePath, validator(migrated));
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "schemaVersion" in parsed &&
+      typeof parsed.schemaVersion === "number" &&
+      parsed.schemaVersion >= 0 &&
+      Number.isSafeInteger(parsed.schemaVersion) &&
+      parsed.schemaVersion !== CANONICAL_SCHEMA_VERSION
+    ) {
+      throw new CanonicalStorageError(
+        `Unsupported ${documentKind} schema version ${parsed.schemaVersion}`,
+        filePath,
+      );
+    }
+    return validated(filePath, validator(parsed));
   }
 
   /** Atomically replaces one canonical text file, notifying the write hook first. */
@@ -1147,15 +1073,11 @@ function validatedPageContent(
 }
 
 function assertPageBounds(
-  sectionId: string,
-  pageId: string,
+  path: string,
   records: readonly CanvasRecord[],
   size: PageManifest["canvasSize"],
 ): void {
   if (size !== undefined && records.some((element) => !elementFitsPage(element, size))) {
-    throw new CanonicalStorageError(
-      "Canvas objects must fit inside the page",
-      canvasPath(sectionId, pageId),
-    );
+    throw new CanonicalStorageError("Canvas objects must fit inside the page", path);
   }
 }
