@@ -80,7 +80,7 @@ describe("RepositorySynchronization", () => {
     const help = view.querySelector<HTMLButtonElement>(".repository-sync-help");
     expect(help?.getAttribute("aria-describedby")).toBe("repository-sync-instructions");
     expect(view.querySelector('[role="tooltip"]')?.textContent).toContain(
-      "Use an SSH URL such as git@github.com:owner/repository.git; HTTPS URLs are not supported.",
+      "Use an SSH URL such as git@github.com:owner/repository.git or, for GitHub Enterprise, git@github.company.com:owner/repository.git; HTTPS URLs are not supported.",
     );
     expect(view.querySelector(".repository-sync-instructions")).toBeNull();
     expect(view.querySelector('input[type="text"]')?.getAttribute("placeholder")).toBe(

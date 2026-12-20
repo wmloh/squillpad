@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -113,7 +113,7 @@ export class CanonicalFileWatcher {
     const massChange =
       eventPaths.length > 1 ||
       changed.length > 1 ||
-      eventPaths.some((path) => isManifestPath(relative(root, path).split(sep).join("/")));
+      eventPaths.some((path) => isManifestPath(canonicalRelativePath(path, root)));
     return { changed, massChange, current };
   }
 
@@ -214,7 +214,10 @@ export class CanonicalFileWatcher {
 
   async #refreshWatchers(): Promise<void> {
     const directories = new Set<string>();
-    await collectWatchDirectories(this.#options.projectRoot, directories);
+    // NTFS refuses to move a page while a watcher holds its Markdown subdirectory.
+    const recursive = process.platform === "win32";
+    if (recursive) directories.add(this.#options.projectRoot);
+    else await collectWatchDirectories(this.#options.projectRoot, directories);
     for (const [directory, watcher] of this.#watchers) {
       if (directories.has(directory)) continue;
       watcher.close();
@@ -223,8 +226,33 @@ export class CanonicalFileWatcher {
     for (const directory of directories) {
       if (this.#watchers.has(directory) || this.#closed) continue;
       try {
-        const watcher = watch(directory, { persistent: false }, (_eventType, filename) => {
-          this.#handleEvent(directory, filename);
+        // Windows can report long paths for events even when the watch used an 8.3 alias.
+        const watchDirectory = recursive ? await realpath(directory) : directory;
+        if (this.#closed) continue;
+        const watcher = watch(
+          watchDirectory,
+          { persistent: false, recursive },
+          (eventType, filename) => {
+            // A replacement directory can have the same path but a different watch handle.
+            if (!recursive && eventType === "rename" && filename !== null) {
+              const path = resolve(directory, filename.toString());
+              if (this.#watchers.has(path)) {
+                for (const [watched, handle] of this.#watchers) {
+                  if (!isWithin(path, watched)) continue;
+                  handle.close();
+                  this.#watchers.delete(watched);
+                }
+              }
+            }
+            this.#handleEvent(directory, filename);
+          },
+        );
+        watcher.on("error", (error) => {
+          if (this.#watchers.get(directory) !== watcher) return;
+          watcher.close();
+          this.#watchers.delete(directory);
+          this.#options.onWatchError(directory, errorMessage(error));
+          this.#handleEvent(directory, null);
         });
         this.#watchers.set(directory, watcher);
       } catch (error) {
@@ -286,9 +314,12 @@ export function isManifestPath(relativePath: string): boolean {
 }
 
 export function canonicalRelativePath(path: string, projectRoot: string): string {
-  return isAbsolute(path)
-    ? relative(projectRoot, path).split(sep).join("/")
-    : path.split(sep).join("/");
+  const local = isAbsolute(path) ? relative(projectRoot, path) : path;
+  return canonicalCase(local.split(sep).join("/"));
+}
+
+function canonicalCase(path: string): string {
+  return process.platform === "win32" ? path.toLowerCase() : path;
 }
 
 export function isWithin(root: string, candidate: string): boolean {
@@ -337,7 +368,7 @@ async function scanCanonicalFiles(
     for (const entry of entries) {
       if (isUnwatchedEntry(entry.name, relativeDirectory)) continue;
       const absolutePath = join(directory, entry.name);
-      const relativePath = join(relativeDirectory, entry.name).split(sep).join("/");
+      const relativePath = canonicalCase(join(relativeDirectory, entry.name).split(sep).join("/"));
       if (entry.isDirectory()) {
         await visit(absolutePath, relativePath);
       } else if (entry.isFile() && CANONICAL_PATH.test(relativePath)) {
@@ -388,7 +419,8 @@ async function collectWatchDirectories(
 }
 
 /** Runtime state, Git data and the recycle bin hold no live canonical files. */
-function isUnwatchedEntry(name: string, relativeDirectory: string): boolean {
+function isUnwatchedEntry(entry: string, relativeDirectory: string): boolean {
+  const name = canonicalCase(entry);
   return (
     name === ".squillpad-runtime" ||
     name === ".git" ||
@@ -430,7 +462,7 @@ function sameFileState(left: CanonicalFileState, right: CanonicalFileState): boo
 }
 
 function isIgnoredPath(path: string, root: string): boolean {
-  const relativePath = relative(root, path).split(sep).join("/");
+  const relativePath = canonicalRelativePath(path, root);
   return (
     relativePath === ".squillpad-runtime" ||
     relativePath.startsWith(".squillpad-runtime/") ||

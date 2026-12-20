@@ -416,7 +416,9 @@ export function validateProfileSettingsRecord(
 }
 
 /** Repairs field additions and removals in saved profiles before validating them on load. */
-export function repairProfileSettingsRecord(value: unknown): ValidationResult<ProfileSettingsRecord> {
+export function repairProfileSettingsRecord(
+  value: unknown,
+): ValidationResult<ProfileSettingsRecord> {
   const validation = validateProfileSettingsRecord(value);
   if (validation.success || !isRecord(value)) return validation;
 
@@ -490,6 +492,15 @@ export function validateProfileSettingsExport(
 /** Checks the stable profile identity used by canonical profile filenames. */
 export function isProfileUsername(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{2,31}$/.test(value);
+}
+
+/** Existing identities remain readable even when their filenames are Windows devices. */
+export function isPortableProfileUsername(value: unknown): boolean {
+  return isProfileUsername(value) && !isWindowsDeviceName(value);
+}
+
+export function isWindowsDeviceName(name: string): boolean {
+  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *(?:\.|$)/i.test(name);
 }
 
 function defaultPalette(width: number, opacity: number): ProfileDrawingPalettes["pen"] {

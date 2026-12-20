@@ -52,6 +52,14 @@ export interface LivePage {
 
 export type SaveStatus = "saving" | "saved" | "error";
 
+export interface TodoWorkspaceStatus {
+  readonly loaded: boolean;
+  readonly saving: boolean;
+  readonly saveError: string | undefined;
+  readonly refreshing: boolean;
+  readonly refreshError: string | undefined;
+}
+
 export interface SaveSnapshot {
   readonly status: SaveStatus;
   readonly dirty: boolean;

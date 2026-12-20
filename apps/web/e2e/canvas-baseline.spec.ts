@@ -73,12 +73,17 @@ test.describe.configure({ timeout: 180_000 });
 
 for (const { name, viewport, ...seed } of workloads) {
   test(name, async ({ browser, page, request }, testInfo) => {
+    // Creating and verifying a large set of durable Markdown files takes longer on NTFS.
+    const slowWindowsMarkdown = process.platform === "win32" && seed.fixture.markdownCount >= 1_000;
+    if (slowWindowsMarkdown) test.setTimeout(600_000);
+    const storageTimeout = slowWindowsMarkdown ? 120_000 : 30_000;
+    const stageTimeout = slowWindowsMarkdown ? 60_000 : 20_000;
     await page.setViewportSize(viewport);
     await page.addInitScript(installCanvasBaselineProbe);
     if (seed.assets !== undefined)
       await page.addInitScript(() => performance.setResourceTimingBufferSize(4096));
     const endpoint = `${HOST}/e2e/canvas-baseline`;
-    const seeded = await request.post(endpoint, { data: seed });
+    const seeded = await request.post(endpoint, { data: seed, timeout: storageTimeout });
     await expect(seeded).toBeOK();
     const network = captureNetwork(page);
     const cdp = await page.context().newCDPSession(page);
@@ -88,7 +93,7 @@ for (const { name, viewport, ...seed } of workloads) {
     };
     const emptyPageHeapBytes = await heap();
     await gotoStarterPage(page);
-    await expect(canvasOf(page)).toBeVisible({ timeout: 45_000 });
+    await expect(canvasOf(page)).toBeVisible({ timeout: slowWindowsMarkdown ? 120_000 : 45_000 });
     await expect(
       page.getByRole("button", { name: "Save status: Saved", exact: true }),
     ).toBeVisible();
@@ -123,7 +128,7 @@ for (const { name, viewport, ...seed } of workloads) {
       indexedDb: await page.evaluate(browserUpdatePayload),
       heapUsed: await heap(),
     };
-    const opened = await request.get(endpoint);
+    const opened = await request.get(endpoint, { timeout: storageTimeout });
     await expect(opened).toBeOK();
     const initialStorage = await opened.json();
     expect(initialStorage.hostRuntime.snapshot).toBeGreaterThan(0);
@@ -149,7 +154,7 @@ for (const { name, viewport, ...seed } of workloads) {
           return work && insertedId && stages.host && stages.disk && stages.browser;
         },
         undefined,
-        { timeout: 20_000 },
+        { timeout: stageTimeout },
       );
       const sample = await page.evaluate(() => {
         const result = window.canvasBaseline!.sample;
@@ -174,7 +179,7 @@ for (const { name, viewport, ...seed } of workloads) {
       }
     }
 
-    const after = await request.get(endpoint);
+    const after = await request.get(endpoint, { timeout: storageTimeout });
     await expect(after).toBeOK();
     const finalStorage = await after.json();
     expect(Object.keys(finalStorage.canonicalWrites)).toEqual(ids);

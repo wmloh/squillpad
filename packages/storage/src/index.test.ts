@@ -46,7 +46,7 @@ import {
   type NotebookManifest,
   type SectionManifest,
 } from "@squillpad/core-model";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   canonicalMarkdown,
@@ -131,6 +131,7 @@ const page: StoredPage = {
   markdown: { [MARKDOWN_ID]: "# Heading\r\n\r\nText\r\n" },
 };
 
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 afterEach(removeTemporaryDirectories);
 
 const settleObservations = () =>
@@ -515,7 +516,7 @@ describe("filesystem canonical persistence", () => {
     );
     await mkdir(dirname(markdownDirectory), { recursive: true });
     await writeFile(join(outside, `${MARKDOWN_ID}.md`), "escaped", "utf8");
-    await symlink(outside, markdownDirectory, "dir");
+    await symlink(outside, markdownDirectory, process.platform === "win32" ? "junction" : "dir");
 
     await expect(storage.loadMarkdown(SECTION_ID, PAGE_ID, MARKDOWN_ID)).rejects.toThrow(
       "Symbolic links are not allowed",
@@ -707,6 +708,11 @@ describe("project lifecycle", () => {
       }),
       "utf8",
     );
+    // A forced exit just after publication leaves the candidate and lock hard-linked.
+    await link(
+      lockPath,
+      join(dirname(lockPath), ".lock-candidate.123e4567-e89b-42d3-a456-426614174000"),
+    );
     const afterDeadProcessLock = await openProject(projectRoot);
     await afterDeadProcessLock.close();
   });
@@ -828,10 +834,21 @@ describe("project lifecycle", () => {
   });
 
   it("fails read-only project opens with an actionable permissions error", async () => {
-    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    if (process.getuid?.() === 0) return;
     const created = await createProject(projectRoot);
     await created.close();
     const runtimePath = join(projectRoot, ".squillpad-runtime");
+    if (process.platform === "win32") {
+      const run = promisify(execFileCallback);
+      // Deny file creation only on the disposable runtime directory.
+      await run("icacls.exe", [runtimePath, "/deny", "*S-1-1-0:(WD)"]);
+      try {
+        await expect(openProject(projectRoot)).rejects.toMatchObject({ code: "permissions" });
+      } finally {
+        await run("icacls.exe", [runtimePath, "/remove:d", "*S-1-1-0"]);
+      }
+      return;
+    }
     await chmod(projectRoot, 0o555);
     await chmod(runtimePath, 0o555);
     try {
@@ -1528,7 +1545,11 @@ describe("project hierarchy", () => {
     const withTarget = await hierarchy.createSection("Target");
     const targetSectionId = withTarget.sections[1]?.manifest.id as string;
     const outside = await temporaryDirectory("squillpad-move-outside-");
-    await symlink(outside, join(projectRoot, "sections", targetSectionId, "pages"), "dir");
+    await symlink(
+      outside,
+      join(projectRoot, "sections", targetSectionId, "pages"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     await expect(
       hierarchy.movePage(sourceSectionId, targetSectionId, pageId),
@@ -1543,6 +1564,7 @@ describe("project hierarchy", () => {
 describe("interrupted operation recovery", () => {
   const OLD_MARKDOWN_ID = "723e4567-e89b-42d3-a456-426614174006";
   const NEW_MARKDOWN_ID = "823e4567-e89b-42d3-a456-426614174007";
+  const slow = (name: string, run: () => Promise<void>) => it(name, run, 60_000);
 
   const markdownAt = (id: string): CanvasRecord => ({
     ...markdownRecord,
@@ -1645,7 +1667,7 @@ describe("interrupted operation recovery", () => {
     return steps;
   }
 
-  it("recovers a complete page after interruption at every save step", async () => {
+  slow("recovers a complete page after interruption at every save step", async () => {
     const steps = await countedSaveSteps();
     expect(steps.map((step) => step.phase)).toEqual([
       ...Array<string>(4).fill("stage"),
@@ -1681,7 +1703,7 @@ describe("interrupted operation recovery", () => {
     expect(await readdir(join(root, RECOVERY_DIRECTORY))).toEqual([]);
   });
 
-  it("finishes a save when recovery itself is interrupted at each step", async () => {
+  slow("finishes a save when recovery itself is interrupted at each step", async () => {
     const steps = await countedSaveSteps();
     const committedSteps = steps.flatMap((step, index) =>
       step.phase === "apply" || step.phase === "complete" ? [index] : [],
@@ -1702,7 +1724,7 @@ describe("interrupted operation recovery", () => {
     }
   });
 
-  it("moves a page into exactly one section after interruption at every move step", async () => {
+  slow("moves a page into exactly one section after interruption at every move step", async () => {
     const createFixture = async () => {
       const root = await newProjectRoot();
       const session = await createProject(root);
@@ -1780,109 +1802,115 @@ describe("interrupted operation recovery", () => {
     }
   });
 
-  it("keeps a page in exactly one place after interruption at every recycle bin step", async () => {
-    for (const operation of ["trash-move", "trash-restore"] as const) {
-      const createFixture = async () => {
-        const root = await newProjectRoot();
-        const session = await createProject(root);
-        const sectionId = (await session.loadNotebook()).sectionIds[0] as string;
-        const section = await session.loadSection(sectionId);
-        const pageId = section.pageIds[0] as string;
-        await session.savePage(sectionId, pageRevision(pageId, "old"));
-        if (operation === "trash-restore") {
-          await new ProjectHierarchyService(session).deletePage(sectionId, pageId, true);
-        }
-        await session.close();
-        const live = `sections/${sectionId}/pages/${pageId}`;
-        const trashed = `trash/pages/${pageId}`;
-        const deleting = operation === "trash-move";
-        const item = {
-          kind: "page",
-          id: pageId,
-          title: "Before",
-          sectionId,
-          sectionTitle: section.title,
-          index: 0,
-          deletedAt: "2026-12-14T00:00:00.000Z",
-          deletedBy: null,
-        };
-        const run = (storage: FileSystemProjectStorage) =>
-          storage.moveTrashDirectory(
-            operation,
-            deleting ? { from: live, to: trashed } : { from: trashed, to: live },
-            [
-              {
-                path: `sections/${sectionId}/section.json`,
-                contents: serializeCanonicalJson({ ...section, pageIds: deleting ? [] : [pageId] }),
-              },
-              {
-                path: "trash/manifest.json",
-                contents: serializeCanonicalJson({
-                  schemaVersion: 1,
-                  items: deleting ? [item] : [],
-                }),
-              },
-            ],
-          );
-        return { root, sectionId, pageId, run, deleting };
-      };
-
-      const steps: OperationStep[] = [];
-      const counted = await createFixture();
-      await counted.run(
-        new FileSystemProjectStorage(counted.root, { beforeOperationStep: recordSteps(steps) }),
-      );
-      expect(steps).toHaveLength(7);
-
-      for (const [index, step] of steps.entries()) {
-        const committed = step.phase === "apply" || step.phase === "complete";
-        for (const interruptRecoveryAt of committed ? [undefined, 0, 2] : [undefined]) {
-          const fixture = await createFixture();
-          await expect(
-            fixture.run(
-              new FileSystemProjectStorage(fixture.root, {
-                beforeOperationStep: interruptAt(index),
-              }),
-            ),
-          ).rejects.toBeInstanceOf(Interruption);
-          if (interruptRecoveryAt !== undefined) {
-            await recoverInterruptedOperations(fixture.root, {
-              beforeStep: interruptAt(interruptRecoveryAt),
-            }).catch((error: unknown) => {
-              if (!(error instanceof Interruption)) throw error;
-            });
-          }
-          // Before the commit the page stays where it was; after it, recovery finishes the move.
-          const inTrash = committed === fixture.deleting;
-          const session = await openProject(fixture.root);
-          expect((await session.loadSection(fixture.sectionId)).pageIds).toEqual(
-            inTrash ? [] : [fixture.pageId],
-          );
-          expect((await session.loadTrashManifest()).items.map((item) => item.id)).toEqual(
-            inTrash ? [fixture.pageId] : [],
-          );
-          if (!inTrash) {
-            expect(await session.loadPage(fixture.sectionId, fixture.pageId)).toEqual(
-              pageRevision(fixture.pageId, "old"),
-            );
+  slow(
+    "keeps a page in exactly one place after interruption at every recycle bin step",
+    async () => {
+      for (const operation of ["trash-move", "trash-restore"] as const) {
+        const createFixture = async () => {
+          const root = await newProjectRoot();
+          const session = await createProject(root);
+          const sectionId = (await session.loadNotebook()).sectionIds[0] as string;
+          const section = await session.loadSection(sectionId);
+          const pageId = section.pageIds[0] as string;
+          await session.savePage(sectionId, pageRevision(pageId, "old"));
+          if (operation === "trash-restore") {
+            await new ProjectHierarchyService(session).deletePage(sectionId, pageId, true);
           }
           await session.close();
-          const [present, absent] = inTrash
-            ? [
-                ["trash", "pages"],
-                ["sections", fixture.sectionId, "pages"],
-              ]
-            : [
-                ["sections", fixture.sectionId, "pages"],
-                ["trash", "pages"],
-              ];
-          await access(join(fixture.root, ...present, fixture.pageId, "canvas.jsonl"));
-          await expect(access(join(fixture.root, ...absent, fixture.pageId))).rejects.toThrow();
-          expect(await readdir(join(fixture.root, RECOVERY_DIRECTORY))).toEqual([]);
+          const live = `sections/${sectionId}/pages/${pageId}`;
+          const trashed = `trash/pages/${pageId}`;
+          const deleting = operation === "trash-move";
+          const item = {
+            kind: "page",
+            id: pageId,
+            title: "Before",
+            sectionId,
+            sectionTitle: section.title,
+            index: 0,
+            deletedAt: "2026-12-14T00:00:00.000Z",
+            deletedBy: null,
+          };
+          const run = (storage: FileSystemProjectStorage) =>
+            storage.moveTrashDirectory(
+              operation,
+              deleting ? { from: live, to: trashed } : { from: trashed, to: live },
+              [
+                {
+                  path: `sections/${sectionId}/section.json`,
+                  contents: serializeCanonicalJson({
+                    ...section,
+                    pageIds: deleting ? [] : [pageId],
+                  }),
+                },
+                {
+                  path: "trash/manifest.json",
+                  contents: serializeCanonicalJson({
+                    schemaVersion: 1,
+                    items: deleting ? [item] : [],
+                  }),
+                },
+              ],
+            );
+          return { root, sectionId, pageId, run, deleting };
+        };
+
+        const steps: OperationStep[] = [];
+        const counted = await createFixture();
+        await counted.run(
+          new FileSystemProjectStorage(counted.root, { beforeOperationStep: recordSteps(steps) }),
+        );
+        expect(steps).toHaveLength(7);
+
+        for (const [index, step] of steps.entries()) {
+          const committed = step.phase === "apply" || step.phase === "complete";
+          for (const interruptRecoveryAt of committed ? [undefined, 0, 2] : [undefined]) {
+            const fixture = await createFixture();
+            await expect(
+              fixture.run(
+                new FileSystemProjectStorage(fixture.root, {
+                  beforeOperationStep: interruptAt(index),
+                }),
+              ),
+            ).rejects.toBeInstanceOf(Interruption);
+            if (interruptRecoveryAt !== undefined) {
+              await recoverInterruptedOperations(fixture.root, {
+                beforeStep: interruptAt(interruptRecoveryAt),
+              }).catch((error: unknown) => {
+                if (!(error instanceof Interruption)) throw error;
+              });
+            }
+            // Before the commit the page stays where it was; after it, recovery finishes the move.
+            const inTrash = committed === fixture.deleting;
+            const session = await openProject(fixture.root);
+            expect((await session.loadSection(fixture.sectionId)).pageIds).toEqual(
+              inTrash ? [] : [fixture.pageId],
+            );
+            expect((await session.loadTrashManifest()).items.map((item) => item.id)).toEqual(
+              inTrash ? [fixture.pageId] : [],
+            );
+            if (!inTrash) {
+              expect(await session.loadPage(fixture.sectionId, fixture.pageId)).toEqual(
+                pageRevision(fixture.pageId, "old"),
+              );
+            }
+            await session.close();
+            const [present, absent] = inTrash
+              ? [
+                  ["trash", "pages"],
+                  ["sections", fixture.sectionId, "pages"],
+                ]
+              : [
+                  ["sections", fixture.sectionId, "pages"],
+                  ["trash", "pages"],
+                ];
+            await access(join(fixture.root, ...present, fixture.pageId, "canvas.jsonl"));
+            await expect(access(join(fixture.root, ...absent, fixture.pageId))).rejects.toThrow();
+            expect(await readdir(join(fixture.root, RECOVERY_DIRECTORY))).toEqual([]);
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   it("preserves an external change instead of guessing during recovery", async () => {
     const steps = await countedSaveSteps();

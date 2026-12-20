@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 
+import { isWindowsDeviceName } from "@squillpad/core-model";
 import type { HostRoute } from "./host-route.js";
 import { sendJson } from "./request-io.js";
 
@@ -46,6 +47,12 @@ async function serveWebApplication(
 }
 
 function safeWebPath(webRoot: string, relativePath: string): string {
+  if (
+    /[\\:\0]/.test(relativePath) ||
+    relativePath.split("/").some((part) => isWindowsDeviceName(part) || /[. ]$/.test(part))
+  ) {
+    throw new Error("Invalid web asset name");
+  }
   const root = resolve(webRoot);
   const candidate = resolve(root, relativePath);
   if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {

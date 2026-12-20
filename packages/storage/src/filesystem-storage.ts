@@ -18,6 +18,7 @@ import {
   TEMPLATES_DIRECTORY,
   TRASH_MANIFEST_PATH,
   elementFitsPage,
+  isWindowsDeviceName,
   parseTrashManifest,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
@@ -50,6 +51,7 @@ import {
   readUtf8,
   validated,
 } from "./canonical-documents.js";
+import { isProjectRoot, replaceFile, retrySharingViolation } from "./filesystem-safety.js";
 import { canonicalObservationMatches, contentDigest } from "./canonical-file-observation.js";
 import {
   UUID_PATTERN,
@@ -128,7 +130,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
   #realProjectRoot: string | undefined;
 
   constructor(projectRoot: string, options: FileSystemProjectStorageOptions = {}) {
-    if (!isAbsolute(projectRoot)) {
+    if (!isProjectRoot(projectRoot)) {
       throw new CanonicalStorageError("Project root must be an absolute path", projectRoot);
     }
     this.#projectRoot = resolve(projectRoot);
@@ -577,17 +579,25 @@ export class FileSystemProjectStorage implements ProjectStorage {
       await this.#assertNoSymlinks(targetPath);
       await mkdir(dirname(targetPath), { recursive: true });
       const replaced = await this.#safeWritePath(`${TEMPLATE_STAGING_DIRECTORY}/${randomUUID()}`);
+      const renameDirectory = (source: string, destination: string) =>
+        retrySharingViolation(
+          () => rename(source, destination),
+          async () => {
+            await this.#assertNoSymlinks(source);
+            await this.#assertNoSymlinks(destination);
+          },
+        );
       let previous = false;
       try {
-        await rename(targetPath, replaced);
+        await renameDirectory(targetPath, replaced);
         previous = true;
       } catch (error) {
         if (!isMissingFileError(error)) throw error;
       }
       try {
-        await rename(stagingPath, targetPath);
+        await renameDirectory(stagingPath, targetPath);
       } catch (error) {
-        if (previous) await rename(replaced, targetPath).catch(() => undefined);
+        if (previous) await renameDirectory(replaced, targetPath).catch(() => undefined);
         throw error;
       }
       if (previous) await rm(replaced, { recursive: true, force: true });
@@ -874,8 +884,9 @@ export class FileSystemProjectStorage implements ProjectStorage {
   ): Promise<void> {
     const filePath = await this.#safeWritePath(relativePath);
     await this.#assertNoSymlinks(filePath);
+    let existing: Buffer | undefined;
     if (beforeReplace === undefined) {
-      const existing = await this.#readOptionalBytes(filePath);
+      existing = await this.#readOptionalBytes(filePath);
       if (existing?.equals(contents)) return;
     }
     await beforeWrite?.();
@@ -902,7 +913,14 @@ export class FileSystemProjectStorage implements ProjectStorage {
         await this.#assertNoSymlinks(filePath);
         await beforeReplace(filePath);
       }
-      await rename(temporaryPath, filePath);
+      await replaceFile(temporaryPath, filePath, async () => {
+        await this.#assertNoSymlinks(filePath);
+        if (beforeReplace !== undefined) return beforeReplace(filePath);
+        const current = await this.#readOptionalBytes(filePath);
+        if (existing === undefined ? current !== undefined : !current?.equals(existing)) {
+          throw new CanonicalStorageError("Canonical file changed during save", filePath);
+        }
+      });
     } catch (error) {
       await handle?.close().catch(() => undefined);
       await unlink(temporaryPath).catch(() => undefined);
@@ -938,7 +956,13 @@ export class FileSystemProjectStorage implements ProjectStorage {
   }
 
   async #safeWritePath(relativePath: string): Promise<string> {
-    if (isAbsolute(relativePath)) {
+    if (
+      isAbsolute(relativePath) ||
+      /[\\:\0]/.test(relativePath) ||
+      relativePath
+        .split("/")
+        .some((part) => !part || /[. ]$/.test(part) || isWindowsDeviceName(part))
+    ) {
       throw new CanonicalStorageError("Canonical paths must be relative", relativePath);
     }
     const lexicalCandidate = resolve(this.#projectRoot, relativePath);

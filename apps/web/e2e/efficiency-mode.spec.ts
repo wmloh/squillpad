@@ -58,7 +58,7 @@ test("Efficiency mode frees warm and hidden idle pages and restores the view on 
   await page.locator("summary[aria-label='Settings']").click();
   const toggle = page.getByRole("checkbox", { name: "Efficiency mode" });
   await expect(toggle).not.toBeChecked();
-  await page.getByText("Efficiency mode", { exact: true }).click();
+  await toggle.check();
   await expect(toggle).toBeChecked();
   await toggle.focus();
   await page.clock.runFor(1_000);

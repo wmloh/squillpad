@@ -230,8 +230,14 @@ it("rejects foreign and null origins, DNS rebinding hosts, and cross-site reques
 
 it("does not read traversal paths, symlink assets, or malicious object identifiers", async () => {
   const f = await fixture();
-  await symlink(join(f.directory, "private.txt"), join(f.directory, "web", "leak.txt"));
-  expect((await fetch(f.base + "/leak.txt")).status).toBe(404);
+  await symlink(
+    f.directory,
+    join(f.directory, "web", "alias"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  for (const path of ["/alias/private.txt", "/index.html%3Astream", "/NUL.txt"]) {
+    expect((await fetch(f.base + path)).status).toBe(404);
+  }
   for (const path of [
     "/../private.txt",
     "/%2e%2e/private.txt",
@@ -280,7 +286,11 @@ it("rejects malformed WS paths without crashing the host", async () => {
 
 it("rejects symlinked synchronization runtime directories", async () => {
   const f = await fixture();
-  await symlink(f.directory, join(f.directory, "project", ".squillpad-runtime", "sync"), "dir");
+  await symlink(
+    f.directory,
+    join(f.directory, "project", ".squillpad-runtime", "sync"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
   const code = await new Promise<number>((resolve) => {
     const socket = new WebSocket(f.room, [PAGE_SYNC_SUBPROTOCOL, `squillpad-token.${f.token}`]);
     socket.on("close", (code) => resolve(code));

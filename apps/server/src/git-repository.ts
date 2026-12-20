@@ -139,7 +139,8 @@ export class GitRepository {
   }
 
   showBytes(commit: string, path: string): Promise<Buffer> {
-    return runGitBuffer(this.#root, ["show", `${commit}:${path}`]);
+    // Unlike `show`, `cat-file` does not resolve this object name as a possible worktree path.
+    return runGitBuffer(this.#root, ["cat-file", "blob", `${commit}:${path}`]);
   }
 
   async showText(commit: string, path: string): Promise<string> {
@@ -156,7 +157,7 @@ export class GitRepository {
   async treeEntries(commit: string): Promise<readonly GitTreeEntry[]> {
     const output = (await this.run(["ls-tree", "-r", "-z", commit])).stdout;
     return splitNull(output).map((line) => {
-      const match = /^(\d+) ([^ ]+) [0-9a-f]+\t(.+)$/.exec(line);
+      const match = /^(\d+) ([^ ]+) [0-9a-f]+\t([\s\S]+)$/.exec(line);
       if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) {
         throw new Error("Git returned a malformed project tree");
       }
@@ -198,7 +199,7 @@ export class GitRepository {
   /** Lists the first-parent line ending at `head`, oldest first. */
   async firstParentLine(head: string): Promise<readonly string[]> {
     const output = await this.run(["rev-list", "--first-parent", "--reverse", head]);
-    return output.stdout.split("\n").filter((line) => line.length > 0);
+    return output.stdout.split(/\r?\n/).filter((line) => line.length > 0);
   }
 
   /** Reads what is needed to recreate a commit on another parent with its identity and message. */
@@ -312,7 +313,7 @@ export class GitRepository {
     const result = await this.run(["diff", "--numstat", "--no-renames", "-z", ...range, "--", "."]);
     const changes = new Map<string, RepositoryLineChanges>();
     for (const record of splitNull(result.stdout)) {
-      const [insertions, deletions, path] = record.split("\t", 3);
+      const [, insertions, deletions, path] = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(record) ?? [];
       if (insertions === undefined || deletions === undefined || path === undefined) continue;
       changes.set(path, { insertions: safeCount(insertions), deletions: safeCount(deletions) });
     }
@@ -328,7 +329,7 @@ export class GitRepository {
     await Promise.all(
       splitNull(untracked.stdout).map(async (path) => {
         const added = await this.run(
-          ["diff", "--no-index", "--numstat", "/dev/null", path],
+          ["diff", "--no-index", "--numstat", "--", "/dev/null", path],
           [0, 1],
         );
         changes.set(path, { insertions: parseNumstat(added.stdout).insertions, deletions: 0 });
@@ -351,7 +352,7 @@ export class GitRepository {
     const additions = await Promise.all(
       splitNull(untracked.stdout).map(async (path) => {
         const result = await this.run(
-          ["diff", "--no-index", "--numstat", "/dev/null", path],
+          ["diff", "--no-index", "--numstat", "--", "/dev/null", path],
           [0, 1],
         );
         return parseNumstat(result.stdout).insertions;
@@ -373,7 +374,7 @@ export class GitRepository {
       const path = await this.optional(["rev-parse", "--git-path", marker]);
       if (path === undefined) continue;
       try {
-        await lstat(join(this.#root, path));
+        await lstat(resolve(this.#root, path));
         return marker;
       } catch (error) {
         if (!isFileSystemError(error, "ENOENT")) throw error;
@@ -391,7 +392,7 @@ export class GitRepository {
   /** Reads a remote's symbolic HEAD; undefined means the remote has no commits. */
   async remoteHead(remote: string): Promise<GitRemoteHead | undefined> {
     const result = await this.run(["ls-remote", "--symref", remote, "HEAD"]);
-    const lines = result.stdout.split("\n").filter((line) => line.length > 0);
+    const lines = result.stdout.split(/\r?\n/).filter((line) => line.length > 0);
     const symbolic = lines.find((line) => line.startsWith("ref: refs/heads/"));
     const head = lines.find((line) => /^[0-9a-f]{40}\tHEAD$/.test(line));
     if (symbolic === undefined && head === undefined) return undefined;
@@ -603,7 +604,19 @@ function settleGit(
 
 function safeGitArguments(root: string, args: readonly string[]): string[] {
   const disabledHooks = join(root, ".squillpad-runtime", "disabled-git-hooks");
-  return ["-c", `core.hooksPath=${disabledHooks}`, ...args];
+  // Snapshot previews hash raw canonical bytes, so index and checkout operations must use
+  // those same bytes regardless of the host's Git line-ending configuration.
+  return [
+    "-c",
+    `core.hooksPath=${disabledHooks}`,
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.eol=lf",
+    "-c",
+    "core.longpaths=true",
+    ...args,
+  ];
 }
 
 function isFileSystemError(error: unknown, code: string): error is NodeJS.ErrnoException {

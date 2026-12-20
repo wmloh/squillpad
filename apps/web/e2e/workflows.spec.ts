@@ -478,7 +478,7 @@ test("creates and reopens a complete mixed page workflow", async ({ browser, pag
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.mouse.click(canvasBounds.x + 160, canvasBounds.y + 130);
   await expect(page.locator(".cm-content")).toBeVisible();
-  await expect(page.locator(".markdown-editor-popover .cm-gutters")).toHaveCount(0);
+  await expect(page.locator(".markdown-editor-popover .cm-lineNumbers")).toHaveCount(0);
   await page.keyboard.insertText("# Math workflow\n\nInline $x^2$ and display:\n\n$$y = mx + b$$");
   await page.getByRole("button", { name: "Close Markdown editor", exact: true }).click();
   await expect(page.locator(".kind-markdown .katex")).toHaveCount(2);
@@ -844,12 +844,12 @@ test("distinguishes resting, hovered, focused and active notebook controls", asy
     await expect(control).not.toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
   }
   await select.focus();
-  // Layers sits between Select and Hand in the navigation tools.
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Layers", exact: true })).toBeFocused();
+  // Select and Hand form the navigation group, followed by the layer controls.
   await page.keyboard.press("Tab");
   await expect(hand).toBeFocused();
   await expect(hand).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Layers", exact: true })).toBeFocused();
   await expect(select).toHaveCSS("box-shadow", "none");
   const accent = await select.evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(accent).not.toBe("rgba(0, 0, 0, 0)");
@@ -1752,7 +1752,10 @@ test("names save, sync and sharing separately and bounds scoped Settings at FHD"
   await expect(menu.getByRole("heading", { name: "Your preferences" })).toBeVisible();
   await expect(menu.getByRole("heading", { name: "This project" })).toBeVisible();
   // One persistence note per scope rather than one per preference.
-  await expect(menu.getByText(/^Saved (in this browser|to the )/u)).toHaveCount(1);
+  await expect(menu.getByRole("heading", { name: "Your preferences" })).toHaveAttribute(
+    "title",
+    /^(Saved in this browser|Saved to the )/u,
+  );
   await expect(
     menu.getByRole("button", { name: "Export project settings", exact: true }),
   ).toBeVisible();

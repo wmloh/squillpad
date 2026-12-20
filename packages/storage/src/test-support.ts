@@ -19,6 +19,10 @@ export async function temporaryProjectRoot(prefix?: string): Promise<string> {
 /** Deletes every temporary directory created by the current test; call it from `afterEach`. */
 export async function removeTemporaryDirectories(): Promise<void> {
   await Promise.all(
-    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
+    directories
+      .splice(0)
+      .map((directory) =>
+        rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+      ),
   );
 }

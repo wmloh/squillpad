@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "vitest run --reporter=minimal --silent=passed-only --hideSkippedTests",
+    "test": "vitest run src --reporter=minimal --silent=passed-only --hideSkippedTests",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

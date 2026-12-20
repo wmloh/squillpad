@@ -1,22 +1,31 @@
 import { createHash, randomBytes, scrypt as nodeScrypt, timingSafeEqual } from "node:crypto";
-import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   createProfileSettingsExport,
   DEFAULT_PROFILE_SETTINGS,
   isProfileSettings,
+  isProfileUsername,
+  isPortableProfileUsername,
   type TodoData,
   type ProfileSettings,
   type ProfileSettingsExport,
   type ProfileSettingsRecord,
 } from "@squillpad/core-model";
-import type { ProfileSettingsStore } from "@squillpad/storage";
+import { assertRegularFile, replaceFile, type ProfileSettingsStore } from "@squillpad/storage";
 
 import { isLoopbackAddress } from "./security.js";
 
-const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+async function checkAuthDirectories(directory: string, create = false): Promise<void> {
+  for (const path of [dirname(directory), directory]) {
+    if (create) await mkdir(path, { recursive: true, mode: 0o700 });
+    if (!(await lstat(path)).isDirectory())
+      throw new Error("The project authentication path must be a real directory");
+  }
+}
+
 const MAX_SESSIONS_PER_ACCOUNT = 10;
 const SCRYPT_OPTIONS = { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
 const SESSION_COOKIE_PREFIX = "squillpad_session=";
@@ -96,12 +105,8 @@ export class AuthenticationService {
     options: ProjectAuthenticationOptions = {},
   ): Promise<AuthenticationService> {
     const directory = join(projectRoot, ".squillpad-runtime", "auth");
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const directoryStatus = await lstat(directory);
-    if (!directoryStatus.isDirectory() || directoryStatus.isSymbolicLink()) {
-      throw new Error("The project authentication path must be a real directory");
-    }
-    await chmod(directory, 0o700);
+    await checkAuthDirectories(directory, true);
+    if (process.platform !== "win32") await chmod(directory, 0o700);
     const filePath = join(directory, "credentials.json");
     let document: CredentialDocument = { version: 1, accounts: [], sessions: [] };
     try {
@@ -109,10 +114,24 @@ export class AuthenticationService {
       if (!fileStatus.isFile() || fileStatus.isSymbolicLink() || fileStatus.nlink !== 1) {
         throw new Error("The project credential store must be a regular private file");
       }
-      await chmod(filePath, 0o600);
+      if (process.platform !== "win32") await chmod(filePath, 0o600);
       document = parseCredentialDocument(await readFile(filePath, "utf8"));
     } catch (error) {
       if (!isMissingFile(error)) throw error;
+    }
+    const reserved = new Set(
+      [
+        ...document.accounts.map((account) => account.username),
+        ...(profileSettings?.usernames() ?? []),
+      ].filter((name) => !isPortableProfileUsername(name)),
+    );
+    if (reserved.size) {
+      const message =
+        "Windows reserves these profile filenames: " +
+        [...reserved].join(", ") +
+        ". Keep the original notebook on a POSIX host. Do not rename profile files independently of accounts.";
+      if (process.platform === "win32") throw new Error(message);
+      process.emitWarning(message);
     }
     const service = new AuthenticationService(
       filePath,
@@ -221,6 +240,11 @@ export class AuthenticationService {
       if (this.#document.accounts.some((account) => account.username === username)) {
         throw new AuthenticationError(409, "That username is already registered");
       }
+      if (!isPortableProfileUsername(username))
+        throw new AuthenticationError(
+          400,
+          "Windows reserves this profile filename. Choose another username.",
+        );
       const account: StoredAccount = {
         username,
         ...(this.#passwordsRequired ? await createPasswordCredentials(password) : {}),
@@ -491,8 +515,16 @@ export class AuthenticationService {
     const operation = this.#writeQueue.then(async () => {
       const temporaryPath = `${this.#filePath}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
       try {
-        await writeFile(temporaryPath, contents, { encoding: "utf8", flag: "wx", mode: 0o600 });
-        await rename(temporaryPath, this.#filePath);
+        const check = () => checkAuthDirectories(dirname(this.#filePath));
+        await check();
+        await assertRegularFile(this.#filePath, true);
+        await writeFile(temporaryPath, contents, {
+          flush: true,
+          encoding: "utf8",
+          flag: "wx",
+          mode: 0o600,
+        });
+        await replaceFile(temporaryPath, this.#filePath, check);
       } catch (error) {
         await unlink(temporaryPath).catch(() => undefined);
         throw error;
@@ -544,7 +576,7 @@ export function expiredSessionCookieHeader(): string {
 
 function normalizeUsername(value: string): string {
   const username = value.trim().toLowerCase();
-  if (!USERNAME_PATTERN.test(username)) {
+  if (!isProfileUsername(username)) {
     throw new AuthenticationError(
       400,
       "Username must be 3–32 lowercase letters, numbers, dots, underscores, or hyphens",
@@ -652,7 +684,7 @@ function parseAccount(value: unknown): StoredAccount {
   const hasPassword = salt !== undefined || passwordHash !== undefined;
   if (
     typeof username !== "string" ||
-    !USERNAME_PATTERN.test(username) ||
+    !isProfileUsername(username) ||
     typeof createdAt !== "string" ||
     !validDate(createdAt) ||
     (hasPassword &&
@@ -679,7 +711,7 @@ function parseSession(value: unknown): StoredSession {
     throw new Error("Invalid session record");
   }
   if (
-    !USERNAME_PATTERN.test(record.username as string) ||
+    !isProfileUsername(record.username) ||
     !/^[A-Za-z0-9_-]{43}$/.test(record.tokenHash as string) ||
     !validDate(record.createdAt as string) ||
     (record.passwordless !== undefined && record.passwordless !== true)

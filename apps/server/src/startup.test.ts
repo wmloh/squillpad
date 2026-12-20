@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { afterEach, expect, it } from "vitest";
 import { openProject } from "@squillpad/storage";
 
@@ -10,7 +11,8 @@ afterEach(async () => {
   for (const child of children) {
     if (child.exitCode !== null || child.signalCode !== null) continue;
     const exited = once(child, "exit");
-    child.kill("SIGTERM");
+    if (child.connected) child.send({ type: "stop-host" });
+    else child.kill("SIGTERM");
     await exited;
   }
   children.length = 0;
@@ -38,7 +40,7 @@ async function start(
       SQUILLPAD_PROJECT: projectPath,
       SQUILLPAD_PORT: "0",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   children.push(child);
   return await new Promise<{
@@ -49,7 +51,7 @@ async function start(
     let output = "";
     child.on("error", reject);
     child.once("exit", () => reject(new Error("Host exited before startup")));
-    child.stdout.on("data", (chunk) => {
+    child.stdout!.on("data", (chunk) => {
       output += String(chunk);
       const match = /SquillPad host: (http:\/\/[^\s]+)/.exec(output);
       if (match?.[1]) resolve({ child, url: new URL(match[1]), output });
@@ -124,4 +126,42 @@ it("exits and releases the project lock when hosting is stopped through the API"
 
   const reopened = await openProject(projectPath);
   await reopened.close();
+});
+
+it("releases the project lock after a cooperative launcher shutdown", async () => {
+  const projectPath = await closedProjectRoot();
+  const running = await start([], projectPath);
+  const exited = once(running.child, "exit");
+  running.child.send({ type: "stop-host" });
+  await expect(exited).resolves.toEqual([0, null]);
+  const reopened = await openProject(projectPath);
+  await reopened.close();
+});
+
+it("reports an occupied port to a noninteractive launcher and releases the project lock", async () => {
+  const projectPath = await closedProjectRoot();
+  const occupied = createServer();
+  occupied.listen(0, "0.0.0.0");
+  await once(occupied, "listening");
+  try {
+    const address = occupied.address();
+    if (address === null || typeof address === "string")
+      throw new Error("Expected an occupied port");
+    const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+      env: { ...process.env, SQUILLPAD_PROJECT: projectPath, SQUILLPAD_PORT: String(address.port) },
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    });
+    children.push(child);
+    let diagnostics = "";
+    child.stderr!.on("data", (chunk) => {
+      diagnostics += String(chunk);
+    });
+    await expect(once(child, "close")).resolves.toEqual([1, null]);
+    expect(diagnostics).toContain(`Port ${address.port} is unavailable`);
+    expect(diagnostics).toMatch(/Run again with SQUILLPAD_PORT=\d+/);
+    const reopened = await openProject(projectPath);
+    await reopened.close();
+  } finally {
+    await new Promise<void>((resolve) => occupied.close(() => resolve()));
+  }
 });

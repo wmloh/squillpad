@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { replaceFile } from "@squillpad/storage";
+import { isWindowsDeviceName } from "@squillpad/core-model";
 import { createPageDocument, materializePageDocument } from "@squillpad/synchronization";
 import * as Y from "yjs";
 
@@ -72,8 +74,8 @@ export async function quarantineRuntimeFiles(files: RuntimeFiles): Promise<void>
 export async function compactRuntimeFiles(files: RuntimeFiles, state: Uint8Array): Promise<void> {
   await assertRuntimePath(files.projectRoot, files.snapshotPath);
   await assertRuntimePath(files.projectRoot, files.updatesPath);
-  await atomicWrite(files.snapshotPath, state);
-  await atomicWrite(files.updatesPath, new Uint8Array());
+  await atomicWrite(files.projectRoot, files.snapshotPath, state);
+  await atomicWrite(files.projectRoot, files.updatesPath, new Uint8Array());
 }
 
 /** Appends one length-prefixed update to the journal. */
@@ -116,7 +118,7 @@ export async function writeSynchronizationGeneration(
   await assertRuntimePath(projectRoot, path);
   await mkdir(join(projectRoot, ".squillpad-runtime"), { recursive: true });
   await assertRuntimePath(projectRoot, path);
-  await atomicWrite(path, new TextEncoder().encode(`${generation}\n`));
+  await atomicWrite(projectRoot, path, new TextEncoder().encode(`${generation}\n`));
 }
 
 /** Reads a file directly under `.squillpad-runtime`, or undefined when it does not exist. */
@@ -124,7 +126,7 @@ export async function readRuntimeFile(
   projectRoot: string,
   name: string,
 ): Promise<Uint8Array | undefined> {
-  const path = join(projectRoot, ".squillpad-runtime", name);
+  const path = runtimeFilePath(projectRoot, name);
   await assertRuntimePath(projectRoot, path);
   return readOptional(path);
 }
@@ -135,18 +137,28 @@ export async function writeRuntimeFile(
   name: string,
   bytes: Uint8Array,
 ): Promise<void> {
-  const path = join(projectRoot, ".squillpad-runtime", name);
+  const path = runtimeFilePath(projectRoot, name);
   await assertRuntimePath(projectRoot, path);
   await mkdir(join(projectRoot, ".squillpad-runtime"), { recursive: true });
   await assertRuntimePath(projectRoot, path);
-  await atomicWrite(path, bytes);
+  await atomicWrite(projectRoot, path, bytes);
+}
+
+function runtimeFilePath(projectRoot: string, name: string): string {
+  if (!/^[a-z0-9_-]+\.json$/.test(name) || isWindowsDeviceName(name))
+    throw new Error("Invalid runtime filename");
+  return join(projectRoot, ".squillpad-runtime", name);
 }
 
 function synchronizationGenerationPath(projectRoot: string): string {
   return join(projectRoot, ".squillpad-runtime", "synchronization-generation");
 }
 
-async function atomicWrite(filePath: string, bytes: Uint8Array): Promise<void> {
+async function atomicWrite(
+  projectRoot: string,
+  filePath: string,
+  bytes: Uint8Array,
+): Promise<void> {
   const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
@@ -155,7 +167,7 @@ async function atomicWrite(filePath: string, bytes: Uint8Array): Promise<void> {
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await rename(temporaryPath, filePath);
+    await replaceFile(temporaryPath, filePath, () => assertRuntimePath(projectRoot, filePath));
     await syncDirectory(filePath);
   } catch (error) {
     await handle?.close().catch(() => undefined);

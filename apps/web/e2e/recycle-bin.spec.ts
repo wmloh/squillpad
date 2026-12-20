@@ -92,7 +92,9 @@ test("moves a deleted page to the bin and restores it in place at QHD", async ({
   await expect(page.locator(".page-list > li.is-active .navigation-item-title")).toHaveText(
     "Second",
   );
-  await expect(menu).toContainText("The recycle bin is empty.");
+  await expect(bin).not.toHaveAttribute("open", "");
+  const reopened = await openBin(page);
+  await expect(reopened.menu).toContainText("The recycle bin is empty.");
   expect(await trashIds(page)).toEqual([]);
 });
 

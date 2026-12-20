@@ -25,6 +25,7 @@ import {
   TagTokenTextarea,
 } from "@squillpad/ui";
 import { errorMessage, requestJson } from "./host-api";
+import type { TodoWorkspaceStatus } from "./app-types";
 
 type Command = (command: TodoCommand) => Promise<boolean>;
 type Pane = "pending" | "done" | "archive";
@@ -74,13 +75,17 @@ export function TodoWorkspace({
   username,
   disabled,
   refreshRevision,
+  onStatusChange,
 }: {
   readonly username: string | undefined;
   readonly disabled: boolean;
   readonly refreshRevision?: number | undefined;
+  readonly onStatusChange: (status: TodoWorkspaceStatus | undefined) => void;
 }) {
   const [data, setData] = useState<TodoData>();
-  const [error, setError] = useState<string>();
+  const [saveError, setSaveError] = useState<string>();
+  const [refreshError, setRefreshError] = useState<string>();
+  const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [pane, setPane] = useState<Pane>("pending");
@@ -91,6 +96,11 @@ export function TodoWorkspace({
   const generation = useRef(0);
   const [mutationSettled, setMutationSettled] = useState(0);
   const history = useRef<{ undo: HistoryEntry[]; redo: HistoryEntry[] }>({ undo: [], redo: [] });
+  const loaded = data !== undefined;
+  useEffect(() => {
+    onStatusChange({ loaded, saving, saveError, refreshing, refreshError });
+  }, [loaded, saving, saveError, refreshing, refreshError, onStatusChange]);
+  useEffect(() => () => onStatusChange(undefined), [onStatusChange]);
   useEffect(() => {
     history.current = { undo: [], redo: [] };
   }, [username]);
@@ -102,6 +112,7 @@ export function TodoWorkspace({
     const refresh = async () => {
       if (mutating.current) return;
       const ticket = ++generation.current;
+      setRefreshing(true);
       try {
         const result = await requestJson<{ todo: TodoData }>(
           `/api/profile/todo?username=${encodeURIComponent(username)}`,
@@ -111,11 +122,13 @@ export function TodoWorkspace({
           setData((current) =>
             JSON.stringify(current) === JSON.stringify(result.todo) ? current : result.todo,
           );
-          setError(undefined);
+          setRefreshError(undefined);
         }
       } catch (reason) {
         if (!disposed && ticket === generation.current && !mutating.current)
-          setError(errorMessage(reason));
+          setRefreshError(errorMessage(reason));
+      } finally {
+        if (!disposed && ticket === generation.current && !mutating.current) setRefreshing(false);
       }
     };
     void refresh();
@@ -131,7 +144,7 @@ export function TodoWorkspace({
     mutating.current = true;
     ++generation.current;
     setSaving(true);
-    setError(undefined);
+    setSaveError(undefined);
     try {
       const result = await requestJson<{ todo: TodoData }>("/api/profile/todo", {
         method: "POST",
@@ -141,7 +154,7 @@ export function TodoWorkspace({
       if (active.current) setData(result.todo);
       return result.todo;
     } catch (reason) {
-      if (active.current) setError(errorMessage(reason));
+      if (active.current) setSaveError(errorMessage(reason));
       return undefined;
     } finally {
       mutating.current = false;
@@ -233,9 +246,10 @@ export function TodoWorkspace({
   const heading = (
     <header className="todo-heading">
       <h1>To-Do</h1>
-      <span role="status">{saving ? "Saving…" : disabled ? "Read only" : ""}</span>
+      {disabled && <span role="status">Read only</span>}
     </header>
   );
+  const error = saveError ?? refreshError;
   return (
     <section className="page-workspace todo-workspace" aria-label="Personal To-Do">
       {!username || disabled ? heading : null}
@@ -649,10 +663,21 @@ function TaskForm({
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
   const [showDescription, setShowDescription] = useState(!!task?.description);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const focusAfterSubmit = useRef(false);
+  useEffect(() => {
+    if (disabled || !focusAfterSubmit.current) return;
+    focusAfterSubmit.current = false;
+    const input = titleInput.current;
+    if (document.activeElement === document.body || input?.form?.contains(document.activeElement)) {
+      input?.focus({ preventScroll: true });
+    }
+  }, [disabled, title]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !(await onSubmit(title, description))) return;
     if (!task) {
+      focusAfterSubmit.current = true;
       setTitle("");
       setDescription("");
       setShowDescription(false);
@@ -666,6 +691,7 @@ function TaskForm({
       <div className="todo-form-line">
         {!task && <span className="todo-composer-mark">{icon(PLUS)}</span>}
         <input
+          ref={titleInput}
           className="todo-title-input"
           aria-label={task ? "Edit task title" : "New task title"}
           placeholder={task ? "Task title" : "Add a task…"}

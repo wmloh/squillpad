@@ -150,7 +150,8 @@ test("supports passwordless profile creation, revocation and first-password setu
     await guest.getByRole("button", { name: "Sign in", exact: true }).click();
     await expectNotebookHome(guest);
 
-    await page.getByText("Require profile passwords", { exact: true }).click();
+    await requirePasswords.press("Space");
+    await expect(requirePasswords).toBeChecked();
     // Home receives session revocation through its project event connection.
     await expect(guest.getByRole("heading", { name: "Sign in to this notebook" })).toBeVisible({
       timeout: 15_000,

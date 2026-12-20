@@ -7,6 +7,9 @@ const createFormView = document.querySelector("#create-form-view");
 const successView = document.querySelector("#creation-success");
 const creationSummary = document.querySelector("#creation-summary");
 const openCreatedButton = document.querySelector("#open-created");
+const directoryInput = document.querySelector("#project-directory");
+const browseDirectoryButton = document.querySelector("#browse-directory");
+const submitButton = document.querySelector("#create-project");
 let createdProject = null;
 
 function setNotice(message, kind = "info") {
@@ -28,6 +31,36 @@ async function request(path, options = {}) {
   if (!response.ok) throw new Error(body.error ?? "The request failed.");
   return body;
 }
+
+async function loadDirectoryFormat() {
+  try {
+    const { homePrefix, example } = await request("/api/project-directory");
+    directoryInput.placeholder = example;
+    const help = document.querySelector("#directory-help");
+    help.textContent = `Use ${homePrefix} for paths relative to your home folder.`;
+    help.hidden = false;
+    browseDirectoryButton.disabled = submitButton.disabled;
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+}
+
+browseDirectoryButton.addEventListener("click", async () => {
+  browseDirectoryButton.disabled = true;
+  submitButton.disabled = true;
+  directoryInput.readOnly = true;
+  try {
+    const { directory } = await request("/api/project-directory", { method: "POST" });
+    if (directory !== null) directoryInput.value = directory;
+  } catch (error) {
+    setNotice(error.message, "error");
+  } finally {
+    directoryInput.readOnly = false;
+    browseDirectoryButton.disabled = false;
+    submitButton.disabled = false;
+    directoryInput.focus();
+  }
+});
 
 function renderProjects(projects) {
   projectList.replaceChildren();
@@ -99,7 +132,7 @@ async function openProject(project, button) {
 
 createForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const submitButton = document.querySelector("#create-project");
+  if (submitButton.disabled) return;
   const formData = new FormData(createForm);
   const details = {
     name: String(formData.get("name") ?? ""),
@@ -109,6 +142,7 @@ createForm.addEventListener("submit", async (event) => {
     lanHostingEnabled: formData.has("lanHostingEnabled"),
   };
   submitButton.disabled = true;
+  browseDirectoryButton.disabled = true;
   submitButton.textContent = "Creating and building…";
   setNotice("Creating the project and preparing the SquillPad runtime. This can take a moment.");
   try {
@@ -128,6 +162,7 @@ createForm.addEventListener("submit", async (event) => {
     setNotice(error.message, "error");
   } finally {
     submitButton.disabled = false;
+    browseDirectoryButton.disabled = false;
     submitButton.textContent = "Create project";
   }
 });
@@ -304,4 +339,5 @@ if (token === "") setNotice("This project manager URL is missing its session tok
 else {
   void loadProjects();
   void loadHosts();
+  void loadDirectoryFormat();
 }

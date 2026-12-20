@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
 import {
@@ -11,12 +11,15 @@ import {
   type TodoData,
   isProfileSettings,
   isProfileUsername,
+  isPortableProfileUsername,
   PROFILE_SETTINGS_SCHEMA_VERSION,
   serializeCanonicalJson,
   repairProfileSettingsRecord,
   type ProfileSettings,
   type ProfileSettingsRecord,
 } from "@squillpad/core-model";
+
+import { assertRegularFile, replaceFile } from "./filesystem-safety.js";
 
 export const PROFILE_SETTINGS_DIRECTORY = "profiles";
 
@@ -45,6 +48,10 @@ export class ProfileSettingsStore {
   get(username: string): ProfileSettings | undefined {
     const settings = this.#profiles.get(username);
     return settings === undefined ? undefined : cloneProfileSettings(settings);
+  }
+
+  usernames(): readonly string[] {
+    return [...this.#profiles.keys()];
   }
 
   /** Lists every settings-only profile currently loaded from the project. */
@@ -83,6 +90,7 @@ export class ProfileSettingsStore {
       if (entry.isSymbolicLink() || !entry.isFile() || username === undefined) {
         throw new Error(`Invalid profile settings entry: ${join(this.#directory, entry.name)}`);
       }
+      assertNativeProfileName(username);
       const path = join(this.#directory, entry.name);
       const status = await lstat(path);
       if (status.nlink !== 1) throw new Error(`Profile settings file must not be linked: ${path}`);
@@ -268,6 +276,7 @@ export class ProfileSettingsStore {
   }
 
   async #persist(username: string, settings: ProfileSettings): Promise<void> {
+    assertNativeProfileName(username);
     await ensureProfileDirectory(this.#directory);
     const path = join(this.#directory, `${username}.json`);
     const contents = serializeCanonicalJson({
@@ -281,8 +290,14 @@ export class ProfileSettingsStore {
     );
     const operation = this.#writeQueue.then(async () => {
       try {
-        await writeFile(temporaryPath, contents, { encoding: "utf8", flag: "wx", mode: 0o600 });
-        await rename(temporaryPath, path);
+        await assertRegularFile(path, true);
+        await writeFile(temporaryPath, contents, {
+          flush: true,
+          encoding: "utf8",
+          flag: "wx",
+          mode: 0o600,
+        });
+        await replaceFile(temporaryPath, path, () => ensureProfileDirectory(this.#directory));
       } catch (error) {
         await unlink(temporaryPath).catch(() => undefined);
         throw error;
@@ -415,6 +430,16 @@ function profileUsernameFromFilename(filename: string): string | undefined {
   if (!filename.endsWith(".json")) return undefined;
   const username = filename.slice(0, -".json".length);
   return isProfileUsername(username) ? username : undefined;
+}
+
+function assertNativeProfileName(username: string): void {
+  if (process.platform === "win32" && !isPortableProfileUsername(username)) {
+    throw new Error(
+      "Windows reserves the profile filename for " +
+        username +
+        ". Open the original notebook on a POSIX host.",
+    );
+  }
 }
 
 function assertProfileUsername(username: string): void {

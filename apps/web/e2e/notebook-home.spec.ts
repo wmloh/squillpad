@@ -8,6 +8,12 @@ import {
   type ProfileSettings,
 } from "@squillpad/core-model";
 
+import {
+  HOST_STOPPED_CLOSE_CODE,
+  HOST_STOPPED_CLOSE_REASON,
+  PROJECT_EVENTS_PATH,
+} from "@squillpad/synchronization";
+
 import { canvasOf, chooseOption, expect, openNavigation, test, type Page } from "./support";
 
 interface HierarchyShape {
@@ -279,7 +285,12 @@ test("creates pages and sections and shows recently changed pages at QHD", async
 test("keeps board pins and filters in a profile at UWQHD", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 3440, height: 1440 });
   let saved: ProfileSettings = { ...DEFAULT_PROFILE_SETTINGS };
-  let readOnly = false;
+  let stopClient: (() => Promise<void>) | undefined;
+  await page.routeWebSocket(`**${PROJECT_EVENTS_PATH}`, (socket) => {
+    socket.connectToServer();
+    stopClient = () =>
+      socket.close({ code: HOST_STOPPED_CLOSE_CODE, reason: HOST_STOPPED_CLOSE_REASON });
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/api/auth/status", async (route) => {
     const response = await route.fetch();
@@ -290,8 +301,7 @@ test("keeps board pins and filters in a profile at UWQHD", async ({ page }, test
         ...(await response.json()),
         authenticated: true,
         username: "reader",
-        readOnly,
-        hostAuthorized: readOnly,
+        hostAuthorized: false,
         profileSettingsAvailable: true,
         profileSettings: saved,
       },
@@ -313,6 +323,7 @@ test("keeps board pins and filters in a profile at UWQHD", async ({ page }, test
     .poll(() => saved.homeBoardPins)
     .toEqual([{ pageId: betaId, boardId: board.id, filter: { text: "", due: "overdue" } }]);
   await page.evaluate(() => localStorage.clear());
+  stopClient = undefined;
   await page.reload();
   await expect(cardTitles(page)).toHaveText(["Operations urgent"]);
   const panel = await pinned(page).boundingBox();
@@ -322,8 +333,8 @@ test("keeps board pins and filters in a profile at UWQHD", async ({ page }, test
   expect(changed.x).toBeGreaterThan(panel.x + panel.width - 1);
   expect(favorites.x).toBeGreaterThan(changed.x + changed.width - 1);
   await page.screenshot({ path: testInfo.outputPath("home-pinned-uwqhd.png") });
-  readOnly = true;
-  await page.reload();
+  await expect.poll(() => stopClient !== undefined).toBe(true);
+  await stopClient!();
   await expect(cardTitles(page)).toHaveText(["Operations urgent"]);
   await expect(pinned(page).getByRole("button", { name: "Unpin" })).toBeDisabled();
   await expect(pinned(page).getByRole("combobox", { name: "Due" })).toBeDisabled();

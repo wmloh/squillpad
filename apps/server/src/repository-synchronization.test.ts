@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_PROFILE_SETTINGS,
@@ -17,6 +18,8 @@ import {
   type ProjectSession,
 } from "@squillpad/storage";
 
+import { GitRepository } from "./git-repository.js";
+import { loadSnapshotHierarchy, readSnapshotFiles } from "./repository-snapshot-content.js";
 import {
   InvalidSnapshotError,
   RemoteSnapshotFormatError,
@@ -33,21 +36,51 @@ import {
 
 const execute = promisify(execFile);
 
+// These integration cases run many sequential Git subprocesses, especially slowly on Windows.
+vi.setConfig({ testTimeout: process.platform === "win32" ? 240_000 : 60_000, hookTimeout: 30_000 });
+afterAll(() => vi.resetConfig());
 afterEach(releaseTestResources);
 
 describe("repository synchronization", () => {
-  it("requires the exact SSH GitHub repository format", async () => {
+  it("requires an SSH GitHub repository format", async () => {
     const fixture = await createFixture();
     const service = fixture.service({
       allowNonGitHubRemoteForTests: false,
     });
 
-    await expect(service.configure("https://github.com/example/notebook.git")).rejects.toThrow(
-      "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git.",
-    );
-    await expect(service.configure("git@github.com:example/notebook")).rejects.toThrow(
-      "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git.",
-    );
+    for (const url of [
+      "https://github.com/example/notebook.git",
+      "git@github.com:example/notebook",
+      "git@gitlab.com:example/notebook.git",
+      "git@github:example/notebook.git",
+      "git@github.-company.com:example/notebook.git",
+    ]) {
+      await expect(service.configure(url)).rejects.toThrow(
+        "Use an SSH GitHub repository URL in the form git@github.com:owner/repository.git or git@github.company.com:owner/repository.git.",
+      );
+    }
+  });
+
+  it("recognizes GitHub and GitHub Enterprise SSH remotes", async () => {
+    const fixture = await createFixture();
+    const service = fixture.service({ allowNonGitHubRemoteForTests: false });
+    await git(fixture.projectRoot, ["remote", "add", "squillpad-sync", "git@github.com:a/b.git"]);
+
+    for (const url of [
+      "git@github.com:example/notebook.git",
+      "git@github.company.com:example-user/notebook.repo.git",
+      "git@github.corp.example.co.uk:example/notebook.git",
+    ]) {
+      await git(fixture.projectRoot, ["remote", "set-url", "squillpad-sync", url]);
+      expect((await service.status()).remoteUrl).toBe(url);
+    }
+    await git(fixture.projectRoot, [
+      "remote",
+      "set-url",
+      "squillpad-sync",
+      "git@bitbucket.company.com:example/notebook.git",
+    ]);
+    expect((await service.status()).remoteUrl).toBeUndefined();
   });
 
   it("replaces the configured remote and preserves local history", async () => {
@@ -55,7 +88,7 @@ describe("repository synchronization", () => {
     const replacementRoot = join(fixture.root, "replacement.git");
     await mkdir(replacementRoot);
     await git(replacementRoot, ["init", "--bare", "--initial-branch=main"]);
-    const replacementUrl = `file://${replacementRoot}`;
+    const replacementUrl = pathToFileURL(replacementRoot).href;
     const service = fixture.service();
 
     await service.configure(fixture.remoteUrl);
@@ -272,6 +305,7 @@ describe("repository synchronization", () => {
 
   it("combines the refreshed local working tree with the fetched GitHub snapshot", async () => {
     const fixture = await createFixture();
+    await git(fixture.projectRoot, ["config", "core.autocrlf", "true"]);
     const service = fixture.service();
     await service.configure(fixture.remoteUrl);
 
@@ -280,8 +314,25 @@ describe("repository synchronization", () => {
     const section = notebook.sections[0]!;
     const page = section.pages[0]!;
     const lineId = "323e4567-e89b-42d3-a456-426614174002";
+    const localTextId = "523e4567-e89b-42d3-a456-426614174005";
     const line = lineRecord({ id: lineId });
-    await hierarchy.savePageContent(section.manifest.id, page.id, [line], {});
+    const localSource = "Local notes\r\n";
+    await hierarchy.savePageContent(
+      section.manifest.id,
+      page.id,
+      [line, markdownRecord({ id: localTextId, position: [360, 120], z: 3 })],
+      { [localTextId]: localSource },
+    );
+    const localMarkdown = join(
+      fixture.projectRoot,
+      "sections",
+      section.manifest.id,
+      "pages",
+      page.id,
+      "markdown",
+      `${localTextId}.md`,
+    );
+    await writeFile(localMarkdown, localSource);
 
     const remoteClone = join(fixture.root, "dirty-combine-remote-clone");
     await git(fixture.root, ["clone", fixture.remoteUrl, remoteClone]);
@@ -308,7 +359,8 @@ describe("repository synchronization", () => {
       page.id,
     );
 
-    expect(candidatePage.canvas.map((record) => record.id)).toEqual([lineId, textId]);
+    expect(candidatePage.canvas.map((record) => record.id)).toEqual([lineId, textId, localTextId]);
+    expect(candidatePage.markdown[localTextId]).toBe(localSource);
     await expect(
       service.applyMergeCandidate(
         preview.candidateId,
@@ -318,6 +370,7 @@ describe("repository synchronization", () => {
         [],
       ),
     ).resolves.toMatchObject({ outcome: "synced" });
+    expect(await readFile(localMarkdown, "utf8")).toBe(localSource);
   });
 
   it("blocks GitHub synchronization when automatic orphan cleanup fails", async () => {
@@ -485,6 +538,69 @@ describe("repository synchronization", () => {
     expect(live.pageChanges).toEqual({});
   });
 
+  it.each(["true", "input"])("preserves snapshot bytes with core.autocrlf=%s", async (setting) => {
+    const fixture = await createFixture();
+    await git(fixture.projectRoot, ["config", "core.autocrlf", setting]);
+    await git(fixture.projectRoot, ["config", "core.eol", "crlf"]);
+    const service = fixture.service();
+    const hierarchy = await new ProjectHierarchyService(fixture.session).load();
+    const sectionId = hierarchy.sections[0]!.manifest.id;
+    const pageId = hierarchy.sections[0]!.pages[0]!.id;
+    const markdownId = "523e4567-e89b-42d3-a456-426614174005";
+    const pageRoot = join(fixture.projectRoot, "sections", sectionId, "pages", pageId);
+    const markdownPath = `sections/${sectionId}/pages/${pageId}/markdown/${markdownId}.md`;
+    await fixture.session.savePage(sectionId, {
+      ...(await fixture.session.loadPage(sectionId, pageId)),
+      canvas: [markdownRecord({ id: markdownId })],
+      markdown: { [markdownId]: "First line\nSecond line\n" },
+    });
+    await service.configure(fixture.remoteUrl);
+    const first = (await service.history())[0]!;
+    const canonical = await readFile(join(pageRoot, "canvas.jsonl"));
+    const markdown = await readFile(join(fixture.projectRoot, markdownPath));
+
+    // Legacy or externally edited Markdown may contain CRLF that Git would normally normalize.
+    const legacy = "Changed\r\nSecond line\r\n";
+    await writeFile(join(fixture.projectRoot, markdownPath), legacy);
+    const comparison = await service.comparison();
+    expect(comparison.outcome).toBe("publish-local");
+    await service.synchronize();
+    const latest = (await service.history())[0]!;
+    expect(
+      (await service.historicalPage(latest.commit, sectionId, pageId)).markdown[markdownId],
+    ).toBe(legacy);
+
+    await service.restore(first.commit, latest.commit, `RESTORE ${first.commit.slice(0, 7)}`);
+    expect(await readFile(join(fixture.projectRoot, markdownPath))).toEqual(markdown);
+    expect(await readFile(join(pageRoot, "canvas.jsonl"))).toEqual(canonical);
+    expect(await service.pageSnapshotState(sectionId, pageId)).toMatchObject({
+      state: "unchanged",
+    });
+    expect(await service.comparison()).toMatchObject({ outcome: "up-to-date" });
+    expect(await gitOutput(fixture.projectRoot, ["config", "core.autocrlf"])).toBe(setting);
+  });
+
+  it("validates case aliases in a snapshot tree before applying it", async () => {
+    const fixture = await createFixture();
+    await fixture.service().configure(fixture.remoteUrl);
+    const repository = new GitRepository(fixture.projectRoot);
+    const head = (await repository.head())!;
+    const files = new Map(await readSnapshotFiles(repository, head));
+    const asset = `assets/${"a".repeat(64)}`;
+    const bytes = Buffer.from([0, 13, 10, 255]);
+    files.set(`${asset}.png`, bytes);
+    files.set(`${asset}.PNG`, Buffer.from([0, 10, 13, 250]));
+    const tree = await repository.writeTree(files);
+    expect(await repository.showBytes(tree, `${asset}.png`)).toEqual(bytes);
+    if (process.platform === "win32") {
+      await expect(loadSnapshotHierarchy(repository, tree)).rejects.toThrow("differ only in case");
+    } else {
+      await expect(loadSnapshotHierarchy(repository, tree)).resolves.toBeDefined();
+    }
+    expect(await repository.head()).toBe(head);
+    expect(await repository.hasWorkingTreeChanges()).toBe(false);
+  });
+
   it("does not mark local-only changes as a newer GitHub update", async () => {
     const fixture = await createFixture();
     const service = fixture.service();
@@ -512,7 +628,7 @@ describe("repository synchronization", () => {
     await git(remoteClone, ["push", "origin", "main"]);
 
     const remoteHead = await gitOutput(fixture.root, [
-      `--git-dir=${fixture.remoteUrl.slice("file://".length)}`,
+      `--git-dir=${fixture.remoteRoot}`,
       "rev-parse",
       "refs/heads/main",
     ]);
@@ -526,7 +642,7 @@ describe("repository synchronization", () => {
     expect(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"])).toBe(remoteHead);
     expect(
       await gitOutput(fixture.root, [
-        `--git-dir=${fixture.remoteUrl.slice("file://".length)}`,
+        `--git-dir=${fixture.remoteRoot}`,
         "rev-parse",
         "refs/heads/main",
       ]),
@@ -608,7 +724,11 @@ describe("repository synchronization", () => {
       outcome: "synced",
     });
     expect(
-      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${fixture.remoteRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(localCommit);
     expect(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"])).toBe(localCommit);
     expect((await fixture.session.loadNotebook()).title).toBe("Local truth");
@@ -650,7 +770,11 @@ describe("repository synchronization", () => {
     });
     const localHead = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
     expect(
-      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${fixture.remoteRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(localHead);
     await expect(service.synchronize()).resolves.toMatchObject({ outcome: "up-to-date" });
   });
@@ -690,7 +814,11 @@ describe("repository synchronization", () => {
     );
     expect(await gitOutput(fixture.projectRoot, ["log", "-1", "--format=%b"])).toBe("Kept note");
     expect(
-      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${fixture.remoteRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]));
     expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
     await expect(service.pruneInvalidSnapshots()).resolves.toMatchObject({
@@ -983,7 +1111,7 @@ describe("repository synchronization", () => {
     await service.configure(fixture.remoteUrl);
     const selected = (await service.history())[0]!;
     const remoteBefore = await gitOutput(fixture.root, [
-      `--git-dir=${fixture.remoteUrl.slice("file://".length)}`,
+      `--git-dir=${fixture.remoteRoot}`,
       "rev-parse",
       "refs/heads/main",
     ]);
@@ -998,7 +1126,7 @@ describe("repository synchronization", () => {
     expect((await fixture.session.loadNotebook()).title).toBe("Dirty stale current snapshot");
     expect(
       await gitOutput(fixture.root, [
-        `--git-dir=${fixture.remoteUrl.slice("file://".length)}`,
+        `--git-dir=${fixture.remoteRoot}`,
         "rev-parse",
         "refs/heads/main",
       ]),
@@ -1014,7 +1142,7 @@ describe("repository synchronization", () => {
 
 async function createFixture() {
   const root = await temporaryDirectory("squillpad-repository-sync-");
-  const projectRoot = join(root, "project");
+  const projectRoot = join(root, "project with spaces");
   const remoteRoot = join(root, "remote.git");
   await mkdir(remoteRoot);
   await git(remoteRoot, ["init", "--bare", "--initial-branch=main"]);
@@ -1025,7 +1153,8 @@ async function createFixture() {
   return {
     root,
     projectRoot,
-    remoteUrl: `file://${remoteRoot}`,
+    remoteRoot,
+    remoteUrl: pathToFileURL(remoteRoot).href,
     session,
     /** Creates a snapshot service for this project that accepts the local file remote. */
     service: (overrides: Partial<RepositorySynchronizationOptions> = {}) =>

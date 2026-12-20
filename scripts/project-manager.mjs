@@ -1,24 +1,39 @@
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { access, lstat, readFile, readdir } from "node:fs/promises";
+import { access, lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
-import { createServer as createNetServer } from "node:net";
 
 import { createNetworkHostStore, defaultProbePorts } from "./network-hosts.mjs";
+import {
+  assertExistingProject,
+  inspectProjectDirectory,
+  isRealFile,
+  isValidPort,
+  launcherDirectory,
+  repositoryRoot,
+  scriptsDirectory,
+} from "./launcher-paths.mjs";
+import {
+  chooseLaunchPort,
+  runCommand,
+  startCompiledHost,
+  startProjectLauncher,
+} from "./launcher-process.mjs";
+import { openBrowser } from "./open-browser.mjs";
+import { projectDirectoryFormat, selectProjectDirectory } from "./project-directory-picker.mjs";
+import { launcherId, readLauncherMetadata } from "./launcher-metadata.mjs";
+
+export { validateLauncherMetadata } from "./launcher-metadata.mjs";
+
+export { chooseLaunchPort, createLineFramer, startProjectLauncher } from "./launcher-process.mjs";
 
 const modulePath = fileURLToPath(import.meta.url);
-const scriptsDirectory = dirname(modulePath);
-const repositoryRoot = resolve(scriptsDirectory, "..");
-const launcherDirectory = join(repositoryRoot, "launchers");
+
 const uiDirectory = join(scriptsDirectory, "project-manager-ui");
-const createProjectScript = join(scriptsDirectory, "create-new-project.sh");
+const createProjectScript = join(scriptsDirectory, "create-new-project.mjs");
 const maximumBodyBytes = 16 * 1024;
-const maximumLineLength = 8 * 1024;
-const commandOutputLimit = 64 * 1024;
-const launcherDiagnosticLimit = 16 * 1024;
 const networkHostsFile = join(launcherDirectory, "network-hosts.json");
 
 const contentTypes = {
@@ -33,80 +48,44 @@ const contentTypes = {
   "/brand/dark.svg": [join(repositoryRoot, "apps/web/public/brand/dark.svg"), "image/svg+xml"],
 };
 
-export function validateLauncherMetadata(value, expectedLauncher) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Metadata must be a JSON object.");
-  }
-  const { schemaVersion, launcher, name, projectDirectory, defaultPort } = value;
-  if (schemaVersion !== 1) throw new Error("Unsupported metadata version.");
-  if (launcher !== expectedLauncher) throw new Error("Metadata does not match its launcher.");
-  if (typeof name !== "string" || name.trim() === "") throw new Error("Project name is missing.");
-  if (typeof projectDirectory !== "string" || !isAbsolute(projectDirectory)) {
-    throw new Error("Project path must be absolute.");
-  }
-  if (!Number.isInteger(defaultPort) || defaultPort < 0 || defaultPort > 65535) {
-    throw new Error("Default port is invalid.");
-  }
-  return { schemaVersion, launcher, name, projectDirectory, defaultPort };
-}
-
-async function isRealFile(path) {
+async function inspectLegacyLauncher(id) {
+  const launcherPath = join(launcherDirectory, `${id}.sh`);
+  if (!(await isRealFile(launcherPath))) return "Launcher file is missing or unsafe.";
   try {
-    const stats = await lstat(path);
-    return stats.isFile() && !stats.isSymbolicLink();
+    await access(launcherPath, fsConstants.X_OK);
   } catch {
-    return false;
+    return "Launcher is not executable.";
   }
+  return null;
 }
 
-async function inspectProject(metadata) {
-  const launcherPath = join(launcherDirectory, metadata.launcher);
-  const problems = [];
-  if (!(await isRealFile(launcherPath))) problems.push("Launcher file is missing or unsafe.");
-  else {
-    try {
-      await access(launcherPath, fsConstants.X_OK);
-    } catch {
-      problems.push("Launcher is not executable.");
-    }
-  }
-  try {
-    const projectStats = await lstat(metadata.projectDirectory);
-    if (!projectStats.isDirectory() || projectStats.isSymbolicLink()) {
-      problems.push("Project path is not a real directory.");
-    } else if (!(await isRealFile(join(metadata.projectDirectory, "notebook.json")))) {
-      problems.push("Project does not contain a regular notebook.json file.");
-    }
-  } catch {
-    problems.push("Project directory is missing.");
-  }
-  return {
-    id: basename(metadata.launcher, ".sh"),
-    name: metadata.name,
-    projectDirectory: metadata.projectDirectory,
-    defaultPort: metadata.defaultPort,
-    available: problems.length === 0,
-    problem: problems[0] ?? null,
-  };
+function usesLegacyLauncher(metadata) {
+  return metadata.schemaVersion === 1 && process.platform !== "win32";
 }
 
-async function loadProject(launcherFile) {
-  const metadataFile = join(launcherDirectory, `${basename(launcherFile, ".sh")}.launcher.json`);
+async function loadProject(id, entries) {
   try {
-    if (!(await isRealFile(metadataFile))) {
+    if (entries.some((entry) => !entry.isFile() || entry.name !== entry.name.toLowerCase())) {
       throw new Error(
-        "Launcher metadata is missing or unsafe. Regenerate this launcher to repair it.",
+        "Launcher files have conflicting names or are unsafe. Regenerate this launcher to repair it.",
       );
     }
-    const metadata = validateLauncherMetadata(
-      JSON.parse(await readFile(metadataFile, "utf8")),
-      launcherFile,
-    );
-    return inspectProject(metadata);
+    const metadata = await readLauncherMetadata(id);
+    const problem =
+      (usesLegacyLauncher(metadata) ? await inspectLegacyLauncher(id) : null) ??
+      (await inspectProjectDirectory(metadata.projectDirectory));
+    return {
+      id,
+      name: metadata.name,
+      projectDirectory: metadata.projectDirectory,
+      defaultPort: metadata.defaultPort,
+      available: problem === null,
+      problem,
+    };
   } catch (error) {
     return {
-      id: basename(launcherFile, ".sh"),
-      name: basename(launcherFile, ".sh"),
+      id,
+      name: id,
       projectDirectory: "Unknown",
       defaultPort: 0,
       available: false,
@@ -118,47 +97,25 @@ async function loadProject(launcherFile) {
 export async function listProjects() {
   let entries;
   try {
+    if (!(await lstat(launcherDirectory)).isDirectory())
+      throw new Error("The repository launchers path is not a real directory.");
     entries = await readdir(launcherDirectory, { withFileTypes: true });
   } catch (error) {
     if (error?.code === "ENOENT") return [];
     throw error;
   }
-  const launcherFiles = entries
-    .filter(
-      (entry) =>
-        entry.isFile() && !entry.isSymbolicLink() && /^[a-z0-9][a-z0-9-]*\.sh$/.test(entry.name),
-    )
-    .map((entry) => entry.name);
-  const projects = await Promise.all(launcherFiles.map(loadProject));
+  const registrations = new Map();
+  for (const entry of entries) {
+    const match = /^([a-z0-9][a-z0-9-]{0,63})\.(?:launcher\.json|sh|cmd)$/i.exec(entry.name);
+    if (match === null) continue;
+    const id = match[1].toLowerCase();
+    if (!registrations.has(id)) registrations.set(id, []);
+    registrations.get(id).push(entry);
+  }
+  const projects = await Promise.all(
+    [...registrations].map(([id, files]) => loadProject(id, files)),
+  );
   return projects.sort((left, right) => left.name.localeCompare(right.name));
-}
-
-async function portIsAvailable(port) {
-  if (port === 0) return true;
-  return new Promise((resolveAvailability) => {
-    const probe = createNetServer();
-    probe.unref();
-    probe.once("error", () => resolveAvailability(false));
-    probe.listen(port, "127.0.0.1", () => probe.close(() => resolveAvailability(true)));
-  });
-}
-
-export async function chooseLaunchPort(configuredPort) {
-  if (await portIsAvailable(configuredPort)) return { port: configuredPort, overridden: false };
-  return new Promise((resolvePort, rejectPort) => {
-    const probe = createNetServer();
-    probe.once("error", rejectPort);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      if (address === null || typeof address === "string") {
-        probe.close();
-        rejectPort(new Error("Could not allocate a launch port."));
-        return;
-      }
-      const port = address.port;
-      probe.close(() => resolvePort({ port, overridden: true }));
-    });
-  });
 }
 
 function sendJson(response, status, body) {
@@ -185,101 +142,6 @@ async function readJson(request) {
   }
 }
 
-/**
- * Splits streamed text into complete lines without a trailing CR. A line
- * longer than `maxLength` is delivered once, cut to that length and flagged as
- * truncated; the rest of it is discarded up to the next line break.
- */
-export function createLineFramer(onLine, maxLength = maximumLineLength) {
-  let pending = "";
-  let discarding = false;
-  const emit = (line, truncated) =>
-    onLine(line.endsWith("\r") ? line.slice(0, -1) : line, truncated);
-  return {
-    push(text) {
-      let start = 0;
-      for (;;) {
-        const end = text.indexOf("\n", start);
-        if (end === -1) break;
-        if (discarding) discarding = false;
-        else emit(pending + text.slice(start, end), false);
-        pending = "";
-        start = end + 1;
-      }
-      if (discarding) return;
-      pending += text.slice(start);
-      if (pending.length > maxLength) {
-        emit(pending.slice(0, maxLength), true);
-        pending = "";
-        discarding = true;
-      }
-    },
-    end() {
-      if (!discarding && pending !== "") emit(pending, false);
-      pending = "";
-      discarding = false;
-    },
-  };
-}
-
-function createTextTail(limit) {
-  let text = "";
-  let truncated = false;
-  return {
-    append(value) {
-      text += value;
-      if (text.length > limit) {
-        text = text.slice(-limit);
-        truncated = true;
-      }
-    },
-    clear() {
-      text = "";
-      truncated = false;
-    },
-    get length() {
-      return text.length;
-    },
-    toString() {
-      return truncated ? `…${text}` : text;
-    },
-  };
-}
-
-function redactCredentials(text) {
-  return text.replace(/((?:access_)?token=)[^\s&#]+/g, "$1[redacted]");
-}
-
-function runCommand(command, args, options = {}) {
-  return new Promise((resolveCommand, rejectCommand) => {
-    const pipeOutput =
-      !options.inherit || options.onStdout !== undefined || options.onStderr !== undefined;
-    const child = spawn(command, args, {
-      cwd: repositoryRoot,
-      env: options.env ?? process.env,
-      stdio: pipeOutput ? ["ignore", "pipe", "pipe"] : "inherit",
-    });
-    const outputLimit = options.outputLimit ?? commandOutputLimit;
-    const output = createTextTail(outputLimit);
-    const observe = (stream, forward) => {
-      if (stream === null) return;
-      // Decoding on the stream keeps multibyte characters split across chunks.
-      stream.setEncoding("utf8");
-      stream.on("data", (text) => {
-        if (outputLimit > 0) output.append(text);
-        forward?.(text);
-      });
-    };
-    observe(child.stdout, options.onStdout);
-    observe(child.stderr, options.onStderr);
-    child.once("error", rejectCommand);
-    // "close" follows the end of both output streams, unlike "exit".
-    child.once("close", (code, signal) =>
-      resolveCommand({ code, signal, output: output.toString() }),
-    );
-  });
-}
-
 function validateCreateRequest(body) {
   if (body === null || typeof body !== "object" || Array.isArray(body))
     throw new Error("Invalid request.");
@@ -291,117 +153,12 @@ function validateCreateRequest(body) {
     throw new Error("Project directory is required.");
   if (directory.includes("\n") || directory.includes("\r"))
     throw new Error("Project directory cannot contain a line break.");
-  if (!Number.isInteger(port) || port < 0 || port > 65535)
-    throw new Error("Port must be from 0 through 65535.");
+  if (!isValidPort(port)) throw new Error("Port must be from 0 through 65535.");
   if (typeof passwordsRequired !== "boolean")
     throw new Error("Require profile passwords must be a boolean.");
   if (typeof lanHostingEnabled !== "boolean")
     throw new Error("Allow LAN hosting must be a boolean.");
   return { name, directory, port, passwordsRequired, lanHostingEnabled };
-}
-
-async function openBrowser(url) {
-  let command;
-  let args;
-  const isWsl = process.env.WSL_INTEROP !== undefined || process.env.WSL_DISTRO_NAME !== undefined;
-  if (isWsl) {
-    command = "powershell.exe";
-    args = ["-NoProfile", "-NonInteractive", "-Command", "Start-Process", "-FilePath", url];
-  } else if (process.platform === "darwin") {
-    command = "open";
-    args = [url];
-  } else if (process.platform === "win32") {
-    command = "cmd.exe";
-    args = ["/c", "start", "", url];
-  } else {
-    command = "xdg-open";
-    args = [url];
-  }
-  const child = spawn(command, args, { stdio: "ignore", detached: true });
-  child.once("error", () => {
-    console.error(`Could not open a browser automatically. Open this URL manually: ${url}`);
-  });
-  child.unref();
-}
-
-function parseHostAnnouncement(line) {
-  // Runners such as pnpm may prefix the host's line.
-  const match = /(?:^|\s)SquillPad host:\s+(\S+)\s*$/.exec(line);
-  if (match === null) return undefined;
-  try {
-    const url = new URL(match[1]);
-    return url.protocol === "http:" || url.protocol === "https:" ? match[1] : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Runs a project launcher, forwarding its output, and resolves `hostUrlReady`
- * with a complete host announcement.
- * Keeps only a bounded output tail for failures.
- */
-export function startProjectLauncher(command, args, options = {}) {
-  const stdout = options.stdout ?? process.stdout;
-  const stderr = options.stderr ?? process.stderr;
-  const diagnostics = createTextTail(launcherDiagnosticLimit);
-  let hostUrl;
-  let exited = false;
-  let resolveHostUrl;
-  let rejectHostUrl;
-  const hostUrlReady = new Promise((resolve, reject) => {
-    resolveHostUrl = resolve;
-    rejectHostUrl = reject;
-  });
-  const observeLine = (line, truncated) => {
-    if (hostUrl !== undefined) return;
-    diagnostics.append(`${line}${truncated ? "…" : ""}\n`);
-    // An unterminated final line may be cut short, and its host is gone.
-    if (truncated || exited) return;
-    const url = parseHostAnnouncement(line);
-    if (url === undefined) return;
-    hostUrl = url;
-    diagnostics.clear();
-    resolveHostUrl(url);
-  };
-  const framers = [createLineFramer(observeLine), createLineFramer(observeLine)];
-  const forward = (target, framer) => (text) => {
-    target.write(text);
-    if (hostUrl === undefined) framer.push(text);
-  };
-  const result = runCommand(command, args, {
-    env: {
-      ...process.env,
-      SQUILLPAD_OPEN_BROWSER: "0",
-      ...options.env,
-    },
-    outputLimit: 0,
-    onStdout: forward(stdout, framers[0]),
-    onStderr: forward(stderr, framers[1]),
-  });
-  result
-    .then(() => {
-      exited = true;
-      for (const framer of framers) framer.end();
-      if (hostUrl !== undefined) return;
-      const details = redactCredentials(diagnostics.toString().trim());
-      diagnostics.clear();
-      rejectHostUrl(
-        new Error(
-          details === ""
-            ? "The project launcher exited before reporting its authorized host URL."
-            : `The project launcher did not report its authorized host URL:\n${details}`,
-        ),
-      );
-    })
-    .catch(rejectHostUrl);
-  return {
-    command: result,
-    hostUrlReady,
-    get retainedDiagnosticLength() {
-      return diagnostics.length;
-    },
-  };
 }
 
 async function handleNetworkHostRequest(request, response, pathname, networkHosts) {
@@ -433,7 +190,10 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
   const token = randomBytes(24).toString("base64url");
   let handoffStarted = false;
   let creationInProgress = false;
+  let directoryPickerOpen = false;
   let pendingLaunch;
+  let stopping = false;
+  const shutdown = new AbortController();
   const networkHosts = createNetworkHostStore(networkHostsFile, {
     ports: async () =>
       defaultProbePorts((await listProjects()).map((project) => project.defaultPort)),
@@ -466,17 +226,37 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         sendJson(response, 200, { projects: await listProjects() });
         return;
       }
+      if (requestUrl.pathname === "/api/project-directory") {
+        if (request.method === "GET") {
+          sendJson(response, 200, projectDirectoryFormat());
+          return;
+        }
+        if (request.method === "POST") {
+          if (directoryPickerOpen || creationInProgress || handoffStarted || stopping)
+            throw new Error("Another project operation is already in progress.");
+          directoryPickerOpen = true;
+          try {
+            sendJson(response, 200, {
+              directory: await selectProjectDirectory({ signal: shutdown.signal }),
+            });
+          } finally {
+            directoryPickerOpen = false;
+          }
+          return;
+        }
+      }
       if (requestUrl.pathname.startsWith("/api/network-hosts")) {
         await handleNetworkHostRequest(request, response, requestUrl.pathname, networkHosts);
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/create") {
-        if (creationInProgress || handoffStarted)
-          throw new Error("Another project operation is already in progress.");
         const details = validateCreateRequest(await readJson(request));
+        if (directoryPickerOpen || creationInProgress || handoffStarted || stopping)
+          throw new Error("Another project operation is already in progress.");
         creationInProgress = true;
         try {
-          const result = await runCommand(createProjectScript, [
+          const result = await runCommand(process.execPath, [
+            createProjectScript,
             "--name",
             details.name,
             "--directory",
@@ -493,7 +273,8 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
             return;
           }
           const projects = await listProjects();
-          const created = projects.find((project) => project.name === details.name) ?? null;
+          const created =
+            projects.find((project) => project.id === launcherId(details.name)) ?? null;
           sendJson(response, 201, {
             project: created,
             output: result.output.trim(),
@@ -504,36 +285,66 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/open") {
-        if (creationInProgress || handoffStarted)
-          throw new Error("Another project operation is already in progress.");
         const body = await readJson(request);
         if (body === null || typeof body.id !== "string")
           throw new Error("Project id is required.");
-        const projects = await listProjects();
-        const project = projects.find((candidate) => candidate.id === body.id);
-        if (project === undefined) throw new Error("Project launcher was not found.");
-        if (!project.available) throw new Error(project.problem ?? "Project is unavailable.");
-        const launchPort = await chooseLaunchPort(project.defaultPort);
-        if (creationInProgress || handoffStarted)
+        if (directoryPickerOpen || creationInProgress || handoffStarted || stopping)
           throw new Error("Another project operation is already in progress.");
         handoffStarted = true;
-        const launch = startProjectLauncher(join(launcherDirectory, `${project.id}.sh`), [
-          "--port",
-          String(launchPort.port),
-        ]);
-        pendingLaunch = { project, launchPort, command: launch.command };
         try {
+          const project = (await listProjects()).find((candidate) => candidate.id === body.id);
+          if (project === undefined) throw new Error("Project launcher was not found.");
+          if (!project.available) throw new Error(project.problem ?? "Project is unavailable.");
+          const launchPort = await chooseLaunchPort(project.defaultPort);
+          const metadata = await readLauncherMetadata(project.id);
+          if (
+            metadata.projectDirectory !== project.projectDirectory ||
+            metadata.defaultPort !== project.defaultPort
+          )
+            throw new Error(
+              "The launcher changed during startup. Refresh the project list and try again.",
+            );
+          await assertExistingProject(metadata.projectDirectory);
+          const legacy = usesLegacyLauncher(metadata);
+          if (legacy) {
+            const problem = await inspectLegacyLauncher(project.id);
+            if (problem !== null) throw new Error(problem);
+          }
+          if (stopping) throw new Error("The project manager is stopping.");
+          const launch = legacy
+            ? startProjectLauncher(
+                join(launcherDirectory, `${project.id}.sh`),
+                ["--port", String(launchPort.port)],
+                { forwardSignals: true, stopSignal: shutdown.signal },
+              )
+            : await startCompiledHost({
+                projectDirectory: metadata.projectDirectory,
+                port: launchPort.port,
+                interactive: false,
+                openBrowserWindow: false,
+                stopSignal: shutdown.signal,
+              });
           const hostUrl = await launch.hostUrlReady;
+          const hostAddress = new URL(hostUrl);
+          const actualPort = Number(
+            hostAddress.port || (hostAddress.protocol === "https:" ? 443 : 80),
+          );
+          pendingLaunch = {
+            project,
+            launchPort: { ...launchPort, port: actualPort },
+            command: launch.command,
+          };
           sendJson(response, 202, {
             project: project.name,
             ...launchPort,
+            port: actualPort,
             url: hostUrl,
           });
+          setTimeout(() => server.close(), 350);
         } catch (error) {
-          server.close();
+          handoffStarted = false;
           throw error;
         }
-        setTimeout(() => server.close(), 350);
         return;
       }
       sendJson(response, 404, { error: "Not found." });
@@ -553,23 +364,39 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
     throw new Error("Project manager did not acquire a port.");
   const url = `http://127.0.0.1:${address.port}/#token=${token}`;
   console.log(`SquillPad project manager: ${url}`);
-  if (openBrowserWindow) await openBrowser(url);
+  if (openBrowserWindow) void openBrowser(url, { unref: true });
 
+  const stop = () => {
+    stopping = true;
+    shutdown.abort();
+    server.close();
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
   await new Promise((resolveClose) => server.once("close", resolveClose));
+  process.off("SIGINT", stop);
+  process.off("SIGTERM", stop);
   if (pendingLaunch !== undefined) {
     console.log(
       `Opening ${pendingLaunch.project.name} on port ${pendingLaunch.launchPort.port}...`,
     );
     const result = await pendingLaunch.command;
-    if (result.signal !== null) process.kill(process.pid, result.signal);
     process.exitCode = result.code ?? 1;
   }
   return { url };
 }
 
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === modulePath;
+const isMain =
+  process.argv[1] !== undefined &&
+  (await realpath(resolve(process.argv[1])).catch(() => undefined)) ===
+    (await realpath(modulePath));
 if (isMain) {
-  await startProjectManager({
-    openBrowserWindow: process.env.SQUILLPAD_MANAGER_NO_BROWSER !== "1",
-  });
+  if (process.argv.length !== 2) {
+    console.error("Usage: node scripts/project-manager.mjs");
+    process.exitCode = 2;
+  } else {
+    await startProjectManager({
+      openBrowserWindow: process.env.SQUILLPAD_MANAGER_NO_BROWSER !== "1",
+    });
+  }
 }

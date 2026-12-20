@@ -51,7 +51,9 @@ export async function releaseTestResources(): Promise<void> {
 /** Creates a temporary directory that is removed after the test. */
 export async function temporaryDirectory(prefix = "squillpad-server-"): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), prefix));
-  onTestCleanup(() => rm(directory, { recursive: true, force: true }));
+  onTestCleanup(() =>
+    rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+  );
   return directory;
 }
 

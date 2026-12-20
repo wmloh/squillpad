@@ -117,7 +117,7 @@
             <p class="eyebrow">New notebook</p>
             <h2 id="create-heading">Create a project</h2>
             <p class="supporting">
-              The folder may be absolute, start with <code>~/</code>, or be relative to this
+              Choose an empty folder or type a new path. Paths may be absolute or relative to this
               repository.
             </p>
             <form id="create-form">
@@ -132,18 +132,41 @@
                   required
                 />
               </label>
-              <label>
-                Project directory
-                <input
-                  id="project-directory"
-                  name="directory"
-                  type="text"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="~/squillpad-notes"
-                  required
-                />
-              </label>
+              <div class="directory-field">
+                <label for="project-directory">Project directory</label>
+                <div class="directory-input">
+                  <input
+                    id="project-directory"
+                    name="directory"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-describedby="directory-help"
+                    required
+                  />
+                  <button
+                    class="icon-button"
+                    id="browse-directory"
+                    type="button"
+                    aria-label="Open folder picker"
+                    title="Open folder picker"
+                    disabled
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M3 18V5a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v3M3 18l3-8h15l-3 8H3Z" />
+                    </svg>
+                  </button>
+                </div>
+                <span class="field-help" id="directory-help" hidden></span>
+              </div>
               <label>
                 Default host port
                 <input

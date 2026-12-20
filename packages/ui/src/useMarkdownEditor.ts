@@ -361,10 +361,13 @@ export function useMarkdownEditor({
     if (view === undefined) return;
     const anchor = Math.max(0, Math.min(initialCaretOffset, view.state.doc.length));
     let frame: number;
-    let attempts = 0;
-    // Wrapped lines in a long document can change CodeMirror's height estimate after the first scroll.
+    const deadline = performance.now() + 2_000;
+    let stableSince: number | undefined;
+    // Wrapped lines can change CodeMirror's height estimate even after the first successful scroll.
+    // Keep the initial caret visible until the measurements settle, unless the user takes over.
+    const cancelReveal = () => window.cancelAnimationFrame(frame);
     const revealCaret = () => {
-      if (viewRef.current !== view) return;
+      if (viewRef.current !== view || performance.now() >= deadline) return;
       if (view.state.selection.main.head !== anchor) return;
       const caret = view.coordsAtPos(anchor);
       const viewport = view.scrollDOM.getBoundingClientRect();
@@ -381,18 +384,28 @@ export function useMarkdownEditor({
             (offsetFromCenter < 0 && atStart) ||
             (offsetFromCenter > 0 && atEnd))
         ) {
-          return;
+          stableSince ??= performance.now();
+          if (performance.now() - stableSince >= 250) return;
+        } else {
+          stableSince = undefined;
+          view.scrollDOM.scrollTop += offsetFromCenter;
         }
-        if (attempts++ >= 16) return;
-        view.scrollDOM.scrollTop += offsetFromCenter;
       } else {
-        if (attempts++ >= 16) return;
+        stableSince = undefined;
         view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
       }
       frame = window.requestAnimationFrame(revealCaret);
     };
     frame = window.requestAnimationFrame(revealCaret);
-    return () => window.cancelAnimationFrame(frame);
+    view.dom.addEventListener("pointerdown", cancelReveal);
+    view.dom.addEventListener("wheel", cancelReveal);
+    view.dom.addEventListener("keydown", cancelReveal);
+    return () => {
+      cancelReveal();
+      view.dom.removeEventListener("pointerdown", cancelReveal);
+      view.dom.removeEventListener("wheel", cancelReveal);
+      view.dom.removeEventListener("keydown", cancelReveal);
+    };
   }, [editorPhase, initialCaretOffset]);
 
   /** Writes the table editor's result (or removes its `/table` query), then unlocks the source. */

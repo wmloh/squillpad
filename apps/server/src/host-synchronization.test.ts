@@ -1,4 +1,13 @@
-import { access, mkdir, readFile, readdir, unlink, utimes, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readFile,
+  readdir,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import * as Y from "yjs";
@@ -45,6 +54,7 @@ import {
   type HostSynchronizationOptions,
 } from "./host-synchronization.js";
 import { NotebookHealthMonitor } from "./notebook-health.js";
+import { CanonicalFileWatcher } from "./live/canonical-file-watcher.js";
 import {
   disposableProject,
   eventually,
@@ -70,6 +80,29 @@ afterEach(async () => {
 });
 
 describe("host synchronization", () => {
+  it("observes canonical changes through a directory alias", async () => {
+    const project = await disposableProject();
+    const alias = join(project.directory, "alias");
+    await symlink(project.root, alias, process.platform === "win32" ? "junction" : "dir");
+    const watcher = new CanonicalFileWatcher({
+      projectRoot: alias,
+      rescanDelayMs: 20,
+      isActive: () => true,
+      onEvent: () => undefined,
+      onRescanDue: () => undefined,
+      onWatchError: (_directory, message) => {
+        throw new Error(message);
+      },
+    });
+    onTestCleanup(() => watcher.close());
+    await watcher.start();
+    const notebook = join(project.root, "notebook.json");
+    await writeFile(notebook, `${await readFile(notebook, "utf8")}\n`);
+    await eventually(() => watcher.busy);
+    const scan = await watcher.scan(watcher.beginRescan());
+    expect(scan.changed).toContain("notebook.json");
+  });
+
   it("keeps concurrent moves and resizes on a bounded page after they merge", async () => {
     const fixture = await startHost();
     const size = { width: 794, height: 1123 };
@@ -1188,13 +1221,30 @@ describe("host synchronization", () => {
       canvas: [markdownRecord()],
       markdown: { [MARKDOWN_ID]: "stale device value" },
     });
-    await fixture.synchronization.flush();
+    // Wait for the server to acknowledge this edit and persist it before replacing canonical data.
+    await oldClient.save();
+    await eventually(
+      async () =>
+        (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[
+          MARKDOWN_ID
+        ] === "stale device value",
+    );
     oldClient.provider.disconnect();
 
-    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
-      [MARKDOWN_ID]: "authoritative remote value",
-    });
-    await fixture.synchronization.reloadCanonicalProject(fixture.projectId);
+    const release = await fixture.synchronization.beginRepositoryOperation();
+    try {
+      await fixture.hierarchy.savePageContent(
+        fixture.sectionId,
+        fixture.pageId,
+        [markdownRecord()],
+        {
+          [MARKDOWN_ID]: "authoritative remote value",
+        },
+      );
+      await fixture.synchronization.reloadCanonicalProject(fixture.projectId);
+    } finally {
+      release();
+    }
     const newGeneration = fixture.synchronization.status().synchronizationGeneration;
     expect(newGeneration).not.toBe(oldGeneration);
 

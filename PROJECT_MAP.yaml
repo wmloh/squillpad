@@ -40,6 +40,10 @@ apps/:
     public/: Built-in guide with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
   server/:
+    scripts/:
+      check-storage.mjs: Disposable host authentication, file watching and crash recovery checks
+      check-launcher.mjs: Real project creation, launcher, saving, interruption, relocation and shutdown smoke check
+      prepare-project.mjs: CLI access to compiled notebook creation and validation
     src/:
       main.ts: Node host entry point with interactive port conflict recovery
       index.ts: Host service public exports
@@ -86,6 +90,7 @@ packages/:
   storage/:
     src/:
       index.ts: Public storage exports
+      filesystem-safety.ts: Native project paths, file checks and bounded Windows sharing retries
       filesystem-storage.ts: Current canonical file reads and atomic or journaled writes
       "{page-content,canonical-documents,canonical-paths}.ts": Shared page validation, document parsing, and paths
       project-lifecycle.ts: Project creation, writable sessions, locking, and save recovery
@@ -133,13 +138,21 @@ packages/:
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:
-  project-manager.mjs: Local project discovery from launcher metadata, creation with access settings, launching, and network host routes
+  project-manager.mjs: Local metadata-first chooser discovery, creation, host handoff, and network host routes
+  project-directory-picker.mjs: Host-native folder dialog, path formatting and WSL path conversion
+  launcher-paths.mjs: Shared toolchain prerequisites, repository and project paths, and port validation
+  launcher-process.mjs: Shared build invocation, launch port selection, host readiness, diagnostics, and cooperative shutdown
+  open-browser.mjs: Platform-specific default browser opening with manual URL fallback
   network-hosts.mjs: Network host address checks, hello probing, and the saved local hosts list
   project-manager-ui/: Themed project manager browser interface with local projects and network hosts
-  "{create-new-project,start-browser,start-lan-host}.sh": Project creation and host startup
+  create-new-project.mjs: Interactive or flagged notebook creation and launcher regeneration
+  "{launcher-metadata,launcher-publication}.mjs": Portable launcher IDs, metadata validation and recoverable wrapper publication
+  launch-project.mjs: Metadata-backed direct launcher using compiled runtime
+  start-host.mjs: Build-and-start host CLI with optional browser opening and starter notebook creation
+  "{create-new-project,start-browser,start-lan-host}.{sh,cmd}": Shell and Windows entry points for creation and host startup
   check-package-boundaries.mjs: Workspace dependency and source import checks
-launchers/: Local project launchers
-start-squillpad.sh: Project chooser entry point
+launchers/: Local project metadata and shell and Windows command launchers
+"start-squillpad.{sh,cmd}": Shell and Windows project chooser entry points
 package.json: Workspace commands and toolchain requirements
 pnpm-workspace.yaml: Workspace layout
 pnpm-lock.yaml: Dependency lockfile
