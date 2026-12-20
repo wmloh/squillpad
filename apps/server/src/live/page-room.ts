@@ -1,6 +1,8 @@
 import {
-  elementFitsPage,
-  fitElementsOnPage,
+  elementFitsLayout,
+  fitElementsInLayout,
+  pageCountForSlots,
+  type CanvasFlow,
   markdownSourceIds,
   type CanvasPageSize,
   type createCanvasRecordSerializer,
@@ -31,6 +33,7 @@ export interface HostPageRoom extends RuntimeFiles {
   readonly controlledAwarenessIds: Map<WebSocket, Set<number>>;
   readonly identity: PageRoomIdentity;
   canvasSize?: CanvasPageSize | undefined;
+  canvasFlow?: CanvasFlow | undefined;
   sectionId: string;
   materializationTimer: ReturnType<typeof setTimeout> | undefined;
   runtimeFlushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -89,6 +92,8 @@ export function samePageContent(
   right: SynchronizedPageContent,
 ): boolean {
   return (
+    (left.pageSlots === right.pageSlots ||
+      JSON.stringify(left.pageSlots ?? []) === JSON.stringify(right.pageSlots ?? [])) &&
     (left.layers === right.layers ||
       JSON.stringify(left.layers) === JSON.stringify(right.layers)) &&
     (left.canvas === right.canvas ||
@@ -108,15 +113,17 @@ export function reconcileBoundedPage(
   before: SynchronizedPageContent,
   merged: SynchronizedPageContent,
   size: CanvasPageSize,
+  flow?: CanvasFlow,
 ): SynchronizedPageContent {
-  if (merged.canvas.every((element) => elementFitsPage(element, size))) return merged;
+  const layout = { size, flow, pageCount: pageCountForSlots(merged.pageSlots) };
+  if (merged.canvas.every((element) => elementFitsLayout(element, layout))) return merged;
   const previous = new Map(before.canvas.map((element) => [element.id, element]));
   const canvas = merged.canvas.flatMap((element) => {
-    if (elementFitsPage(element, size)) return [element];
-    const fitted = fitElementsOnPage([element], size);
+    if (elementFitsLayout(element, layout)) return [element];
+    const fitted = fitElementsInLayout([element], layout);
     if (fitted !== undefined) return fitted;
     const original = previous.get(element.id);
-    return original !== undefined && elementFitsPage(original, size) ? [original] : [];
+    return original === undefined ? [] : (fitElementsInLayout([original], layout) ?? []);
   });
   const markdown = Object.fromEntries(
     markdownSourceIds(canvas).map((id) => [id, merged.markdown[id] ?? before.markdown[id] ?? ""]),

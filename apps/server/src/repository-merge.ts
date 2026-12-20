@@ -88,8 +88,8 @@ function sameCanvasFile(
   if (sameBytes(left, right)) return true;
   if (left === undefined || right === undefined) return false;
   const canonical = (source: Buffer) => {
-    const { records, layers } = canvasRecords(source, path);
-    return serializeCanvasJsonLines([...records.values()], layers);
+    const { records, layers, pageSlots } = canvasRecords(source, path);
+    return serializeCanvasJsonLines([...records.values()], layers, undefined, pageSlots);
   };
   return canonical(left) === canonical(right);
 }
@@ -161,6 +161,7 @@ function mergeCanvas(
     localPage.layers,
     remotePage.layers,
     conflicts,
+    mergePageSlots(path, basePage.pageSlots, localPage.pageSlots, remotePage.pageSlots, conflicts),
   );
 }
 
@@ -304,7 +305,15 @@ function mergeGitHubBaseCanvas(
       records.push(remoteRecord);
     }
   }
-  return mergeLayers(path, records, undefined, localPage.layers, remotePage.layers, conflicts);
+  return mergeLayers(
+    path,
+    records,
+    undefined,
+    localPage.layers,
+    remotePage.layers,
+    conflicts,
+    mergePageSlots(path, undefined, localPage.pageSlots, remotePage.pageSlots, conflicts),
+  );
 }
 
 function mergeGitHubBaseNotebook(local: Buffer, remote: Buffer): Buffer {
@@ -352,6 +361,17 @@ function appendIds(remote: unknown, local: unknown): readonly unknown[] {
   return result;
 }
 
+function mergePageSlots(
+  path: string,
+  base: readonly string[] | undefined,
+  local: readonly string[] | undefined,
+  remote: readonly string[] | undefined,
+  conflicts: RepositoryMergeConflict[],
+): readonly string[] | undefined {
+  const merged = mergeJsonValue(base, local, remote, path + ".pageSlots", conflicts);
+  return merged === MISSING ? undefined : (merged as readonly string[]);
+}
+
 function mergeLayers(
   path: string,
   records: CanvasRecord[],
@@ -359,9 +379,10 @@ function mergeLayers(
   local: readonly CanvasLayer[] | undefined,
   remote: readonly CanvasLayer[] | undefined,
   conflicts: RepositoryMergeConflict[],
+  pageSlots: readonly string[] | undefined,
 ) {
   if (!base && !local && !remote) {
-    return Buffer.from(serializeCanvasJsonLines(records));
+    return Buffer.from(serializeCanvasJsonLines(records, undefined, undefined, pageSlots));
   }
   const index = (layers: readonly CanvasLayer[] = DEFAULT_LAYERS) =>
     Object.fromEntries(
@@ -390,7 +411,7 @@ function mergeLayers(
       ? { ...layer, inkReplayTakes }
       : layer,
   );
-  return Buffer.from(serializeCanvasJsonLines(records, layers));
+  return Buffer.from(serializeCanvasJsonLines(records, layers, undefined, pageSlots));
 }
 function canvasRecords(source: Buffer, path: string) {
   const text = source.toString("utf8");
@@ -401,6 +422,7 @@ function canvasRecords(source: Buffer, path: string) {
   if (!result.success) throw new Error(`Cannot merge invalid canvas file ${path}`);
   return {
     layers: result.data.layers,
+    pageSlots: result.data.pageSlots,
     records: new Map(result.data.canvas.map((record) => [record.id, record])),
   };
 }

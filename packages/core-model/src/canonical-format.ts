@@ -65,9 +65,13 @@ export interface PageManifest {
   readonly id: string;
   readonly title: string;
   readonly metadata: CanonicalMetadata;
-  /** When present, the canvas is bounded by this rectangle starting at the origin. */
+  /** The bounded canvas width and fixed, minimum scroll, or per-page height. */
   readonly canvasSize?: CanvasPageSize;
+  /** Omit for a fixed single page. */
+  readonly canvasFlow?: CanvasFlow;
 }
+
+export type CanvasFlow = "scroll" | "pages";
 
 export interface CanvasPageSize {
   readonly width: number;
@@ -433,7 +437,10 @@ export function validatePageManifest(value: unknown): ValidationResult<PageManif
     return invalidRoot("page manifest must be an object");
   }
 
-  exactKeys(value, ["id", "metadata", "schemaVersion", "title"], "$", issues, ["canvasSize"]);
+  exactKeys(value, ["id", "metadata", "schemaVersion", "title"], "$", issues, [
+    "canvasSize",
+    "canvasFlow",
+  ]);
   schemaVersion(value.schemaVersion, "$.schemaVersion", issues);
   stableId(value.id, "$.id", issues);
   stringValue(value.title, "$.title", issues);
@@ -446,6 +453,12 @@ export function validatePageManifest(value: unknown): ValidationResult<PageManif
     } else {
       issues.push({ path: "$.canvasSize", message: "must be an object" });
     }
+  }
+  if ("canvasFlow" in value) {
+    if (value.canvasFlow !== "scroll" && value.canvasFlow !== "pages")
+      issues.push({ path: "$.canvasFlow", message: "must be scroll or pages" });
+    if (!("canvasSize" in value))
+      issues.push({ path: "$.canvasFlow", message: "requires a canvas size" });
   }
   return result<PageManifest>(value, issues);
 }
@@ -643,15 +656,21 @@ export function serializeCanvasJsonLines(
   records: readonly CanvasRecord[],
   layers?: readonly CanvasLayer[],
   serializeRecord = serializeCanvasRecord,
+  pageSlots?: readonly string[],
 ): string {
   const ordered = [...records].sort(
     (left, right) => left.z - right.z || compareCodeUnits(left.id, right.id),
   );
   const lines = ordered.map((record) => serializeRecord(record)).join("\n");
   const header =
-    layers === undefined
+    layers === undefined && pageSlots === undefined
       ? ""
-      : JSON.stringify(sortJsonValue({ layers: orderedLayers(layers) })) + "\n";
+      : JSON.stringify(
+          sortJsonValue({
+            ...(layers === undefined ? {} : { layers: orderedLayers(layers) }),
+            ...(pageSlots === undefined ? {} : { pageSlots }),
+          }),
+        ) + "\n";
   return header + (lines.length > 0 ? `${lines}\n` : "");
 }
 
@@ -672,8 +691,10 @@ export function createCanvasRecordSerializer(): typeof serializeCanvasRecord {
 export function measureCanonicalCanvasBytes(
   records: readonly CanvasRecord[],
   layers?: readonly CanvasLayer[],
+  pageSlots?: readonly string[],
 ): number {
-  return UTF8_ENCODER.encode(serializeCanvasJsonLines(records, layers)).byteLength;
+  return UTF8_ENCODER.encode(serializeCanvasJsonLines(records, layers, undefined, pageSlots))
+    .byteLength;
 }
 
 /** Measures each canonical canvas record as an independent JSONL line. */
@@ -1314,10 +1335,12 @@ export function orderedLayers(layers: readonly CanvasLayer[] = DEFAULT_LAYERS): 
 export interface CanvasContent {
   readonly canvas: readonly CanvasRecord[];
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
 }
 export function validateCanvasContent(
   canvas: unknown,
   layers?: unknown,
+  pageSlots?: unknown,
 ): ValidationResult<CanvasContent> {
   const records = validateCanvasRecords(canvas);
   if (!records.success) return records;
@@ -1365,6 +1388,16 @@ export function validateCanvasContent(
     if (!ids.has(DEFAULT_LAYER.id))
       issues.push({ path: "$.layers", message: "missing default layer" });
   }
+  if (pageSlots !== undefined) {
+    if (!Array.isArray(pageSlots)) return invalidRoot("pageSlots must be an array");
+    const slotIds = new Set<unknown>();
+    pageSlots.forEach((id, i) => {
+      const path = `$.pageSlots[${i}]`;
+      stableId(id, path, issues);
+      if (slotIds.has(id)) issues.push({ path, message: "duplicate page slot ID" });
+      slotIds.add(id);
+    });
+  }
   records.data.forEach((record, i) => {
     if (!ids.has(layerIdOf(record)))
       issues.push({ path: "$[" + i + "].layerId", message: "unknown layer" });
@@ -1375,6 +1408,7 @@ export function validateCanvasContent(
     data: {
       canvas: records.data,
       ...(layers === undefined ? {} : { layers: orderedLayers(layers as CanvasLayer[]) }),
+      ...(pageSlots === undefined ? {} : { pageSlots: pageSlots as string[] }),
     },
   };
 }
@@ -1429,19 +1463,23 @@ function validateInkReplayTakes(value: unknown, path: string, issues: Validation
   }
 }
 
-/** Decodes versioned records before validating the canonical records and optional layer header. */
+/** Decodes versioned records before validating the canonical records and optional canvas header. */
 export function validateCanvasLines(lines: unknown): ValidationResult<CanvasContent> {
   if (!Array.isArray(lines)) return validateCanvasContent(lines);
-  const header = isRecord(lines[0]) && "layers" in lines[0] ? lines[0] : undefined;
-  if (header !== undefined && Object.keys(header).length !== 1) {
-    return invalidRoot("invalid layer header");
+  const header =
+    isRecord(lines[0]) && ("layers" in lines[0] || "pageSlots" in lines[0]) ? lines[0] : undefined;
+  if (
+    header !== undefined &&
+    Object.keys(header).some((key) => key !== "layers" && key !== "pageSlots")
+  ) {
+    return invalidRoot("invalid canvas header");
   }
   const issues: ValidationIssue[] = [];
   const records = (header === undefined ? lines : lines.slice(1)).map((line, index) =>
     decodeCanvasRecord(line, `$[${index}]`, issues),
   );
   if (issues.length > 0) return { success: false, issues };
-  return validateCanvasContent(records, header?.layers);
+  return validateCanvasContent(records, header?.layers, header?.pageSlots);
 }
 
 function decodeCanvasRecord(value: unknown, path: string, issues: ValidationIssue[]): unknown {

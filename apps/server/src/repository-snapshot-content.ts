@@ -2,7 +2,8 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
-  elementFitsPage,
+  elementFitsLayout,
+  pageCountForSlots,
   isWindowsDeviceName,
   markdownSourceIds,
   serializeCanonicalJson,
@@ -12,7 +13,7 @@ import {
   validateProfileSettingsRecord,
   validateSectionManifest,
   validateTemplateManifest,
-  type CanvasRecord,
+  type CanvasContent,
   type NotebookHierarchy,
   type PageManifest,
   type ValidationResult,
@@ -100,7 +101,7 @@ export async function loadSnapshotHierarchy(
           if (pageIds.has(pageId)) throw new Error(`Page ${pageId} is referenced more than once`);
           pageIds.add(pageId);
           const page = await loadSnapshotPage(git, commit, sectionId, pageId);
-          assertSnapshotPageBounds(page.manifest, page.canvas);
+          assertSnapshotPageBounds(page.manifest, page);
           expected.add(`sections/${sectionId}/pages/${pageId}/page.json`);
           expected.add(`sections/${sectionId}/pages/${pageId}/canvas.jsonl`);
           for (const objectId of Object.keys(page.markdown)) {
@@ -203,9 +204,20 @@ export function readSnapshotPageManifest(
   return readValidated(git, commit, path, "page", validatePageManifest);
 }
 
-function assertSnapshotPageBounds(manifest: PageManifest, canvas: readonly CanvasRecord[]): void {
+function assertSnapshotPageBounds(manifest: PageManifest, content: CanvasContent): void {
   const size = manifest.canvasSize;
-  if (size !== undefined && canvas.some((element) => !elementFitsPage(element, size))) {
+  const layout =
+    size === undefined
+      ? undefined
+      : {
+          size,
+          flow: manifest.canvasFlow,
+          pageCount: pageCountForSlots(content.pageSlots),
+        };
+  if (
+    layout !== undefined &&
+    content.canvas.some((element) => !elementFitsLayout(element, layout))
+  ) {
     throw new Error(`Canvas objects on page “${manifest.title}” must fit inside the page`);
   }
 }
@@ -244,6 +256,7 @@ export function applyMergePageOverride(
   }
   const content = validatePageContent({
     layers: rawPage.layers,
+    pageSlots: rawPage.pageSlots,
     canvas: rawPage.canvas,
     markdown: rawPage.markdown,
   });
@@ -255,7 +268,7 @@ export function applyMergePageOverride(
     }
     throw new Error(`Combined page is invalid: ${content.message}`);
   }
-  assertSnapshotPageBounds(manifest, content.data.canvas);
+  assertSnapshotPageBounds(manifest, content.data);
 
   files.set(`${pagePrefix}/page.json`, Buffer.from(serializeCanonicalJson(manifest), "utf8"));
   for (const path of files.keys()) {

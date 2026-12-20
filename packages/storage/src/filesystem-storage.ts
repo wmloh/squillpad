@@ -17,7 +17,8 @@ import {
   EMPTY_TRASH_MANIFEST,
   TEMPLATES_DIRECTORY,
   TRASH_MANIFEST_PATH,
-  elementFitsPage,
+  elementFitsLayout,
+  pageCountForSlots,
   isWindowsDeviceName,
   parseTrashManifest,
   serializeCanonicalJson,
@@ -159,7 +160,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const manifest = await this.#loadPageManifestAt(directory, pageId);
     const content = await this.#loadCanvasAt(directory);
     const { canvas } = content;
-    assertPageBounds(`${directory}/canvas.jsonl`, canvas, manifest.canvasSize);
+    assertPageBounds(`${directory}/canvas.jsonl`, content, manifest);
     const markdownEntries: readonly (readonly [string, string])[] = await Promise.all(
       markdownRecordIds(canvas).map(async (objectId) => {
         const filePath = await this.#safeExistingPath(`${directory}/markdown/${objectId}.md`);
@@ -246,7 +247,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
     assertStableId(sectionId, "section ID");
     const manifest = validated("page.json", validatePageManifest(page.manifest));
     const content = validatedPageContent(sectionId, manifest.id, page);
-    assertPageBounds(canvasPath(sectionId, manifest.id), content.canvas, manifest.canvasSize);
+    assertPageBounds(canvasPath(sectionId, manifest.id), content, manifest);
     await this.#savePageRevision(sectionId, manifest.id, manifest, content);
   }
 
@@ -259,8 +260,8 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const valid = validatedPageContent(sectionId, pageId, content);
     assertPageBounds(
       canvasPath(sectionId, pageId),
-      valid.canvas,
-      await this.#loadPageSize(sectionId, pageId),
+      valid,
+      await this.#loadOptionalPageManifest(sectionId, pageId),
     );
     await this.#savePageRevision(sectionId, pageId, undefined, valid);
   }
@@ -274,7 +275,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
   ): Promise<SavedCanvasRevision> {
     validateHierarchyIds(sectionId, page.id);
     const valid = validatedPageContent(sectionId, page.id, content);
-    assertPageBounds(canvasPath(sectionId, page.id), valid.canvas, page.canvasSize);
+    assertPageBounds(canvasPath(sectionId, page.id), valid, page);
     return this.#savePageRevision(sectionId, page.id, undefined, content, options);
   }
 
@@ -459,21 +460,27 @@ export class FileSystemProjectStorage implements ProjectStorage {
   ): Promise<void> {
     validateHierarchyIds(sectionId, pageId);
     const previous = await this.#loadOptionalCanvas(sectionId, pageId);
-    const valid = validated("canvas.jsonl", validateCanvasContent(records, previous?.layers));
+    const valid = validated(
+      "canvas.jsonl",
+      validateCanvasContent(records, previous?.layers, previous?.pageSlots),
+    );
     assertPageBounds(
       canvasPath(sectionId, pageId),
-      valid.canvas,
-      await this.#loadPageSize(sectionId, pageId),
+      valid,
+      await this.#loadOptionalPageManifest(sectionId, pageId),
     );
     await this.#atomicWrite(
       canvasPath(sectionId, pageId),
-      serializeCanvasJsonLines(valid.canvas, valid.layers),
+      serializeCanvasJsonLines(valid.canvas, valid.layers, undefined, valid.pageSlots),
     );
   }
 
-  async #loadPageSize(sectionId: string, pageId: string): Promise<PageManifest["canvasSize"]> {
+  async #loadOptionalPageManifest(
+    sectionId: string,
+    pageId: string,
+  ): Promise<PageManifest | undefined> {
     try {
-      return (await this.loadPageManifest(sectionId, pageId)).canvasSize;
+      return await this.loadPageManifest(sectionId, pageId);
     } catch (error) {
       if (!isMissingFileError(error)) throw error;
       return undefined;
@@ -651,10 +658,18 @@ export class FileSystemProjectStorage implements ProjectStorage {
       }
       const sourceIds = Object.keys(content.markdown).sort();
       const retained = new Set(sourceIds);
-      const reused = previous?.canvas === content.canvas && previous.layers === content.layers;
+      const reused =
+        previous?.canvas === content.canvas &&
+        previous.layers === content.layers &&
+        previous.pageSlots === content.pageSlots;
       const contents = reused
         ? previous.contents
-        : serializeCanvasJsonLines(content.canvas, content.layers, options?.serializeRecord);
+        : serializeCanvasJsonLines(
+            content.canvas,
+            content.layers,
+            options?.serializeRecord,
+            content.pageSlots,
+          );
       const digest = reused ? previous.digest : contentDigest(contents);
       const changes: {
         readonly path: string;
@@ -690,6 +705,7 @@ export class FileSystemProjectStorage implements ProjectStorage {
         sourceIds,
         canvas: content.canvas,
         layers: content.layers,
+        pageSlots: content.pageSlots,
       };
     });
   }
@@ -1098,10 +1114,22 @@ function validatedPageContent(
 
 function assertPageBounds(
   path: string,
-  records: readonly CanvasRecord[],
-  size: PageManifest["canvasSize"],
+  content: CanvasContent,
+  manifest: PageManifest | undefined,
 ): void {
-  if (size !== undefined && records.some((element) => !elementFitsPage(element, size))) {
+  const size = manifest?.canvasSize;
+  const layout =
+    size === undefined
+      ? undefined
+      : {
+          size,
+          flow: manifest?.canvasFlow,
+          pageCount: pageCountForSlots(content.pageSlots),
+        };
+  if (
+    layout !== undefined &&
+    content.canvas.some((element) => !elementFitsLayout(element, layout))
+  ) {
     throw new CanonicalStorageError("Canvas objects must fit inside the page", path);
   }
 }

@@ -29,7 +29,7 @@ reflinks, and browser or network costs are outside this measurement.
 | One large image shared by eight pages, each with a unique image |              8 / 16 |                                    16 / 9 / 1 |     4,204,864 → 2,365,236 | 1,839,628 (43.8%) |             1,863,680 |
 | Live page, archived page, two recycled pages, and template      |               5 / 8 |                                     8 / 4 / 2 |       1,840,752 → 789,536 | 1,051,216 (57.1%) |             1,064,960 |
 
-The saved T-01 three-page repeated-image baseline had 204,078 asset bytes and 215,562 total
+The saved three-page repeated-image baseline had 204,078 asset bytes and 215,562 total
 canonical bytes before editing. Counting the two hashes once projects 68,026 asset bytes and
 136,052 bytes saved, or 63.1% of the canonical project before shared-store overhead. The unique
 baseline had 830,399 asset bytes across 24 distinct images and zero projected savings.

@@ -34,6 +34,7 @@ export type RepositoryConflict = WithOptionalLineChanges<HostRepositoryConflict>
 export interface RepositoryPreviewPage {
   readonly manifest: PageManifest;
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
   readonly canvas: readonly CanvasElement[];
   readonly markdown: Readonly<Record<string, string>>;
 }

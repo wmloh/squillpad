@@ -19,6 +19,7 @@ export interface SavedCanvasRevision {
   readonly sourceIds: readonly string[];
   readonly canvas: StoredPageContent["canvas"];
   readonly layers: StoredPageContent["layers"];
+  readonly pageSlots?: readonly string[] | undefined;
 }
 
 /** Optional revision-scoped inputs for saves from an open live room. */
@@ -40,6 +41,7 @@ export interface CanonicalPageSaveOptions {
 export interface StoredPage {
   readonly manifest: PageManifest;
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
 }
@@ -55,6 +57,7 @@ export interface StoredTemplate {
 /** Editable page content that can be persisted without rewriting its manifest. */
 export interface StoredPageContent {
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
 }
@@ -73,10 +76,11 @@ export type PageContentValidation =
 /** Validates canvas records and requires exactly one Markdown source per block or card notes. */
 export function validatePageContent(content: {
   readonly layers?: unknown;
+  readonly pageSlots?: unknown;
   readonly canvas: unknown;
   readonly markdown: unknown;
 }): PageContentValidation {
-  const canvasResult = validateCanvasContent(content.canvas, content.layers);
+  const canvasResult = validateCanvasContent(content.canvas, content.layers, content.pageSlots);
   if (!canvasResult.success) {
     return {
       success: false,
@@ -136,7 +140,7 @@ export function serializePageContentFiles(
   }
   files.set(
     canvasPath(sectionId, pageId),
-    serializeCanvasJsonLines(content.canvas, content.layers),
+    serializeCanvasJsonLines(content.canvas, content.layers, undefined, content.pageSlots),
   );
   return files;
 }
@@ -149,7 +153,10 @@ export function serializeStoredContentFiles(
   for (const objectId of markdownRecordIds(content.canvas)) {
     files.set(`markdown/${objectId}.md`, canonicalMarkdown(content.markdown[objectId] as string));
   }
-  files.set("canvas.jsonl", serializeCanvasJsonLines(content.canvas, content.layers));
+  files.set(
+    "canvas.jsonl",
+    serializeCanvasJsonLines(content.canvas, content.layers, undefined, content.pageSlots),
+  );
   return files;
 }
 

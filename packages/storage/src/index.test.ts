@@ -160,6 +160,30 @@ describe("filesystem canonical persistence", () => {
     });
   });
 
+  it("persists discrete slots and validates vertical flow on every canvas write", async () => {
+    const canvasSize = { width: 800, height: 600 };
+    const pageSlots = [PAGE_ID, SECTION_ID];
+    const canvas = [{ ...markdownRecord, position: [20, 670] as const }];
+    const manifest = { ...page.manifest, canvasSize, canvasFlow: "pages" as const };
+    const content = { canvas, markdown: { [MARKDOWN_ID]: "Second page" }, pageSlots };
+    await storage.savePage(SECTION_ID, { manifest, ...content });
+    await storage.saveCanvas(SECTION_ID, PAGE_ID, canvas);
+    expect(await storage.loadPage(SECTION_ID, PAGE_ID)).toEqual({ manifest, ...content });
+    await expect(
+      storage.savePageContent(SECTION_ID, PAGE_ID, { ...content, pageSlots: [PAGE_ID] }),
+    ).rejects.toThrow("fit inside the page");
+    await expect(
+      storage.saveCanvas(SECTION_ID, PAGE_ID, [{ ...canvas[0]!, position: [20, 610] }]),
+    ).rejects.toThrow("fit inside the page");
+    const scrolling = { ...manifest, canvasFlow: "scroll" as const };
+    await storage.savePage(SECTION_ID, { manifest: scrolling, canvas, markdown: content.markdown });
+    expect(await storage.loadPage(SECTION_ID, PAGE_ID)).toEqual({
+      manifest: scrolling,
+      canvas,
+      markdown: content.markdown,
+    });
+  });
+
   it("keeps named layers through page and canvas-only saves", async () => {
     const layer = { ...DEFAULT_LAYER, id: SECTION_ID, name: "Notes", order: 1, visible: false };
     const layers = [DEFAULT_LAYER, layer];

@@ -560,7 +560,10 @@ export function useLivePages({
         livePagesRef.current.set(pageId, livePage);
         void client.persistence?.whenSynced.then(() => {
           if (livePagesRef.current.get(pageId) !== livePage) return;
-          if (!isPageDocumentEmpty(document) || (page.canvas.length === 0 && !page.layers)) {
+          if (
+            !isPageDocumentEmpty(document) ||
+            (page.canvas.length === 0 && !page.layers && !page.pageSlots?.length)
+          ) {
             projection.refresh();
             setReadyPageIds((current) => new Set(current).add(pageId));
           }

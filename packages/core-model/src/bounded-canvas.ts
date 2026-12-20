@@ -1,4 +1,4 @@
-import { canonicalCoordinate, type CanvasPageSize } from "./canonical-format.js";
+import { canonicalCoordinate, type CanvasFlow, type CanvasPageSize } from "./canonical-format.js";
 import {
   elementBounds,
   TEXT_BOX_GROUP_PADDING,
@@ -21,13 +21,69 @@ export type CanvasPagePreset = (typeof CANVAS_PAGE_PRESETS)[number]["id"];
 // Allow half a canonical coordinate unit for fractional stroke and rotation bounds.
 const EDGE_TOLERANCE = 0.0005;
 
+export const PAGE_GAP = 48;
+
+export interface CanvasPageLayout {
+  readonly size: CanvasPageSize;
+  readonly flow?: CanvasFlow | undefined;
+  readonly pageCount?: number;
+}
+
+export function pageCountForSlots(slots?: readonly string[]): number {
+  return Math.max(1, slots?.length ?? 0);
+}
+
+/** Returns one preset-sized page rectangle, or the minimum rectangle for scroll mode. */
+export function pageRectangle(layout: CanvasPageLayout, index = 0): CanvasBounds {
+  return {
+    x: 0,
+    y: layout.flow === "pages" ? index * (layout.size.height + PAGE_GAP) : 0,
+    width: layout.size.width,
+    height: layout.size.height,
+  };
+}
+
+/** Finds the nearest page by vertical position, including points in gaps and outside the stack. */
+export function nearestPageIndex(layout: CanvasPageLayout, y: number): number {
+  if (layout.flow !== "pages") return 0;
+  const stride = layout.size.height + PAGE_GAP;
+  return Math.max(
+    0,
+    Math.min((layout.pageCount ?? 1) - 1, Math.floor((y + PAGE_GAP / 2) / stride)),
+  );
+}
+
+/** Looks up the page containing a point, excluding the gaps and off-page background. */
+export function pageIndexAtPoint(
+  layout: CanvasPageLayout,
+  point: { readonly x: number; readonly y: number },
+): number | undefined {
+  const index = nearestPageIndex(layout, point.y);
+  const page = pageRectangle(layout, index);
+  return point.x >= 0 &&
+    point.x <= page.width &&
+    point.y >= page.y &&
+    (layout.flow === "scroll" || point.y <= page.y + page.height)
+    ? index
+    : undefined;
+}
+
 export function elementFitsPage(element: CanvasElement, size: CanvasPageSize): boolean {
-  const { x, y, width, height } = placementBounds(element);
+  return elementFitsLayout(element, { size });
+}
+
+export function elementFitsLayout(element: CanvasElement, layout: CanvasPageLayout): boolean {
+  const bounds = placementBounds(element);
+  const page = pageRectangle(layout, nearestPageIndex(layout, bounds.y + bounds.height / 2));
+  return boundsFitPage(bounds, page, layout.flow);
+}
+
+function boundsFitPage(bounds: CanvasBounds, page: CanvasBounds, flow?: CanvasFlow): boolean {
   return (
-    x >= -EDGE_TOLERANCE &&
-    y >= -EDGE_TOLERANCE &&
-    x + width <= size.width + EDGE_TOLERANCE &&
-    y + height <= size.height + EDGE_TOLERANCE
+    bounds.x >= -EDGE_TOLERANCE &&
+    bounds.y >= page.y - EDGE_TOLERANCE &&
+    bounds.x + bounds.width <= page.width + EDGE_TOLERANCE &&
+    (flow === "scroll" || bounds.y + bounds.height <= page.y + page.height + EDGE_TOLERANCE)
   );
 }
 
@@ -36,7 +92,18 @@ export function fitElementsOnPage<T extends CanvasElement>(
   elements: readonly T[],
   size: CanvasPageSize,
 ): readonly T[] | undefined {
-  if (elements.every((element) => elementFitsPage(element, size))) return elements;
+  return fitElementsInLayout(elements, { size });
+}
+
+/** Fits the entire batch into the preferred or nearest page, preserving its geometry. */
+export function fitElementsInLayout<T extends CanvasElement>(
+  elements: readonly T[],
+  layout: CanvasPageLayout,
+  preferredPage?: number,
+): readonly T[] | undefined {
+  if (elements.length === 0) return elements;
+  if (layout.flow !== "pages" && elements.every((element) => elementFitsLayout(element, layout)))
+    return elements;
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -48,8 +115,22 @@ export function fitElementsOnPage<T extends CanvasElement>(
     right = Math.max(right, x + width);
     bottom = Math.max(bottom, y + height);
   }
-  const dx = canonicalCoordinate(Math.min(Math.max(0, -left), size.width - right));
-  const dy = canonicalCoordinate(Math.min(Math.max(0, -top), size.height - bottom));
+  const index =
+    layout.flow === "pages" && preferredPage !== undefined
+      ? Math.max(0, Math.min((layout.pageCount ?? 1) - 1, preferredPage))
+      : nearestPageIndex(layout, (top + bottom) / 2);
+  const page = pageRectangle(layout, index);
+  const lower = page.y + page.height;
+  if (
+    boundsFitPage({ x: left, y: top, width: right - left, height: bottom - top }, page, layout.flow)
+  )
+    return elements;
+  const dx = canonicalCoordinate(Math.min(Math.max(0, -left), page.width - right));
+  const dy = canonicalCoordinate(
+    layout.flow === "scroll"
+      ? Math.max(0, -top)
+      : Math.min(Math.max(0, page.y - top), lower - bottom),
+  );
   const fitted = elements.map((element) => ({
     ...element,
     position: [
@@ -57,7 +138,9 @@ export function fitElementsOnPage<T extends CanvasElement>(
       canonicalCoordinate(element.position[1] + dy),
     ] as const,
   }));
-  return fitted.every((element) => elementFitsPage(element, size)) ? fitted : undefined;
+  return fitted.every((element) => boundsFitPage(placementBounds(element), page, layout.flow))
+    ? fitted
+    : undefined;
 }
 
 function placementBounds(element: CanvasElement): CanvasBounds {

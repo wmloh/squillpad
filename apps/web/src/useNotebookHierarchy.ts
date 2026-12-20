@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import {
   localDateString,
   type CanvasPagePreset,
+  type CanvasFlow,
   type NotebookHierarchy,
   type SourceTagColor,
 } from "@squillpad/core-model";
@@ -277,7 +278,11 @@ export function useNotebookHierarchy({
     );
   };
 
-  const createPage = (targetIndex?: number, canvasPreset?: CanvasPagePreset) => {
+  const createPage = (
+    targetIndex?: number,
+    canvasPreset?: CanvasPagePreset,
+    canvasFlow?: CanvasFlow,
+  ) => {
     if (selectedSection === undefined || navigationBlocked()) return;
     flushSync(() => setBusy(true));
     void command(
@@ -285,6 +290,7 @@ export function useNotebookHierarchy({
         action: "create-page",
         sectionId: selectedSection.manifest.id,
         ...(canvasPreset === undefined ? {} : { canvasPreset }),
+        ...(canvasFlow === undefined ? {} : { canvasFlow }),
         ...(targetIndex === undefined ? {} : { targetIndex }),
       },
       (next) => selectCreatedItem(next, "page"),

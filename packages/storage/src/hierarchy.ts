@@ -402,13 +402,21 @@ export class ProjectHierarchyService {
     canvas: readonly CanvasRecord[],
     markdown: Readonly<Record<string, string>>,
     layers?: StoredPage["layers"],
+    pageSlots?: StoredPage["pageSlots"],
   ): Promise<StoredPage> {
     return this.#mutateContent(async () => {
-      await this.#loadReferencedPage(sectionId, pageId);
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      const slots =
+        pageSlots !== undefined
+          ? pageSlots
+          : page.canvasFlow === "pages"
+            ? (await this.#session.loadPage(sectionId, pageId)).pageSlots
+            : undefined;
       await this.#session.savePageContent(sectionId, pageId, {
         canvas,
         markdown,
         ...(layers === undefined ? {} : { layers }),
+        ...(slots === undefined ? {} : { pageSlots: slots }),
       });
       return this.#session.loadPage(sectionId, pageId);
     });
@@ -601,6 +609,7 @@ export class ProjectHierarchyService {
     targetIndex?: number,
     template?: { readonly templateId: string; readonly date: string },
     canvasSize?: PageManifest["canvasSize"],
+    canvasFlow?: PageManifest["canvasFlow"],
   ): Promise<CreatedHierarchy> {
     return this.#mutateCreating(async () => {
       await this.#assertSectionReferenced(sectionId);
@@ -621,10 +630,16 @@ export class ProjectHierarchyService {
         title: normalizedTitle(title, source?.manifest.name ?? "Untitled Page"),
         metadata: {},
         ...(canvasSize === undefined ? {} : { canvasSize }),
+        ...(canvasFlow === undefined ? {} : { canvasFlow }),
       };
       const page: StoredPage =
         source === undefined || template === undefined
-          ? { manifest, canvas: [], markdown: {} }
+          ? {
+              manifest,
+              canvas: [],
+              markdown: {},
+              ...(canvasFlow === "pages" ? { pageSlots: [randomUUID()] } : {}),
+            }
           : {
               manifest,
               ...(source.layers === undefined ? {} : { layers: source.layers }),

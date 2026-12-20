@@ -39,6 +39,7 @@ export interface PageRoute extends Selection {
 
 export interface PageData {
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
   readonly canvas: readonly CanvasElement[];
   readonly manifest: PageManifest;
   readonly markdown: Readonly<Record<string, string>>;

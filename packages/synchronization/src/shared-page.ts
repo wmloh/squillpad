@@ -24,6 +24,15 @@ export function markdown(document: Y.Doc): Y.Map<Y.Text> {
   return document.getMap<Y.Text>(MARKDOWN_KEY);
 }
 
+export function pageSlotArray(document: Y.Doc): Y.Array<string> {
+  return document.getArray<string>("pageSlots");
+}
+
+export function readPageSlots(document: Y.Doc): readonly string[] | undefined {
+  const slots = pageSlotArray(document).toArray();
+  return slots.length === 0 ? undefined : slots;
+}
+
 export function layerMap(document: Y.Doc) {
   return document.getMap<Y.Map<unknown>>("layers");
 }

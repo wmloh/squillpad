@@ -1008,6 +1008,7 @@ export class HostSynchronizationService {
     });
     const content: SynchronizedPageContent = {
       ...(canonical.layers ? { layers: canonical.layers } : {}),
+      ...(canonical.pageSlots === undefined ? {} : { pageSlots: canonical.pageSlots }),
       canvas: canonical.canvas,
       markdown: canonical.markdown,
     };
@@ -1033,6 +1034,7 @@ export class HostSynchronizationService {
       controlledAwarenessIds: new Map(),
       identity,
       canvasSize: canonical.manifest.canvasSize,
+      canvasFlow: canonical.manifest.canvasFlow,
       sectionId: section.manifest.id,
       pendingWrites: Promise.resolve(),
       materializationTimer: undefined,
@@ -1118,7 +1120,7 @@ export class HostSynchronizationService {
         syncProtocol.readSyncMessage(decoder, encoder, room.document, client);
         if (before !== undefined && size !== undefined) {
           const merged = materializePageDocument(room.document);
-          const fitted = reconcileBoundedPage(before, merged, size);
+          const fitted = reconcileBoundedPage(before, merged, size, room.canvasFlow);
           if (merged !== fitted)
             reconcilePageContentById(room.document, merged, fitted, "page-boundary");
         }
@@ -1412,6 +1414,7 @@ export class HostSynchronizationService {
         const canonical = await this.#options.hierarchy.loadPage(section.manifest.id, pageId);
         const next: SynchronizedPageContent = {
           ...(canonical.layers ? { layers: canonical.layers } : {}),
+          ...(canonical.pageSlots === undefined ? {} : { pageSlots: canonical.pageSlots }),
           canvas: canonical.canvas,
           markdown: canonical.markdown,
         };
@@ -1421,6 +1424,7 @@ export class HostSynchronizationService {
         }
         room.sectionId = section.manifest.id;
         room.canvasSize = canonical.manifest.canvasSize;
+        room.canvasFlow = canonical.manifest.canvasFlow;
         room.materializedContent = next;
         room.canonicalBlocked = false;
         room.materializationError = undefined;

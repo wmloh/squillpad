@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_LAYER,
+  CANONICAL_SCHEMA_VERSION,
   addBoardCard,
   createBoardRecord,
   orderedBoardColumns,
@@ -13,6 +14,7 @@ import {
 } from "@squillpad/core-model";
 
 import { mergeCanonicalFiles, mergeCanonicalFilesWithGitHubBase } from "./repository-merge.js";
+import { applyMergePageOverride } from "./repository-snapshot-content.js";
 
 const LINE_ID = "323e4567-e89b-42d3-a456-426614174002";
 const MARKDOWN_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -21,6 +23,61 @@ const CANVAS_PATH =
 const MARKDOWN_PATH = `sections/123e4567-e89b-42d3-a456-426614174001/pages/223e4567-e89b-42d3-a456-426614174004/markdown/${MARKDOWN_ID}.md`;
 
 describe("canonical repository merge", () => {
+  it("keeps ordered page slots when merging independent canvas changes", () => {
+    const baseSlots = [LINE_ID];
+    const nextSlots = [LINE_ID, MARKDOWN_ID];
+    const files = (slots: string[], layers?: readonly (typeof DEFAULT_LAYER)[]) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines([], layers, undefined, slots))]]);
+    const result = mergeCanonicalFiles(
+      files(baseSlots),
+      files(nextSlots),
+      files(baseSlots, [DEFAULT_LAYER]),
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.files).toEqual(files(nextSlots, [DEFAULT_LAYER]));
+    expect(
+      mergeCanonicalFiles(files(baseSlots), files(nextSlots), files([MARKDOWN_ID])).conflicts,
+    ).toHaveLength(1);
+  });
+
+  it("validates snapshot page overrides against their vertical layout", () => {
+    const sectionId = "123e4567-e89b-42d3-a456-426614174001";
+    const pageId = "223e4567-e89b-42d3-a456-426614174004";
+    const canvas: CanvasRecord[] = [
+      {
+        id: MARKDOWN_ID,
+        kind: "markdown",
+        position: [20, 470],
+        z: 0,
+        width: 200,
+        height: 120,
+        source: `markdown/${MARKDOWN_ID}.md`,
+      },
+    ];
+    const manifest = {
+      id: pageId,
+      schemaVersion: CANONICAL_SCHEMA_VERSION,
+      title: "Notes",
+      metadata: {},
+      canvasSize: { width: 600, height: 400 },
+      canvasFlow: "pages",
+    };
+    const page = {
+      manifest,
+      canvas,
+      markdown: { [MARKDOWN_ID]: "" },
+      pageSlots: [LINE_ID, MARKDOWN_ID],
+    };
+    const files = new Map<string, Buffer>();
+    applyMergePageOverride(files, { sectionId, pageId, page });
+    expect(files.get(CANVAS_PATH)?.toString()).toBe(
+      serializeCanvasJsonLines(canvas, undefined, undefined, page.pageSlots),
+    );
+    expect(() =>
+      applyMergePageOverride(files, { sectionId, pageId, page: { ...page, pageSlots: [LINE_ID] } }),
+    ).toThrow("fit inside the page");
+  });
+
   it("merges independent layer properties and reports conflicting names", () => {
     const layer = { ...DEFAULT_LAYER, id: LINE_ID, order: 1 };
     const files = (patch: Partial<typeof layer>) =>

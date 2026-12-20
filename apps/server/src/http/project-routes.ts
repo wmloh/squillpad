@@ -232,6 +232,7 @@ async function handlePageRequest(
         canvas,
         markdown,
         body.layers as readonly CanvasLayer[] | undefined,
+        body.pageSlots as readonly string[] | undefined,
       );
       synchronization?.pageActivity.record(pageId, authentication?.status(request).username);
       synchronization?.tagRegistry.invalidate({ pageIds: [pageId] });
@@ -563,16 +564,23 @@ async function executeHierarchyCommand(
     case "create-page": {
       const templateId = optionalString(body, "templateId");
       const presetId = optionalString(body, "canvasPreset");
+      const canvasFlow = optionalString(body, "canvasFlow");
       const preset = CANVAS_PAGE_PRESETS.find(({ id }) => id === presetId);
       if (presetId !== undefined && (preset === undefined || templateId !== undefined)) {
         throw new Error("Choose a valid size for a blank bounded page");
       }
+      if (
+        canvasFlow !== undefined &&
+        (preset === undefined || (canvasFlow !== "scroll" && canvasFlow !== "pages"))
+      )
+        throw new Error("Choose a valid flow mode for a bounded page");
       return hierarchy.createPage(
         requiredString(body, "sectionId"),
         optionalString(body, "title") ?? (templateId === undefined ? "Untitled Page" : ""),
         optionalInteger(body, "targetIndex"),
         templateId === undefined ? undefined : { templateId, date: requiredDate(body) },
         preset === undefined ? undefined : { width: preset.width, height: preset.height },
+        canvasFlow,
       );
     }
     case "rename-page":

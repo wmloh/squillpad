@@ -145,6 +145,57 @@ describe("host synchronization", () => {
     });
   });
 
+  it("fits a concurrent insertion into the remaining discrete page and persists its slot", async () => {
+    const fixture = await startHost();
+    const size = { width: 794, height: 1123 };
+    const { createdId: pageId } = await fixture.hierarchy.createPage(
+      fixture.sectionId,
+      "Discrete",
+      undefined,
+      undefined,
+      size,
+      "pages",
+    );
+    const initial = await fixture.hierarchy.loadPage(fixture.sectionId, pageId);
+    const firstSlot = initial.pageSlots![0]!;
+    const secondSlot = FALLBACK_INK_ID;
+    await fixture.hierarchy.savePageContent(fixture.sectionId, pageId, [], {}, undefined, [
+      firstSlot,
+      secondSlot,
+    ]);
+    const sender = client(fixture.url, fixture.projectId, pageId);
+    const observer = client(fixture.url, fixture.projectId, pageId);
+    await Promise.all([synced(sender), synced(observer)]);
+
+    const fork = new Y.Doc();
+    onTestCleanup(() => fork.destroy());
+    Y.applyUpdate(fork, Y.encodeStateAsUpdate(sender.document));
+    const base = Y.encodeStateVector(fork);
+    const record = markdownRecord({ position: [20, size.height + 48 + 10] });
+    const markdown = { [MARKDOWN_ID]: "Concurrent note" };
+    replacePageContent(fork, { canvas: [record], markdown, pageSlots: [firstSlot, secondSlot] });
+    replacePageContent(sender.document, { canvas: [], markdown: {}, pageSlots: [firstSlot] });
+    await eventually(() => materializePageDocument(observer.document).pageSlots?.length === 1);
+    await eventually(async () => {
+      const saved = await fixture.hierarchy.loadPage(fixture.sectionId, pageId);
+      return isDeepStrictEqual(saved.pageSlots, [firstSlot]) && saved.canvas.length === 0;
+    });
+    Y.applyUpdate(sender.document, Y.encodeStateAsUpdate(fork, base));
+
+    const fitted = { ...record, position: [20, size.height - record.height] };
+    const expected = { canvas: [fitted], markdown, pageSlots: [firstSlot] };
+    for (const value of [sender, observer]) {
+      await eventually(() => isDeepStrictEqual(materializePageDocument(value.document), expected));
+    }
+    await eventually(async () => {
+      const { manifest: _manifest, ...saved } = await fixture.hierarchy.loadPage(
+        fixture.sectionId,
+        pageId,
+      );
+      return isDeepStrictEqual(saved, expected);
+    });
+  });
+
   it("persists the canonical baseline before accepting incremental edits", async () => {
     const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
     await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {

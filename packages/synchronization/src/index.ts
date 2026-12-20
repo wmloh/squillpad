@@ -18,6 +18,8 @@ import {
   formatValidationIssues,
   fromShared,
   layerMap,
+  pageSlotArray,
+  readPageSlots,
   layerTakeKey,
   markdown,
   objects,
@@ -57,6 +59,7 @@ export function isClientLimit(value: unknown): value is number {
 
 export interface SynchronizedPageContent {
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
   readonly canvas: readonly CanvasRecord[];
   readonly markdown: Readonly<Record<string, string>>;
 }
@@ -82,10 +85,13 @@ export function hydratePageDocument(document: Y.Doc, content: SynchronizedPageCo
   return true;
 }
 
-/** Reports whether a document has no synchronized page objects or Markdown text. */
+/** Reports whether a document has no synchronized records, text, layers, or slots. */
 export function isPageDocumentEmpty(document: Y.Doc): boolean {
   return (
-    layerMap(document).size === 0 && objects(document).size === 0 && markdown(document).size === 0
+    layerMap(document).size === 0 &&
+    objects(document).size === 0 &&
+    markdown(document).size === 0 &&
+    pageSlotArray(document).length === 0
   );
 }
 
@@ -95,7 +101,7 @@ export function replacePageContent(
   content: SynchronizedPageContent,
   origin: unknown = "local-page-update",
 ): void {
-  const valid = validateCanvasContent(content.canvas, content.layers);
+  const valid = validateCanvasContent(content.canvas, content.layers, content.pageSlots);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   const markdownIds = new Set(markdownSourceIds(valid.data.canvas));
   if (
@@ -109,6 +115,7 @@ export function replacePageContent(
   document.transact(() => {
     const objectMap = objects(document);
     reconcileLayers(document, content.layers);
+    reconcilePageSlots(document, content.pageSlots);
     const nextIds = new Set(valid.data.canvas.map((record) => record.id));
     if (work !== undefined) {
       countCanvasWork(work, "synchronization.membershipChecks", objectMap.size);
@@ -153,7 +160,7 @@ export function reconcilePageContentById(
   next: SynchronizedPageContent,
   origin: unknown = "external-canonical",
 ): void {
-  const valid = validateCanvasContent(next.canvas, next.layers);
+  const valid = validateCanvasContent(next.canvas, next.layers, next.pageSlots);
   if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
   const nextRecords = new Map(valid.data.canvas.map((record) => [record.id, record]));
   const previousRecords = new Map(previous.canvas.map((record) => [record.id, record]));
@@ -169,6 +176,7 @@ export function reconcilePageContentById(
   document.transact(() => {
     const objectMap = objects(document);
     reconcileLayers(document, next.layers, previous);
+    reconcilePageSlots(document, next.pageSlots, previous);
     const changedIds = new Set([...previousRecords.keys(), ...nextRecords.keys()]);
     for (const id of changedIds) {
       const before = previousRecords.get(id);
@@ -242,7 +250,11 @@ export function materializePageDocument(document: Y.Doc): SynchronizedPageConten
   const layers = assembleLayers(
     new Map([...layerMap(document)].map(([key, value]) => [key, fromShared(value)])),
   );
-  const checked = validateCanvasContent([], layers.length ? layers : undefined);
+  const checked = validateCanvasContent(
+    [],
+    layers.length ? layers : undefined,
+    readPageSlots(document),
+  );
   if (!checked.success) throw new Error(formatValidationIssues(checked.issues));
   // An insertion concurrent with layer deletion survives on the default layer.
   const ids = new Set(checked.data.layers?.map((layer) => layer.id) ?? [DEFAULT_LAYER.id]);
@@ -292,6 +304,43 @@ export function parsePageRoomId(
     return undefined;
   }
   return { generation, projectId, pageId };
+}
+
+/** Applies slot changes without replacing unaffected Yjs array items. */
+function reconcilePageSlots(
+  document: Y.Doc,
+  slots: readonly string[] = [],
+  previous?: SynchronizedPageContent,
+): void {
+  const target = pageSlotArray(document);
+  const before = previous?.pageSlots ?? [];
+  if (equalJson(previous === undefined ? target.toArray() : before, slots)) return;
+  const retained = new Set(slots);
+  const removed = new Set(previous === undefined ? target.toArray() : before);
+  for (let i = target.length - 1; i >= 0; i--) {
+    const id = target.get(i);
+    if (removed.has(id) && !retained.has(id)) target.delete(i);
+  }
+
+  const reordered =
+    previous === undefined ||
+    !equalJson(
+      before.filter((slot) => retained.has(slot)),
+      slots.filter((slot) => before.includes(slot)),
+    );
+  // Insert using the neighboring stable IDs. Existing shared items retain their identity.
+  let index = 0;
+  for (const id of slots) {
+    const current = target.toArray().indexOf(id);
+    if (current < 0) {
+      if (previous === undefined || !before.includes(id)) target.insert(index++, [id]);
+    } else if (current < index && reordered) {
+      target.delete(current);
+      target.insert(index - 1, [id]);
+    } else {
+      index = current + 1;
+    }
+  }
 }
 
 function reconcileLayers(

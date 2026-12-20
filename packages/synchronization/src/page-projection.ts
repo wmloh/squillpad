@@ -18,6 +18,9 @@ import {
   formatValidationIssues,
   fromShared,
   layerMap,
+  pageSlotArray,
+  readPageSlots,
+  equalJson,
   layerTakeKey,
   markdown,
   objects,
@@ -65,6 +68,12 @@ export function observePageChanges(
     map.observeDeep(collect);
     return () => map.unobserveDeep(collect);
   });
+  const slots = pageSlotArray(document);
+  const collectSlots = (_event: Y.YArrayEvent<string>, transaction: Y.Transaction) => {
+    if (!pending.has(transaction))
+      pending.set(transaction, { recordIds: new Set(), layerIds: new Set(), sourceIds: new Set() });
+  };
+  slots.observe(collectSlots);
   const flush = (transaction: Y.Transaction) => {
     const changes = pending.get(transaction);
     if (changes !== undefined) listener(changes);
@@ -72,6 +81,7 @@ export function observePageChanges(
   document.on("afterTransaction", flush);
   return () => {
     document.off("afterTransaction", flush);
+    slots.unobserve(collectSlots);
     for (const stop of dispose) stop();
   };
 }
@@ -196,10 +206,19 @@ function projectPage(
           ? appendProjectedRecord(previous, records, canvasLayers, appendedId)
           : undefined) ?? projectCanvas(records, canvasLayers, previous?.content.canvas));
 
+  const slots = readPageSlots(document);
+  const pageSlots = equalJson(slots, previous?.content.pageSlots)
+    ? previous?.content.pageSlots
+    : slots;
+  if (pageSlots !== previous?.content.pageSlots) {
+    const valid = validateCanvasContent([], undefined, pageSlots);
+    if (!valid.success) throw new Error(formatValidationIssues(valid.issues));
+  }
   if (
     canvas === previous?.content.canvas &&
     canvasLayers === previous.content.layers &&
-    sources === previous.content.markdown
+    sources === previous.content.markdown &&
+    pageSlots === previous.content.pageSlots
   ) {
     return { records, layers, sourceKinds, content: previous.content };
   }
@@ -211,6 +230,7 @@ function projectPage(
       canvas,
       markdown: sources,
       ...(canvasLayers === undefined ? {} : { layers: canvasLayers }),
+      ...(pageSlots === undefined ? {} : { pageSlots }),
     },
   };
 }

@@ -336,6 +336,31 @@ describe("host server", () => {
     expect(await renamed.json()).toMatchObject({ notebook: { title: "Research notebook" } });
   });
 
+  it("creates bounded pages with optional vertical flow through the hierarchy API", async () => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const command = {
+      action: "create-page",
+      sectionId: project.sectionId,
+      canvasPreset: "a4-portrait",
+    };
+    for (const canvasFlow of [undefined, "scroll", "pages"]) {
+      const response = await postJson(`${base}/api/hierarchy/commands`, { ...command, canvasFlow });
+      expect(response.status).toBe(200);
+      const { createdId } = (await response.json()) as { createdId: string };
+      const page = await project.hierarchy.loadPage(project.sectionId, createdId);
+      expect(page.manifest.canvasSize).toEqual({ width: 794, height: 1123 });
+      expect(page.manifest.canvasFlow).toBe(canvasFlow);
+      expect(page.pageSlots?.length).toBe(canvasFlow === "pages" ? 1 : undefined);
+    }
+    for (const invalid of [
+      { ...command, canvasFlow: "unknown" },
+      { ...command, canvasPreset: undefined, canvasFlow: "scroll" },
+    ]) {
+      expect((await postJson(`${base}/api/hierarchy/commands`, invalid)).status).toBe(400);
+    }
+  });
+
   it.each(metadataCommands)("persists the $name through the hierarchy command API", async (row) => {
     const project = await disposableProject();
     const base = await startServer({ hierarchy: project.hierarchy });

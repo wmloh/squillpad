@@ -17,6 +17,7 @@ import * as Y from "yjs";
 import {
   createPageDocument,
   materializePageDocument,
+  observePageProjection,
   reconcilePageContentById,
   pageRoomId,
   parsePageRoomId,
@@ -55,6 +56,31 @@ const initial: SynchronizedPageContent = {
 };
 
 describe("page synchronization document", () => {
+  it("preserves concurrent page-slot insertions and projects slot-only edits", () => {
+    const page = { ...initial, pageSlots: [PAGE_ID] };
+    const left = createPageDocument(page);
+    const right = createPageDocument();
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    const projection = observePageProjection(left, () => undefined);
+    projection.refresh();
+    replacePageContent(left, { ...page, pageSlots: [PAGE_ID, SHAPE_ID] });
+    replacePageContent(right, { ...page, pageSlots: [PAGE_ID, IMAGE_ID] });
+    Y.applyUpdate(left, Y.encodeStateAsUpdate(right));
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    const merged = materializePageDocument(left);
+    expect(merged.pageSlots).toHaveLength(3);
+    expect(new Set(merged.pageSlots)).toEqual(new Set([PAGE_ID, SHAPE_ID, IMAGE_ID]));
+    expect(materializePageDocument(right)).toEqual(merged);
+    expect(projection.read()).toEqual(merged);
+    reconcilePageContentById(left, page, { ...page, pageSlots: [MARKDOWN_ID, PAGE_ID] });
+    expect(materializePageDocument(left).pageSlots).toEqual([MARKDOWN_ID, ...merged.pageSlots!]);
+    reconcilePageContentById(left, materializePageDocument(left), page);
+    expect(projection.read()).toEqual(page);
+    projection.dispose();
+    left.destroy();
+    right.destroy();
+  });
+
   it("merges simultaneous layer fields and reconciles deletion by ID", () => {
     const layer = { ...DEFAULT_LAYER, id: IMAGE_ID, name: "Notes", order: 1 };
     const page = {

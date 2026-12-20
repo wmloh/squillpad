@@ -4,6 +4,13 @@ import {
   CANONICAL_SCHEMA_VERSION,
   CORE_MODEL_VERSION,
   DEFAULT_LAYER,
+  PAGE_GAP,
+  elementFitsLayout,
+  fitElementsInLayout,
+  nearestPageIndex,
+  pageCountForSlots,
+  pageIndexAtPoint,
+  pageRectangle,
   layerIdOf,
   validateCanvasLines,
   validateCanvasContent,
@@ -64,6 +71,24 @@ describe("canonical manifests", () => {
     ).toBe(true);
   });
 
+  it("validates vertical flow only on sized pages", () => {
+    const page = {
+      schemaVersion: CANONICAL_SCHEMA_VERSION,
+      id: PAGE_ID,
+      title: "Notes",
+      metadata: {},
+    };
+    const canvasSize = { width: 794, height: 1123 };
+    expect(validatePageManifest(page)).toEqual({ success: true, data: page });
+    expect(validatePageManifest({ ...page, canvasSize }).success).toBe(true);
+    for (const canvasFlow of ["scroll", "pages"]) {
+      const manifest = { ...page, canvasSize, canvasFlow };
+      expect(validatePageManifest(manifest)).toEqual({ success: true, data: manifest });
+      expect(validatePageManifest({ ...page, canvasFlow }).success).toBe(false);
+    }
+    expect(validatePageManifest({ ...page, canvasSize, canvasFlow: "fixed" }).success).toBe(false);
+  });
+
   it("rejects path-like IDs, duplicate ordering entries, and unknown fields", () => {
     const result = validateNotebookManifest({
       schemaVersion: CANONICAL_SCHEMA_VERSION,
@@ -120,6 +145,53 @@ describe("canvas records", () => {
     height: 180,
     asset: `assets/${"a".repeat(64)}.png`,
   };
+
+  it("round-trips ordered page slots with or without layers", () => {
+    const pageSlots = [PAGE_ID, SECTION_ID];
+    for (const layers of [undefined, [DEFAULT_LAYER]]) {
+      const lines = serializeCanvasJsonLines([shape], layers, undefined, pageSlots)
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as unknown);
+      expect(validateCanvasLines(lines)).toEqual({
+        success: true,
+        data: { canvas: [shape], pageSlots, ...(layers ? { layers } : {}) },
+      });
+    }
+    expect(validateCanvasLines([{ pageSlots: [] }]).success).toBe(true);
+    expect(validateCanvasLines([{ pageSlots: [PAGE_ID, PAGE_ID] }]).success).toBe(false);
+    expect(validateCanvasLines([{ pageSlots: ["invalid"] }]).success).toBe(false);
+  });
+
+  it("fits scroll and discrete page placements with the preset width and page gaps", () => {
+    const size = { width: 600, height: 400 };
+    const block = { ...markdown, position: [40, 500] as const };
+    const scroll = { size, flow: "scroll" as const };
+    const pages = { size, flow: "pages" as const, pageCount: 2 };
+    expect(pageRectangle(pages, 1)).toEqual({ x: 0, y: 400 + PAGE_GAP, ...size });
+    expect(pageCountForSlots()).toBe(1);
+    expect(pageCountForSlots([])).toBe(1);
+    expect(pageCountForSlots([PAGE_ID, SECTION_ID])).toBe(2);
+    expect(nearestPageIndex(pages, 410)).toBe(0);
+    expect(nearestPageIndex(pages, 440)).toBe(1);
+    expect(pageIndexAtPoint(pages, { x: 10, y: 440 })).toBeUndefined();
+    expect(pageIndexAtPoint(pages, { x: 10, y: 500 })).toBe(1);
+    expect(pageIndexAtPoint(scroll, { x: 10, y: 10000 })).toBe(0);
+    expect(pageIndexAtPoint(scroll, { x: 610, y: 10000 })).toBeUndefined();
+    expect(elementFitsLayout(block, { size })).toBe(false);
+    expect(elementFitsLayout(block, scroll)).toBe(true);
+    expect(elementFitsLayout(block, pages)).toBe(true);
+    const straddling = { ...block, position: [200, 350] as const };
+    expect(elementFitsLayout(straddling, pages)).toBe(false);
+    expect(fitElementsInLayout([straddling], pages)?.[0]?.position).toEqual([120, 448]);
+    expect(fitElementsInLayout([block], pages, 0)?.[0]?.position).toEqual([40, 160]);
+    expect(
+      fitElementsInLayout([{ ...block, position: [-20, -10] }], scroll)?.[0]?.position,
+    ).toEqual([0, 0]);
+    expect(fitElementsInLayout([block, { ...block, position: [40, 10] }], pages)).toBeUndefined();
+    expect(fitElementsInLayout([{ ...block, height: 500 }], pages)).toBeUndefined();
+    expect(fitElementsInLayout([{ ...block, width: 700 }], scroll)).toBeUndefined();
+  });
 
   it("reads unversioned records and default layers and validates layer headers and membership", () => {
     expect(validateCanvasLines([markdown]).success).toBe(false);

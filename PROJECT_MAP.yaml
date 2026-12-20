@@ -67,14 +67,14 @@ apps/:
 packages/:
   core-model/:
     src/:
-      "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer headers, and hierarchy
+      "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer and page-slot headers, and hierarchy
       todo.ts: Personal task records, lifecycle commands and calendar clearing
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      bounded-canvas.ts: Page-size presets and placement limits for bounded canvases
+      bounded-canvas.ts: Page-size presets, vertical page-stack layout, and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks
@@ -102,7 +102,7 @@ packages/:
       notebook-health.ts: Incrementally cached per-page health summaries, shared images and issue detection from canonical files
   synchronization/:
     src/:
-      index.ts: Shared Yjs page documents and synchronization types
+      index.ts: Shared Yjs page documents, page slots, and synchronization types
       project-events.ts: Versioned project event protocol and resource domains
       "{page-sync-client,browser-replica}.ts": Client page synchronization, offline replicas, and persistence requests
       save-stages.ts: Per-page save stage tracking and derivation
