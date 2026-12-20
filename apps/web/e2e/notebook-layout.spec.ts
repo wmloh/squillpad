@@ -158,12 +158,7 @@ test("closes notebook menus with Escape and returns focus to their triggers at U
   await page.goto("/");
   await openNewPage(page);
 
-  for (const selector of [
-    ".lan-sharing",
-    ".host-stop-control",
-    ".section-settings",
-    ".canvas-export-menu",
-  ]) {
+  for (const selector of [".lan-sharing", ".section-settings", ".canvas-export-menu"]) {
     const menu = page.locator(`details${selector}`);
     const summary = menu.locator("> summary");
     await summary.click();
@@ -175,6 +170,14 @@ test("closes notebook menus with Escape and returns focus to their triggers at U
     await expect(menu).not.toHaveAttribute("open", "");
     await expect(summary).toBeFocused();
   }
+
+  const stopTrigger = page.getByRole("button", { name: "Stop hosting", exact: true });
+  await stopTrigger.click();
+  const stopDialog = page.getByRole("alertdialog", { name: "Stop hosting?" });
+  await expect(stopDialog).toHaveAttribute("data-confirmation-phase", "open");
+  await page.keyboard.press("Escape");
+  await expect(stopDialog).toBeHidden();
+  await expect(stopTrigger).toBeFocused();
 
   // In fullscreen, Escape closes an open toolbar menu first and only then leaves fullscreen.
   const app = page.locator(".notebook-app");

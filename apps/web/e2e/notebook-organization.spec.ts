@@ -1,3 +1,9 @@
+import {
+  HOST_STOPPED_CLOSE_CODE,
+  HOST_STOPPED_CLOSE_REASON,
+  PROJECT_EVENTS_PATH,
+} from "@squillpad/synchronization";
+
 import { expect, openNavigation, test, type Page } from "./support";
 
 interface HierarchyShape {
@@ -218,12 +224,22 @@ test("edits the page icon directly from the page heading at QHD", async ({ page 
       json: {
         ...(await response.json()),
         authenticated: true,
-        hostAuthorized: true,
-        readOnly: true,
+        hostAuthorized: false,
+        username: "reader",
+        profileSettingsAvailable: false,
       },
     });
   });
+  let stopClient: (() => Promise<void>) | undefined;
+  await page.routeWebSocket(`**${PROJECT_EVENTS_PATH}`, (socket) => {
+    socket.connectToServer();
+    stopClient = () =>
+      socket.close({ code: HOST_STOPPED_CLOSE_CODE, reason: HOST_STOPPED_CLOSE_REASON });
+  });
   await page.reload();
+  await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
+  await expect.poll(() => stopClient !== undefined).toBe(true);
+  await stopClient!();
   await expect(page.getByLabel("Read-only page canvas")).toBeVisible();
   await expect(trigger.locator('svg[data-notebook-icon="star"]')).toBeVisible();
   await expect(trigger).toBeDisabled();

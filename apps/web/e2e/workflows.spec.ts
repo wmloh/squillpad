@@ -1752,7 +1752,10 @@ test("names save, sync and sharing separately and bounds scoped Settings at FHD"
   await expect(menu.getByRole("heading", { name: "Your preferences" })).toBeVisible();
   await expect(menu.getByRole("heading", { name: "This project" })).toBeVisible();
   // One persistence note per scope rather than one per preference.
-  await expect(menu.getByText(/^Saved (in this browser|to the )/u)).toHaveCount(1);
+  await expect(menu.getByRole("heading", { name: "Your preferences" })).toHaveAttribute(
+    "title",
+    /^(Saved in this browser|Saved to the )/u,
+  );
   await expect(
     menu.getByRole("button", { name: "Export project settings", exact: true }),
   ).toBeVisible();

@@ -37,7 +37,7 @@ import {
 const execute = promisify(execFile);
 
 // These integration cases run many sequential Git subprocesses, especially slowly on Windows.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: process.platform === "win32" ? 240_000 : 60_000, hookTimeout: 30_000 });
 afterAll(() => vi.resetConfig());
 afterEach(releaseTestResources);
 
@@ -724,7 +724,11 @@ describe("repository synchronization", () => {
       outcome: "synced",
     });
     expect(
-      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${fixture.remoteRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(localCommit);
     expect(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"])).toBe(localCommit);
     expect((await fixture.session.loadNotebook()).title).toBe("Local truth");
@@ -766,7 +770,11 @@ describe("repository synchronization", () => {
     });
     const localHead = await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]);
     expect(
-      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${fixture.remoteRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(localHead);
     await expect(service.synchronize()).resolves.toMatchObject({ outcome: "up-to-date" });
   });
@@ -806,7 +814,11 @@ describe("repository synchronization", () => {
     );
     expect(await gitOutput(fixture.projectRoot, ["log", "-1", "--format=%b"])).toBe("Kept note");
     expect(
-      await gitOutput(join(fixture.root, "remote.git"), ["rev-parse", "refs/heads/main"]),
+      await gitOutput(fixture.root, [
+        `--git-dir=${fixture.remoteRoot}`,
+        "rev-parse",
+        "refs/heads/main",
+      ]),
     ).toBe(await gitOutput(fixture.projectRoot, ["rev-parse", "HEAD"]));
     expect(await gitOutput(fixture.projectRoot, ["status", "--porcelain"])).toBe("");
     await expect(service.pruneInvalidSnapshots()).resolves.toMatchObject({

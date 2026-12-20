@@ -48,7 +48,11 @@ export function CanvasFileMenu({
         finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
       }
       onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest("button") !== null) {
+        // The export-region combobox is an inline preference, so its list stays in this menu.
+        if (
+          event.target instanceof Element &&
+          event.target.closest('button:not([role="combobox"])') !== null
+        ) {
           closeAnimatedMenu(event.currentTarget);
         }
       }}

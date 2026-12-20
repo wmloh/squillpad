@@ -40,6 +40,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     // Lets tests read the motion tokens as raw CSS; other stylesheets stay stubbed.
     css: { include: [/\/styles\/tokens\.css/] },

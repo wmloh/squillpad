@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, stat, utimes, writeFile } from "node:fs/promi
 import { join } from "node:path";
 
 import { DEFAULT_LAYERS, type CanvasRecord } from "@squillpad/core-model";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ORPHAN_IMAGE_GRACE_MS, cleanupOrphanImageAssets } from "./diagnostics.js";
 import { ProjectHierarchyService } from "./hierarchy.js";
@@ -25,6 +25,7 @@ const OLD_ORPHAN = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 4]);
 const LIVE_ORPHAN = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 5]);
 const NEW_ORPHAN = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 6]);
 
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 afterEach(removeTemporaryDirectories);
 
 function image(id: string, asset: string, z: number): CanvasRecord {

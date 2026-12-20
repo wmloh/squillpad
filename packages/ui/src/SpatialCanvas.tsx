@@ -5532,7 +5532,10 @@ function SpatialCanvasImpl(
             markCanvasGesture(event, false);
             handlePointerCancel(event);
           }}
-          onPointerCancel={handlePointerCancel}
+          onPointerCancel={(event) => {
+            markCanvasGesture(event, false);
+            handlePointerCancel(event);
+          }}
           onPointerDownCapture={handleBlockedTouchCapture}
           onPointerDown={handlePointerDown}
           onPointerEnter={(event) => {
@@ -5543,7 +5546,12 @@ function SpatialCanvasImpl(
             setHoveredId(undefined);
           }}
           onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
+          onPointerUp={(event) => {
+            // A completed gesture no longer needs to hold the layout, even if the browser
+            // dispatches lostpointercapture later.
+            markCanvasGesture(event, false);
+            handlePointerUp(event);
+          }}
           onClick={handleMarkdownFragmentClick}
           onWheel={(event) => {
             if (isWheelEditorTarget(event.target)) return;

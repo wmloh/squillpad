@@ -34,9 +34,10 @@ test("draws with touch in fullscreen when touch navigation is disabled", async (
   if (bounds === null) throw new Error("Canvas bounds are unavailable");
   await touchStroke(page, bounds.x + 180, bounds.y + 160, 100, 40);
   await expect(page.locator(".kind-ink")).toHaveCount(1);
+  await expect(canvas).not.toHaveAttribute("data-canvas-gesture");
 
   await page.getByRole("button", { name: "Enter fullscreen", exact: true }).tap();
-  await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
+  await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
   await page.getByRole("button", { name: "Hand", exact: true }).tap();
   await page.getByRole("button", { name: "Pen", exact: true }).tap();
   await expect(page.getByRole("button", { name: "Pen", exact: true })).toHaveAttribute(

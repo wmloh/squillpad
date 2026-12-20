@@ -1221,13 +1221,30 @@ describe("host synchronization", () => {
       canvas: [markdownRecord()],
       markdown: { [MARKDOWN_ID]: "stale device value" },
     });
-    await fixture.synchronization.flush();
+    // Wait for the server to acknowledge this edit and persist it before replacing canonical data.
+    await oldClient.save();
+    await eventually(
+      async () =>
+        (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[
+          MARKDOWN_ID
+        ] === "stale device value",
+    );
     oldClient.provider.disconnect();
 
-    await fixture.hierarchy.savePageContent(fixture.sectionId, fixture.pageId, [markdownRecord()], {
-      [MARKDOWN_ID]: "authoritative remote value",
-    });
-    await fixture.synchronization.reloadCanonicalProject(fixture.projectId);
+    const release = await fixture.synchronization.beginRepositoryOperation();
+    try {
+      await fixture.hierarchy.savePageContent(
+        fixture.sectionId,
+        fixture.pageId,
+        [markdownRecord()],
+        {
+          [MARKDOWN_ID]: "authoritative remote value",
+        },
+      );
+      await fixture.synchronization.reloadCanonicalProject(fixture.projectId);
+    } finally {
+      release();
+    }
     const newGeneration = fixture.synchronization.status().synchronizationGeneration;
     expect(newGeneration).not.toBe(oldGeneration);
 

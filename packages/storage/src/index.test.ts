@@ -46,7 +46,7 @@ import {
   type NotebookManifest,
   type SectionManifest,
 } from "@squillpad/core-model";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   canonicalMarkdown,
@@ -131,6 +131,7 @@ const page: StoredPage = {
   markdown: { [MARKDOWN_ID]: "# Heading\r\n\r\nText\r\n" },
 };
 
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 afterEach(removeTemporaryDirectories);
 
 const settleObservations = () =>

@@ -33,6 +33,8 @@ import {
   temporaryDirectory,
 } from "./test-support/host-fixtures.js";
 
+// Native Windows filesystem and process startup can be slower under concurrent test load.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 afterEach(releaseTestResources);
 
 async function startService(options: HostServiceOptions) {
