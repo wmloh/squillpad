@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_PROFILE_SETTINGS,
@@ -36,6 +36,9 @@ import {
 
 const execute = promisify(execFile);
 
+// These integration cases run many sequential Git subprocesses, especially slowly on Windows.
+vi.setConfig({ testTimeout: 60_000 });
+afterAll(() => vi.resetConfig());
 afterEach(releaseTestResources);
 
 describe("repository synchronization", () => {
@@ -368,7 +371,7 @@ describe("repository synchronization", () => {
       ),
     ).resolves.toMatchObject({ outcome: "synced" });
     expect(await readFile(localMarkdown, "utf8")).toBe(localSource);
-  }, 20_000);
+  });
 
   it("blocks GitHub synchronization when automatic orphan cleanup fails", async () => {
     const fixture = await createFixture();

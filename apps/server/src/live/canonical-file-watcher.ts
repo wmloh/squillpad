@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -226,8 +226,11 @@ export class CanonicalFileWatcher {
     for (const directory of directories) {
       if (this.#watchers.has(directory) || this.#closed) continue;
       try {
+        // Windows can report long paths for events even when the watch used an 8.3 alias.
+        const watchDirectory = recursive ? await realpath(directory) : directory;
+        if (this.#closed) continue;
         const watcher = watch(
-          directory,
+          watchDirectory,
           { persistent: false, recursive },
           (eventType, filename) => {
             // A replacement directory can have the same path but a different watch handle.
