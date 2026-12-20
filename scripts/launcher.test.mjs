@@ -150,10 +150,10 @@ else {
     /runtime artifacts are missing/,
   );
   assert.equal((await buildRuntime(options)).code, 0);
-  assert.deepEqual(JSON.parse(await readFile(join(root, "build-call.json"), "utf8")), [
-    await realpath(root),
-    "build",
-  ]);
+  const [buildCwd, ...buildArgs] = JSON.parse(
+    await readFile(join(root, "build-call.json"), "utf8"),
+  );
+  assert.deepEqual([await realpath(buildCwd), ...buildArgs], [await realpath(root), "build"]);
   assert.equal(await readFile(serverEntry, "utf8"), "");
 });
 
@@ -190,7 +190,9 @@ process.exitCode = 5;`,
   });
   assert.equal(await launch.hostUrlReady, url);
   assert.equal((await launch.command).code, 5);
-  assert.deepEqual(JSON.parse(stdout.text.split("\n")[0]), {
+  const result = JSON.parse(stdout.text.split("\n")[0]);
+  result.cwd = await realpath(result.cwd);
+  assert.deepEqual(result, {
     cwd: await realpath(root),
     args: ["a & b", "%variable%", "$(command)"],
     path: project,

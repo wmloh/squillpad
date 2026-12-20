@@ -231,7 +231,10 @@ export class HostSynchronizationService {
       // Local saves wait for the rescan so they cannot overwrite an external change.
       onEvent: () => {
         for (const roomPromise of this.#rooms.values()) {
-          void roomPromise.then((room) => this.#persistence.cancelScheduled(room));
+          void roomPromise.then(
+            (room) => this.#persistence.cancelScheduled(room),
+            () => undefined,
+          );
         }
       },
       onRescanDue: () => {
@@ -1354,11 +1357,14 @@ export class HostSynchronizationService {
     } finally {
       if (!this.#watcher.finishRescan()) {
         for (const roomPromise of this.#rooms.values()) {
-          void roomPromise.then((room) => {
-            if (room.dirtyRevision > room.materializedRevision && !room.canonicalBlocked) {
-              this.#persistence.schedule(room);
-            }
-          });
+          void roomPromise.then(
+            (room) => {
+              if (room.dirtyRevision > room.materializedRevision && !room.canonicalBlocked) {
+                this.#persistence.schedule(room);
+              }
+            },
+            () => undefined,
+          );
         }
       }
     }

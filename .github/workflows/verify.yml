@@ -21,6 +21,8 @@ jobs:
           node-version: 24.20.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - if: runner.os == 'macOS'
+        run: sudo ifconfig lo0 alias 127.0.0.2 up
       - run: pnpm check
       - run: node apps/server/scripts/check-storage.mjs
       - run: node apps/server/scripts/check-launcher.mjs

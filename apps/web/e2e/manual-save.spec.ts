@@ -226,18 +226,21 @@ test("Ctrl+S saves the page while a floating menu control has focus", async ({ p
   const bounds = (await canvas.boundingBox())!;
   const saveNow = page.getByRole("button", { name: "Save status: Save now", exact: true });
   const saved = page.getByRole("button", { name: "Save status: Saved", exact: true });
-  const browserSaveAllowed = () =>
-    page.evaluate(
-      () =>
-        new Promise<boolean>((resolve) => {
-          const listen = (event: KeyboardEvent) => {
-            if (event.key.toLowerCase() !== "s") return;
-            window.removeEventListener("keydown", listen);
-            resolve(!event.defaultPrevented);
-          };
-          window.addEventListener("keydown", listen);
-        }),
-    );
+  const pressSaveAndCheckBrowserDefault = async () => {
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.browserSaveAllowed;
+      const listen = (event: KeyboardEvent) => {
+        if (event.key.toLowerCase() !== "s") return;
+        window.removeEventListener("keydown", listen);
+        document.documentElement.dataset.browserSaveAllowed = String(!event.defaultPrevented);
+      };
+      window.addEventListener("keydown", listen);
+    });
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dataset.browserSaveAllowed))
+      .toBe("false");
+  };
 
   // A toggle in the Settings menu: the app saves instead of the browser's Save page dialog.
   await page.getByRole("button", { name: "Pen", exact: true }).click();
@@ -249,9 +252,7 @@ test("Ctrl+S saves the page while a floating menu control has focus", async ({ p
     .locator("input[type=checkbox]")
     .first()
     .focus();
-  let allowed = browserSaveAllowed();
-  await page.keyboard.press("ControlOrMeta+s");
-  expect(await allowed).toBe(false);
+  await pressSaveAndCheckBrowserDefault();
   await expect(saved).toBeDisabled();
   await page.keyboard.press("Escape");
 
@@ -261,9 +262,7 @@ test("Ctrl+S saves the page while a floating menu control has focus", async ({ p
   await expect(saveNow).toBeEnabled();
   await page.locator("summary[aria-label='Page actions']").click();
   await page.getByLabel("Export region").focus();
-  allowed = browserSaveAllowed();
-  await page.keyboard.press("ControlOrMeta+s");
-  expect(await allowed).toBe(false);
+  await pressSaveAndCheckBrowserDefault();
   await expect(saved).toBeDisabled();
   expect((await canonicalPage(page)).canvas).toHaveLength(2);
 });

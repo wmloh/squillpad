@@ -388,7 +388,8 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
 
 const isMain =
   process.argv[1] !== undefined &&
-  (await realpath(resolve(process.argv[1])).catch(() => undefined)) === modulePath;
+  (await realpath(resolve(process.argv[1])).catch(() => undefined)) ===
+    (await realpath(modulePath));
 if (isMain) {
   if (process.argv.length !== 2) {
     console.error("Usage: node scripts/project-manager.mjs");

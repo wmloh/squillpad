@@ -141,7 +141,7 @@ it("releases the project lock after a cooperative launcher shutdown", async () =
 it("reports an occupied port to a noninteractive launcher and releases the project lock", async () => {
   const projectPath = await closedProjectRoot();
   const occupied = createServer();
-  occupied.listen(0, "127.0.0.1");
+  occupied.listen(0, "0.0.0.0");
   await once(occupied, "listening");
   try {
     const address = occupied.address();
