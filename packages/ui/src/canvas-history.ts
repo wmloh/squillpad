@@ -14,6 +14,8 @@ import type {
 
 export interface PageSnapshot {
   readonly layers?: readonly CanvasLayer[];
+  /** Discrete page slot IDs; inserting or removing a page is one undoable change. */
+  readonly pageSlots?: readonly string[];
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
   readonly imageData?: Readonly<Record<string, string>>;
@@ -92,6 +94,7 @@ function state(snapshot: PageSnapshot) {
     ),
     elements: Object.fromEntries(snapshot.elements.map((element) => [element.id, element])),
     sources: snapshot.sources,
+    pageSlots: snapshot.pageSlots ?? [],
   };
 }
 
@@ -153,6 +156,7 @@ function canvasSnapshot(value: ReturnType<typeof canvasState>): CanvasHistorySna
       : { layers: orderedLayers(Object.values(value.page.layers)) }),
     elements: Object.values(value.page.elements),
     sources: value.page.sources,
+    ...(value.page.pageSlots.length === 0 ? {} : { pageSlots: value.page.pageSlots }),
     markdownColorStyles: value.markdownColorStyles,
     profileDrawingPalettes: value.profileDrawingPalettes,
   };

@@ -1668,6 +1668,73 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
     var(--canvas-rule) 32px
   );
 }
+.canvas-page-control {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: var(--app-muted);
+  background: color-mix(in srgb, var(--canvas-background) 70%, transparent);
+  cursor: pointer;
+  opacity: 0.45;
+  touch-action: none;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    opacity var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease,
+    background-color var(--ui-motion-feedback) ease;
+}
+.canvas-page-control:hover,
+.canvas-page-control.is-holding {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-accent-soft) 70%, var(--canvas-background));
+  opacity: 1;
+}
+.canvas-page-control:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+  opacity: 1;
+}
+.hold-to-confirm__ring {
+  position: absolute;
+  inset: -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+  pointer-events: none;
+}
+.hold-to-confirm__track,
+.hold-to-confirm__fill {
+  fill: none;
+  stroke-width: 2.5;
+}
+.hold-to-confirm__track {
+  stroke: transparent;
+}
+.hold-to-confirm__fill {
+  stroke: var(--app-accent);
+  stroke-linecap: round;
+}
+.hold-to-confirm[data-hold-progress="0"] .hold-to-confirm__fill {
+  stroke: transparent;
+}
+.hold-to-confirm__icon {
+  display: grid;
+  width: 55%;
+  height: 55%;
+  pointer-events: none;
+}
+.hold-to-confirm__icon svg {
+  width: 100%;
+  height: 100%;
+}
 .spatial-canvas:focus-visible {
   box-shadow: inset 0 0 0 2px var(--app-accent-border);
 }

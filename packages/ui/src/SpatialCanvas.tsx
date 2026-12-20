@@ -69,6 +69,14 @@ import {
   isLockedElement,
   layoutContentBottom,
   scrollPageHeight,
+  insertPage,
+  nearestPageIndex,
+  PAGE_GAP,
+  pageCountForSlots,
+  pageRectangle,
+  pageIsEmpty,
+  pageStackHeight,
+  removePage,
   markdownSourceIds,
   moveShapeEditPoint,
   arrowPoints,
@@ -137,6 +145,7 @@ import {
 } from "./canvas-templates";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
+import { HoldToConfirmButton } from "./HoldToConfirmButton";
 import { TableSettingsPanel } from "./TableSettingsPanel";
 import {
   closeAnimatedMenu,
@@ -282,6 +291,8 @@ export interface SpatialCanvasProps {
   readonly pageSize?: CanvasPageSize;
   /** How a bounded page extends vertically; scroll pages grow with their content. */
   readonly pageFlow?: CanvasFlow;
+  /** Slot IDs of a discrete page stack, one per page; missing or empty means one page. */
+  readonly pageSlots?: readonly string[] | undefined;
   /** Element IDs to render at reduced opacity for visual comparison views. */
   readonly dimmedElementIds?: ReadonlySet<string>;
   readonly elements?: readonly CanvasElement[];
@@ -319,6 +330,8 @@ export interface SpatialCanvasProps {
     elements: readonly CanvasElement[],
     layers?: readonly CanvasLayer[],
     change?: CanvasElementsChange,
+    /** Present when a discrete page was inserted or removed with these elements. */
+    pageSlots?: readonly string[],
   ) => void;
   readonly onCameraChange?: (camera: Camera) => void;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
@@ -487,6 +500,7 @@ function SpatialCanvasImpl(
     contentBounds,
     pageSize,
     pageFlow,
+    pageSlots,
     dimmedElementIds,
     elements: allElements = [],
     layers = DEFAULT_LAYERS,
@@ -552,14 +566,17 @@ function SpatialCanvasImpl(
       records: readonly CanvasElement[],
       nextLayers?: readonly CanvasLayer[],
       recordMutation?: (change: CanvasElementsChange) => void,
+      nextSlots?: readonly string[],
     ) => {
+      // Slot edits replace the page so the slots and shifted content land in one transaction.
       const change =
-        nextLayers === undefined
+        nextLayers === undefined && nextSlots === undefined
           ? describeElementChanges(publishedElementsRef.current, records)
           : undefined;
       publishedElementsRef.current = records;
       if (change !== undefined) recordMutation?.(change);
-      publishElements?.(records, nextLayers, change);
+      if (nextSlots === undefined) publishElements?.(records, nextLayers, change);
+      else publishElements?.(records, nextLayers, change, nextSlots);
     },
     [publishElements],
   );
@@ -691,6 +708,8 @@ function SpatialCanvasImpl(
   const shapeEditDragRef = useRef<ShapeEditDrag | undefined>(undefined);
   const manualMarkdownHeightRef = useRef(new Set<string>());
   const activeInkRef = useRef<ActiveInkStroke | undefined>(undefined);
+  /** The discrete page the active ink stroke started on. */
+  const inkPageRef = useRef<number | undefined>(undefined);
   const inkPreviewFrameRef = useRef<number | undefined>(undefined);
   const activePathRef = useRef<ActivePath | undefined>(undefined);
   const activeShapeRef = useRef<ActiveShape | undefined>(undefined);
@@ -793,16 +812,22 @@ function SpatialCanvasImpl(
   const reportPerformance = useCallback(() => {
     onPerformanceMetrics?.(performanceRef.current!.snapshot());
   }, [onPerformanceMetrics]);
+  const pageCount = pageFlow === "pages" ? pageCountForSlots(pageSlots) : 1;
   const pageLayout = useMemo<CanvasPageLayout | undefined>(
     () =>
       pageSize === undefined
         ? undefined
         : pageFlow === undefined
           ? { size: pageSize }
-          : { size: pageSize, flow: pageFlow },
-    [pageFlow, pageSize],
+          : pageFlow === "pages"
+            ? { size: pageSize, flow: pageFlow, pageCount }
+            : { size: pageSize, flow: pageFlow },
+    [pageCount, pageFlow, pageSize],
   );
   const scrollPage = pageLayout?.flow === "scroll";
+  const discretePages = pageLayout?.flow === "pages";
+  const pageSlotsRef = useRef(pageSlots);
+  pageSlotsRef.current = pageSlots;
   const canonicalContentBottom = useMemo(
     () => (scrollPage ? layoutContentBottom(allElements) : 0),
     [allElements, scrollPage],
@@ -817,10 +842,12 @@ function SpatialCanvasImpl(
       const viewport = { width: surface.clientWidth, height: surface.clientHeight };
       const height = scrollPage
         ? scrollPageHeight(pageSize, scrollContentBottomRef.current, viewport.height / next.zoom)
-        : pageSize.height;
+        : pageLayout === undefined
+          ? pageSize.height
+          : pageStackHeight(pageLayout);
       return constrainPageCamera(next, { width: pageSize.width, height }, viewport);
     },
-    [pageSize, scrollPage],
+    [pageLayout, pageSize, scrollPage],
   );
   const { camera, cameraRef, setCamera, startKeyboardPan, stopKeyboardPan, releaseKeyboardPanKey } =
     useCanvasCamera(
@@ -1214,6 +1241,7 @@ function SpatialCanvasImpl(
   const snapshot = (): CanvasHistorySnapshot => ({
     ...historyValues(),
     layers,
+    ...(pageSlots === undefined || pageSlots.length === 0 ? {} : { pageSlots }),
     elements: publishedElementsRef.current,
   });
   const recordMutation =
@@ -1243,11 +1271,13 @@ function SpatialCanvasImpl(
     if (controlledMarkdownColorStyles === undefined) setLocalMarkdownColorStyles(next);
     onMarkdownColorStylesChange?.(next);
   };
-  const acceptsPageGeometry = (records: readonly CanvasElement[]) => {
-    if (
-      pageLayout === undefined ||
-      records.every((record) => elementFitsLayout(record, pageLayout))
-    )
+  /** The layout a history snapshot's page slots describe. */
+  const layoutForSlots = (slots: readonly string[] | undefined) =>
+    pageLayout?.flow === "pages"
+      ? { ...pageLayout, pageCount: pageCountForSlots(slots) }
+      : pageLayout;
+  const acceptsPageGeometry = (records: readonly CanvasElement[], layout = pageLayout) => {
+    if (layout === undefined || records.every((record) => elementFitsLayout(record, layout)))
       return true;
     setNotice("This change would extend beyond the page edge.");
     return false;
@@ -1467,7 +1497,7 @@ function SpatialCanvasImpl(
     const before = snapshot();
     const known = imageAssetsOf(before.elements);
     const preview = canvasHistory.preview(pageId, before, redo);
-    if (!acceptsPageGeometry(preview.elements)) return;
+    if (!acceptsPageGeometry(preview.elements, layoutForSlots(preview.pageSlots))) return;
     const returning = [...imageAssetsOf(preview.elements)].filter((asset) => !known.has(asset));
     if (returning.length === 0 || restoreImageAssets === undefined) {
       applyHistoryStep(redo);
@@ -1513,11 +1543,10 @@ function SpatialCanvasImpl(
   /** Applies one history step to the latest canvas state. */
   const applyHistoryStep = (redo: boolean) => {
     const before = snapshot();
-    if (
-      pageSize !== undefined &&
-      !acceptsPageGeometry(canvasHistory.preview(pageId, before, redo).elements)
-    )
-      return;
+    if (pageSize !== undefined) {
+      const preview = canvasHistory.preview(pageId, before, redo);
+      if (!acceptsPageGeometry(preview.elements, layoutForSlots(preview.pageSlots))) return;
+    }
     const next = redo ? canvasHistory.redo(pageId, before) : canvasHistory.undo(pageId, before);
     const stylesChanged =
       JSON.stringify(before.markdownColorStyles) !== JSON.stringify(next.markdownColorStyles);
@@ -1545,6 +1574,10 @@ function SpatialCanvasImpl(
       JSON.stringify(next.layers ?? DEFAULT_LAYERS) === JSON.stringify(layers)
         ? undefined
         : (next.layers ?? DEFAULT_LAYERS),
+      undefined,
+      JSON.stringify(next.pageSlots ?? []) === JSON.stringify(before.pageSlots ?? [])
+        ? undefined
+        : (next.pageSlots ?? []),
     );
     if (stylesChanged) onMarkdownColorStylesChange?.(next.markdownColorStyles);
     if (palettesChanged) onProfileDrawingPalettesChange?.(next.profileDrawingPalettes);
@@ -1563,9 +1596,11 @@ function SpatialCanvasImpl(
             width: pageSize.width,
             height: scrollPage
               ? scrollPageHeight(pageSize, canonicalContentBottom)
-              : pageSize.height,
+              : pageLayout === undefined
+                ? pageSize.height
+                : pageStackHeight(pageLayout),
           },
-    [canonicalContentBottom, contentBounds, elements, pageSize, scrollPage],
+    [canonicalContentBottom, contentBounds, elements, pageLayout, pageSize, scrollPage],
   );
 
   const centerCanvasElement = useCallback(
@@ -1919,7 +1954,7 @@ function SpatialCanvasImpl(
     if (pageSize !== undefined && viewportSize.width > 0 && viewportSize.height > 0) {
       setCamera((current) => current);
     }
-  }, [pageSize, setCamera, viewportSize]);
+  }, [pageLayout, pageSize, setCamera, viewportSize]);
 
   useEffect(() => {
     if (controlledDrawingPreferences !== undefined) return;
@@ -2788,7 +2823,7 @@ function SpatialCanvasImpl(
       const scale = surfacePointScale(surface, rect);
       return [...coalesced, native].map((sample) => {
         const [x, y] = pointerSampleToWorld(sample, viewportOrigin, cameraRef.current, scale);
-        const point = pointOnPage({ x, y }, pageLayout, width / 2);
+        const point = pointOnPage({ x, y }, pageLayout, width / 2, inkPageRef.current);
         return [canonicalCoordinate(point.x), canonicalCoordinate(point.y)];
       });
     },
@@ -2814,8 +2849,9 @@ function SpatialCanvasImpl(
           : shape.kind === "line"
             ? activeShapeStyle.strokeWidth / 2
             : 0;
-      const start = pointOnPage(shape.start, pageLayout, padding);
-      const finish = pointOnPage(end, pageLayout, padding);
+      const page = gesturePage(pageLayout, shape.start);
+      const start = pointOnPage(shape.start, pageLayout, padding, page);
+      const finish = pointOnPage(end, pageLayout, padding, page);
       const record =
         shape.kind === "table"
           ? createTableRecord(
@@ -2844,8 +2880,9 @@ function SpatialCanvasImpl(
   const curvedArrowDraftRecord = useCallback(
     (draft: CurvedArrowDraft): ShapeCanvasRecord => {
       // Leave room for the arrowhead, as straight arrows do.
+      const page = gesturePage(pageLayout, draft.start);
       const clamp = (point: Point) =>
-        pointOnPage(point, pageLayout, activeShapeStyle.strokeWidth * 2.5);
+        pointOnPage(point, pageLayout, activeShapeStyle.strokeWidth * 2.5, page);
       const record = createCurvedArrowRecord(
         draft.id,
         elementsRef.current.length,
@@ -2946,7 +2983,8 @@ function SpatialCanvasImpl(
       !touchOverrideHeldRef.current &&
       !(
         event.target instanceof Element &&
-        event.target.closest(".canvas-touch-override, .canvas-tag-back") !== null
+        event.target.closest(".canvas-touch-override, .canvas-tag-back, .canvas-page-control") !==
+          null
       )
     ) {
       event.preventDefault();
@@ -3297,6 +3335,7 @@ function SpatialCanvasImpl(
       if (event.pointerType === "pen") activePenPointerRef.current = event.pointerId;
       const stroke = new ActiveInkStroke(randomId(), event.pointerId, activeInkStyle);
       recording.startStroke(stroke.id);
+      inkPageRef.current = gesturePage(pageLayout, world);
       stroke.append(eventInkSamples(event, stroke.style.width));
       activeInkRef.current = stroke;
       scheduleInkPreview(stroke);
@@ -3304,7 +3343,7 @@ function SpatialCanvasImpl(
         inkShapeGesture.begin(
           stroke,
           { x: event.clientX, y: event.clientY },
-          pointOnPage(world, pageLayout, activeInkStyle.width / 2),
+          pointOnPage(world, pageLayout, activeInkStyle.width / 2, inkPageRef.current),
           inkShapeScreenScale(),
         );
       }
@@ -3472,6 +3511,7 @@ function SpatialCanvasImpl(
           viewportToWorld(point, cameraRef.current),
           pageLayout,
           activeStroke.style.width / 2,
+          inkPageRef.current,
         ),
         inkShapeScreenScale(),
       );
@@ -3859,6 +3899,7 @@ function SpatialCanvasImpl(
           viewportToWorld(point, cameraRef.current),
           pageLayout,
           activeStroke.style.width / 2,
+          inkPageRef.current,
         ),
       );
       if (shape === undefined) {
@@ -4830,6 +4871,29 @@ function SpatialCanvasImpl(
   };
   const commitLayersRef = useRef(commitLayers);
   commitLayersRef.current = commitLayers;
+  /** Inserts or removes a discrete page with its content shift as one undoable step. */
+  const commitPageStack = (index: number, remove: boolean) => {
+    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
+    const current = publishedElementsRef.current;
+    const edit = remove
+      ? removePage(current, pageLayout, pageSlotsRef.current, index)
+      : insertPage(current, pageLayout, pageSlotsRef.current, index, randomId);
+    if (edit === undefined) {
+      setNotice("Only an empty page can be removed, and one page always remains.");
+      return;
+    }
+    cancelActiveInk();
+    finishGesture();
+    const before = snapshot();
+    canvasHistory.record(pageId, before, {
+      ...before,
+      elements: edit.elements,
+      pageSlots: edit.pageSlots,
+    });
+    elementsRef.current = layerView(edit.elements, layers).elements;
+    pageSlotsRef.current = edit.pageSlots;
+    publish(edit.elements, undefined, undefined, edit.pageSlots);
+  };
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const canonicalNowRef = useRef(() => view.canonical(elementsRef.current, activeLayer.id));
@@ -4980,7 +5044,7 @@ function SpatialCanvasImpl(
     region:
       exportRegionMode === "visible"
         ? viewportWorldBounds(cameraRef.current, effectiveViewportSize)
-        : exportRegionMode === "content" && scrollPage
+        : exportRegionMode === "content" && (scrollPage || discretePages)
           ? derivedContentBounds
           : undefined,
     theme,
@@ -5656,6 +5720,21 @@ function SpatialCanvasImpl(
           <div className="canvas-interaction-plane" aria-hidden="true" />
           {pageSize === undefined ? (
             <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
+          ) : discretePages && pageLayout !== undefined ? (
+            Array.from({ length: pageCount }, (_, index) => (
+              <div
+                key={pageSlots?.[index] ?? index}
+                className={`canvas-page-boundary page-background-${pageBackground}`}
+                data-page-index={index}
+                style={{
+                  transform: `translate(${camera.x}px, ${camera.y + pageRectangle(pageLayout, index).y * camera.zoom}px)`,
+                  width: pageSize.width * camera.zoom,
+                  height: pageSize.height * camera.zoom,
+                  backgroundSize,
+                }}
+                aria-hidden="true"
+              />
+            ))
           ) : (
             <div
               className={`canvas-page-boundary page-background-${pageBackground}`}
@@ -5769,6 +5848,16 @@ function SpatialCanvasImpl(
               />
             )}
           </CanvasElementLayer>
+          {discretePages && pageLayout !== undefined && !readOnly && !presentationOnly && (
+            <DiscretePageControls
+              layout={pageLayout}
+              elements={allElements}
+              camera={camera}
+              zIndex={laserZIndex}
+              onInsert={(index) => commitPageStack(index, false)}
+              onRemove={(index) => commitPageStack(index, true)}
+            />
+          )}
           {activePath?.kind === "eraser" && (
             <svg
               className="canvas-path-preview canvas-eraser-trace kind-eraser"
@@ -5965,7 +6054,7 @@ function SpatialCanvasImpl(
               elements={displayElements}
               camera={camera}
               viewportSize={viewportSize}
-              pageBounds={scrollPage ? derivedContentBounds : undefined}
+              pageBounds={scrollPage || discretePages ? derivedContentBounds : undefined}
               onCenter={centerCameraOn}
             />
           )}
@@ -6058,16 +6147,130 @@ function normalizedBounds(start: Point, end: Point): Bounds {
   };
 }
 
-/** Clamps a gesture point inside the page; scroll pages have no lower edge. */
-function pointOnPage(point: Point, layout: CanvasPageLayout | undefined, inset: number): Point {
+/**
+ * Clamps a gesture point inside the given page, or the nearest one; scroll pages have no lower
+ * edge.
+ */
+function pointOnPage(
+  point: Point,
+  layout: CanvasPageLayout | undefined,
+  inset: number,
+  page?: number,
+): Point {
   if (layout === undefined) return point;
   const { size } = layout;
+  const top = pageRectangle(layout, page ?? nearestPageIndex(layout, point.y)).y;
   const x = Math.min(inset, size.width / 2);
   const y = Math.min(inset, size.height / 2);
   return {
     x: Math.max(x, Math.min(point.x, size.width - x)),
-    y: Math.max(y, layout.flow === "scroll" ? point.y : Math.min(point.y, size.height - y)),
+    y: Math.max(
+      top + y,
+      layout.flow === "scroll" ? point.y : Math.min(point.y, top + size.height - y),
+    ),
   };
+}
+
+/** Smallest on-screen gap, in pixels, that still shows an add control between pages. */
+const MIN_GAP_PX = 12;
+const MIN_GAP_CONTROL_PX = 18;
+const PAGE_CONTROL_PX = 32;
+
+/** Hold-to-confirm controls that add a page in each gap and below the stack, or remove an empty one. */
+function DiscretePageControls({
+  layout,
+  elements,
+  camera,
+  zIndex,
+  onInsert,
+  onRemove,
+}: {
+  readonly layout: CanvasPageLayout;
+  readonly elements: readonly CanvasElement[];
+  readonly camera: Camera;
+  readonly zIndex: number;
+  readonly onInsert: (index: number) => void;
+  readonly onRemove: (index: number) => void;
+}) {
+  const count = layout.pageCount ?? 1;
+  const { width } = layout.size;
+  const centerX = camera.x + (width / 2) * camera.zoom;
+  const gapPixels = PAGE_GAP * camera.zoom;
+  const gapSize = Math.max(MIN_GAP_CONTROL_PX, Math.min(PAGE_CONTROL_PX, gapPixels - 4));
+  const position = (x: number, y: number, size: number) => ({
+    left: x - size / 2,
+    top: y - size / 2,
+    width: size,
+    height: size,
+    zIndex,
+  });
+  const controls: ReactNode[] = [];
+  for (let index = 1; index <= count; index += 1) {
+    const last = index === count;
+    if (!last && gapPixels < MIN_GAP_PX) continue;
+    // Below the stack, the control sits inside the camera's 48-pixel margin so it stays reachable.
+    const y = last
+      ? camera.y + pageStackHeight(layout) * camera.zoom + 24
+      : camera.y + (pageRectangle(layout, index).y - PAGE_GAP / 2) * camera.zoom;
+    const label = last
+      ? "Hold to add a page at the end"
+      : `Hold to add a page between pages ${index} and ${index + 1}`;
+    controls.push(
+      <HoldToConfirmButton
+        key={`add-${index}`}
+        className="canvas-page-control canvas-page-add"
+        label={label}
+        style={position(centerX, y, last ? PAGE_CONTROL_PX : gapSize)}
+        onConfirm={() => onInsert(index)}
+      >
+        <svg viewBox="0 0 16 16" focusable="false">
+          <path
+            d="M8 3.5v9M3.5 8h9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      </HoldToConfirmButton>,
+    );
+  }
+  if (count > 1) {
+    for (let index = 0; index < count; index += 1) {
+      if (!pageIsEmpty(elements, layout, index)) continue;
+      const page = pageRectangle(layout, index);
+      const inset = 12 + PAGE_CONTROL_PX / 2;
+      controls.push(
+        <HoldToConfirmButton
+          key={`remove-${index}`}
+          className="canvas-page-control canvas-page-remove"
+          label={`Hold to remove empty page ${index + 1}`}
+          style={position(
+            camera.x + (page.x + width) * camera.zoom - inset,
+            camera.y + page.y * camera.zoom + inset,
+            PAGE_CONTROL_PX,
+          )}
+          onConfirm={() => onRemove(index)}
+        >
+          <svg viewBox="0 0 16 16" focusable="false">
+            <path
+              d="M3.5 8h9"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            />
+          </svg>
+        </HoldToConfirmButton>,
+      );
+    }
+  }
+  return <>{controls}</>;
+}
+
+/** The page a gesture starting at `start` stays on. */
+function gesturePage(layout: CanvasPageLayout | undefined, start: Point): number | undefined {
+  return layout === undefined ? undefined : nearestPageIndex(layout, start.y);
 }
 
 /** The zero-based palette slot a shortcut command picks. */

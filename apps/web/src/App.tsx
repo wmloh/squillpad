@@ -1807,7 +1807,7 @@ export function App() {
                         if (selectedPage !== undefined)
                           updateLaserPointers(selectedPage.id, pointers);
                       }}
-                      onElementsChange={(elements, layers, change) => {
+                      onElementsChange={(elements, layers, change, pageSlots) => {
                         if (selectedPage === undefined) return;
                         updatePage(
                           selectedPage.id,
@@ -1821,6 +1821,7 @@ export function App() {
                             return {
                               ...page,
                               ...(layers ? { layers } : {}),
+                              ...(pageSlots ? { pageSlots } : {}),
                               canvas: elements,
                               markdown,
                             };

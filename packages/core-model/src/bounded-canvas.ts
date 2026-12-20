@@ -43,6 +43,91 @@ export function pageRectangle(layout: CanvasPageLayout, index = 0): CanvasBounds
   };
 }
 
+/** The height of the whole discrete page stack, or one page for other layouts. */
+export function pageStackHeight(layout: CanvasPageLayout): number {
+  if (layout.flow !== "pages") return layout.size.height;
+  const count = layout.pageCount ?? 1;
+  return count * layout.size.height + (count - 1) * PAGE_GAP;
+}
+
+/** Whether no element on any layer intersects a page. */
+export function pageIsEmpty(
+  elements: readonly CanvasElement[],
+  layout: CanvasPageLayout,
+  index: number,
+): boolean {
+  const page = pageRectangle(layout, index);
+  return elements.every((element) => {
+    const bounds = placementBounds(element);
+    return (
+      bounds.y + bounds.height < page.y ||
+      bounds.y > page.y + page.height ||
+      bounds.x + bounds.width < page.x ||
+      bounds.x > page.x + page.width
+    );
+  });
+}
+
+export interface PageStackEdit<T extends CanvasElement> {
+  readonly elements: readonly T[];
+  readonly pageSlots: readonly string[];
+}
+
+/** The stored slots, or one generated slot for a discrete page without stored slots. */
+function effectiveSlots(slots: readonly string[] | undefined, createId: () => string) {
+  return slots !== undefined && slots.length > 0 ? slots : [createId()];
+}
+
+function shiftPagesFrom<T extends CanvasElement>(
+  elements: readonly T[],
+  layout: CanvasPageLayout,
+  first: number,
+  dy: number,
+): readonly T[] {
+  return elements.map((element) => {
+    const bounds = placementBounds(element);
+    if (nearestPageIndex(layout, bounds.y + bounds.height / 2) < first) return element;
+    return {
+      ...element,
+      position: [element.position[0], canonicalCoordinate(element.position[1] + dy)] as const,
+    };
+  });
+}
+
+/** Inserts a page before `index` and moves the content of that page and later pages down. */
+export function insertPage<T extends CanvasElement>(
+  elements: readonly T[],
+  layout: CanvasPageLayout,
+  slots: readonly string[] | undefined,
+  index: number,
+  createId: () => string,
+): PageStackEdit<T> {
+  const current = effectiveSlots(slots, createId);
+  const at = Math.max(0, Math.min(current.length, index));
+  const counted = { ...layout, pageCount: current.length };
+  return {
+    elements: shiftPagesFrom(elements, counted, at, layout.size.height + PAGE_GAP),
+    pageSlots: [...current.slice(0, at), createId(), ...current.slice(at)],
+  };
+}
+
+/** Removes an empty page and moves later pages up, keeping at least one page. */
+export function removePage<T extends CanvasElement>(
+  elements: readonly T[],
+  layout: CanvasPageLayout,
+  slots: readonly string[] | undefined,
+  index: number,
+): PageStackEdit<T> | undefined {
+  if (slots === undefined || slots.length <= 1 || index < 0 || index >= slots.length)
+    return undefined;
+  const counted = { ...layout, pageCount: slots.length };
+  if (!pageIsEmpty(elements, counted, index)) return undefined;
+  return {
+    elements: shiftPagesFrom(elements, counted, index + 1, -(layout.size.height + PAGE_GAP)),
+    pageSlots: slots.filter((_, i) => i !== index),
+  };
+}
+
 /** The lowest placement edge of any element, or zero for an empty canvas. */
 export function layoutContentBottom(elements: readonly CanvasElement[]): number {
   let bottom = 0;

@@ -98,6 +98,7 @@ export interface PageWorkspaceProps {
     elements: readonly CanvasElement[],
     layers?: readonly CanvasLayer[],
     change?: CanvasElementsChange,
+    pageSlots?: readonly string[],
   ) => void;
   readonly onMarkdownSourceChange: (elementId: string, source: string) => void;
   readonly onMarkdownCommit: (elementId: string, source: string) => void;
@@ -292,6 +293,7 @@ export function PageWorkspace({
               {...(selectedPage.canvasFlow === undefined
                 ? {}
                 : { pageFlow: selectedPage.canvasFlow })}
+              pageSlots={selectedPageData.pageSlots}
               pageBackground={pageBackground}
               theme={theme}
               toolbarHeight={canvasToolbarHeight}

@@ -17,6 +17,7 @@ export const HOST = "http://127.0.0.1:4273";
 export interface CanonicalPage {
   readonly canvas: readonly CanvasRecord[];
   readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
   readonly markdown: Readonly<Record<string, string>>;
 }
 

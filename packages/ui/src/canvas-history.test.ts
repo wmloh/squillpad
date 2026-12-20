@@ -121,6 +121,25 @@ describe("canvas history", () => {
       expect(history.undo("page", after)).toEqual(before);
     }
   });
+  it("undoes and redoes a page insertion with its content shift as one step", () => {
+    const history = new CanvasHistory();
+    const slots = ["00000000-0000-4000-8000-000000000001"];
+    const before = canvasSnapshot({ ...initial, pageSlots: slots });
+    const moved = moveElements(initial.elements, new Set(["text", "ink"]), { x: 0, y: 500 });
+    const after = canvasSnapshot({
+      elements: moved,
+      sources: initial.sources,
+      pageSlots: ["00000000-0000-4000-8000-000000000002", ...slots],
+    });
+    history.record("page", before, after);
+    const undone = history.undo("page", after);
+    expect(undone.pageSlots).toEqual(slots);
+    expect(undone.elements).toEqual(initial.elements);
+    const redone = history.redo("page", undone);
+    expect(redone.pageSlots).toEqual(after.pageSlots);
+    expect(redone.elements).toEqual(moved);
+  });
+
   it("previews an undo or redo without consuming history", () => {
     const history = new CanvasHistory();
     const without = canvasSnapshot({ elements: [text, ink], sources: initial.sources });

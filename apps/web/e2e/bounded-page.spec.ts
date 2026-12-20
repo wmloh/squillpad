@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { WebSocketRoute } from "@playwright/test";
 
 import {
   canonicalPage,
@@ -20,6 +21,40 @@ import {
 const boundary = (page: Page) => page.locator(".canvas-page-boundary");
 const boundedCanvas = (page: Page) => page.getByLabel("Bounded page canvas", { exact: true });
 const picker = (page: Page) => page.getByRole("dialog", { name: "New bounded page" });
+const pageControls = (page: Page) => page.locator(".canvas-page-control");
+const addAtEnd = (page: Page) =>
+  page.getByRole("button", { name: "Hold to add a page at the end", exact: true });
+
+/** Pans the bounded canvas until a page control sits in the middle third of the viewport. */
+async function reveal(page: Page, control: Locator) {
+  const view = (await boundedCanvas(page).boundingBox())!;
+  const box = (await control.boundingBox())!;
+  const offset = box.y + box.height / 2 - (view.y + view.height / 2);
+  if (Math.abs(offset) < view.height / 3) return;
+  await page.mouse.move(view.x + 40, view.y + view.height / 2);
+  await page.keyboard.down("Space");
+  await page.mouse.wheel(0, offset);
+  await page.keyboard.up("Space");
+  await settleFrames(page);
+}
+
+/** Presses a hold-to-confirm control with the mouse for `ms` milliseconds. */
+async function hold(page: Page, control: Locator, ms = 1150) {
+  await reveal(page, control);
+  const box = (await control.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+}
+
+/** Replaces the selected page's stored content through the host, as an external edit. */
+async function storeContent(page: Page, canvas: readonly unknown[], pageSlots: readonly string[]) {
+  const response = await page.request.put(pageApiPath(page), {
+    data: { canvas, markdown: {}, pageSlots },
+  });
+  expect(response).toBeOK();
+}
 
 async function createBoundedPage(
   page: Page,
@@ -265,5 +300,172 @@ test.describe("UWQHD", () => {
     await page.goto(original);
     await expect(page.getByLabel("Infinite page canvas", { exact: true })).toBeVisible();
     await expect(boundary(page)).toHaveCount(0);
+  });
+});
+
+test("adds, removes and undoes discrete pages with hold controls at FHD", async ({ page }) => {
+  await gotoStarterPage(page);
+  await openNavigation(page);
+  const trigger = page.getByRole("button", { name: "New bounded page", exact: true });
+  await createBoundedPage(page, trigger, "A4 portrait", "Discrete pages");
+  const { manifest } = await (await page.request.get(pageApiPath(page))).json();
+  expect(manifest.canvasFlow).toBe("pages");
+  await expect(boundary(page)).toHaveCount(1);
+  await expect(page.locator(".canvas-page-remove")).toHaveCount(0);
+
+  // An early release rewinds the ring without adding a page.
+  await hold(page, addAtEnd(page), 300);
+  await expect(addAtEnd(page)).toHaveAttribute("data-hold-progress", "0");
+  await expect(boundary(page)).toHaveCount(1);
+  await hold(page, addAtEnd(page));
+  await expect(boundary(page)).toHaveCount(2);
+  await expectSaved(page, ({ pageSlots }) => pageSlots?.length === 2);
+
+  const rect = (await boundary(page).first().boundingBox())!;
+  await chooseRectangle(page);
+  await drag(page, rect.x + 60, rect.y + 60, 80, 60);
+  await expectSaved(page, ({ canvas }) => canvas.length === 1);
+  const stride = 1123 + 48;
+  const drawn = await canonicalPage(page);
+  const shape = drawn.canvas[0]!;
+  const top = Math.round(shape.position[1]) + stride;
+  const near = (y: number | undefined, expected: number) =>
+    y !== undefined && Math.abs(y - expected) < 0.01;
+  await storeContent(page, [{ ...shape, position: [shape.position[0], top] }], drawn.pageSlots!);
+  await expectSaved(page, ({ canvas }) => near(canvas[0]?.position[1], top));
+
+  await hold(
+    page,
+    page.getByRole("button", { name: "Hold to add a page between pages 1 and 2", exact: true }),
+  );
+  await expect(boundary(page)).toHaveCount(3);
+  await expectSaved(
+    page,
+    ({ canvas, pageSlots }) =>
+      pageSlots?.length === 3 &&
+      pageSlots.includes(drawn.pageSlots![1]!) &&
+      near(canvas[0]?.position[1], top + stride),
+  );
+  await expect(page.locator(".canvas-page-remove")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Hold to remove empty page 3", exact: true }),
+  ).toHaveCount(0);
+
+  await boundedCanvas(page).focus();
+  await page.keyboard.press("Control+z");
+  await expect(boundary(page)).toHaveCount(2);
+  await expectSaved(
+    page,
+    ({ canvas, pageSlots }) =>
+      JSON.stringify(pageSlots) === JSON.stringify(drawn.pageSlots) &&
+      near(canvas[0]?.position[1], top),
+  );
+
+  await hold(page, page.getByRole("button", { name: "Hold to remove empty page 1", exact: true }));
+  await expect(boundary(page)).toHaveCount(1);
+  await expect(page.locator(".canvas-page-remove")).toHaveCount(0);
+  await expectSaved(
+    page,
+    ({ canvas, pageSlots }) =>
+      pageSlots?.length === 1 && near(canvas[0]?.position[1], top - stride),
+  );
+});
+
+test.describe("QHD discrete pages", () => {
+  test.use({ viewport: { width: 2560, height: 1440 } });
+
+  test("keeps ink and shapes on the page where the gesture started", async ({ page }) => {
+    await page.goto("/");
+    const trigger = page
+      .locator(".notebook-home")
+      .getByRole("button", { name: "New bounded page" });
+    await createBoundedPage(page, trigger, "Letter landscape", "Discrete pages");
+    const { pageSlots } = await canonicalPage(page);
+    await storeContent(page, [], [...pageSlots!, randomUUID()]);
+    await page.reload();
+    await expect(boundary(page)).toHaveCount(2);
+    const view = (await boundedCanvas(page).boundingBox())!;
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+    await page.mouse.wheel(0, 700);
+    await expect
+      .poll(async () => (await boundary(page).nth(1).boundingBox())!.y + 200)
+      .toBeLessThan(view.y + view.height);
+    await settleFrames(page);
+    const first = (await boundary(page).first().boundingBox())!;
+    const second = (await boundary(page).nth(1).boundingBox())!;
+    const zoom = first.width / 1056;
+
+    await page.getByRole("button", { name: "Pen", exact: true }).click();
+    await drag(page, first.x + 200, first.y + first.height - 40, 60, second.y - first.y);
+    await chooseRectangle(page);
+    await drag(page, second.x + 300, second.y + 40, 120, -(second.y - first.y) / 2);
+    await expectSaved(page, ({ canvas }) => canvas.length === 2);
+    const ink = (await page.locator(".kind-ink").boundingBox())!;
+    expect(ink.y + ink.height).toBeLessThanOrEqual(first.y + first.height + 2 * zoom);
+    const shape = (await page.locator(".kind-shape").boundingBox())!;
+    expect(shape.y).toBeGreaterThanOrEqual(second.y - 2 * zoom);
+    expect(shape.y + shape.height).toBeLessThanOrEqual(second.y + second.height);
+  });
+});
+
+test.describe("UWQHD discrete pages", () => {
+  test.use({ viewport: { width: 3440, height: 1440 } });
+
+  test("synchronizes added pages and hides page controls for read-only viewers", async ({
+    page: left,
+    browser,
+  }) => {
+    await gotoStarterPage(left);
+    await openNavigation(left);
+    await createBoundedPage(
+      left,
+      left.getByRole("button", { name: "New bounded page", exact: true }),
+      "A4 landscape",
+      "Discrete pages",
+    );
+    await expectSaved(left);
+
+    const context = await browser.newContext();
+    const right = await context.newPage();
+    try {
+      // Present the second browser as a LAN client so a stopped host makes it read-only.
+      await right.route("**/api/auth/status", async (route) => {
+        const response = await route.fetch();
+        const status = (await response.json()) as Record<string, unknown>;
+        await route.fulfill({
+          response,
+          status: 200,
+          json: {
+            ...status,
+            authenticated: true,
+            hostAuthorized: false,
+            username: "reader",
+            profileSettingsAvailable: false,
+          },
+        });
+      });
+      const sockets = new Set<WebSocketRoute>();
+      await right.routeWebSocket("**/sync/**", (socket) => {
+        sockets.add(socket);
+        const server = socket.connectToServer();
+        socket.onMessage((frame) => server.send(frame));
+        server.onMessage((frame) => socket.send(frame));
+      });
+      await right.goto(left.url());
+      await expect(boundedCanvas(right)).toBeVisible();
+      await expect(addAtEnd(right)).toBeVisible();
+
+      await hold(left, addAtEnd(left));
+      await expect(boundary(left)).toHaveCount(2);
+      await expect(boundary(right)).toHaveCount(2);
+      await expect(right.locator(".canvas-page-remove")).toHaveCount(2);
+
+      for (const socket of sockets) await socket.close({ code: 4401, reason: "Host stopped" });
+      await expect(right.getByLabel("Read-only bounded page canvas")).toBeVisible();
+      await expect(boundary(right)).toHaveCount(2);
+      await expect(pageControls(right)).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
   });
 });

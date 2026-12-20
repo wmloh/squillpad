@@ -7,9 +7,13 @@ import {
   PAGE_GAP,
   elementFitsLayout,
   fitElementsInLayout,
+  insertPage,
   layoutContentBottom,
   nearestPageIndex,
   pageCountForSlots,
+  pageIsEmpty,
+  pageStackHeight,
+  removePage,
   pageIndexAtPoint,
   pageRectangle,
   scrollPageHeight,
@@ -198,6 +202,40 @@ describe("canvas records", () => {
     expect(scrollPageHeight(size, 0, 300)).toBe(400);
     expect(scrollPageHeight(size, 90, 300)).toBe(400);
     expect(scrollPageHeight(size, 740, 300)).toBe(1040);
+  });
+
+  it("inserts and removes discrete pages, moving later content by one page and gap", () => {
+    const size = { width: 600, height: 400 };
+    const stride = 400 + PAGE_GAP;
+    const pages = { size, flow: "pages" as const, pageCount: 2 };
+    const first = { ...markdown, id: "first", position: [40, 100] as const };
+    const second = { ...markdown, id: "second", position: [40, stride + 100] as const };
+    const ids = ["a", "b", "c"].map((suffix) => `00000000-0000-4000-8000-00000000000${suffix}`);
+    let next = 0;
+    const createId = () => ids[next++]!;
+    expect(pageStackHeight(pages)).toBe(800 + PAGE_GAP);
+    expect(pageStackHeight({ size })).toBe(400);
+
+    const inserted = insertPage([first, second], pages, [PAGE_ID, SECTION_ID], 1, createId);
+    expect(inserted.pageSlots).toEqual([PAGE_ID, ids[0], SECTION_ID]);
+    expect(inserted.elements.map((element) => element.position)).toEqual([
+      [40, 100],
+      [40, 2 * stride + 100],
+    ]);
+    const three = { ...pages, pageCount: 3 };
+    expect(pageIsEmpty(inserted.elements, three, 1)).toBe(true);
+    expect(pageIsEmpty(inserted.elements, three, 2)).toBe(false);
+    // Hidden or locked content still keeps its page.
+    expect(removePage(inserted.elements, three, inserted.pageSlots, 2)).toBeUndefined();
+    expect(removePage(inserted.elements, three, inserted.pageSlots, 1)).toEqual({
+      elements: [first, second],
+      pageSlots: [PAGE_ID, SECTION_ID],
+    });
+
+    // A stack without stored slots gets one for its existing page; the last page stays.
+    const appended = insertPage([first], { ...pages, pageCount: 1 }, undefined, 1, createId);
+    expect(appended).toEqual({ elements: [first], pageSlots: [ids[1], ids[2]] });
+    expect(removePage([], { ...pages, pageCount: 1 }, [PAGE_ID], 0)).toBeUndefined();
   });
 
   it("reads unversioned records and default layers and validates layer headers and membership", () => {

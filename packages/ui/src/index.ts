@@ -221,6 +221,11 @@ export {
 } from "./canvas-tag-navigation";
 
 export { ConfirmationDialog, type ConfirmationDialogProps } from "./ConfirmationDialog";
+export {
+  HoldToConfirmButton,
+  HOLD_TO_CONFIRM_MS,
+  type HoldToConfirmButtonProps,
+} from "./HoldToConfirmButton";
 
 export {
   useModalDialog,
