@@ -1905,11 +1905,11 @@ export function App() {
         }
         disabled={mutationDisabled}
         onCancel={() => setBoundedPageSection(undefined)}
-        onCreate={(preset) => {
+        onCreate={(preset, flow) => {
           setBoundedPageSection(undefined);
           if (mutationDisabled || boundedPageSection !== selectedSection?.manifest.id) return;
           if (navigationOverlay) closeNavigation({ restoreFocus: false });
-          createPage(undefined, preset);
+          createPage(undefined, preset, flow);
         }}
       />
       <TemplateDialog

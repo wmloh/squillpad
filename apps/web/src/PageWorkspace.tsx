@@ -289,6 +289,9 @@ export function PageWorkspace({
               {...(selectedPage.canvasSize === undefined
                 ? {}
                 : { pageSize: selectedPage.canvasSize })}
+              {...(selectedPage.canvasFlow === undefined
+                ? {}
+                : { pageFlow: selectedPage.canvasFlow })}
               pageBackground={pageBackground}
               theme={theme}
               toolbarHeight={canvasToolbarHeight}

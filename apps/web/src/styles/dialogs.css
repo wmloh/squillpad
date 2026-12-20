@@ -226,6 +226,27 @@
   display: grid;
   gap: var(--ui-space-5);
 }
+.bounded-page-dialog__toggle {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+}
+.bounded-page-dialog__flow {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.bounded-page-dialog__flow:has([aria-disabled="true"]) > span {
+  opacity: 0.5;
+}
+.bounded-page-dialog .segmented-control {
+  display: flex;
+}
+.bounded-page-dialog .segmented-control button {
+  flex: 1;
+}
+.bounded-page-dialog .segmented-control button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
 .confirmation-dialog__eyebrow {
   margin: 0 0 0.2rem;
   color: var(--app-muted);
@@ -1747,14 +1768,16 @@
   border-radius: var(--ui-control-radius);
   background: var(--app-surface-muted);
 }
-.repository-sync-dialog .segmented-control button {
+.repository-sync-dialog .segmented-control button,
+.bounded-page-dialog .segmented-control button {
   min-height: 1.9rem;
   padding: 0.2rem 0.75rem;
   border: 0;
   color: var(--app-muted);
   background: transparent;
 }
-.repository-sync-dialog .segmented-control button.is-active {
+.repository-sync-dialog .segmented-control button.is-active,
+.bounded-page-dialog .segmented-control button.is-active {
   color: var(--app-text);
   background: var(--app-surface);
   box-shadow: 0 1px 2px rgb(0 0 0 / 25%);

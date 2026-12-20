@@ -22,6 +22,8 @@ export interface CanvasMinimapProps {
   readonly elements: readonly CanvasElement[];
   readonly camera: Camera;
   readonly viewportSize: Readonly<{ width: number; height: number }>;
+  /** The page area a bounded canvas maps, in place of the content extent. */
+  readonly pageBounds?: Bounds | undefined;
   /** Pans the canvas so the world point is centered, keeping the zoom. */
   readonly onCenter: (point: Point) => void;
 }
@@ -48,6 +50,7 @@ export function CanvasMinimap({
   elements,
   camera,
   viewportSize,
+  pageBounds,
   onCenter,
 }: CanvasMinimapProps) {
   const [phase, setPhase] = useState<MinimapPhase>(open ? "opening" : "closed");
@@ -80,7 +83,10 @@ export function CanvasMinimap({
       })),
     [snapshot.elements],
   );
-  const contentBounds = useMemo(() => unionBounds(rects.map((rect) => rect.bounds)), [rects]);
+  const contentBounds = useMemo(
+    () => pageBounds ?? unionBounds(rects.map((rect) => rect.bounds)),
+    [pageBounds, rects],
+  );
   const fittedLayout = useMemo(
     () =>
       fitMinimap(
@@ -166,6 +172,16 @@ export function CanvasMinimap({
         preserveAspectRatio="none"
         aria-hidden="true"
       >
+        {pageBounds !== undefined && (
+          <rect
+            className="canvas-minimap__page"
+            x={pageBounds.x}
+            y={pageBounds.y}
+            width={pageBounds.width}
+            height={pageBounds.height}
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
         <MinimapElements rects={rects} />
         <rect
           className="canvas-minimap__viewport"

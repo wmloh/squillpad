@@ -55,12 +55,24 @@ describe("geometry previews", () => {
     const moved = applyGeometryPreviews(
       [markdown, second],
       [{ kind: "move", elementIds: [MARKDOWN_ID, second.id], delta: { x: 240, y: -100 } }],
-      { width: 800, height: 600 },
+      { size: { width: 800, height: 600 } },
     );
     expect(moved.map((element) => element.position)).toEqual([
       [90, 0],
       [480, 30],
     ]);
+  });
+
+  it("clamps scroll-page moves at the top and sides but not the bottom", () => {
+    const layout = { size: { width: 800, height: 600 }, flow: "scroll" as const };
+    const move = (delta: { x: number; y: number }) =>
+      applyGeometryPreviews(
+        [markdown],
+        [{ kind: "move", elementIds: [MARKDOWN_ID], delta }],
+        layout,
+      )[0]?.position;
+    expect(move({ x: 0, y: 5000 })).toEqual([markdown.position[0], markdown.position[1] + 5000]);
+    expect(move({ x: 2000, y: -1000 })?.[1]).toBe(0);
   });
 
   it("keeps the opposite resize edge anchored when a resize hits the page edge", () => {
@@ -73,7 +85,7 @@ describe("geometry previews", () => {
           bounds: { x: 10, y: 20, width: 1600, height: 160 },
         },
       ],
-      { width: 800, height: 600 },
+      { size: { width: 800, height: 600 } },
     );
     expect(block?.position).toEqual(markdown.position);
     expect(block?.kind === "markdown" && block.position[0] + block.width).toBeCloseTo(800, 1);

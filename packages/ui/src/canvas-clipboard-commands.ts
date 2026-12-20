@@ -1,11 +1,11 @@
 import {
   canonicalCoordinate,
   elementsByZ,
-  fitElementsOnPage,
+  fitElementsInLayout,
   markdownSourceIds,
   expandGroupedSelection,
   type CanvasElement,
-  type CanvasPageSize,
+  type CanvasPageLayout,
 } from "@squillpad/core-model";
 
 import type { Point } from "./canvas-camera";
@@ -31,7 +31,7 @@ interface ClipboardCommandContext {
   readonly elements: readonly CanvasElement[];
   readonly sources: Readonly<Record<string, string>>;
   readonly position: Point;
-  readonly pageSize?: CanvasPageSize | undefined;
+  readonly pageLayout?: CanvasPageLayout | undefined;
   readonly onOutsidePage?: () => void;
   readonly loadImage: (asset: string) => Promise<Blob>;
   readonly saveImage: ((blob: Blob) => Promise<string>) | undefined;
@@ -77,8 +77,8 @@ export function createCanvasClipboardCommands(getContext: () => ClipboardCommand
     const { isCurrent, saveImage, reportFailure, applyBatch } = context;
     if (!copied || copied.elements.length === 0 || !isCurrent()) return;
     if (
-      context.pageSize !== undefined &&
-      fitElementsOnPage(copied.elements, context.pageSize) === undefined
+      context.pageLayout !== undefined &&
+      fitElementsInLayout(copied.elements, context.pageLayout) === undefined
     ) {
       context.onOutsidePage?.();
       return;
@@ -109,8 +109,12 @@ export function createCanvasClipboardCommands(getContext: () => ClipboardCommand
     try {
       const image = await failAs("unsupported", readClipboardImage(file));
       if (!isCurrent()) return;
-      const size = context.pageSize;
-      if (size !== undefined && (image.width > size.width || image.height > size.height)) {
+      const layout = context.pageLayout;
+      if (
+        layout !== undefined &&
+        (image.width > layout.size.width ||
+          (layout.flow !== "scroll" && image.height > layout.size.height))
+      ) {
         context.onOutsidePage?.();
         return;
       }

@@ -7,10 +7,12 @@ import {
   PAGE_GAP,
   elementFitsLayout,
   fitElementsInLayout,
+  layoutContentBottom,
   nearestPageIndex,
   pageCountForSlots,
   pageIndexAtPoint,
   pageRectangle,
+  scrollPageHeight,
   layerIdOf,
   validateCanvasLines,
   validateCanvasContent,
@@ -191,6 +193,11 @@ describe("canvas records", () => {
     expect(fitElementsInLayout([block, { ...block, position: [40, 10] }], pages)).toBeUndefined();
     expect(fitElementsInLayout([{ ...block, height: 500 }], pages)).toBeUndefined();
     expect(fitElementsInLayout([{ ...block, width: 700 }], scroll)).toBeUndefined();
+    expect(layoutContentBottom([])).toBe(0);
+    expect(layoutContentBottom([markdown, block])).toBe(740);
+    expect(scrollPageHeight(size, 0, 300)).toBe(400);
+    expect(scrollPageHeight(size, 90, 300)).toBe(400);
+    expect(scrollPageHeight(size, 740, 300)).toBe(1040);
   });
 
   it("reads unversioned records and default layers and validates layer headers and membership", () => {

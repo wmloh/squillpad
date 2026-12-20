@@ -15,7 +15,7 @@ import {
 import type {
   CanvasBounds,
   CanvasElement,
-  CanvasPageSize,
+  CanvasPageLayout,
   CanvasStamp,
   StampElement,
   InkCanvasRecord,
@@ -31,7 +31,7 @@ import {
   countCanvasWork,
   boundsContainPoint,
   canonicalCoordinate,
-  fitElementsOnPage,
+  fitElementsInLayout,
   boxShapeCenter,
   elementBounds,
   isBoxShape,
@@ -1149,18 +1149,18 @@ const StampPlacementContents = memo(function StampPlacementContents({
 export function CanvasStampPlacementPreview({
   stamp,
   point,
-  pageSize,
+  pageLayout,
   zIndex,
   cameraZoom,
 }: {
   readonly stamp: CanvasStamp;
   readonly point: Point;
-  readonly pageSize: CanvasPageSize | undefined;
+  readonly pageLayout: CanvasPageLayout | undefined;
   readonly zIndex: number;
   readonly cameraZoom: number;
 }) {
   const origin = { x: canonicalCoordinate(point.x), y: canonicalCoordinate(point.y) };
-  if (pageSize !== undefined) {
+  if (pageLayout !== undefined) {
     // Use the same common translation as the eventual paste near bounded page edges.
     const translated = stamp.elements.map((element) => ({
       ...element,
@@ -1169,7 +1169,7 @@ export function CanvasStampPlacementPreview({
         canonicalCoordinate(element.position[1] + origin.y),
       ] as const,
     }));
-    const fitted = fitElementsOnPage(translated, pageSize);
+    const fitted = fitElementsInLayout(translated, pageLayout);
     const first = stamp.elements[0];
     const placed = fitted?.[0];
     if (first === undefined || placed === undefined) return null;

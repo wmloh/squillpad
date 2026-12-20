@@ -1,7 +1,7 @@
 import {
   elementBounds,
-  elementFitsPage,
-  fitElementsOnPage,
+  elementFitsLayout,
+  fitElementsInLayout,
   isShapeGeometry,
   moveElements,
   moveTextBoxGroupBlock,
@@ -9,7 +9,7 @@ import {
   resizeElement,
   type CanvasBounds,
   type CanvasElement,
-  type CanvasPageSize,
+  type CanvasPageLayout,
   type CanonicalPoint,
   type ShapeGeometry,
 } from "@squillpad/core-model";
@@ -52,12 +52,12 @@ export type GeometryPreview =
 export function applyGeometryPreviews(
   elements: readonly CanvasElement[],
   previews: readonly GeometryPreview[],
-  pageSize?: CanvasPageSize,
+  pageLayout?: CanvasPageLayout,
 ): readonly CanvasElement[] {
   if (previews.length === 0) return elements;
-  if (pageSize !== undefined) {
+  if (pageLayout !== undefined) {
     return previews.reduce<readonly CanvasElement[]>(
-      (current, preview) => applyBoundedPreview(current, preview, pageSize),
+      (current, preview) => applyBoundedPreview(current, preview, pageLayout),
       elements,
     );
   }
@@ -91,17 +91,17 @@ function applyPreview(
 function applyBoundedPreview(
   current: readonly CanvasElement[],
   preview: GeometryPreview,
-  size: CanvasPageSize,
+  layout: CanvasPageLayout,
 ): readonly CanvasElement[] {
   const apply = (change: GeometryPreview) =>
     preserveLockedElements(current, applyPreview(current, change));
   const fits = (records: readonly CanvasElement[]) =>
-    records.every((record) => elementFitsPage(record, size));
+    records.every((record) => elementFitsLayout(record, layout));
   const requested = apply(preview);
   if (fits(requested)) return requested;
   if (preview.kind === "move" || preview.kind === "shape") {
     const changed = requested.filter((record, index) => record !== current[index]);
-    const fitted = fitElementsOnPage(changed, size);
+    const fitted = fitElementsInLayout(changed, layout);
     if (fitted === undefined) return current;
     const byId = new Map(fitted.map((record) => [record.id, record]));
     return requested.map((record) => byId.get(record.id) ?? record);

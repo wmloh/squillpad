@@ -21,12 +21,21 @@ const boundary = (page: Page) => page.locator(".canvas-page-boundary");
 const boundedCanvas = (page: Page) => page.getByLabel("Bounded page canvas", { exact: true });
 const picker = (page: Page) => page.getByRole("dialog", { name: "New bounded page" });
 
-async function createBoundedPage(page: Page, trigger: Locator, preset: string) {
+async function createBoundedPage(
+  page: Page,
+  trigger: Locator,
+  preset: string,
+  flow?: "Infinite scroll" | "Discrete pages",
+) {
   await trigger.click();
   await picker(page).getByRole("combobox", { name: "Page size" }).click();
   await picker(page)
     .getByRole("option", { name: new RegExp(`^${preset} `, "u") })
     .click();
+  if (flow !== undefined) {
+    await picker(page).getByRole("checkbox", { name: "Unbounded vertically" }).check();
+    await picker(page).getByRole("radio", { name: flow }).click();
+  }
   await picker(page).getByRole("button", { name: "Create page" }).click();
   await expect(boundedCanvas(page)).toBeVisible();
   await expect(boundary(page)).toBeVisible();
@@ -82,6 +91,59 @@ test("opens the sized-page picker and clamps a dragged object at FHD", async ({ 
   expect((await response.json()).manifest.canvasSize).toEqual({ width: 794, height: 1123 });
 });
 
+test("creates an infinite scroll page that grows below its preset height at FHD", async ({
+  page,
+}) => {
+  await gotoStarterPage(page);
+  await openNavigation(page);
+  const trigger = page.getByRole("button", { name: "New bounded page", exact: true });
+  await trigger.click();
+  const unbounded = picker(page).getByRole("checkbox", { name: "Unbounded vertically" });
+  const scroll = picker(page).getByRole("radio", { name: "Infinite scroll" });
+  const pages = picker(page).getByRole("radio", { name: "Discrete pages" });
+  await expect(unbounded).not.toBeChecked();
+  await expect(scroll).toBeDisabled();
+  await expect(pages).toBeDisabled();
+  await expect(picker(page)).toHaveAttribute("data-confirmation-phase", "open");
+  const closedHeight = (await picker(page).boundingBox())!.height;
+  await unbounded.check();
+  await expect(scroll).toBeEnabled();
+  await pages.click();
+  await expect(pages).toHaveAttribute("aria-checked", "true");
+  await unbounded.uncheck();
+  await expect(pages).toBeDisabled();
+  expect((await picker(page).boundingBox())!.height).toBe(closedHeight);
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+  await createBoundedPage(page, trigger, "A4 portrait", "Infinite scroll");
+  const response = await page.request.get(pageApiPath(page));
+  const { manifest } = await response.json();
+  expect(manifest.canvasSize).toEqual({ width: 794, height: 1123 });
+  expect(manifest.canvasFlow).toBe("scroll");
+
+  const rect = (await boundary(page).boundingBox())!;
+  await chooseRectangle(page);
+  await drag(page, rect.x + 40, rect.y + 40, 80, 65);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  const shape = pageElements(page).first();
+  let start = (await shape.boundingBox())!;
+  await drag(page, start.x + 1, start.y + start.height / 4, -60, -60);
+  await expectSaved(page, ({ canvas }) =>
+    canvas.some(
+      (record) => record.kind === "shape" && record.position[0] === 0 && record.position[1] === 0,
+    ),
+  );
+  start = (await shape.boundingBox())!;
+  const below = rect.y + rect.height + 24 - start.y;
+  await drag(page, start.x + 1, start.y + start.height / 4, 0, below);
+  await expectSaved(page, ({ canvas }) =>
+    canvas.some((record) => record.kind === "shape" && record.position[1] > 1123),
+  );
+  await expect
+    .poll(async () => (await boundary(page).boundingBox())!.height)
+    .toBeGreaterThan(rect.height);
+});
+
 test.describe("QHD", () => {
   test.use({ viewport: { width: 2560, height: 1440 } });
 
@@ -114,6 +176,49 @@ test.describe("QHD", () => {
     });
     expect(response.status()).toBe(400);
     expect(await canonicalPage(page)).toEqual(saved);
+  });
+  test("pastes past the preset height and limits scroll camera travel to the page length", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const trigger = page
+      .locator(".notebook-home")
+      .getByRole("button", { name: "New bounded page" });
+    await createBoundedPage(page, trigger, "Letter landscape", "Infinite scroll");
+    const canvas = boundedCanvas(page);
+    const view = (await canvas.boundingBox())!;
+    const rect = (await boundary(page).boundingBox())!;
+    await canvas.focus();
+    await page.mouse.move(rect.x + rect.width - 5, rect.y + 20);
+    await pasteImage(page, { width: 120, height: 1000 });
+    await expectSaved(page, ({ canvas: records }) =>
+      records.some(
+        (record) =>
+          record.kind === "image" && record.height === 1000 && record.position[0] + 120 === 1056,
+      ),
+    );
+    const image = pageElements(page).first();
+
+    await page.keyboard.down("Space");
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+    await page.mouse.wheel(0, 20_000);
+    await expect
+      .poll(async () => {
+        const frame = (await boundary(page).boundingBox())!;
+        return frame.y + frame.height - (view.y + view.height);
+      })
+      .toBeCloseTo(-48, 0);
+    // The page continues about one viewport below its lowest content.
+    const frame = (await boundary(page).boundingBox())!;
+    const imageBox = (await image.boundingBox())!;
+    expect(
+      Math.abs(frame.y + frame.height - (imageBox.y + imageBox.height) - view.height),
+    ).toBeLessThan(2);
+    await page.mouse.wheel(0, -20_000);
+    await expect
+      .poll(async () => (await boundary(page).boundingBox())!.y - view.y)
+      .toBeCloseTo(48, 0);
+    await page.keyboard.up("Space");
   });
 });
 

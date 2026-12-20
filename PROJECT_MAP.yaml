@@ -27,7 +27,7 @@ apps/:
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
-      BoundedPageDialog.tsx: Page size picker for new bounded canvases
+      BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       GlobalTooltips.tsx: App-wide styled tooltip that replaces native titles and shows shortcut hints
@@ -74,7 +74,7 @@ packages/:
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      bounded-canvas.ts: Page-size presets, vertical page-stack layout, and placement limits for bounded canvases
+      bounded-canvas.ts: Page-size presets, scroll-page length, vertical page-stack layout, and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks

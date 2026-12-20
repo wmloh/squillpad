@@ -43,6 +43,28 @@ export function pageRectangle(layout: CanvasPageLayout, index = 0): CanvasBounds
   };
 }
 
+/** The lowest placement edge of any element, or zero for an empty canvas. */
+export function layoutContentBottom(elements: readonly CanvasElement[]): number {
+  let bottom = 0;
+  for (const element of elements) {
+    const bounds = placementBounds(element);
+    bottom = Math.max(bottom, bounds.y + bounds.height);
+  }
+  return bottom;
+}
+
+/**
+ * The current length of a scroll-mode page: the preset height, or the content bottom plus the
+ * trailing room the viewer gets for new content, whichever is larger.
+ */
+export function scrollPageHeight(
+  size: CanvasPageSize,
+  contentBottom: number,
+  trailingRoom = 0,
+): number {
+  return Math.max(size.height, contentBottom > 0 ? contentBottom + trailingRoom : 0);
+}
+
 /** Finds the nearest page by vertical position, including points in gaps and outside the stack. */
 export function nearestPageIndex(layout: CanvasPageLayout, y: number): number {
   if (layout.flow !== "pages") return 0;
