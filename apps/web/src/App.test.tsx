@@ -1321,7 +1321,7 @@ describe("Markdown rendering", () => {
     expect(annotations.join("\n")).toContain("\\begin{bmatrix}");
     expect(annotations.join("\n")).toContain("\\begin{aligned}");
     expect(mathFixture).toContain("$\\alpha^2 + \\beta_i = \\gamma$");
-    expect(mathFixture).toContain("$$\n\\int_{-\\infty}^{\\infty}");
+    expect(mathFixture).toMatch(/\$\$\r?\n\\int_\{-\\infty\}\^\{\\infty\}/);
   });
 
   it("marks source ends for headings, paragraphs, and math expressions", () => {

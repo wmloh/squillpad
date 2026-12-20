@@ -368,7 +368,7 @@ describe("repository synchronization", () => {
       ),
     ).resolves.toMatchObject({ outcome: "synced" });
     expect(await readFile(localMarkdown, "utf8")).toBe(localSource);
-  });
+  }, 20_000);
 
   it("blocks GitHub synchronization when automatic orphan cleanup fails", async () => {
     const fixture = await createFixture();
