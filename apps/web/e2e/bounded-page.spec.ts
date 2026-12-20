@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { inflateSync } from "node:zlib";
 import type { WebSocketRoute } from "@playwright/test";
 
 import {
@@ -369,6 +371,80 @@ test("adds, removes and undoes discrete pages with hold controls at FHD", async 
     ({ canvas, pageSlots }) =>
       pageSlots?.length === 1 && near(canvas[0]?.position[1], top - stride),
   );
+});
+
+test("downloads all discrete pages at their preset size, including empty pages, at FHD", async ({
+  page,
+}, info) => {
+  await gotoStarterPage(page);
+  const actions = page.getByLabel("Page actions", { exact: true });
+  const pdfAction = page.getByRole("button", { name: "Export PDF", exact: true });
+  const menu = page.getByRole("group", { name: "Import and export" });
+  await actions.click();
+  await expect(menu).toBeVisible();
+  await expect(pdfAction).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await openNavigation(page);
+  const trigger = page.getByRole("button", { name: "New bounded page", exact: true });
+  await createBoundedPage(page, trigger, "Letter landscape", "Discrete pages");
+  const rect = (await boundary(page).boundingBox())!;
+  await chooseRectangle(page);
+  await drag(page, rect.x + 40, rect.y + 40, 100, 100);
+  await expectSaved(page, ({ canvas }) => canvas.length === 1);
+  const saved = await canonicalPage(page);
+  const shape = saved.canvas[0]!;
+  expect(shape.kind).toBe("shape");
+  if (shape.kind !== "shape") throw new Error("Expected a rectangle");
+  const red = { ...shape, position: [40, 40], style: { ...shape.style, fillColor: "#ff0000" } };
+  const blue = {
+    ...red,
+    id: randomUUID(),
+    position: [40, 40 + (816 + 48) * 2],
+    style: { ...red.style, fillColor: "#0000ff" },
+  };
+  await storeContent(page, [red, blue], [...saved.pageSlots!, randomUUID(), randomUUID()]);
+  await page.reload();
+  await expect(boundary(page)).toHaveCount(3);
+  await actions.click();
+  await expect(pdfAction).toBeVisible();
+  await pdfAction.focus();
+  await expect(pdfAction).toBeFocused();
+  await menu.screenshot({ path: info.outputPath("pdf-light.png"), animations: "disabled" });
+  await page.mouse.click(10, 10);
+  await expect(menu).toBeHidden();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await actions.click();
+  await expect(pdfAction).toBeVisible();
+  await menu.screenshot({ path: info.outputPath("pdf-dark.png"), animations: "disabled" });
+  // PDF exports the entire stack even if the image export region is the visible viewport.
+  await menu.getByRole("combobox", { name: "Export region" }).click();
+  await page.getByRole("option", { name: "Visible viewport" }).click();
+  const downloading = page.waitForEvent("download");
+  await pdfAction.click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^page-.*\.pdf$/u);
+  await expect(menu).toBeHidden();
+  const bytes = await readFile(await download.path());
+  const pdf = bytes.toString("latin1");
+  expect(pdf).toContain("/Count 3 /Kids [3 0 R 6 0 R 9 0 R]");
+  expect(pdf.match(/\/MediaBox \[0 0 792 612\]/gu)).toHaveLength(3);
+  const streams = [...pdf.matchAll(/\/Subtype \/Image.*?\/Length (\d+) >>\nstream\n/gu)];
+  expect(streams).toHaveLength(3);
+  for (const [index, stream] of streams.entries()) {
+    expect(stream[0]).toContain("/Width 1056 /Height 816");
+    const start = stream.index + stream[0].length;
+    const pixels = inflateSync(bytes.subarray(start, start + Number(stream[1])));
+    expect(pixels.length).toBe(1056 * 816 * 3);
+    const pixel = (60 * 1056 + 60) * 3;
+    expect([...pixels.subarray(pixel, pixel + 3)]).toEqual(
+      [
+        [255, 0, 0],
+        [8, 9, 9],
+        [0, 0, 255],
+      ][index],
+    );
+  }
 });
 
 test.describe("QHD discrete pages", () => {

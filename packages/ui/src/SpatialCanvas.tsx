@@ -396,6 +396,7 @@ export interface SpatialCanvasHandle {
   readonly centerElement: (elementId: string, cardId?: string) => void;
   readonly exportMarkdownPage: () => void;
   readonly exportPng: () => Promise<void>;
+  readonly exportPdf: () => Promise<void>;
   readonly exportSvg: () => void;
   readonly openMarkdownImport: () => void;
 }
@@ -5047,6 +5048,7 @@ function SpatialCanvasImpl(
         : exportRegionMode === "content" && (scrollPage || discretePages)
           ? derivedContentBounds
           : undefined,
+    pageLayout,
     theme,
     markdownFontSize: effectiveMarkdownBoxAppearance.fontSize,
     loadImage: loadImageAsset === undefined ? undefined : loadImageForCanvas,
@@ -5091,6 +5093,7 @@ function SpatialCanvasImpl(
       },
       exportMarkdownPage: fileCommands.exportMarkdownPage,
       exportPng: fileCommands.exportPng,
+      exportPdf: fileCommands.exportPdf,
       exportSvg: fileCommands.exportSvg,
       openMarkdownImport: () => {
         if (!readOnlyRef.current) markdownImportRef.current?.click();

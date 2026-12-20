@@ -2,7 +2,9 @@ import {
   exportPageLinks,
   importPageLinks,
   linearizeMarkdownBlocks,
+  pageRectangle,
   type CanvasElement,
+  type CanvasPageLayout,
   type PageLinkIndex,
   type TagLookup,
 } from "@squillpad/core-model";
@@ -11,11 +13,13 @@ import { blobDataUrl } from "./canvas-clipboard";
 import type { Bounds, Point } from "./canvas-camera";
 import { failAs, type ReportCanvasFailure } from "./canvas-operation-failure";
 import { renderMarkdownPreviewHtml } from "./MarkdownPreview";
+import { exportRasterPdf } from "./pdf-export";
 import {
   downloadExport,
   exportImageAssets,
   exportPageToSvg,
   exportSceneElements,
+  rasterizeSvgToImageData,
   rasterizeSvgToPng,
   readMarkdownFile,
 } from "./visual-export";
@@ -30,6 +34,7 @@ interface FileCommandContext {
   readonly sources: Readonly<Record<string, string>>;
   readonly selectedIds: ReadonlySet<string> | undefined;
   readonly region: Bounds | undefined;
+  readonly pageLayout?: CanvasPageLayout | undefined;
   readonly theme: "light" | "dark";
   readonly markdownFontSize: number;
   readonly loadImage: ((asset: string) => Promise<Blob>) | undefined;
@@ -82,6 +87,28 @@ export function createCanvasFileCommands(getContext: () => FileCommandContext) {
     }
   }
 
+  async function exportPdf() {
+    const context = getContext();
+    const layout = context.pageLayout;
+    if (layout?.flow !== "pages") return;
+    try {
+      const pdf = await failAs(
+        "rendering",
+        exportRasterPdf(layout.pageCount ?? 1, async (index) => {
+          const exported = await createVisualExport({
+            ...context,
+            selectedIds: undefined,
+            region: pageRectangle(layout, index),
+          });
+          return rasterizeSvgToImageData(exported);
+        }),
+      );
+      downloadExport(`page-${context.pageId}.pdf`, pdf, "application/pdf");
+    } catch (error) {
+      context.reportFailure("pdf-export", error, () => void exportPdf());
+    }
+  }
+
   async function importMarkdown(file: File) {
     const context = getContext();
     if (!context.canImport()) return;
@@ -105,6 +132,7 @@ export function createCanvasFileCommands(getContext: () => FileCommandContext) {
     exportMarkdownPage,
     exportSvg: () => exportVisual("svg"),
     exportPng: () => exportVisual("png"),
+    exportPdf,
     importMarkdown,
   };
 }

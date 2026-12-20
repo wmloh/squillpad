@@ -17,6 +17,7 @@ export interface CanvasFileMenuProps {
   readonly exportRegionMode: CanvasExportRegionMode;
   readonly onExportMarkdown: () => void;
   readonly onExportPng: () => void | Promise<void>;
+  readonly onExportPdf?: (() => void | Promise<void>) | undefined;
   readonly onExportRegionModeChange: (mode: CanvasExportRegionMode) => void;
   readonly onExportSvg: () => void;
   readonly onImportMarkdown: () => void;
@@ -32,6 +33,7 @@ export function CanvasFileMenu({
   exportRegionMode,
   onExportMarkdown,
   onExportPng,
+  onExportPdf,
   onExportRegionModeChange,
   onExportSvg,
   onImportMarkdown,
@@ -117,6 +119,16 @@ export function CanvasFileMenu({
         >
           Export PNG
         </button>
+        {onExportPdf !== undefined && (
+          <button
+            type="button"
+            disabled={disabled}
+            title="Export all discrete pages as one PDF"
+            onClick={() => void onExportPdf()}
+          >
+            Export PDF
+          </button>
+        )}
         {onSaveAsTemplate !== undefined && (
           <button
             type="button"

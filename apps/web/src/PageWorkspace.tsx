@@ -269,6 +269,11 @@ export function PageWorkspace({
               onExportRegionModeChange={onExportRegionModeChange}
               onExportSvg={() => canvasRef.current?.exportSvg()}
               onExportPng={() => canvasRef.current?.exportPng()}
+              onExportPdf={
+                selectedPage.canvasFlow === "pages"
+                  ? () => canvasRef.current?.exportPdf()
+                  : undefined
+              }
               onSaveAsTemplate={clientReadOnly ? undefined : onSavePageAsTemplate}
             />
           </div>

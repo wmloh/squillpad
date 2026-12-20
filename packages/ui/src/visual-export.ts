@@ -226,6 +226,25 @@ export async function rasterizeSvgToPng(
   exported: SvgExportResult,
   scale = 1,
 ): Promise<PngExportResult> {
+  return rasterizeSvg(exported, scale, async (canvas) => ({
+    blob: await canvasBlob(canvas),
+    width: canvas.width,
+    height: canvas.height,
+  }));
+}
+
+/** Reads the same rendered scene as PNG export for lossless embedding in a PDF. */
+export function rasterizeSvgToImageData(exported: SvgExportResult): Promise<ImageData> {
+  return rasterizeSvg(exported, 1, (canvas, context) =>
+    context.getImageData(0, 0, canvas.width, canvas.height),
+  );
+}
+
+async function rasterizeSvg<T>(
+  exported: SvgExportResult,
+  scale: number,
+  encode: (canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) => T | Promise<T>,
+): Promise<T> {
   const rasterScale = positiveScale(scale);
   const width = Math.max(1, Math.ceil(exported.width * rasterScale));
   const height = Math.max(1, Math.ceil(exported.height * rasterScale));
@@ -236,24 +255,17 @@ export async function rasterizeSvgToPng(
   const canvasSafeSvg = sanitizeSvgForCanvas(exported.svg, true);
   const url = URL.createObjectURL(new Blob([canvasSafeSvg], { type: "image/svg+xml" }));
   try {
-    return {
-      blob: await rasterizeSvgUrl(url, width, height),
-      width,
-      height,
-    };
+    return await rasterizeSvgUrl(url, width, height, encode);
   } catch (error) {
     if (!isCanvasSecurityError(error)) throw error;
 
     // Retry through a data URL after removing every external resource for older engines.
-    return {
-      blob: await rasterizeSvgUrl(
-        `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sanitizeSvgForCanvas(exported.svg, false))}`,
-        width,
-        height,
-      ),
+    return await rasterizeSvgUrl(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sanitizeSvgForCanvas(exported.svg, false))}`,
       width,
       height,
-    };
+      encode,
+    );
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -685,7 +697,12 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-async function rasterizeSvgUrl(url: string, width: number, height: number): Promise<Blob> {
+async function rasterizeSvgUrl<T>(
+  url: string,
+  width: number,
+  height: number,
+  encode: (canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) => T | Promise<T>,
+): Promise<T> {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -693,7 +710,7 @@ async function rasterizeSvgUrl(url: string, width: number, height: number): Prom
   if (context === null) throw new Error("PNG export could not create a 2D canvas");
   const image = await loadImage(url);
   context.drawImage(image, 0, 0, width, height);
-  return canvasBlob(canvas);
+  return encode(canvas, context);
 }
 
 function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {

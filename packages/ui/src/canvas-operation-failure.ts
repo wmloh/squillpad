@@ -9,6 +9,7 @@ export type CanvasOperation =
   | "markdown-export"
   | "svg-export"
   | "png-export"
+  | "pdf-export"
   | "tag-rename";
 
 /**
@@ -66,6 +67,7 @@ const TITLES: Readonly<Record<CanvasOperation, string>> = {
   "markdown-export": "Markdown export failed",
   "svg-export": "SVG export failed",
   "png-export": "PNG export failed",
+  "pdf-export": "PDF export failed",
   "tag-rename": "Some tag references were not updated",
 };
 
@@ -121,13 +123,18 @@ function explain(operation: CanvasOperation, kind: CanvasFailureKind): string {
         return "The browser could not read the selected file. Check that it is still available, then try again.";
       }
       return exporting
-        ? "An image on this page could not be loaded from the host. Check the connection, then try again or export a region without that image."
+        ? operation === "pdf-export"
+          ? "An image on this page could not be loaded from the host. Check the connection, then try again."
+          : "An image on this page could not be loaded from the host. Check the connection, then try again or export a region without that image."
         : "An image in the selection could not be loaded from the host. Check the connection, then try again. Nothing was changed.";
     case "upload":
       return "An image could not be saved to the notebook host, so nothing was added to the page. Check the connection and available storage, then try again.";
     case "rendering":
       if (operation === "image-paste") {
         return "The browser could not process this image. Try a smaller image or another format.";
+      }
+      if (operation === "pdf-export") {
+        return "The browser could not create the PDF. Try again.";
       }
       return operation === "png-export"
         ? "The browser could not render the PNG. Try SVG export or a smaller region."
