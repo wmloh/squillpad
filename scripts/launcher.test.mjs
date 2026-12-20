@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import test from "node:test";
@@ -151,7 +151,7 @@ else {
   );
   assert.equal((await buildRuntime(options)).code, 0);
   assert.deepEqual(JSON.parse(await readFile(join(root, "build-call.json"), "utf8")), [
-    root,
+    await realpath(root),
     "build",
   ]);
   assert.equal(await readFile(serverEntry, "utf8"), "");
@@ -191,7 +191,7 @@ process.exitCode = 5;`,
   assert.equal(await launch.hostUrlReady, url);
   assert.equal((await launch.command).code, 5);
   assert.deepEqual(JSON.parse(stdout.text.split("\n")[0]), {
-    cwd: root,
+    cwd: await realpath(root),
     args: ["a & b", "%variable%", "$(command)"],
     path: project,
     port: "0",

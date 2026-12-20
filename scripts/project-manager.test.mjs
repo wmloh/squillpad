@@ -504,6 +504,14 @@ async function launchManager(context, manager, env) {
   return { url, child, exited, token: new URLSearchParams(url.hash.slice(1)).get("token") };
 }
 
+test("project manager starts through a symlinked parent directory", async (context) => {
+  const { root, env } = await creationFixture(context);
+  const alias = join(root, "alias");
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  const { url } = await launchManager(context, join(alias, "scripts", "project-manager.mjs"), env);
+  assert.equal(url.hostname, "127.0.0.1");
+});
+
 test("project manager validates access choices and passes default and explicit flags", async (context) => {
   const { root, manager, env } = await creationFixture(context);
   const { url, token } = await launchManager(context, manager, env);

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { access, lstat, readFile, readdir } from "node:fs/promises";
+import { access, lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -386,7 +386,9 @@ export async function startProjectManager({ openBrowserWindow = true } = {}) {
   return { url };
 }
 
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === modulePath;
+const isMain =
+  process.argv[1] !== undefined &&
+  (await realpath(resolve(process.argv[1])).catch(() => undefined)) === modulePath;
 if (isMain) {
   if (process.argv.length !== 2) {
     console.error("Usage: node scripts/project-manager.mjs");

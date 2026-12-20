@@ -51,7 +51,7 @@ import {
   readUtf8,
   validated,
 } from "./canonical-documents.js";
-import { isProjectRoot, replaceFile } from "./filesystem-safety.js";
+import { isProjectRoot, replaceFile, retrySharingViolation } from "./filesystem-safety.js";
 import { canonicalObservationMatches, contentDigest } from "./canonical-file-observation.js";
 import {
   UUID_PATTERN,
@@ -579,17 +579,25 @@ export class FileSystemProjectStorage implements ProjectStorage {
       await this.#assertNoSymlinks(targetPath);
       await mkdir(dirname(targetPath), { recursive: true });
       const replaced = await this.#safeWritePath(`${TEMPLATE_STAGING_DIRECTORY}/${randomUUID()}`);
+      const renameDirectory = (source: string, destination: string) =>
+        retrySharingViolation(
+          () => rename(source, destination),
+          async () => {
+            await this.#assertNoSymlinks(source);
+            await this.#assertNoSymlinks(destination);
+          },
+        );
       let previous = false;
       try {
-        await rename(targetPath, replaced);
+        await renameDirectory(targetPath, replaced);
         previous = true;
       } catch (error) {
         if (!isMissingFileError(error)) throw error;
       }
       try {
-        await rename(stagingPath, targetPath);
+        await renameDirectory(stagingPath, targetPath);
       } catch (error) {
-        if (previous) await rename(replaced, targetPath).catch(() => undefined);
+        if (previous) await renameDirectory(replaced, targetPath).catch(() => undefined);
         throw error;
       }
       if (previous) await rm(replaced, { recursive: true, force: true });
