@@ -1835,9 +1835,6 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   background: color-mix(in srgb, var(--app-accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--app-accent) 60%, transparent);
 }
-.layers-panel section[data-selected="true"] {
-  box-shadow: inset 3px 0 var(--app-accent);
-}
 .layers-panel section[data-hidden="true"] .layer-name,
 .layer-chip[data-hidden="true"] {
   opacity: 0.5;

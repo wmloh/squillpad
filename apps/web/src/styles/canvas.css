@@ -1492,8 +1492,12 @@
   min-height: 0;
   max-height: none;
 }
+/* The source editor always shows its scrollbar; explicit values stop it inheriting the
+   Markdown block's hover-only transparent scrollbar. */
 .markdown-source-editor .cm-scroller {
   overflow: auto;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
   font-family: var(--app-font-family-mono);
   line-height: var(--type-body-leading);
 }

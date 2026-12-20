@@ -2,6 +2,7 @@ import { useState } from "react";
 import { readNotebookIcon, type NotebookIcon } from "@squillpad/core-model";
 import { isPageHidden } from "./hierarchy-visibility";
 import { NotebookIconGlyph } from "./notebook-icons";
+import { ScrollFrame } from "./ScrollFrame";
 import {
   loadPageShortcutsCollapsed,
   savePageShortcutsCollapsed,
@@ -70,24 +71,26 @@ export function PageShortcuts({
         Favorites &amp; recent
       </button>
       <div id="page-shortcuts-lists" className="page-shortcuts__body" inert={collapsed}>
-        <div className="page-shortcuts__content">
-          <PageShortcutGroup
-            heading="Favorites"
-            empty="Star a page to keep it here."
-            shortcuts={favorites}
-            selectedPageId={selectedPageId}
-            disabled={disabled}
-            onOpenPage={onOpenPage}
-          />
-          <PageShortcutGroup
-            heading="Recent"
-            empty="Pages you open appear here."
-            shortcuts={recent}
-            selectedPageId={selectedPageId}
-            disabled={disabled}
-            onOpenPage={onOpenPage}
-          />
-        </div>
+        <ScrollFrame scrollbar>
+          <div className="page-shortcuts__content">
+            <PageShortcutGroup
+              heading="Favorites"
+              empty="Star a page to keep it here."
+              shortcuts={favorites}
+              selectedPageId={selectedPageId}
+              disabled={disabled}
+              onOpenPage={onOpenPage}
+            />
+            <PageShortcutGroup
+              heading="Recent"
+              empty="Pages you open appear here."
+              shortcuts={recent}
+              selectedPageId={selectedPageId}
+              disabled={disabled}
+              onOpenPage={onOpenPage}
+            />
+          </div>
+        </ScrollFrame>
       </div>
     </nav>
   );

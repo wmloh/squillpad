@@ -321,17 +321,19 @@ test("browser commands preserve the entire authorized URL on all platforms", () 
     { platform: "linux", env: { WSL_INTEROP: "1" } },
     { platform: "linux", env: {}, osRelease: "microsoft-standard-WSL2" },
   ]) {
-    const { command, args } = browserCommand(url, platformOptions);
+    const { command, args, env } = browserCommand(url, platformOptions);
     assert.equal(command, "powershell.exe");
-    assert.deepEqual(args.slice(0, 3), ["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
-    const script = Buffer.from(args[3], "base64").toString("utf16le");
-    assert.match(script, /Start-Process -FilePath/);
-    assert.equal(
-      Buffer.from(/FromBase64String\('([^']+)'\)/.exec(script)[1], "base64").toString("utf8"),
-      url,
-    );
-    assert.ok(!script.includes(url));
+    assert.deepEqual(args.slice(0, 3), ["-NoProfile", "-NonInteractive", "-Command"]);
+    assert.match(args[3], /Start-Process -FilePath \$env:SQUILLPAD_BROWSER_URL$/);
+    assert.ok(!args.join(" ").includes("127.0.0.1"));
+    assert.equal(env.SQUILLPAD_BROWSER_URL, url);
+    if (platformOptions.platform === "linux") assert.equal(env.WSLENV, "SQUILLPAD_BROWSER_URL");
   }
+  assert.equal(
+    browserCommand(url, { platform: "linux", env: { WSL_INTEROP: "1", WSLENV: "A/p" } }).env
+      .WSLENV,
+    "A/p:SQUILLPAD_BROWSER_URL",
+  );
 });
 
 test("browser launch fallback handles spawn and exit failures without losing the fragment", async (context) => {

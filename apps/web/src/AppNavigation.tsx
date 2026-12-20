@@ -31,6 +31,7 @@ import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import { BoundedPageGlyph } from "./BoundedPageDialog";
 import { RecycleBin, type RecycleBinProps } from "./RecycleBin";
+import { ScrollFrame } from "./ScrollFrame";
 import type { Selection } from "./app-types";
 import {
   fullOrderMove,
@@ -51,6 +52,11 @@ export { moveItem } from "./useNotebookHierarchy";
 
 const PAGE_MOVE_MENU_CLOSE_DELAY_MS = 120;
 const DRAG_START_DISTANCE = 6;
+/** Depth of the band at a list's top and bottom where a reorder drag scrolls the list. */
+const DRAG_AUTO_SCROLL_ZONE = 40;
+/** How far past a list's edge the pointer can go and still scroll it. */
+const DRAG_AUTO_SCROLL_OVERSHOOT = 24;
+const DRAG_AUTO_SCROLL_MAX_SPEED = 14;
 const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 264;
 const NAVIGATION_SIDEBAR_MIN_WIDTH = 208;
 const NAVIGATION_SIDEBAR_MAX_WIDTH = 440;
@@ -289,6 +295,9 @@ export function AppNavigation({
   const sectionListRef = useRef<HTMLOListElement>(null);
   const pageListRef = useRef<HTMLOListElement>(null);
   const reorderRef = useRef<ReorderDrag | undefined>(undefined);
+  const autoScrollRef = useRef<{ frame: number | undefined; x: number; y: number } | undefined>(
+    undefined,
+  );
   const suppressedClickRef = useRef<
     { readonly key: string; readonly expiresAt: number } | undefined
   >(undefined);
@@ -739,6 +748,64 @@ export function AppNavigation({
     ],
   );
 
+  /** Lists a reorder drag may scroll, in the order they are tried. */
+  const reorderScrollLists = useCallback((kind: ReorderKind) => {
+    const lists =
+      kind === "section"
+        ? [sectionListRef.current]
+        : // A page can also be dropped on a section, so the section list scrolls too.
+          [pageListRef.current, sectionListRef.current];
+    return lists.filter((list): list is HTMLOListElement => list !== null);
+  }, []);
+
+  const stopReorderAutoScroll = useCallback(() => {
+    const auto = autoScrollRef.current;
+    if (auto?.frame !== undefined) window.cancelAnimationFrame(auto.frame);
+    autoScrollRef.current = undefined;
+  }, []);
+
+  const stepReorderAutoScroll = useCallback(() => {
+    const auto = autoScrollRef.current;
+    const current = reorderRef.current;
+    if (auto === undefined) return;
+    auto.frame = undefined;
+    if (current === undefined || !current.active) return;
+    let scrolled = false;
+    for (const list of reorderScrollLists(current.kind)) {
+      const delta = autoScrollDelta(list, auto.x, auto.y);
+      if (delta === 0) continue;
+      const before = list.scrollTop;
+      list.scrollTop += delta;
+      scrolled = list.scrollTop !== before;
+      break;
+    }
+    if (!scrolled) return;
+    // Rows moved under a still pointer, so the drop slot is measured again.
+    const list = current.kind === "section" ? sectionListRef.current : pageListRef.current;
+    if (list !== null) {
+      const next = reorderAtPointer(current, list, auto.x, auto.y);
+      reorderRef.current = next;
+      setDragging(next);
+    }
+    auto.frame = window.requestAnimationFrame(stepReorderAutoScroll);
+  }, [reorderScrollLists]);
+
+  /** Scrolls a list while an active reorder drag rests near its top or bottom edge. */
+  const followReorderPointer = useCallback(
+    (x: number, y: number) => {
+      const auto = autoScrollRef.current ?? { frame: undefined, x, y };
+      auto.x = x;
+      auto.y = y;
+      autoScrollRef.current = auto;
+      if (auto.frame === undefined) {
+        auto.frame = window.requestAnimationFrame(stepReorderAutoScroll);
+      }
+    },
+    [stepReorderAutoScroll],
+  );
+
+  useEffect(() => stopReorderAutoScroll, [stopReorderAutoScroll]);
+
   const finishReorder = useCallback(
     (
       kind: ReorderKind,
@@ -767,19 +834,24 @@ export function AppNavigation({
         }
       }
       reorderRef.current = undefined;
+      stopReorderAutoScroll();
       setDragging(undefined);
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
     },
-    [onMovePage],
+    [onMovePage, stopReorderAutoScroll],
   );
 
-  const cancelReorder = useCallback((kind: ReorderKind) => {
-    if (reorderRef.current?.kind !== kind) return;
-    reorderRef.current = undefined;
-    setDragging(undefined);
-  }, []);
+  const cancelReorder = useCallback(
+    (kind: ReorderKind) => {
+      if (reorderRef.current?.kind !== kind) return;
+      reorderRef.current = undefined;
+      stopReorderAutoScroll();
+      setDragging(undefined);
+    },
+    [stopReorderAutoScroll],
+  );
 
   const beginReorder = useCallback(
     (
@@ -833,18 +905,13 @@ export function AppNavigation({
         DRAG_START_DISTANCE;
       if (!current.active && !moved) return;
       if (!current.active) event.currentTarget.setPointerCapture(event.pointerId);
-      const targetSectionId =
-        kind === "page" ? sectionDropTargetForPointer(event.clientX, event.clientY) : undefined;
-      const dropIndex =
-        targetSectionId === undefined
-          ? dropSlotForPointer(list, current.id, event.clientX, event.clientY)
-          : current.dropIndex;
-      const next = { ...current, active: true, dropIndex, targetSectionId };
+      const next = reorderAtPointer(current, list, event.clientX, event.clientY);
       reorderRef.current = next;
       setDragging(next);
       event.preventDefault();
+      followReorderPointer(event.clientX, event.clientY);
     },
-    [],
+    [followReorderPointer],
   );
 
   const contextMenuCanPaste =
@@ -1186,126 +1253,63 @@ export function AppNavigation({
                   <span className="visually-hidden">New section</span>
                 </button>
               </div>
-              <ol ref={sectionListRef} className="section-list">
-                {visibleSections.map((section, index) => {
-                  const realIndex = hierarchy.sections.indexOf(section);
-                  const isDragged =
-                    dragging?.kind === "section" && dragging.id === section.manifest.id;
-                  const sectionColor = readSectionColor(section.manifest.metadata);
-                  const sectionIcon = readNotebookIcon(section.manifest.metadata);
-                  const sectionIconStyle =
-                    sectionColor === undefined ? undefined : { color: sectionColor };
-                  const showIndicator =
-                    dragging?.kind === "section" &&
-                    !isDragged &&
-                    dragging.dropIndex === sectionDropSlot;
-                  if (!isDragged) sectionDropSlot += 1;
-                  return (
-                    <Fragment key={section.manifest.id}>
-                      {showIndicator && <ReorderDropIndicator />}
-                      <li
-                        className={[
-                          section.manifest.id === selectedSection?.manifest.id ? "is-active" : "",
-                          isDragged ? "is-dragging" : "",
-                          dragging?.kind === "page" &&
-                          dragging.targetSectionId === section.manifest.id &&
-                          dragging.sourceSectionId !== section.manifest.id
-                            ? "is-page-drop-target"
-                            : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        data-reorder-id={section.manifest.id}
-                        data-section-drop-target={section.manifest.id}
-                        onPointerDown={(event) =>
-                          beginReorder(
-                            "section",
-                            section.manifest.id,
-                            index,
-                            event,
-                            sectionListRef.current,
-                          )
-                        }
-                        onPointerMove={(event) =>
-                          updateReorder("section", event, sectionListRef.current)
-                        }
-                        onPointerUp={(event) =>
-                          finishReorder("section", event, reorderListedSection)
-                        }
-                        onPointerCancel={() => cancelReorder("section")}
-                        onLostPointerCapture={() => cancelReorder("section")}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          if (!navigationDisabled)
-                            selectSection(hierarchy, section, onSelectionChange, filter);
-                          openContextMenu(
-                            {
-                              key: `section:${section.manifest.id}`,
-                              kind: "section",
-                              sectionId: section.manifest.id,
-                              index,
-                              realIndex,
-                              title: section.manifest.title,
-                              anchorX: event.clientX,
-                              anchorY: event.clientY,
-                            },
-                            event,
-                          );
-                        }}
-                      >
-                        <button
-                          className="section-select"
-                          disabled={navigationDisabled}
-                          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                          onKeyDown={(event) =>
-                            moveByKeyboard(
+              <ScrollFrame className="section-list-frame" scrollbar>
+                <ol ref={sectionListRef} className="section-list">
+                  {visibleSections.map((section, index) => {
+                    const realIndex = hierarchy.sections.indexOf(section);
+                    const isDragged =
+                      dragging?.kind === "section" && dragging.id === section.manifest.id;
+                    const sectionColor = readSectionColor(section.manifest.metadata);
+                    const sectionIcon = readNotebookIcon(section.manifest.metadata);
+                    const sectionIconStyle =
+                      sectionColor === undefined ? undefined : { color: sectionColor };
+                    const showIndicator =
+                      dragging?.kind === "section" &&
+                      !isDragged &&
+                      dragging.dropIndex === sectionDropSlot;
+                    if (!isDragged) sectionDropSlot += 1;
+                    return (
+                      <Fragment key={section.manifest.id}>
+                        {showIndicator && <ReorderDropIndicator />}
+                        <li
+                          className={[
+                            section.manifest.id === selectedSection?.manifest.id ? "is-active" : "",
+                            section.manifest.id === selectedSection?.manifest.id &&
+                            selectedPage !== undefined
+                              ? "is-open-page-section"
+                              : "",
+                            isDragged ? "is-dragging" : "",
+                            dragging?.kind === "page" &&
+                            dragging.targetSectionId === section.manifest.id &&
+                            dragging.sourceSectionId !== section.manifest.id
+                              ? "is-page-drop-target"
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          data-reorder-id={section.manifest.id}
+                          data-section-drop-target={section.manifest.id}
+                          onPointerDown={(event) =>
+                            beginReorder(
                               "section",
                               section.manifest.id,
                               index,
-                              visibleSections.length,
                               event,
-                              reorderListedSection,
+                              sectionListRef.current,
                             )
                           }
-                          onClick={(event) => {
-                            if (consumeSuppressedClick("section", section.manifest.id)) {
-                              event.preventDefault();
-                              return;
-                            }
-                            selectSection(hierarchy, section, onSelectionChange, filter);
-                          }}
-                        >
-                          {sectionIcon === undefined ? (
-                            <BookmarkIcon
-                              className="section-bookmark"
-                              {...(sectionIconStyle === undefined
-                                ? {}
-                                : { style: sectionIconStyle })}
-                            />
-                          ) : (
-                            <NotebookIconGlyph
-                              icon={sectionIcon}
-                              className="section-bookmark"
-                              {...(sectionIconStyle === undefined
-                                ? {}
-                                : { style: sectionIconStyle })}
-                            />
-                          )}
-                          <span className="navigation-item-title">{section.manifest.title}</span>
-                        </button>
-                        <button
-                          className="hierarchy-context-trigger"
-                          type="button"
-                          aria-label={`More actions for section ${section.manifest.title}`}
-                          aria-haspopup="menu"
-                          title={`More actions for section ${section.manifest.title}`}
-                          data-context-menu-trigger="true"
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => {
-                            event.stopPropagation();
+                          onPointerMove={(event) =>
+                            updateReorder("section", event, sectionListRef.current)
+                          }
+                          onPointerUp={(event) =>
+                            finishReorder("section", event, reorderListedSection)
+                          }
+                          onPointerCancel={() => cancelReorder("section")}
+                          onLostPointerCapture={() => cancelReorder("section")}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
                             if (!navigationDisabled)
                               selectSection(hierarchy, section, onSelectionChange, filter);
-                            const anchor = contextMenuAnchorForEvent(event);
                             openContextMenu(
                               {
                                 key: `section:${section.manifest.id}`,
@@ -1314,23 +1318,92 @@ export function AppNavigation({
                                 index,
                                 realIndex,
                                 title: section.manifest.title,
-                                anchorX: anchor.x,
-                                anchorY: anchor.y,
+                                anchorX: event.clientX,
+                                anchorY: event.clientY,
                               },
                               event,
                             );
                           }}
                         >
-                          <NavigationIcon name="more" />
-                        </button>
-                      </li>
-                    </Fragment>
-                  );
-                })}
-                {dragging?.kind === "section" && dragging.dropIndex === sectionDropSlot && (
-                  <ReorderDropIndicator />
-                )}
-              </ol>
+                          <button
+                            className="section-select"
+                            disabled={navigationDisabled}
+                            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                            onKeyDown={(event) =>
+                              moveByKeyboard(
+                                "section",
+                                section.manifest.id,
+                                index,
+                                visibleSections.length,
+                                event,
+                                reorderListedSection,
+                              )
+                            }
+                            onClick={(event) => {
+                              if (consumeSuppressedClick("section", section.manifest.id)) {
+                                event.preventDefault();
+                                return;
+                              }
+                              selectSection(hierarchy, section, onSelectionChange, filter);
+                            }}
+                          >
+                            {sectionIcon === undefined ? (
+                              <BookmarkIcon
+                                className="section-bookmark"
+                                {...(sectionIconStyle === undefined
+                                  ? {}
+                                  : { style: sectionIconStyle })}
+                              />
+                            ) : (
+                              <NotebookIconGlyph
+                                icon={sectionIcon}
+                                className="section-bookmark"
+                                {...(sectionIconStyle === undefined
+                                  ? {}
+                                  : { style: sectionIconStyle })}
+                              />
+                            )}
+                            <span className="navigation-item-title">{section.manifest.title}</span>
+                          </button>
+                          <button
+                            className="hierarchy-context-trigger"
+                            type="button"
+                            aria-label={`More actions for section ${section.manifest.title}`}
+                            aria-haspopup="menu"
+                            title={`More actions for section ${section.manifest.title}`}
+                            data-context-menu-trigger="true"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (!navigationDisabled)
+                                selectSection(hierarchy, section, onSelectionChange, filter);
+                              const anchor = contextMenuAnchorForEvent(event);
+                              openContextMenu(
+                                {
+                                  key: `section:${section.manifest.id}`,
+                                  kind: "section",
+                                  sectionId: section.manifest.id,
+                                  index,
+                                  realIndex,
+                                  title: section.manifest.title,
+                                  anchorX: anchor.x,
+                                  anchorY: anchor.y,
+                                },
+                                event,
+                              );
+                            }}
+                          >
+                            <NavigationIcon name="more" />
+                          </button>
+                        </li>
+                      </Fragment>
+                    );
+                  })}
+                  {dragging?.kind === "section" && dragging.dropIndex === sectionDropSlot && (
+                    <ReorderDropIndicator />
+                  )}
+                </ol>
+              </ScrollFrame>
               {visibleSections.length === 0 && (
                 <p className="empty-message">
                   {filter === "archived" ? "Nothing is archived." : "Every section is archived."}
@@ -1432,101 +1505,49 @@ export function AppNavigation({
                 </p>
               ) : (
                 <>
-                  <ol ref={pageListRef} className="page-list">
-                    {visiblePages.map((page, index) => {
-                      const realIndex = selectedSection.pages.indexOf(page);
-                      const pageIcon = readNotebookIcon(page.metadata);
-                      const isDragged = dragging?.kind === "page" && dragging.id === page.id;
-                      const showIndicator =
-                        dragging?.kind === "page" &&
-                        !isDragged &&
-                        dragging.dropIndex === pageDropSlot;
-                      if (!isDragged) pageDropSlot += 1;
-                      return (
-                        <Fragment key={page.id}>
-                          {showIndicator && <ReorderDropIndicator />}
-                          <li
-                            className={[
-                              page.id === selectedPage?.id ? "is-active" : "",
-                              isDragged ? "is-dragging" : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ")}
-                            data-reorder-id={page.id}
-                            onPointerDown={(event) =>
-                              beginReorder(
-                                "page",
-                                page.id,
-                                index,
-                                event,
-                                pageListRef.current,
-                                selectedSection.manifest.id,
-                              )
-                            }
-                            onPointerMove={(event) =>
-                              updateReorder("page", event, pageListRef.current)
-                            }
-                            onPointerUp={(event) => finishReorder("page", event, reorderListedPage)}
-                            onPointerCancel={() => cancelReorder("page")}
-                            onLostPointerCapture={() => cancelReorder("page")}
-                            onContextMenu={(event) => {
-                              event.preventDefault();
-                              if (!navigationDisabled) onNavigateToPage(page.id);
-                              openContextMenu(
-                                {
-                                  key: `page:${selectedSection.manifest.id}:${page.id}`,
-                                  kind: "page",
-                                  sectionId: selectedSection.manifest.id,
-                                  pageId: page.id,
-                                  index,
-                                  realIndex,
-                                  title: page.title,
-                                  anchorX: event.clientX,
-                                  anchorY: event.clientY,
-                                },
-                                event,
-                              );
-                            }}
-                          >
-                            <button
-                              className="page-select"
-                              disabled={navigationDisabled}
-                              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                              onKeyDown={(event) =>
-                                moveByKeyboard(
+                  <ScrollFrame className="page-list-frame" scrollbar>
+                    <ol ref={pageListRef} className="page-list">
+                      {visiblePages.map((page, index) => {
+                        const realIndex = selectedSection.pages.indexOf(page);
+                        const pageIcon = readNotebookIcon(page.metadata);
+                        const isDragged = dragging?.kind === "page" && dragging.id === page.id;
+                        const showIndicator =
+                          dragging?.kind === "page" &&
+                          !isDragged &&
+                          dragging.dropIndex === pageDropSlot;
+                        if (!isDragged) pageDropSlot += 1;
+                        return (
+                          <Fragment key={page.id}>
+                            {showIndicator && <ReorderDropIndicator />}
+                            <li
+                              className={[
+                                page.id === selectedPage?.id ? "is-active" : "",
+                                isDragged ? "is-dragging" : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              data-reorder-id={page.id}
+                              onPointerDown={(event) =>
+                                beginReorder(
                                   "page",
                                   page.id,
                                   index,
-                                  visiblePages.length,
                                   event,
-                                  reorderListedPage,
+                                  pageListRef.current,
+                                  selectedSection.manifest.id,
                                 )
                               }
-                              onClick={(event) => {
-                                if (consumeSuppressedClick("page", page.id)) {
-                                  event.preventDefault();
-                                  return;
-                                }
-                                navigateFromList(page.id);
-                              }}
-                            >
-                              {pageIcon !== undefined && (
-                                <NotebookIconGlyph icon={pageIcon} className="page-icon" />
-                              )}
-                              <span className="navigation-item-title">{page.title}</span>
-                            </button>
-                            <button
-                              className="hierarchy-context-trigger"
-                              type="button"
-                              aria-label={`More actions for page ${page.title}`}
-                              aria-haspopup="menu"
-                              title={`More actions for page ${page.title}`}
-                              data-context-menu-trigger="true"
-                              onPointerDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
+                              onPointerMove={(event) =>
+                                updateReorder("page", event, pageListRef.current)
+                              }
+                              onPointerUp={(event) =>
+                                finishReorder("page", event, reorderListedPage)
+                              }
+                              onPointerCancel={() => cancelReorder("page")}
+                              onLostPointerCapture={() => cancelReorder("page")}
+                              onContextMenu={(event) => {
+                                event.preventDefault();
                                 if (!navigationDisabled) onNavigateToPage(page.id);
-                                const anchor = contextMenuAnchorForEvent(event);
                                 openContextMenu(
                                   {
                                     key: `page:${selectedSection.manifest.id}:${page.id}`,
@@ -1536,23 +1557,79 @@ export function AppNavigation({
                                     index,
                                     realIndex,
                                     title: page.title,
-                                    anchorX: anchor.x,
-                                    anchorY: anchor.y,
+                                    anchorX: event.clientX,
+                                    anchorY: event.clientY,
                                   },
                                   event,
                                 );
                               }}
                             >
-                              <NavigationIcon name="more" />
-                            </button>
-                          </li>
-                        </Fragment>
-                      );
-                    })}
-                    {dragging?.kind === "page" && dragging.dropIndex === pageDropSlot && (
-                      <ReorderDropIndicator />
-                    )}
-                  </ol>
+                              <button
+                                className="page-select"
+                                disabled={navigationDisabled}
+                                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                                onKeyDown={(event) =>
+                                  moveByKeyboard(
+                                    "page",
+                                    page.id,
+                                    index,
+                                    visiblePages.length,
+                                    event,
+                                    reorderListedPage,
+                                  )
+                                }
+                                onClick={(event) => {
+                                  if (consumeSuppressedClick("page", page.id)) {
+                                    event.preventDefault();
+                                    return;
+                                  }
+                                  navigateFromList(page.id);
+                                }}
+                              >
+                                {pageIcon !== undefined && (
+                                  <NotebookIconGlyph icon={pageIcon} className="page-icon" />
+                                )}
+                                <span className="navigation-item-title">{page.title}</span>
+                              </button>
+                              <button
+                                className="hierarchy-context-trigger"
+                                type="button"
+                                aria-label={`More actions for page ${page.title}`}
+                                aria-haspopup="menu"
+                                title={`More actions for page ${page.title}`}
+                                data-context-menu-trigger="true"
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (!navigationDisabled) onNavigateToPage(page.id);
+                                  const anchor = contextMenuAnchorForEvent(event);
+                                  openContextMenu(
+                                    {
+                                      key: `page:${selectedSection.manifest.id}:${page.id}`,
+                                      kind: "page",
+                                      sectionId: selectedSection.manifest.id,
+                                      pageId: page.id,
+                                      index,
+                                      realIndex,
+                                      title: page.title,
+                                      anchorX: anchor.x,
+                                      anchorY: anchor.y,
+                                    },
+                                    event,
+                                  );
+                                }}
+                              >
+                                <NavigationIcon name="more" />
+                              </button>
+                            </li>
+                          </Fragment>
+                        );
+                      })}
+                      {dragging?.kind === "page" && dragging.dropIndex === pageDropSlot && (
+                        <ReorderDropIndicator />
+                      )}
+                    </ol>
+                  </ScrollFrame>
                 </>
               )}
             </aside>
@@ -2030,230 +2107,253 @@ const NavigationContextMenu = (props: {
         <span>{target.kind === "section" ? "Section" : "Page"}</span>
         <strong>{target.title}</strong>
       </div>
-      <div ref={menuBodyRef} className="hierarchy-context-menu__body">
-        {view === "icon" ? (
-          <NotebookIconPicker
-            icon={icon}
-            disabled={mutationDisabled}
-            onChoose={onIconChange}
-            onBack={
-              iconOnly
-                ? undefined
-                : () => {
-                    returnToIconTriggerRef.current = true;
-                    setView("actions");
-                  }
-            }
-          />
-        ) : (
-          <>
-            <button
-              ref={iconTriggerRef}
-              type="button"
-              role="menuitem"
-              aria-haspopup="true"
-              className="hierarchy-context-menu__icon-trigger"
+      <ScrollFrame className="hierarchy-context-menu__body-frame">
+        <div ref={menuBodyRef} className="hierarchy-context-menu__body">
+          {view === "icon" ? (
+            <NotebookIconPicker
+              icon={icon}
               disabled={mutationDisabled}
-              onClick={() => setView("icon")}
-            >
-              {icon === undefined ? (
-                <NavigationIcon name="icon" />
-              ) : (
-                <NotebookIconGlyph icon={icon} className="navigation-icon" />
-              )}
-              {icon === undefined ? "Choose icon" : `Icon: ${notebookIconLabel(icon)}`}
-              <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
-                ›
-              </span>
-            </button>
-            {target.kind === "section" && (
-              <div className="hierarchy-context-menu__color-control">
-                <div className="hierarchy-context-menu__color-heading">
-                  <label htmlFor={`section-color-${target.sectionId}`}>Section color</label>
-                  <span>{sectionColor ?? "Theme"}</span>
-                </div>
-                <input
-                  id={`section-color-${target.sectionId}`}
-                  type="color"
-                  aria-label="Section color"
-                  title="Choose section color"
-                  value={sectionColor ?? SECTION_COLOR_PICKER_FALLBACK}
-                  disabled={mutationDisabled}
-                  onChange={(event) => onSectionColorChange(event.currentTarget.value)}
-                />
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={mutationDisabled || sectionColor === undefined}
-                  onClick={() => onSectionColorChange(undefined)}
-                >
-                  <NavigationIcon name="reset" /> Use theme color
-                </button>
-              </div>
-            )}
-            {target.kind === "page" && (
-              <div
-                ref={moveMenuContainerRef}
-                className="hierarchy-context-menu__move-page"
-                onPointerEnter={cancelMoveMenuClose}
-                onPointerLeave={scheduleMoveMenuClose}
-                onBlur={(event) => {
-                  if (
-                    event.relatedTarget instanceof Node &&
-                    moveMenuContainerRef.current?.contains(event.relatedTarget)
-                  ) {
-                    return;
-                  }
-                  scheduleMoveMenuClose();
-                }}
+              onChoose={onIconChange}
+              onBack={
+                iconOnly
+                  ? undefined
+                  : () => {
+                      returnToIconTriggerRef.current = true;
+                      setView("actions");
+                    }
+              }
+            />
+          ) : (
+            <>
+              <button
+                ref={iconTriggerRef}
+                type="button"
+                role="menuitem"
+                aria-haspopup="true"
+                className="hierarchy-context-menu__icon-trigger"
+                disabled={mutationDisabled}
+                onClick={() => setView("icon")}
               >
-                <button
-                  ref={moveMenuTriggerRef}
-                  type="button"
-                  role="menuitem"
-                  aria-label="Move page to section"
-                  aria-haspopup="menu"
-                  aria-expanded={moveMenuPhase === "opening" || moveMenuPhase === "open"}
-                  aria-controls={`page-move-menu-${target.pageId}`}
-                  disabled={!canMovePage}
-                  onPointerEnter={() => openMoveMenu()}
-                  onFocus={() => openMoveMenu()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openMoveMenu();
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "ArrowRight") return;
-                    event.preventDefault();
-                    openMoveMenu(true);
+                {icon === undefined ? (
+                  <NavigationIcon name="icon" />
+                ) : (
+                  <NotebookIconGlyph icon={icon} className="navigation-icon" />
+                )}
+                {icon === undefined ? "Choose icon" : `Icon: ${notebookIconLabel(icon)}`}
+                <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+              {target.kind === "section" && (
+                <div className="hierarchy-context-menu__color-control">
+                  <div className="hierarchy-context-menu__color-heading">
+                    <label htmlFor={`section-color-${target.sectionId}`}>Section color</label>
+                    <span>{sectionColor ?? "Theme"}</span>
+                  </div>
+                  <input
+                    id={`section-color-${target.sectionId}`}
+                    type="color"
+                    aria-label="Section color"
+                    title="Choose section color"
+                    value={sectionColor ?? SECTION_COLOR_PICKER_FALLBACK}
+                    disabled={mutationDisabled}
+                    onChange={(event) => onSectionColorChange(event.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={mutationDisabled || sectionColor === undefined}
+                    onClick={() => onSectionColorChange(undefined)}
+                  >
+                    <NavigationIcon name="reset" /> Use theme color
+                  </button>
+                </div>
+              )}
+              {target.kind === "page" && (
+                <div
+                  ref={moveMenuContainerRef}
+                  className="hierarchy-context-menu__move-page"
+                  onPointerEnter={cancelMoveMenuClose}
+                  onPointerLeave={scheduleMoveMenuClose}
+                  onBlur={(event) => {
+                    if (
+                      event.relatedTarget instanceof Node &&
+                      (moveMenuContainerRef.current?.contains(event.relatedTarget) ||
+                        moveMenuElementRef.current?.contains(event.relatedTarget))
+                    ) {
+                      return;
+                    }
+                    scheduleMoveMenuClose();
                   }}
                 >
-                  <NavigationIcon name="move" />
-                  Move page to section
-                  <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-                {moveMenuPhase !== "closed" && (
-                  <div
-                    ref={moveMenuElementRef}
-                    id={`page-move-menu-${target.pageId}`}
-                    className="hierarchy-context-menu__move-page-submenu"
-                    data-page-move-menu-phase={moveMenuPhase}
-                    data-page-move-menu-side={moveMenuPosition.side}
-                    role="menu"
+                  <button
+                    ref={moveMenuTriggerRef}
+                    type="button"
+                    role="menuitem"
                     aria-label="Move page to section"
-                    style={moveMenuStyle}
-                    onPointerEnter={cancelMoveMenuClose}
-                    onPointerLeave={scheduleMoveMenuClose}
+                    aria-haspopup="menu"
+                    aria-expanded={moveMenuPhase === "opening" || moveMenuPhase === "open"}
+                    aria-controls={`page-move-menu-${target.pageId}`}
+                    disabled={!canMovePage}
+                    onPointerEnter={() => openMoveMenu()}
+                    onFocus={() => openMoveMenu()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openMoveMenu();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowRight") return;
+                      event.preventDefault();
+                      openMoveMenu(true);
+                    }}
                   >
-                    {moveTargets.map((section) => (
-                      <button
-                        key={section.manifest.id}
-                        type="button"
-                        role="menuitem"
-                        data-section-id={section.manifest.id}
-                        disabled={mutationDisabled}
-                        onClick={() => onMovePage(section.manifest.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === "ArrowLeft" || event.key === "Escape") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            closeMoveMenu(true);
-                          }
-                        }}
-                      >
-                        <NavigationIcon name="right" />
-                        {section.manifest.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <button
-              type="button"
-              role="menuitem"
-              disabled={mutationDisabled || target.index <= 0}
-              onClick={() => onMove(-1)}
-            >
-              <NavigationIcon name="up" /> Move {itemLabel} up
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={mutationDisabled || target.index >= itemCount - 1}
-              onClick={() => onMove(1)}
-            >
-              <NavigationIcon name="down" /> Move {itemLabel} down
-            </button>
-            <button type="button" role="menuitem" disabled={creationDisabled} onClick={onAdd}>
-              <NavigationIcon name="add" /> Add {itemLabel} below
-            </button>
-            <button type="button" role="menuitem" onClick={onCopy}>
-              <NavigationIcon name="copy" /> Copy {itemLabel}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={creationDisabled || !canPaste}
-              onClick={onPaste}
-            >
-              <NavigationIcon name="paste" /> Paste {itemLabel} below
-            </button>
-            <button type="button" role="menuitem" disabled={mutationDisabled} onClick={onDuplicate}>
-              <NavigationIcon name="copy" /> Duplicate {itemLabel}
-            </button>
-            {target.kind === "page" && (
+                    <NavigationIcon name="move" />
+                    Move page to section
+                    <span className="hierarchy-context-menu__submenu-arrow" aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 role="menuitem"
-                disabled={favoriteDisabled}
-                onClick={onFavoriteChange}
+                disabled={mutationDisabled || target.index <= 0}
+                onClick={() => onMove(-1)}
               >
-                <NavigationIcon name={favorite ? "unfavorite" : "favorite"} />{" "}
-                {favorite ? "Remove from favorites" : "Add to favorites"}
+                <NavigationIcon name="up" /> Move {itemLabel} up
               </button>
-            )}
-            {target.kind === "page" && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={mutationDisabled || target.index >= itemCount - 1}
+                onClick={() => onMove(1)}
+              >
+                <NavigationIcon name="down" /> Move {itemLabel} down
+              </button>
+              <button type="button" role="menuitem" disabled={creationDisabled} onClick={onAdd}>
+                <NavigationIcon name="add" /> Add {itemLabel} below
+              </button>
+              <button type="button" role="menuitem" onClick={onCopy}>
+                <NavigationIcon name="copy" /> Copy {itemLabel}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={creationDisabled || !canPaste}
+                onClick={onPaste}
+              >
+                <NavigationIcon name="paste" /> Paste {itemLabel} below
+              </button>
               <button
                 type="button"
                 role="menuitem"
                 disabled={mutationDisabled}
-                title={pageKey === undefined ? undefined : `Page ID: ${pageKey}`}
-                onClick={onEditPageKey}
+                onClick={onDuplicate}
               >
-                <NavigationIcon name="pageKey" /> {pageKey === undefined ? "Set" : "Change"} page
-                ID…
+                <NavigationIcon name="copy" /> Duplicate {itemLabel}
               </button>
-            )}
-            <button
-              type="button"
-              role="menuitem"
-              disabled={mutationDisabled}
-              title={
-                sectionArchived && !archived
-                  ? "This page stays hidden while its section is archived"
-                  : undefined
-              }
-              onClick={() => onArchivedChange(!archived)}
-            >
-              <NavigationIcon name={archived ? "unarchive" : "archive"} />{" "}
-              {archived ? "Unarchive" : "Archive"} {itemLabel}
-            </button>
-            <div className="hierarchy-context-menu__separator" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              className="hierarchy-context-menu__delete"
-              disabled={mutationDisabled}
-              onClick={onDelete}
-            >
-              <NavigationIcon name="delete" /> Delete {itemLabel}
-            </button>
-          </>
-        )}
-      </div>
+              {target.kind === "page" && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={favoriteDisabled}
+                  onClick={onFavoriteChange}
+                >
+                  <NavigationIcon name={favorite ? "unfavorite" : "favorite"} />{" "}
+                  {favorite ? "Remove from favorites" : "Add to favorites"}
+                </button>
+              )}
+              {target.kind === "page" && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={mutationDisabled}
+                  title={pageKey === undefined ? undefined : `Page ID: ${pageKey}`}
+                  onClick={onEditPageKey}
+                >
+                  <NavigationIcon name="pageKey" /> {pageKey === undefined ? "Set" : "Change"} page
+                  ID…
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={mutationDisabled}
+                title={
+                  sectionArchived && !archived
+                    ? "This page stays hidden while its section is archived"
+                    : undefined
+                }
+                onClick={() => onArchivedChange(!archived)}
+              >
+                <NavigationIcon name={archived ? "unarchive" : "archive"} />{" "}
+                {archived ? "Unarchive" : "Archive"} {itemLabel}
+              </button>
+              <div className="hierarchy-context-menu__separator" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="hierarchy-context-menu__delete"
+                disabled={mutationDisabled}
+                onClick={onDelete}
+              >
+                <NavigationIcon name="delete" /> Delete {itemLabel}
+              </button>
+            </>
+          )}
+        </div>
+      </ScrollFrame>
+      {/* Outside the scrolling body, whose fade mask would otherwise clip the submenu. */}
+      {target.kind === "page" && moveMenuPhase !== "closed" && (
+        <div
+          ref={moveMenuElementRef}
+          id={`page-move-menu-${target.pageId}`}
+          className="hierarchy-context-menu__move-page-submenu"
+          data-page-move-menu-phase={moveMenuPhase}
+          data-page-move-menu-side={moveMenuPosition.side}
+          role="menu"
+          aria-label="Move page to section"
+          style={moveMenuStyle}
+          onPointerEnter={cancelMoveMenuClose}
+          onPointerLeave={scheduleMoveMenuClose}
+          onBlur={(event) => {
+            if (
+              event.relatedTarget instanceof Node &&
+              (moveMenuContainerRef.current?.contains(event.relatedTarget) ||
+                moveMenuElementRef.current?.contains(event.relatedTarget))
+            ) {
+              return;
+            }
+            scheduleMoveMenuClose();
+          }}
+        >
+          <ScrollFrame className="hierarchy-context-menu__move-page-frame">
+            <div className="hierarchy-context-menu__move-page-list">
+              {moveTargets.map((section) => (
+                <button
+                  key={section.manifest.id}
+                  type="button"
+                  role="menuitem"
+                  data-section-id={section.manifest.id}
+                  disabled={mutationDisabled}
+                  onClick={() => onMovePage(section.manifest.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowLeft" || event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeMoveMenu(true);
+                    }
+                  }}
+                >
+                  <NavigationIcon name="right" />
+                  {section.manifest.title}
+                </button>
+              ))}
+            </div>
+          </ScrollFrame>
+        </div>
+      )}
     </div>
   );
 };
@@ -2321,36 +2421,38 @@ function NotebookIconPicker({
           if (first !== undefined && !disabled) onChoose(first);
         }}
       />
-      <div className="notebook-icon-picker__grid">
-        {matches.map((name) => (
-          <button
-            key={name}
-            type="button"
-            role="menuitemradio"
-            aria-checked={current === name}
-            aria-label={BUILT_IN_ICON_DEFINITIONS[name].label}
-            title={BUILT_IN_ICON_DEFINITIONS[name].label}
-            disabled={disabled}
-            onClick={() => onChoose(name)}
-          >
-            <NotebookIconGlyph icon={{ kind: "built-in", name }} />
-          </button>
-        ))}
-        {emojiChoices.map((emoji) => (
-          <button
-            key={emoji}
-            type="button"
-            role="menuitemradio"
-            aria-checked={current === emoji}
-            aria-label={`Emoji ${emoji}`}
-            title={emoji}
-            disabled={disabled}
-            onClick={() => onChoose(emoji)}
-          >
-            <NotebookIconGlyph icon={{ kind: "emoji", emoji }} />
-          </button>
-        ))}
-      </div>
+      <ScrollFrame className="notebook-icon-picker__grid-frame">
+        <div className="notebook-icon-picker__grid">
+          {matches.map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="menuitemradio"
+              aria-checked={current === name}
+              aria-label={BUILT_IN_ICON_DEFINITIONS[name].label}
+              title={BUILT_IN_ICON_DEFINITIONS[name].label}
+              disabled={disabled}
+              onClick={() => onChoose(name)}
+            >
+              <NotebookIconGlyph icon={{ kind: "built-in", name }} />
+            </button>
+          ))}
+          {emojiChoices.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              role="menuitemradio"
+              aria-checked={current === emoji}
+              aria-label={`Emoji ${emoji}`}
+              title={emoji}
+              disabled={disabled}
+              onClick={() => onChoose(emoji)}
+            >
+              <NotebookIconGlyph icon={{ kind: "emoji", emoji }} />
+            </button>
+          ))}
+        </div>
+      </ScrollFrame>
       {matches.length === 0 && emojiChoices.length === 0 && (
         <p className="notebook-icon-picker__empty">No matching icons. Enter a single emoji.</p>
       )}
@@ -2508,6 +2610,42 @@ function contextMenuAnchorForEvent(event: ReactMouseEvent<HTMLElement>): {
   if (event.detail !== 0) return { x: event.clientX, y: event.clientY };
   const bounds = event.currentTarget.getBoundingClientRect();
   return { x: bounds.right, y: bounds.bottom };
+}
+
+/** The drag state for a pointer position: a slot in its own list or another section. */
+function reorderAtPointer(
+  current: ReorderDrag,
+  list: HTMLOListElement,
+  clientX: number,
+  clientY: number,
+): ReorderDrag {
+  const targetSectionId =
+    current.kind === "page" ? sectionDropTargetForPointer(clientX, clientY) : undefined;
+  const dropIndex =
+    targetSectionId === undefined
+      ? dropSlotForPointer(list, current.id, clientX, clientY)
+      : current.dropIndex;
+  return { ...current, active: true, dropIndex, targetSectionId };
+}
+
+/** Pixels to scroll a list this frame, faster the deeper the pointer is in its edge band. */
+function autoScrollDelta(list: HTMLElement, clientX: number, clientY: number): number {
+  const bounds = list.getBoundingClientRect();
+  if (
+    list.scrollHeight <= list.clientHeight ||
+    clientX < bounds.left ||
+    clientX > bounds.right ||
+    clientY < bounds.top - DRAG_AUTO_SCROLL_OVERSHOOT ||
+    clientY > bounds.bottom + DRAG_AUTO_SCROLL_OVERSHOOT
+  ) {
+    return 0;
+  }
+  const zone = Math.min(DRAG_AUTO_SCROLL_ZONE, bounds.height / 4);
+  const speed = (depth: number) =>
+    Math.ceil(DRAG_AUTO_SCROLL_MAX_SPEED * Math.min(1, Math.max(0, depth) / zone) ** 2);
+  if (clientY < bounds.top + zone) return -speed(bounds.top + zone - clientY);
+  if (clientY > bounds.bottom - zone) return speed(clientY - (bounds.bottom - zone));
+  return 0;
 }
 
 function dropSlotForPointer(

@@ -44,7 +44,6 @@
 }
 :is(.navigation-home__button, .navigation-todo__button).is-active {
   background: var(--floating-control-fill-strong);
-  box-shadow: inset 3px 0 0 var(--app-accent);
 }
 :is(.navigation-home__button, .navigation-todo__button):disabled {
   opacity: 0.55;

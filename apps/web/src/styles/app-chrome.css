@@ -88,19 +88,24 @@
   left: var(--section-settings-menu-left, 0);
   width: min(20rem, calc(100vw - 1rem));
   max-height: var(--section-settings-menu-max-height, calc(100dvh - 1rem));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  /* The glass panel stays still; its contents scroll in the inner body. */
+  grid-template-rows: minmax(0, 1fr);
+  padding: 0;
   border-color: var(--app-neutral-border-color);
   background: var(--app-glass-dense-surface);
+}
+/* Inherited radii keep the scrolling contents inside the panel's rounded corners. */
+.footer-menu__frame {
+  border-radius: inherit;
+}
+.footer-menu__scroll {
+  display: grid;
+  border-radius: inherit;
+  align-content: start;
   gap: var(--ui-space-9);
-}
-.section-settings__menu {
-  scrollbar-gutter: auto;
-  scrollbar-width: none;
-}
-.section-settings__menu::-webkit-scrollbar {
-  display: none;
+  padding: var(--ui-space-10);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 /* Each storage scope: a heading with its persistence note, titled cards, then transfer buttons. */
 .settings-scope {
@@ -1036,14 +1041,15 @@ button.topbar-status-control:not(:disabled):focus-visible,
   align-items: center;
   justify-content: space-between;
   padding: var(--ui-space-5) var(--ui-space-6);
-  border-left: 3px solid var(--app-status-warning);
+  --notebook-health-issue-color: var(--app-status-warning);
+  border: 1px solid color-mix(in srgb, var(--notebook-health-issue-color) 45%, transparent);
   border-radius: var(--ui-radius-control);
-  background: color-mix(in srgb, var(--app-text) 4%, transparent);
+  background: color-mix(in srgb, var(--notebook-health-issue-color) 8%, transparent);
 }
 .notebook-health__issue[data-kind="failed-save"],
 .notebook-health__issue[data-kind="missing-image"],
 .notebook-health__issue[data-kind="unreadable-page"] {
-  border-left-color: var(--app-status-error);
+  --notebook-health-issue-color: var(--app-status-error);
 }
 .notebook-health__issue-text {
   display: grid;

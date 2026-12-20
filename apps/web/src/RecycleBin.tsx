@@ -16,6 +16,7 @@ import {
 import { positionFooterMenu, useFooterMenuPosition } from "./AppSettings";
 import { errorMessage, requestJson } from "./host-api";
 import { NotebookIconGlyph } from "./notebook-icons";
+import { ScrollFrame } from "./ScrollFrame";
 
 /** The host's recycle bin listing; only the host may delete items forever. */
 export interface RecycleBinListing {
@@ -113,46 +114,50 @@ export function RecycleBin({
         role="group"
         aria-label="Recycle bin"
       >
-        <header className="settings-scope__header">
-          <h2 className="settings-scope__heading">Recycle bin</h2>
-          <p className="settings-fineprint">
-            {canPurge
-              ? "Deleted pages and sections stay here until you restore them or delete them forever."
-              : "Deleted pages and sections stay here until restored. Only the host can delete them forever."}
-          </p>
-        </header>
-        {loadError !== undefined ? (
-          <p className="recycle-bin__status" role="alert">
-            {loadError}
-          </p>
-        ) : listing === undefined ? (
-          <p className="recycle-bin__status">Loading…</p>
-        ) : items.length === 0 ? (
-          <p className="recycle-bin__status">The recycle bin is empty.</p>
-        ) : (
-          <ul className="recycle-bin__list" aria-label="Deleted items">
-            {items.map((item) => (
-              <RecycleBinRow
-                key={item.id}
-                item={item}
-                canPurge={canPurge}
-                disabled={disabled}
-                onRestore={() => onRestore(item)}
-                onPurge={() => onRequestPurge(item)}
-              />
-            ))}
-          </ul>
-        )}
-        {canPurge && (
-          <button
-            type="button"
-            className="recycle-bin__empty"
-            disabled={disabled || items.length === 0}
-            onClick={() => onRequestEmpty(items.length)}
-          >
-            Empty recycle bin
-          </button>
-        )}
+        <ScrollFrame className="footer-menu__frame">
+          <div className="footer-menu__scroll">
+            <header className="settings-scope__header">
+              <h2 className="settings-scope__heading">Recycle bin</h2>
+              <p className="settings-fineprint">
+                {canPurge
+                  ? "Deleted pages and sections stay here until you restore them or delete them forever."
+                  : "Deleted pages and sections stay here until restored. Only the host can delete them forever."}
+              </p>
+            </header>
+            {loadError !== undefined ? (
+              <p className="recycle-bin__status" role="alert">
+                {loadError}
+              </p>
+            ) : listing === undefined ? (
+              <p className="recycle-bin__status">Loading…</p>
+            ) : items.length === 0 ? (
+              <p className="recycle-bin__status">The recycle bin is empty.</p>
+            ) : (
+              <ul className="recycle-bin__list" aria-label="Deleted items">
+                {items.map((item) => (
+                  <RecycleBinRow
+                    key={item.id}
+                    item={item}
+                    canPurge={canPurge}
+                    disabled={disabled}
+                    onRestore={() => onRestore(item)}
+                    onPurge={() => onRequestPurge(item)}
+                  />
+                ))}
+              </ul>
+            )}
+            {canPurge && (
+              <button
+                type="button"
+                className="recycle-bin__empty"
+                disabled={disabled || items.length === 0}
+                onClick={() => onRequestEmpty(items.length)}
+              >
+                Empty recycle bin
+              </button>
+            )}
+          </div>
+        </ScrollFrame>
       </div>
     </details>
   );

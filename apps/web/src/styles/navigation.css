@@ -188,10 +188,22 @@
   font-weight: var(--type-weight-medium);
   line-height: var(--type-label-leading);
 }
+.section-list-frame,
+.page-list-frame {
+  flex: 1;
+}
+/* The overlay scrollbar sits in the sidebar gutter, clear of the row menu triggers and left of
+   the width-resize handle that covers the sidebar's edge. */
+.section-list-frame,
+.page-list-frame,
+.page-shortcuts .scroll-frame {
+  --scroll-rail-offset: calc(var(--ui-space-sidebar-inline) - 0.45rem);
+  --scroll-rail-width: var(--scroll-rail-offset);
+  --scroll-thumb-width: 4px;
+}
 .section-list,
 .page-list {
   min-height: 0;
-  flex: 1;
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -385,7 +397,9 @@
   /* Touch scrolls the list vertically; mouse and pen drags reorder. */
   touch-action: pan-y;
 }
-.section-list li.is-active,
+/* The current location (a page, Home or To-Do) is highlighted, along with the
+   section of an open page. On Home or To-Do the section keeps only its bookmark. */
+.section-list li.is-open-page-section,
 .page-list li.is-active {
   color: var(--app-text);
   background: var(--floating-control-fill-strong);
@@ -546,19 +560,18 @@
   font-weight: var(--type-label-weight);
   line-height: var(--type-label-leading);
 }
-.hierarchy-context-menu__body {
-  display: grid;
-  min-height: 0;
-  gap: var(--ui-space-1);
+.hierarchy-context-menu__body-frame {
   /* Room for focus outlines that the scroll clip would otherwise cut off. */
   margin: calc(-1 * var(--ui-space-2));
+  --scroll-fade-size: 1.25rem;
+}
+.hierarchy-context-menu__body {
+  display: grid;
+  align-content: start;
+  gap: var(--ui-space-1);
   padding: var(--ui-space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-.hierarchy-context-menu__body::-webkit-scrollbar {
-  display: none;
 }
 .hierarchy-context-menu__move-page-submenu {
   --page-move-menu-origin-x: 0px;
@@ -567,12 +580,10 @@
   z-index: 1;
   top: var(--page-move-menu-top, 0px);
   left: var(--page-move-menu-left, calc(100% + 0.35rem));
-  display: grid;
+  display: flex;
+  flex-direction: column;
   width: min(15.5rem, calc(100vw - 1rem));
   max-height: calc(100dvh - 1rem);
-  gap: var(--ui-space-1);
-  padding: var(--ui-space-4);
-  overflow-y: auto;
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-panel);
   color: var(--app-text);
@@ -581,6 +592,19 @@
   backdrop-filter: var(--app-frosted-backdrop);
   transform-origin: var(--page-move-menu-origin-x) var(--page-move-menu-origin-y);
   will-change: opacity, transform;
+}
+.hierarchy-context-menu__move-page-frame {
+  --scroll-fade-size: 1.25rem;
+  border-radius: inherit;
+}
+.hierarchy-context-menu__move-page-list {
+  display: grid;
+  border-radius: inherit;
+  align-content: start;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .hierarchy-context-menu__move-page-submenu[data-page-move-menu-phase="opening"] {
   pointer-events: none;
@@ -977,10 +1001,6 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  scrollbar-width: none;
-}
-.page-shortcuts__content::-webkit-scrollbar {
-  display: none;
 }
 .page-shortcuts__group + .page-shortcuts__group {
   margin-top: var(--ui-space-3);
@@ -1013,9 +1033,6 @@
 .page-shortcuts__list li:hover {
   background: var(--floating-control-fill);
 }
-.page-shortcuts__list li.is-active {
-  background: var(--floating-control-fill-strong);
-}
 .page-shortcuts__item {
   display: flex;
   width: 100%;
@@ -1038,9 +1055,6 @@
   height: 1rem;
   flex: 0 0 1rem;
   color: var(--app-muted);
-}
-.page-shortcuts__list li.is-active .page-shortcuts__icon {
-  color: var(--app-accent);
 }
 .page-shortcuts__title {
   min-width: 0;
@@ -1093,6 +1107,9 @@
 .notebook-icon-picker__search:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 1px;
+}
+.notebook-icon-picker__grid-frame {
+  --scroll-fade-size: 1.25rem;
 }
 .notebook-icon-picker__grid {
   display: grid;

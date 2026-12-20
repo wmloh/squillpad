@@ -1763,11 +1763,13 @@ test("names save, sync and sharing separately and bounds scoped Settings at FHD"
   const geometry = await menu.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     const style = getComputedStyle(element);
+    const scroller = element.querySelector(".footer-menu__scroll");
     return {
       top: bounds.top,
       bottom: bounds.bottom,
       maxHeight: Number.parseFloat(style.maxHeight),
-      overflowY: style.overflowY,
+      // The panel stays still while its inner body scrolls.
+      overflowY: scroller === null ? style.overflowY : getComputedStyle(scroller).overflowY,
       background: style.backgroundImage,
       viewportHeight: window.innerHeight,
     };

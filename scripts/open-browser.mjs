@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import { release } from "node:os";
 
+const URL_VARIABLE = "SQUILLPAD_BROWSER_URL";
+const WINDOWS_OPEN_SCRIPT = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath $env:${URL_VARIABLE}`;
+
 export function browserCommand(
   url,
   { platform = process.platform, env = process.env, osRelease = release() } = {},
@@ -11,18 +14,19 @@ export function browserCommand(
     platform === "linux" &&
     (Boolean(env.WSL_INTEROP || env.WSL_DISTRO_NAME) || /microsoft|wsl/i.test(osRelease));
   if (platform === "win32" || wsl) {
-    // PowerShell receives executable code via -EncodedCommand. The URL is data
-    // encoded independently, so fragments, quotes, and shell syntax stay literal.
-    const data = Buffer.from(url, "utf8").toString("base64");
-    const script = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')))`;
+    // The fixed script reads the URL from the environment, so fragments, quotes,
+    // and shell syntax stay literal. Embedding an encoded URL in the script is
+    // blocked by Windows security heuristics as a download-cradle pattern.
     return {
       command: "powershell.exe",
-      args: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(script, "utf16le").toString("base64"),
-      ],
+      args: ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_OPEN_SCRIPT],
+      env: {
+        ...env,
+        [URL_VARIABLE]: url,
+        ...(wsl && {
+          WSLENV: [env.WSLENV, URL_VARIABLE].filter(Boolean).join(":"),
+        }),
+      },
     };
   }
   if (platform === "darwin") return { command: "open", args: [url] };
@@ -33,9 +37,10 @@ export function browserCommand(
 export async function openBrowser(url, options = {}) {
   const stderr = options.stderr ?? process.stderr;
   try {
-    const { command, args } = browserCommand(url, options);
+    const { command, args, env } = browserCommand(url, options);
     const result = await new Promise((resolve, reject) => {
       const child = (options.spawn ?? spawn)(command, args, {
+        ...(env && { env }),
         stdio: "ignore",
         detached: true,
         windowsHide: true,

@@ -38,7 +38,7 @@ a,
 .page-list li:hover {
   background: var(--floating-control-fill);
 }
-.section-list li.is-active .section-select,
+.section-list li.is-open-page-section .section-select,
 .page-list li.is-active .page-select {
   font-weight: var(--type-weight-medium);
 }

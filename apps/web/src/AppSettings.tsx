@@ -31,6 +31,7 @@ import {
 
 import { SettingsIcon } from "./AppChrome";
 import { Dropdown } from "./Dropdown";
+import { ScrollFrame } from "./ScrollFrame";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 const SETTINGS_MENU_GUTTER = 8;
@@ -162,303 +163,309 @@ export function AppSettings({
         role="group"
         aria-label="Settings"
       >
-        {/*
-         * Settings are grouped by where they are stored, each scope with one persistence note,
-         * then into titled cards by topic. Every row puts its label at the start and its control
-         * at the end; sliders put their value there and run full width beneath. Each scope ends
-         * with its transfer buttons.
-         */}
-        <section className="settings-scope" aria-labelledby="settings-profile-heading">
-          <header className="settings-scope__header">
-            <h2
-              id="settings-profile-heading"
-              className="settings-scope__heading"
-              title={
-                authenticatedUsername === undefined
-                  ? "Saved in this browser. Sign in to keep them with a profile."
-                  : `Saved to the ${authenticatedUsername} profile on this host.`
-              }
-            >
-              Your preferences
-            </h2>
-          </header>
-          <SettingsGroup id="settings-profile-canvas" title="Canvas">
-            <label className="settings-select-control">
-              <span>Page background</span>
-              <Dropdown
-                ariaLabel="Page background"
-                title="Page background"
-                value={applicationPageBackground}
-                options={PAGE_BACKGROUND_OPTIONS}
-                onChange={onPageBackgroundChange}
-              />
-            </label>
-            <label className="settings-number-control">
-              <span>Toolbar height</span>
-              <span className="settings-number-control__field">
-                <input
-                  aria-label="Canvas toolbar height"
-                  type="number"
-                  min={CANVAS_TOOLBAR_HEIGHT_MIN}
-                  max={CANVAS_TOOLBAR_HEIGHT_MAX}
-                  step="1"
-                  value={canvasToolbarHeightDraft}
-                  disabled={clientReadOnly}
-                  onChange={(event) => onCanvasToolbarHeightDraftChange(event.target.value)}
-                  onBlur={onCanvasToolbarHeightCommit}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                  }}
-                />
-                <span aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label className="settings-range-control">
-              <span>Arrow key panning speed</span>
-              <input
-                aria-label="Arrow key panning speed"
-                type="range"
-                min={KEYBOARD_PAN_SPEED_MULTIPLIER_MIN}
-                max={KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}
-                step={KEYBOARD_PAN_SPEED_MULTIPLIER_STEP}
-                value={keyboardPanSpeedMultiplier}
-                disabled={clientReadOnly}
-                onChange={(event) => onKeyboardPanSpeedMultiplierChange(Number(event.target.value))}
-              />
-              <output>{formatKeyboardPanSpeedMultiplier(keyboardPanSpeedMultiplier)}</output>
-            </label>
-            <div className="settings-select-control">
-              <span>Keyboard shortcuts</span>
-              <button
-                type="button"
-                className="settings-row-button"
-                aria-label="Keyboard shortcuts"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  // The dialog grows from and returns focus to the Settings button.
-                  const details = detailsRef.current;
-                  const summary = details?.querySelector("summary");
-                  summary?.focus({ preventScroll: true });
-                  if (details !== null) closeAnimatedMenu(details);
-                  onOpenKeyboardShortcuts();
-                }}
-              >
-                Customize…
-              </button>
-            </div>
-          </SettingsGroup>
-          <SettingsGroup id="settings-profile-input" title="Pen and touch">
-            <ToggleSwitch
-              className="settings-toggle"
-              checked={drawingPreferences.penDrawsTouchNavigates}
-              disabled={clientReadOnly}
-              label="Pen draws, touch navigates"
-              onChange={onPenDrawsTouchNavigatesChange}
-            />
-            <ToggleSwitch
-              className="settings-toggle"
-              checked={drawingPreferences.radialToolbarEnabled}
-              disabled={clientReadOnly}
-              label="Radial toolbar"
-              title="Long-press the fullscreen canvas to open a radial toolbar at the pointer."
-              onChange={onRadialToolbarEnabledChange}
-            />
-            <ToggleSwitch
-              className="settings-toggle"
-              checked={palmRejection}
-              disabled={clientReadOnly}
-              label="Touch input lock"
-              title={`Touch input is blocked on the fullscreen canvas to prevent accidental touches. Hold the patterned circle in the bottom-${drawingPreferences.leftHandedMode === true ? "right" : "left"} corner to temporarily enable touch for panning or zooming.`}
-              onChange={onPalmRejectionChange}
-            />
-            <ToggleSwitch
-              className="settings-toggle"
-              checked={drawingPreferences.leftHandedMode === true}
-              disabled={clientReadOnly}
-              label="Left-handed mode"
-              title="Moves the minimap, touch input lock release, drawing layer picker and the layers panel's default side to the right edge of the canvas."
-              onChange={onLeftHandedModeChange}
-            />
-          </SettingsGroup>
-          {authenticatedUsername !== undefined && (
-            <div
-              className="settings-action-row"
-              role="group"
-              aria-label="Transfer profile settings"
-              title="Settings only; passwords, sessions, and access tokens are never included."
-            >
-              <button
-                type="button"
-                aria-label="Export profile settings"
-                onClick={onExportProfileSettings}
-              >
-                <ExportIcon /> Export
-              </button>
-              <button
-                type="button"
-                aria-label="Import profile settings"
-                disabled={busy || clientReadOnly}
-                onClick={() => profileSettingsImportRef.current?.click()}
-              >
-                <ImportIcon /> Import
-              </button>
-              <input
-                ref={profileSettingsImportRef}
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onChange={onImportProfileSettings}
-              />
-            </div>
-          )}
-        </section>
-        <section className="settings-scope" aria-labelledby="settings-project-heading">
-          <header className="settings-scope__header">
-            <h2
-              id="settings-project-heading"
-              className="settings-scope__heading"
-              title="Shared with everyone who opens this project."
-            >
-              This project
-            </h2>
-          </header>
-          <SettingsGroup id="settings-project-markdown" title="Markdown">
-            <label className="settings-range-control">
-              <span>Box opacity</span>
-              <input
-                aria-label="Markdown box opacity"
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={markdownBoxAppearance.opacity}
-                disabled={clientReadOnly}
-                onChange={(event) =>
-                  onMarkdownBoxAppearanceChange({
-                    ...markdownBoxAppearance,
-                    opacity: Number(event.target.value),
-                  })
-                }
-              />
-              <output>{Math.round(markdownBoxAppearance.opacity * 100)}%</output>
-            </label>
-            <label className="settings-range-control">
-              <span>Rendered font size</span>
-              <input
-                aria-label="Rendered Markdown font size"
-                type="range"
-                min={MARKDOWN_FONT_SIZE_MIN}
-                max={MARKDOWN_FONT_SIZE_MAX}
-                step={MARKDOWN_FONT_SIZE_STEP}
-                value={markdownBoxAppearance.fontSize}
-                disabled={clientReadOnly}
-                onChange={(event) =>
-                  onMarkdownBoxAppearanceChange({
-                    ...markdownBoxAppearance,
-                    fontSize: Number(event.target.value),
-                  })
-                }
-              />
-              <output>{markdownBoxAppearance.fontSize}px</output>
-            </label>
-          </SettingsGroup>
-          <SettingsGroup id="settings-project-laser" title="Laser pointer">
-            <label className="settings-range-control">
-              <span>Trace decay</span>
-              <input
-                aria-label="Laser trace decay"
-                type="range"
-                min={LASER_POINTER_DECAY_MIN_SECONDS}
-                max={LASER_POINTER_DECAY_MAX_SECONDS}
-                step={LASER_POINTER_DECAY_STEP_SECONDS}
-                value={laserPointerSettings.decaySeconds}
-                disabled={clientReadOnly}
-                onChange={(event) =>
-                  onLaserPointerSettingsChange({ decaySeconds: Number(event.target.value) })
-                }
-              />
-              <output>{laserPointerSettings.decaySeconds.toFixed(1)}s</output>
-            </label>
-          </SettingsGroup>
-          {hostSession && (
-            <>
-              <SettingsGroup id="settings-project-hosting" title="Saving and access">
-                <label className="settings-select-control" title={AUTOSAVE_NOTE}>
-                  <span>Autosave</span>
+        <ScrollFrame className="footer-menu__frame">
+          <div className="footer-menu__scroll">
+            {/*
+             * Settings are grouped by where they are stored, each scope with one persistence note,
+             * then into titled cards by topic. Every row puts its label at the start and its control
+             * at the end; sliders put their value there and run full width beneath. Each scope ends
+             * with its transfer buttons.
+             */}
+            <section className="settings-scope" aria-labelledby="settings-profile-heading">
+              <header className="settings-scope__header">
+                <h2
+                  id="settings-profile-heading"
+                  className="settings-scope__heading"
+                  title={
+                    authenticatedUsername === undefined
+                      ? "Saved in this browser. Sign in to keep them with a profile."
+                      : `Saved to the ${authenticatedUsername} profile on this host.`
+                  }
+                >
+                  Your preferences
+                </h2>
+              </header>
+              <SettingsGroup id="settings-profile-canvas" title="Canvas">
+                <label className="settings-select-control">
+                  <span>Page background</span>
                   <Dropdown
-                    ariaLabel="Autosave frequency"
-                    title={AUTOSAVE_NOTE}
-                    value={String(autosaveIntervalSeconds)}
-                    disabled={clientReadOnly}
-                    options={AUTOSAVE_INTERVAL_SECONDS.map((seconds) => ({
-                      value: String(seconds),
-                      label: autosaveIntervalLabel(seconds),
-                    }))}
-                    onChange={(value) =>
-                      onAutosaveIntervalChange(Number(value) as AutosaveIntervalSeconds)
-                    }
+                    ariaLabel="Page background"
+                    title="Page background"
+                    value={applicationPageBackground}
+                    options={PAGE_BACKGROUND_OPTIONS}
+                    onChange={onPageBackgroundChange}
                   />
                 </label>
+                <label className="settings-number-control">
+                  <span>Toolbar height</span>
+                  <span className="settings-number-control__field">
+                    <input
+                      aria-label="Canvas toolbar height"
+                      type="number"
+                      min={CANVAS_TOOLBAR_HEIGHT_MIN}
+                      max={CANVAS_TOOLBAR_HEIGHT_MAX}
+                      step="1"
+                      value={canvasToolbarHeightDraft}
+                      disabled={clientReadOnly}
+                      onChange={(event) => onCanvasToolbarHeightDraftChange(event.target.value)}
+                      onBlur={onCanvasToolbarHeightCommit}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.currentTarget.blur();
+                      }}
+                    />
+                    <span aria-hidden="true">px</span>
+                  </span>
+                </label>
+                <label className="settings-range-control">
+                  <span>Arrow key panning speed</span>
+                  <input
+                    aria-label="Arrow key panning speed"
+                    type="range"
+                    min={KEYBOARD_PAN_SPEED_MULTIPLIER_MIN}
+                    max={KEYBOARD_PAN_SPEED_MULTIPLIER_MAX}
+                    step={KEYBOARD_PAN_SPEED_MULTIPLIER_STEP}
+                    value={keyboardPanSpeedMultiplier}
+                    disabled={clientReadOnly}
+                    onChange={(event) =>
+                      onKeyboardPanSpeedMultiplierChange(Number(event.target.value))
+                    }
+                  />
+                  <output>{formatKeyboardPanSpeedMultiplier(keyboardPanSpeedMultiplier)}</output>
+                </label>
+                <div className="settings-select-control">
+                  <span>Keyboard shortcuts</span>
+                  <button
+                    type="button"
+                    className="settings-row-button"
+                    aria-label="Keyboard shortcuts"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      // The dialog grows from and returns focus to the Settings button.
+                      const details = detailsRef.current;
+                      const summary = details?.querySelector("summary");
+                      summary?.focus({ preventScroll: true });
+                      if (details !== null) closeAnimatedMenu(details);
+                      onOpenKeyboardShortcuts();
+                    }}
+                  >
+                    Customize…
+                  </button>
+                </div>
+              </SettingsGroup>
+              <SettingsGroup id="settings-profile-input" title="Pen and touch">
                 <ToggleSwitch
                   className="settings-toggle"
-                  checked={efficiencyMode}
-                  disabled={busy || clientReadOnly}
-                  label="Efficiency mode"
-                  description="For every browser on this notebook: idle after one minute, fewer pages kept loaded, and hidden idle pages freed until shown. LAN sharing turns off after two minutes with no remote browsers."
-                  onChange={onEfficiencyModeChange}
+                  checked={drawingPreferences.penDrawsTouchNavigates}
+                  disabled={clientReadOnly}
+                  label="Pen draws, touch navigates"
+                  onChange={onPenDrawsTouchNavigatesChange}
                 />
                 <ToggleSwitch
                   className="settings-toggle"
-                  checked={passwordsRequired}
-                  disabled={busy || clientReadOnly}
-                  label="Require profile passwords"
-                  onChange={onPasswordsRequiredChange}
+                  checked={drawingPreferences.radialToolbarEnabled}
+                  disabled={clientReadOnly}
+                  label="Radial toolbar"
+                  title="Long-press the fullscreen canvas to open a radial toolbar at the pointer."
+                  onChange={onRadialToolbarEnabledChange}
                 />
                 <ToggleSwitch
                   className="settings-toggle"
-                  checked={lanHostingEnabled}
-                  disabled={busy || clientReadOnly}
-                  label="Allow LAN hosting"
-                  description="Applies after restarting the notebook host."
-                  onChange={onLanHostingEnabledChange}
+                  checked={palmRejection}
+                  disabled={clientReadOnly}
+                  label="Touch input lock"
+                  title={`Touch input is blocked on the fullscreen canvas to prevent accidental touches. Hold the patterned circle in the bottom-${drawingPreferences.leftHandedMode === true ? "right" : "left"} corner to temporarily enable touch for panning or zooming.`}
+                  onChange={onPalmRejectionChange}
+                />
+                <ToggleSwitch
+                  className="settings-toggle"
+                  checked={drawingPreferences.leftHandedMode === true}
+                  disabled={clientReadOnly}
+                  label="Left-handed mode"
+                  title="Moves the minimap, touch input lock release, drawing layer picker and the layers panel's default side to the right edge of the canvas."
+                  onChange={onLeftHandedModeChange}
                 />
               </SettingsGroup>
-              <div
-                className="settings-action-row"
-                role="group"
-                aria-label="Transfer project settings"
-                title="Project preferences only; hierarchy, names, pages, and content are never included."
-              >
-                <button
-                  type="button"
-                  aria-label="Export project settings"
-                  disabled={busy || clientReadOnly}
-                  onClick={onExportProjectSettings}
+              {authenticatedUsername !== undefined && (
+                <div
+                  className="settings-action-row"
+                  role="group"
+                  aria-label="Transfer profile settings"
+                  title="Settings only; passwords, sessions, and access tokens are never included."
                 >
-                  <ExportIcon /> Export
-                </button>
-                <button
-                  type="button"
-                  aria-label="Import project settings"
-                  disabled={busy || clientReadOnly}
-                  onClick={() => projectSettingsImportRef.current?.click()}
+                  <button
+                    type="button"
+                    aria-label="Export profile settings"
+                    onClick={onExportProfileSettings}
+                  >
+                    <ExportIcon /> Export
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Import profile settings"
+                    disabled={busy || clientReadOnly}
+                    onClick={() => profileSettingsImportRef.current?.click()}
+                  >
+                    <ImportIcon /> Import
+                  </button>
+                  <input
+                    ref={profileSettingsImportRef}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={onImportProfileSettings}
+                  />
+                </div>
+              )}
+            </section>
+            <section className="settings-scope" aria-labelledby="settings-project-heading">
+              <header className="settings-scope__header">
+                <h2
+                  id="settings-project-heading"
+                  className="settings-scope__heading"
+                  title="Shared with everyone who opens this project."
                 >
-                  <ImportIcon /> Import
-                </button>
-                <input
-                  ref={projectSettingsImportRef}
-                  type="file"
-                  accept="application/json,.json"
-                  hidden
-                  onChange={onImportProjectSettings}
-                />
-              </div>
-            </>
-          )}
-        </section>
-        <footer className="settings-help">
-          <HelpGuides theme={applicationTheme} />
-        </footer>
+                  This project
+                </h2>
+              </header>
+              <SettingsGroup id="settings-project-markdown" title="Markdown">
+                <label className="settings-range-control">
+                  <span>Box opacity</span>
+                  <input
+                    aria-label="Markdown box opacity"
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={markdownBoxAppearance.opacity}
+                    disabled={clientReadOnly}
+                    onChange={(event) =>
+                      onMarkdownBoxAppearanceChange({
+                        ...markdownBoxAppearance,
+                        opacity: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <output>{Math.round(markdownBoxAppearance.opacity * 100)}%</output>
+                </label>
+                <label className="settings-range-control">
+                  <span>Rendered font size</span>
+                  <input
+                    aria-label="Rendered Markdown font size"
+                    type="range"
+                    min={MARKDOWN_FONT_SIZE_MIN}
+                    max={MARKDOWN_FONT_SIZE_MAX}
+                    step={MARKDOWN_FONT_SIZE_STEP}
+                    value={markdownBoxAppearance.fontSize}
+                    disabled={clientReadOnly}
+                    onChange={(event) =>
+                      onMarkdownBoxAppearanceChange({
+                        ...markdownBoxAppearance,
+                        fontSize: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <output>{markdownBoxAppearance.fontSize}px</output>
+                </label>
+              </SettingsGroup>
+              <SettingsGroup id="settings-project-laser" title="Laser pointer">
+                <label className="settings-range-control">
+                  <span>Trace decay</span>
+                  <input
+                    aria-label="Laser trace decay"
+                    type="range"
+                    min={LASER_POINTER_DECAY_MIN_SECONDS}
+                    max={LASER_POINTER_DECAY_MAX_SECONDS}
+                    step={LASER_POINTER_DECAY_STEP_SECONDS}
+                    value={laserPointerSettings.decaySeconds}
+                    disabled={clientReadOnly}
+                    onChange={(event) =>
+                      onLaserPointerSettingsChange({ decaySeconds: Number(event.target.value) })
+                    }
+                  />
+                  <output>{laserPointerSettings.decaySeconds.toFixed(1)}s</output>
+                </label>
+              </SettingsGroup>
+              {hostSession && (
+                <>
+                  <SettingsGroup id="settings-project-hosting" title="Saving and access">
+                    <label className="settings-select-control" title={AUTOSAVE_NOTE}>
+                      <span>Autosave</span>
+                      <Dropdown
+                        ariaLabel="Autosave frequency"
+                        title={AUTOSAVE_NOTE}
+                        value={String(autosaveIntervalSeconds)}
+                        disabled={clientReadOnly}
+                        options={AUTOSAVE_INTERVAL_SECONDS.map((seconds) => ({
+                          value: String(seconds),
+                          label: autosaveIntervalLabel(seconds),
+                        }))}
+                        onChange={(value) =>
+                          onAutosaveIntervalChange(Number(value) as AutosaveIntervalSeconds)
+                        }
+                      />
+                    </label>
+                    <ToggleSwitch
+                      className="settings-toggle"
+                      checked={efficiencyMode}
+                      disabled={busy || clientReadOnly}
+                      label="Efficiency mode"
+                      description="For every browser on this notebook: idle after one minute, fewer pages kept loaded, and hidden idle pages freed until shown. LAN sharing turns off after two minutes with no remote browsers."
+                      onChange={onEfficiencyModeChange}
+                    />
+                    <ToggleSwitch
+                      className="settings-toggle"
+                      checked={passwordsRequired}
+                      disabled={busy || clientReadOnly}
+                      label="Require profile passwords"
+                      onChange={onPasswordsRequiredChange}
+                    />
+                    <ToggleSwitch
+                      className="settings-toggle"
+                      checked={lanHostingEnabled}
+                      disabled={busy || clientReadOnly}
+                      label="Allow LAN hosting"
+                      description="Applies after restarting the notebook host."
+                      onChange={onLanHostingEnabledChange}
+                    />
+                  </SettingsGroup>
+                  <div
+                    className="settings-action-row"
+                    role="group"
+                    aria-label="Transfer project settings"
+                    title="Project preferences only; hierarchy, names, pages, and content are never included."
+                  >
+                    <button
+                      type="button"
+                      aria-label="Export project settings"
+                      disabled={busy || clientReadOnly}
+                      onClick={onExportProjectSettings}
+                    >
+                      <ExportIcon /> Export
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Import project settings"
+                      disabled={busy || clientReadOnly}
+                      onClick={() => projectSettingsImportRef.current?.click()}
+                    >
+                      <ImportIcon /> Import
+                    </button>
+                    <input
+                      ref={projectSettingsImportRef}
+                      type="file"
+                      accept="application/json,.json"
+                      hidden
+                      onChange={onImportProjectSettings}
+                    />
+                  </div>
+                </>
+              )}
+            </section>
+            <footer className="settings-help">
+              <HelpGuides theme={applicationTheme} />
+            </footer>
+          </div>
+        </ScrollFrame>
       </div>
     </details>
   );
@@ -517,7 +524,12 @@ export function positionFooterMenu(details: HTMLDetailsElement): void {
   const spaceBelow =
     viewportHeight - summaryBounds.bottom - SETTINGS_MENU_GAP - SETTINGS_MENU_GUTTER;
   const spaceAbove = summaryBounds.top - SETTINGS_MENU_GAP - SETTINGS_MENU_GUTTER;
-  const menuHeight = menu.scrollHeight;
+  // The panel's own height is capped, so add back what its inner scroller hides.
+  const scroller = menu.querySelector<HTMLElement>(".footer-menu__scroll");
+  const menuHeight =
+    scroller === null
+      ? menu.scrollHeight
+      : menu.offsetHeight - scroller.clientHeight + scroller.scrollHeight;
   const openAbove = spaceBelow < menuHeight && spaceAbove > spaceBelow;
   const maxHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
   const top = openAbove
