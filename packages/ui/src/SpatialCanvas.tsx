@@ -243,6 +243,7 @@ import { canvasControlSide } from "./layers-panel-layout";
 import { ActiveLayerPicker } from "./ActiveLayerPicker";
 import { CanvasMinimap } from "./CanvasMinimap";
 import { cameraCenteredOn } from "./canvas-minimap";
+import { registerEscapeInterceptor, useEscapeLayer } from "./escape-stack";
 import { usePageLinks } from "./page-links";
 import {
   BOARD_LOW_DETAIL_ZOOM,
@@ -1907,6 +1908,44 @@ function SpatialCanvasImpl(
     );
   }, [controlledDrawingPreferences, controlledPenDrawsTouchNavigates, updatePreferences]);
 
+  // Held gestures cancel before any open surface closes.
+  const cancelGestureRef = useRef({ cancelActiveInk, cancelActiveShape, clearRadialHold });
+  cancelGestureRef.current = { cancelActiveInk, cancelActiveShape, clearRadialHold };
+  useEffect(
+    () =>
+      registerEscapeInterceptor(() => {
+        if (isBehindModalDialog(surfaceRef.current)) return false;
+        const gesture = cancelGestureRef.current;
+        if (radialMenuRef.current !== undefined) {
+          closeRadialMenuRef.current();
+          return true;
+        }
+        if (activeInkRef.current !== undefined) {
+          gesture.clearRadialHold(activeInkRef.current.pointerId);
+          gesture.cancelActiveInk();
+          return true;
+        }
+        if (curvedArrowDraftRef.current !== undefined) {
+          gesture.cancelActiveShape();
+          return true;
+        }
+        return false;
+      }),
+    [],
+  );
+  useEscapeLayer(activeStampId !== undefined, {
+    onEscape: () => {
+      setActiveStampId(undefined);
+      pendingStampTapRef.current = undefined;
+      setStampTouchPoint(undefined);
+    },
+  });
+  // Fullscreen is the base layer: presses anywhere on the page reach local handlers first.
+  useEscapeLayer(fullscreen, {
+    element: () => (typeof document === "undefined" ? null : document.body),
+    onEscape: () => onFullscreenChange?.(false),
+  });
+
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
       if (isBehindModalDialog(surfaceRef.current)) return;
@@ -1920,34 +1959,7 @@ function SpatialCanvasImpl(
         event.defaultPrevented
       )
         return;
-      if (event.key === "Escape" && radialMenuRef.current !== undefined) {
-        event.preventDefault();
-        closeRadialMenuRef.current();
-        return;
-      }
-      if (event.key === "Escape" && activeInkRef.current !== undefined) {
-        event.preventDefault();
-        clearRadialHold(activeInkRef.current.pointerId);
-        cancelActiveInk();
-        return;
-      }
-      if (event.key === "Escape" && curvedArrowDraftRef.current !== undefined) {
-        event.preventDefault();
-        cancelActiveShape();
-        return;
-      }
-      if (event.key === "Escape" && activeStampId !== undefined) {
-        event.preventDefault();
-        setActiveStampId(undefined);
-        pendingStampTapRef.current = undefined;
-        setStampTouchPoint(undefined);
-        return;
-      }
-      if (event.key === "Escape" && fullscreen) {
-        event.preventDefault();
-        onFullscreenChange?.(false);
-        return;
-      }
+      // Escape is routed by the shared Escape stack registered above.
       if (event.code === "Space") {
         spaceHeldRef.current = true;
         if (surfaceRef.current?.contains(document.activeElement) === true) event.preventDefault();

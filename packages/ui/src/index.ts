@@ -39,6 +39,14 @@ export {
   refreshAnimatedMenuOrigin,
 } from "./animated-menu";
 export {
+  dispatchEscape,
+  hasEscapeLayer,
+  pushEscapeLayer,
+  registerEscapeInterceptor,
+  useEscapeLayer,
+  type EscapeLayer,
+} from "./escape-stack";
+export {
   MOTION_FEEDBACK_MS,
   MOTION_LAYOUT_MS,
   MOTION_MENU_ENTER_MS,

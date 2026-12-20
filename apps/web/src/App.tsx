@@ -770,7 +770,7 @@ export function App() {
         return;
       }
       try {
-        void app.requestFullscreen().catch(() => undefined);
+        void app.requestFullscreen().then(lockEscapeKey, () => undefined);
       } catch {
         // Keep the in-app fullscreen fallback when the native request is rejected synchronously.
       }
@@ -780,6 +780,7 @@ export function App() {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const syncNativeFullscreen = () => {
+      if (document.fullscreenElement === null) unlockEscapeKey();
       if (document.fullscreenElement === notebookAppRef.current) {
         if (!canvasFullscreenRef.current) {
           canvasFullscreenRef.current = true;
@@ -2087,4 +2088,38 @@ export function saveStatusTooltip(
     }
   }
   return description;
+}
+
+interface KeyboardLock {
+  lock?(keyCodes?: readonly string[]): Promise<void>;
+  unlock?(): void;
+}
+
+function keyboardLock(): KeyboardLock | undefined {
+  return typeof navigator === "undefined"
+    ? undefined
+    : (navigator as Navigator & { readonly keyboard?: KeyboardLock }).keyboard;
+}
+
+/**
+ * In native fullscreen the browser exits on Escape before the page sees it. Where the Keyboard
+ * Lock API exists, Escape reaches the page so it closes the top-most surface first; holding
+ * Escape still leaves fullscreen.
+ */
+function lockEscapeKey(): void {
+  try {
+    void keyboardLock()
+      ?.lock?.(["Escape"])
+      .catch(() => undefined);
+  } catch {
+    // Browsers without the API keep their own Escape behavior.
+  }
+}
+
+function unlockEscapeKey(): void {
+  try {
+    keyboardLock()?.unlock?.();
+  } catch {
+    // Nothing is locked where the API is missing.
+  }
 }

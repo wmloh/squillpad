@@ -844,6 +844,7 @@ const KanbanBoardView = memo(function KanbanBoardView({
               }}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && dragRef.current !== undefined) {
+                  event.preventDefault();
                   setDrag(undefined);
                   return;
                 }

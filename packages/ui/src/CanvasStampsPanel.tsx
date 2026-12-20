@@ -73,7 +73,12 @@ export function CanvasStampsPanel({
     ...services.temporary.map((stamp) => ({ stamp, temporary: true })),
   ];
   return (
-    <aside className="canvas-stamps-panel" aria-label="Stamps" data-canvas-editor="active">
+    <aside
+      className="canvas-stamps-panel"
+      aria-label="Stamps"
+      data-canvas-editor="active"
+      data-escape-local
+    >
       <header>
         <div className="canvas-stamps-heading">
           <strong>Stamps</strong>
@@ -84,7 +89,9 @@ export function CanvasStampsPanel({
               aria-label="Stamp placement help"
               aria-describedby={helpId}
               onKeyDown={(event) => {
-                if (event.key === "Escape") event.currentTarget.blur();
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.currentTarget.blur();
               }}
             >
               <svg

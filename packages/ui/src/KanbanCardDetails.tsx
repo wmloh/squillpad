@@ -352,6 +352,7 @@ export function KanbanCardDetails({
   return (
     <aside
       className="kanban-details kanban-card-pane"
+      data-escape-local
       ref={panelRef}
       aria-label={`Details for ${title}`}
       data-canvas-editor="active"

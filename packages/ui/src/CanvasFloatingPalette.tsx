@@ -263,6 +263,7 @@ export function CanvasFloatingPalette({
       }
       role="dialog"
       aria-label="Floating color palette"
+      data-escape-local
       data-canvas-editor="active"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;

@@ -135,6 +135,7 @@ packages/:
       "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
+      escape-stack.ts: Shared Escape routing that closes the most recently opened menu, dialog, editor or fullscreen first
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:

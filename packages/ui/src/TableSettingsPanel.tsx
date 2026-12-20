@@ -231,6 +231,7 @@ export function TableSettingsPanel({
       aria-label="Table settings"
       data-canvas-editor="active"
       onKeyDown={handleKeyDown}
+      data-escape-local
       onPointerDown={startDrag}
       onPointerMove={moveDrag}
       onPointerUp={finishDrag}

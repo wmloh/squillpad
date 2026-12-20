@@ -496,6 +496,7 @@ export function LayersPanel({
             : undefined
       }
       onKeyDown={handleKeyDown}
+      data-escape-local
       onAnimationEnd={(event) => {
         if (event.target === panel.current) setPhase(open ? "open" : "closed");
       }}

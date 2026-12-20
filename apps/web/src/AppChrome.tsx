@@ -467,6 +467,7 @@ export function EditableTitle({
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
+          event.preventDefault();
           event.currentTarget.value = value;
           event.currentTarget.blur();
         }

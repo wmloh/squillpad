@@ -26,7 +26,9 @@ export function MarkdownSearchControl({
     if (event.key === "Enter") {
       event.preventDefault();
       onMove(event.shiftKey ? -1 : 1);
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && query.length > 0) {
+      // An empty search lets Escape close the surface beneath it.
+      event.preventDefault();
       onQueryChange("");
     }
   };

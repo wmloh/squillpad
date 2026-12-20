@@ -10,6 +10,7 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from "react";
+import { dispatchEscape, useEscapeLayer } from "./escape-stack";
 import { MOTION_LAYOUT_MS } from "./motion";
 import { useMotionSettle } from "./useMotionSettle";
 
@@ -172,6 +173,9 @@ export function useModalDialog({
     dismiss?.();
   }, []);
 
+  // A busy dialog still takes Escape, so the surfaces beneath it stay open.
+  useEscapeLayer(open, { element: () => dialogRef.current, onEscape: requestDismiss });
+
   const dialogProps = {
     tabIndex: -1 as const,
     onKeyDown: (event: ReactKeyboardEvent<HTMLDialogElement>) => {
@@ -179,13 +183,14 @@ export function useModalDialog({
       // Suppress the native cancel and keep background shortcuts from reacting to this key.
       event.preventDefault();
       event.stopPropagation();
-      requestDismiss();
+      // A menu opened inside the dialog closes before the dialog does.
+      dispatchEscape();
     },
     onCancel: (event: SyntheticEvent<HTMLDialogElement>) => {
       // React propagates a nested dialog's cancel to its ancestors; only handle our own.
       if (event.target !== event.currentTarget) return;
       event.preventDefault();
-      requestDismiss();
+      dispatchEscape();
     },
     onClose: (event: SyntheticEvent<HTMLDialogElement>) => {
       // Closing a nested dialog, such as a confirmation, must not dismiss this one.

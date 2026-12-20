@@ -21,6 +21,7 @@ import { calculateMarkdownEditorKeyboardAdjustment } from "./markdown-keyboard";
 import { MOTION_LAYOUT_MS } from "./motion";
 import { TemplateIcon } from "./canvas-tool-icons";
 import { TableGridEditor } from "./TableGridEditor";
+import { useEscapeLayer } from "./escape-stack";
 import { ToolIcon } from "./ToolIcon";
 
 const MARKDOWN_EDITOR_ENTER_DURATION_MS = MOTION_LAYOUT_MS;
@@ -767,6 +768,11 @@ function CodeMirrorEditor({
 
   // The source editor stays locked, and out of the tab order, while the table editor is open.
   const tableEditorOpen = tableEditor !== undefined && !tableEditor.closing;
+  // Escape from outside the editor, such as the canvas, commits and closes it like Escape inside.
+  useEscapeLayer(editorPhase === "opening" || editorPhase === "open", {
+    element: () => hostRef.current?.closest(".markdown-editor-popover") ?? hostRef.current,
+    onEscape: finishEditing,
+  });
   useEffect(() => {
     const popover = hostRef.current?.closest(".markdown-editor-popover");
     if (!(popover instanceof HTMLElement)) return;

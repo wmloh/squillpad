@@ -20,6 +20,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { ConfirmationDialog } from "./ConfirmationDialog";
+import { useEscapeLayer } from "./escape-stack";
 import {
   EMPTY_CELL,
   GRID_MAX_BODY_ROWS,
@@ -1015,6 +1016,21 @@ export function TableGridEditor({
     else finish(undefined);
   };
 
+  // Escape pressed outside the editor, for example after a click on the canvas, takes the same
+  // steps as inside it: the innermost open step first, then the editor itself.
+  useEscapeLayer(phase !== "closing", {
+    element: () => rootRef.current,
+    onEscape: () => {
+      if (fillDragRef.current !== undefined) {
+        fillDragRef.current = undefined;
+        setFillTarget(undefined);
+      } else if (suggestionShown && suggestionsOpen) setSuggestionsOpen(false);
+      else if (edit !== undefined || formulaPoint !== undefined) cancelEdit();
+      else if (sizeDraft !== undefined) setSizeDraft(undefined);
+      else requestCancel();
+    },
+  });
+
   // -------------------------------------------------------------------------------------------
   // Keyboard
 
@@ -1811,6 +1827,7 @@ export function TableGridEditor({
                 event.stopPropagation();
                 if (event.key === "Enter") event.currentTarget.blur();
                 if (event.key === "Escape") {
+                  event.preventDefault();
                   setSizeDraft(undefined);
                   focusGrid();
                 }
@@ -1841,6 +1858,7 @@ export function TableGridEditor({
                 event.stopPropagation();
                 if (event.key === "Enter") event.currentTarget.blur();
                 if (event.key === "Escape") {
+                  event.preventDefault();
                   setSizeDraft(undefined);
                   focusGrid();
                 }

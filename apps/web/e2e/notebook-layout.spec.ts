@@ -188,7 +188,39 @@ test("closes notebook menus with Escape and returns focus to their triggers at U
   await expect(edit).not.toHaveAttribute("open", "");
   await settleFrames(page);
   await expect(app).toHaveAttribute("data-fullscreen-phase", "open");
-  await page.getByLabel("Infinite page canvas").focus();
+
+  // Fullscreen, then a Markdown editor, then its table editor: Escape closes the newest first,
+  // even with focus moved back to the canvas, and a confirmation is its own step.
+  const canvas = page.getByLabel("Infinite page canvas");
+  const bounds = await canvas.boundingBox();
+  if (bounds === null) throw new Error("Canvas bounds are unavailable");
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(bounds.x + 400, bounds.y + 300);
+  const editor = page.locator(".markdown-editor-popover");
+  await expect(editor.locator(".cm-content")).toBeFocused();
+  await page.keyboard.type("Notes\n/table");
+  await expect(editor.locator(".cm-tooltip-autocomplete li[aria-selected]")).toContainText("Table");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("Enter");
+  const table = page.getByRole("dialog", { name: "New table" });
+  await expect(table).toBeVisible();
+  await table.locator('[data-row="0"][data-column="0"]').click();
+  await page.keyboard.type("Item\n");
+  await canvas.focus();
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("alertdialog", { name: "Discard this table?" });
+  await expect(discard).toHaveAttribute("data-confirmation-phase", "open");
+  await page.keyboard.press("Escape");
+  await expect(discard).toBeHidden();
+  await expect(table).toBeVisible();
+  await page.keyboard.press("Escape");
+  await discard.getByRole("button", { name: "Discard" }).click();
+  await expect(table).toHaveCount(0);
+  await expect(editor).toHaveClass(/is-open/);
+  await expect(app).toHaveAttribute("data-fullscreen-phase", "open");
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await expect(app).toHaveAttribute("data-fullscreen-phase", "open");
   await page.keyboard.press("Escape");
   await expect(app).toHaveAttribute("data-fullscreen-phase", "closed");
 });

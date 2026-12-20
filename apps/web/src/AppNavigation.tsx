@@ -25,6 +25,7 @@ import {
   type NotebookSection,
   type PageManifest,
 } from "@squillpad/core-model";
+import { useEscapeLayer } from "@squillpad/ui";
 
 import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
@@ -466,20 +467,17 @@ export function AppNavigation({
       if (headingIconMenu && event.target === contextMenuTriggerRef.current) return;
       closeContextMenu();
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closeContextMenu();
-    };
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("focusin", handleFocusIn);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("focusin", handleFocusIn);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [contextMenuOpen, closeContextMenu, headingIconMenu]);
+  useEscapeLayer(contextMenuOpen, {
+    element: () => contextMenuElementRef.current,
+    onEscape: closeContextMenu,
+  });
 
   useEffect(() => {
     if (contextMenuKey === undefined || contextMenuPhase === "closing") return;
@@ -1028,22 +1026,11 @@ export function AppNavigation({
     return () => window.cancelAnimationFrame(frame);
   }, [overlayOpen]);
 
-  useEffect(() => {
-    if (!overlayOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      // Nested menus and dialogs dismiss themselves first.
-      if (contextMenuStateRef.current !== undefined) return;
-      if (document.querySelector("dialog[open]") !== null) return;
-      if (event.target instanceof Element && event.target.closest("details[open]") !== null) {
-        return;
-      }
-      event.preventDefault();
-      onCloseNavigation({ restoreFocus: true });
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onCloseNavigation, overlayOpen]);
+  // Menus and dialogs opened over the overlay are newer layers and close first.
+  useEscapeLayer(overlayOpen, {
+    element: () => sidebarRef.current,
+    onEscape: () => onCloseNavigation({ restoreFocus: true }),
+  });
 
   const navigateFromList = useCallback(
     (pageId: string) => {
