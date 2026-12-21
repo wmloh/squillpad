@@ -51,5 +51,14 @@ export * from "./todo.js";
 export * from "./diagram-model.js";
 export * from "./diagram-validation.js";
 export * from "./diagram-commands.js";
+export * from "./diagram-anchors.js";
+export * from "./diagram-path.js";
+export * from "./diagram-routing.js";
+export { suggestDiagramModuleInsertion } from "./diagram-connection-commands.js";
+export type {
+  DiagramConnection,
+  DiagramConnectionCommand,
+  DiagramModuleEndpoint,
+} from "./diagram-connection-commands.js";
 export * from "./diagram-history.js";
 export * from "./diagram-projection.js";

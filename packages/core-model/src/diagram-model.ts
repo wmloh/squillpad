@@ -139,7 +139,7 @@ export interface DiagramConnector extends DiagramItemBase {
   readonly endMarker: DiagramMarker;
   readonly label?: {
     readonly text: DiagramLabel;
-    /** Fraction along the routed path, with an offset in connector-local units. */
+    /** Arc-length fraction along the connector-local routed path, with a local offset. */
     readonly t: number;
     readonly offset: CanonicalPoint;
   };

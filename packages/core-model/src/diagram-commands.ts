@@ -12,9 +12,14 @@ import {
   type DiagramModule,
   type DiagramTransform,
 } from "./diagram-model.js";
+import {
+  applyDiagramConnectionCommand,
+  type DiagramConnectionCommand,
+} from "./diagram-connection-commands.js";
 import { assertDiagramDocument } from "./diagram-validation.js";
 
 export type DiagramCommand =
+  | DiagramConnectionCommand
   | { readonly kind: "insert"; readonly items: readonly DiagramItem[] }
   | { readonly kind: "replace"; readonly items: readonly DiagramItem[] }
   | { readonly kind: "delete"; readonly ids: readonly string[] }
@@ -310,6 +315,13 @@ export function applyDiagramCommand(
   assertDiagramDocument(document);
   let items: readonly DiagramItem[];
   switch (command.kind) {
+    case "connect":
+    case "reconnect":
+    case "route":
+    case "insert-on-connector":
+    case "junction":
+      items = applyDiagramConnectionCommand(document, command);
+      break;
     case "insert":
       items = [...document.items, ...command.items];
       break;
