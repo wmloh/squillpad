@@ -72,6 +72,73 @@ describe("visual export", () => {
     expect(exported.svg).toContain("#d9cff0");
   });
 
+  it("serializes native paths, rounded rectangles and plain-text math labels", () => {
+    const style = {
+      strokeColor: "#111111",
+      strokeWidth: 2,
+      fillColor: "#abcdef",
+      opacity: 1,
+      dash: [5, 3],
+    };
+    const elements: CanvasElement[] = [
+      {
+        id: SHAPE_ID,
+        kind: "shape",
+        position: [0, 0],
+        z: 0,
+        style,
+        geometry: {
+          kind: "path",
+          start: [0, 0],
+          closed: false,
+          segments: [{ kind: "cubic", control1: [30, 60], control2: [70, -60], to: [100, 0] }],
+          endMarker: "diamond",
+        },
+      },
+      {
+        id: INK_ID,
+        kind: "shape",
+        position: [120, 0],
+        z: 1,
+        style,
+        geometry: { kind: "rectangle", width: 80, height: 50, radius: 6 },
+      },
+      {
+        id: IMAGE_ID,
+        kind: "shape",
+        position: [0, 100],
+        z: 2,
+        style,
+        geometry: {
+          kind: "label",
+          width: 200,
+          height: 70,
+          text: {
+            source: "Q < K\n$x^2$",
+            color: "#111111",
+            fontSize: 18,
+            minimumFontSize: 10,
+            padding: 2,
+            alignment: "center",
+            wrap: true,
+            fit: true,
+            rotateWithItem: false,
+          },
+        },
+      },
+    ];
+    const { svg } = exportPageToSvg({
+      elements,
+      region: { x: 0, y: -100, width: 250, height: 300 },
+    });
+    expect(svg).toContain('d="M 0 100 C 30 160 70 40 100 100"');
+    expect(svg).toContain('stroke-dasharray="5 3"');
+    expect(svg).toContain("<polygon");
+    expect(svg).toContain('rx="6"');
+    expect(svg).toContain("Q &lt; K");
+    expect(svg).toContain('class="katex"');
+  });
+
   it("exports colored tag pills and keeps a headerless source ID in its title", () => {
     const elements: CanvasElement[] = [
       {

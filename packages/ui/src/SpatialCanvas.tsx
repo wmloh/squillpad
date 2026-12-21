@@ -79,6 +79,7 @@ import {
   removePage,
   markdownSourceIds,
   moveShapeEditPoint,
+  isShapeGeometry,
   arrowPoints,
   preserveLockedElements,
   resizeBoxShapeInFrame,
@@ -3290,7 +3291,10 @@ function SpatialCanvasImpl(
               ? { textGroupMarkdownId: element.id }
               : {}),
           };
-          if (element.kind === "markdown") {
+          if (
+            element.kind === "markdown" ||
+            (element.kind === "shape" && element.geometry.kind === "label")
+          ) {
             if (event.pointerType !== "mouse") {
               event.currentTarget.setPointerCapture(event.pointerId);
             }
@@ -4334,7 +4338,9 @@ function SpatialCanvasImpl(
   );
   const selectedShapes = selectedElements.filter(
     (element): element is ShapeCanvasRecord =>
-      element.kind === "shape" && element.geometry.kind !== "table",
+      element.kind === "shape" &&
+      element.geometry.kind !== "table" &&
+      element.geometry.kind !== "label",
   );
   const selectedTables = selectedElements.filter(
     (element): element is TableShapeRecord =>
@@ -5823,6 +5829,24 @@ function SpatialCanvasImpl(
             detachTextGroupBlock={detachTextGroupBlock}
             changeMarkdownStyle={changeMarkdownStyle}
             updateBoard={updateBoard}
+            updateLabel={(id, previous, source) => {
+              const current = elementsRef.current.find((record) => record.id === id);
+              if (
+                current?.kind !== "shape" ||
+                current.geometry.kind !== "label" ||
+                current.geometry.text.source !== previous ||
+                previous === source
+              )
+                return;
+              const geometry = { ...current.geometry, text: { ...current.geometry.text, source } };
+              if (!isShapeGeometry(geometry)) return;
+              gestureHistoryRef.current = undefined;
+              onElementsChange(
+                elementsRef.current.map((record) =>
+                  record.id === id ? { ...current, geometry } : record,
+                ),
+              );
+            }}
             boardCanvas={boardCanvas}
             onMarkdownHeightChange={handleMarkdownHeightChange}
             {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}

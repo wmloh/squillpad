@@ -6,6 +6,8 @@ export * from "./canvas-elements.js";
 export * from "./canvas-stamps.js";
 export * from "./bounded-canvas.js";
 export * from "./shape-geometry.js";
+export * from "./path-geometry.js";
+export * from "./label-geometry.js";
 export * from "./canvas-spatial-index.js";
 export * from "./hierarchy.js";
 export * from "./kanban-board.js";

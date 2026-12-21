@@ -72,7 +72,8 @@ packages/:
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
-      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
+      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
+      "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
       "diagram-*.ts": Versioned diagram graphs and validation, nested affine transforms, pure edits and history, stable projection parts and reconstruction
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
@@ -113,6 +114,7 @@ packages/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
       SpatialCanvas.tsx: Canvas event adapters, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
+      native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow
       "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Colored source pills with adjustable width, reference pills, tag services and animated camera travel

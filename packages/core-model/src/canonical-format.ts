@@ -20,6 +20,8 @@ import {
   type SourceTagColor,
 } from "./page-tags.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
+import type { DiagramLabel, DiagramMarker, DiagramPathSegment } from "./diagram-model.js";
+import { DIAGRAM_LIMITS } from "./diagram-validation.js";
 
 /** Current canonical project schema version. */
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
@@ -142,6 +144,7 @@ export interface RectangleGeometry {
   readonly kind: "rectangle";
   readonly width: number;
   readonly height: number;
+  readonly radius?: number;
   /** Clockwise degrees about the box center in (-180, 180]; omitted when zero. */
   readonly rotation?: number;
 }
@@ -176,19 +179,46 @@ export interface TableGeometry {
   readonly cornerRadius?: number;
 }
 
-export type BoundedShapeGeometry = RectangleGeometry | EllipseGeometry;
+export interface PolygonGeometry {
+  readonly kind: "polygon";
+  readonly points: readonly CanonicalPoint[];
+}
+
+export interface PathGeometry {
+  readonly kind: "path";
+  readonly start: CanonicalPoint;
+  readonly segments: readonly DiagramPathSegment[];
+  readonly closed: boolean;
+  readonly startMarker?: DiagramMarker;
+  readonly endMarker?: DiagramMarker;
+}
+
+/** A self-contained label, with an optional normalized outline for interior fitting. */
+export interface LabelGeometry {
+  readonly kind: "label";
+  readonly width: number;
+  readonly height: number;
+  readonly rotation?: number;
+  readonly text: DiagramLabel;
+  readonly region?: readonly CanonicalPoint[];
+}
+
+export type BoundedShapeGeometry = RectangleGeometry | EllipseGeometry | LabelGeometry;
 export type ShapeGeometry =
   | LineGeometry
   | ArrowGeometry
   | BoundedShapeGeometry
   | TriangleGeometry
-  | TableGeometry;
+  | TableGeometry
+  | PolygonGeometry
+  | PathGeometry;
 
 /** Inclusive limits on a table's row and column counts. */
 export const TABLE_DIMENSION_MIN = 1;
 export const TABLE_DIMENSION_MAX = 20;
 
 export interface ShapeStyle {
+  readonly dash?: readonly number[];
   readonly strokeColor: string;
   readonly strokeWidth: number;
   readonly fillColor: string | null;
@@ -511,7 +541,8 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "locked",
     ]);
     shapeGeometry(value.geometry, "$.geometry", issues);
-    shapeStyle(value.style, "$.style", issues);
+    const geometry = isRecord(value.geometry) ? value.geometry : undefined;
+    shapeStyle(value.style, "$.style", issues, geometry?.kind);
   } else if (value.kind === "image") {
     exactKeys(value, ["asset", "height", "id", "kind", "position", "width", "z"], "$", issues, [
       "layerId",
@@ -877,11 +908,82 @@ function shapeGeometry(value: unknown, path: string, issues: ValidationIssue[]):
     point(value.start, `${path}.start`, issues);
     point(value.end, `${path}.end`, issues);
     if (value.via !== undefined) point(value.via, `${path}.via`, issues);
-  } else if (value.kind === "rectangle" || value.kind === "ellipse") {
-    exactKeys(value, ["height", "kind", "width"], path, issues, ["rotation"]);
+  } else if (value.kind === "rectangle" || value.kind === "ellipse" || value.kind === "label") {
+    exactKeys(
+      value,
+      ["height", "kind", "width", ...(value.kind === "label" ? ["text"] : [])],
+      path,
+      issues,
+      [
+        "rotation",
+        ...(value.kind === "rectangle" ? ["radius"] : value.kind === "label" ? ["region"] : []),
+      ],
+    );
     positiveCoordinate(value.width, `${path}.width`, issues);
     positiveCoordinate(value.height, `${path}.height`, issues);
     if (value.rotation !== undefined) rotation(value.rotation, `${path}.rotation`, issues);
+    if (value.kind === "rectangle" && value.radius !== undefined) {
+      coordinate(value.radius, `${path}.radius`, issues);
+      if (typeof value.radius === "number" && value.radius < 0)
+        issues.push({ path: `${path}.radius`, message: "must not be negative" });
+    }
+    if (value.kind === "label") {
+      for (const key of ["width", "height"] as const) {
+        if (typeof value[key] === "number" && value[key] > 2 * DIAGRAM_LIMITS.coordinate)
+          issues.push({ path: `${path}.${key}`, message: "outside native label size limits" });
+      }
+      shapeLabel(value.text, `${path}.text`, issues);
+      if (value.region !== undefined) shapePolygon(value.region, `${path}.region`, issues, true);
+    }
+  } else if (value.kind === "polygon") {
+    exactKeys(value, ["kind", "points"], path, issues);
+    shapePolygon(value.points, `${path}.points`, issues);
+  } else if (value.kind === "path") {
+    exactKeys(value, ["kind", "start", "segments", "closed"], path, issues, [
+      "startMarker",
+      "endMarker",
+    ]);
+    nativeShapePoint(value.start, `${path}.start`, issues);
+    if (typeof value.closed !== "boolean")
+      issues.push({ path: `${path}.closed`, message: "must be a boolean" });
+    for (const key of ["startMarker", "endMarker"] as const) {
+      if (
+        value[key] !== undefined &&
+        (typeof value[key] !== "string" ||
+          !["none", "arrow", "triangle", "circle", "diamond", "bar"].includes(value[key]))
+      )
+        issues.push({ path: `${path}.${key}`, message: "invalid marker" });
+    }
+    if (
+      !Array.isArray(value.segments) ||
+      value.segments.length < 1 ||
+      value.segments.length > DIAGRAM_LIMITS.pathSegments
+    ) {
+      issues.push({
+        path: `${path}.segments`,
+        message: `must contain 1 to ${DIAGRAM_LIMITS.pathSegments} path segments`,
+      });
+    } else
+      value.segments.forEach((segment: unknown, index) => {
+        const segmentPath = `${path}.segments[${index}]`;
+        if (
+          !isRecord(segment) ||
+          typeof segment.kind !== "string" ||
+          !["line", "quadratic", "cubic"].includes(segment.kind)
+        ) {
+          issues.push({ path: segmentPath, message: "invalid path segment" });
+          return;
+        }
+        const controls =
+          segment.kind === "quadratic"
+            ? ["control"]
+            : segment.kind === "cubic"
+              ? ["control1", "control2"]
+              : [];
+        exactKeys(segment, ["kind", "to", ...controls], segmentPath, issues);
+        for (const key of ["to", ...controls])
+          nativeShapePoint(segment[key], `${segmentPath}.${key}`, issues);
+      });
   } else if (value.kind === "triangle") {
     exactKeys(value, ["kind", "vertices"], path, issues);
     if (!Array.isArray(value.vertices) || value.vertices.length !== 3) {
@@ -912,8 +1014,94 @@ function shapeGeometry(value: unknown, path: string, issues: ValidationIssue[]):
   } else {
     issues.push({
       path: `${path}.kind`,
-      message: "must be line, arrow, rectangle, ellipse, triangle, or table",
+      message: "unsupported shape geometry",
     });
+  }
+}
+
+function nativeShapePoint(value: unknown, path: string, issues: ValidationIssue[]): void {
+  point(value, path, issues);
+  if (
+    Array.isArray(value) &&
+    value.some((n) => typeof n === "number" && Math.abs(n) > 2 * DIAGRAM_LIMITS.coordinate)
+  )
+    issues.push({ path, message: "outside native shape coordinate limits" });
+}
+
+function shapePolygon(
+  value: unknown,
+  path: string,
+  issues: ValidationIssue[],
+  normalized = false,
+): void {
+  if (!Array.isArray(value) || value.length < 3 || value.length > DIAGRAM_LIMITS.pathSegments) {
+    issues.push({ path, message: `must contain 3 to ${DIAGRAM_LIMITS.pathSegments} points` });
+    return;
+  }
+  value.forEach((vertex: unknown, index) => {
+    nativeShapePoint(vertex, `${path}[${index}]`, issues);
+    if (
+      normalized &&
+      Array.isArray(vertex) &&
+      vertex.some((n) => typeof n !== "number" || n < 0 || n > 1)
+    )
+      issues.push({ path: `${path}[${index}]`, message: "must be within the normalized frame" });
+  });
+}
+
+export const SHAPE_LABEL_MAX_LENGTH = DIAGRAM_LIMITS.labelLength;
+
+function shapeLabel(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isRecord(value)) {
+    issues.push({ path, message: "must be an object" });
+    return;
+  }
+  exactKeys(
+    value,
+    [
+      "source",
+      "color",
+      "fontSize",
+      "minimumFontSize",
+      "alignment",
+      "wrap",
+      "fit",
+      "rotateWithItem",
+      "padding",
+    ],
+    path,
+    issues,
+  );
+  if (
+    typeof value.source !== "string" ||
+    value.source.length > SHAPE_LABEL_MAX_LENGTH ||
+    Array.from(value.source).some((character) => {
+      const code = character.charCodeAt(0);
+      return (
+        (code < 32 && code !== 9 && code !== 10 && code !== 13) || (code >= 127 && code <= 159)
+      );
+    })
+  )
+    issues.push({ path: `${path}.source`, message: "invalid label source" });
+  if (!isHexColor(value.color))
+    issues.push({ path: `${path}.color`, message: "invalid label color" });
+  for (const key of ["fontSize", "minimumFontSize", "padding"] as const) {
+    coordinate(value[key], `${path}.${key}`, issues);
+    const n = value[key];
+    if (typeof n === "number" && (n < (key === "padding" ? 0 : 0.1) || n > 10_000))
+      issues.push({ path: `${path}.${key}`, message: "outside label size limits" });
+  }
+  if (
+    typeof value.minimumFontSize === "number" &&
+    typeof value.fontSize === "number" &&
+    value.minimumFontSize > value.fontSize
+  )
+    issues.push({ path: `${path}.minimumFontSize`, message: "must not exceed font size" });
+  if (typeof value.alignment !== "string" || !["left", "right", "center"].includes(value.alignment))
+    issues.push({ path: `${path}.alignment`, message: "invalid alignment" });
+  for (const key of ["wrap", "fit", "rotateWithItem"] as const) {
+    if (typeof value[key] !== "boolean")
+      issues.push({ path: `${path}.${key}`, message: "must be a boolean" });
   }
 }
 
@@ -1177,14 +1365,28 @@ function rotation(value: unknown, path: string, issues: ValidationIssue[]): void
   }
 }
 
-function shapeStyle(value: unknown, path: string, issues: ValidationIssue[]): void {
+function shapeStyle(value: unknown, path: string, issues: ValidationIssue[], kind: unknown): void {
   if (!isRecord(value)) {
     issues.push({ path, message: "must be an object" });
     return;
   }
-  exactKeys(value, ["fillColor", "opacity", "strokeColor", "strokeWidth"], path, issues);
+  exactKeys(value, ["fillColor", "opacity", "strokeColor", "strokeWidth"], path, issues, ["dash"]);
+  if (value.dash !== undefined) {
+    if (!Array.isArray(value.dash) || value.dash.length > 32)
+      issues.push({ path: `${path}.dash`, message: "invalid dash pattern" });
+    else
+      value.dash.forEach((value, index) =>
+        positiveCoordinate(value, `${path}.dash[${index}]`, issues),
+      );
+  }
   stringValue(value.strokeColor, `${path}.strokeColor`, issues);
-  positiveCoordinate(value.strokeWidth, `${path}.strokeWidth`, issues);
+  if (kind === "line" || kind === "arrow" || kind === "table") {
+    positiveCoordinate(value.strokeWidth, `${path}.strokeWidth`, issues);
+  } else {
+    coordinate(value.strokeWidth, `${path}.strokeWidth`, issues);
+    if (typeof value.strokeWidth === "number" && value.strokeWidth < 0)
+      issues.push({ path: `${path}.strokeWidth`, message: "must not be negative" });
+  }
   if (value.fillColor !== null) stringValue(value.fillColor, `${path}.fillColor`, issues);
   unitStyleNumber(value.opacity, `${path}.opacity`, issues);
 }

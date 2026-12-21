@@ -1,3 +1,4 @@
+import { isPointShape, pointShapeHandles, rebuildPointShape } from "./path-geometry.js";
 import { countCanvasWork } from "./canvas-measurement.js";
 import {
   BOARD_SCALE_MAX,
@@ -529,7 +530,13 @@ export function resizeElement(
     if (isBoxShape(element)) {
       const rotation = shapeRotation(element.geometry);
       if (rotation === 0) {
-        return { ...element, position, geometry: { ...element.geometry, width, height } };
+        return boxShapeFromCenter(
+          element,
+          { x: position[0] + width / 2, y: position[1] + height / 2 },
+          width,
+          height,
+          0,
+        );
       }
       // Rotated boxes scale their own frame by the change in their axis-aligned bounds.
       return boxShapeFromCenter(
@@ -547,6 +554,20 @@ export function resizeElement(
         canonicalCoordinate((element.position[0] + point[0] - current.x) * scaleX),
         canonicalCoordinate((element.position[1] + point[1] - current.y) * scaleY),
       ] as const;
+    if (isPointShape(element)) {
+      const padding = element.style.strokeWidth / 2;
+      const sx =
+        Math.max(width - 2 * padding, 0.001) / Math.max(current.width - 2 * padding, 0.001);
+      const sy =
+        Math.max(height - 2 * padding, 0.001) / Math.max(current.height - 2 * padding, 0.001);
+      return rebuildPointShape(
+        element,
+        pointShapeHandles(element).map((point) => ({
+          x: bounds.x + padding + (point.x - current.x - padding) * sx,
+          y: bounds.y + padding + (point.y - current.y - padding) * sy,
+        })),
+      );
+    }
     const geometry = element.geometry;
     if (geometry.kind !== "line" && geometry.kind !== "arrow" && geometry.kind !== "triangle") {
       return element;

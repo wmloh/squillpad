@@ -21,6 +21,8 @@ import {
   isCurvedArrow,
   arrowCurve,
   shapeOutline,
+  pathMarkerOutlines,
+  pointShapeSvgPath,
   elementsByZ,
   textBoxGroupBounds,
   type BoardCanvasRecord,
@@ -35,6 +37,7 @@ import {
   tagElementSize,
 } from "@squillpad/core-model";
 
+import { nativeLabelFrame, nativeLabelHtml, fitNativeLabel } from "./native-shape-rendering";
 import { renderInkPath } from "./ink-engine";
 import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import { CanvasOperationError, failAs } from "./canvas-operation-failure";
@@ -496,6 +499,44 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
   const y = bounds.y - region.y;
   const style = element.style;
   const geometry = element.geometry;
+  const dash = style.dash?.length ? ` stroke-dasharray="${style.dash.join(" ")}"` : "";
+  if (geometry.kind === "polygon" || geometry.kind === "path") {
+    const pointShape = { ...element, geometry };
+    const fill =
+      geometry.kind === "path" && !geometry.closed ? "none" : (style.fillColor ?? "none");
+    const markers = pathMarkerOutlines(pointShape)
+      .map(
+        (points) =>
+          `<polygon points="${points.map((p) => `${numberValue(p.x - region.x)},${numberValue(p.y - region.y)}`).join(" ")}" fill="${xmlAttribute(style.strokeColor)}"/>`,
+      )
+      .join("");
+    return `<g opacity="${style.opacity}"><path d="${pointShapeSvgPath(pointShape, region)}" fill="${xmlAttribute(fill)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${style.strokeWidth}"${dash} stroke-linejoin="round" stroke-linecap="round"/>${markers}</g>`;
+  }
+  if (geometry.kind === "label") {
+    const frame = nativeLabelFrame(geometry, element.position, bounds);
+    const { text } = geometry;
+    const layout = frame.bounds;
+    const html = nativeLabelHtml(text.source);
+    const contentStyle = `width:100%;flex-shrink:0;font-family:sans-serif;color:${text.color};text-align:${text.alignment};line-height:1.25;white-space:${text.wrap ? "pre-wrap" : "pre"};overflow-wrap:${text.wrap ? "anywhere" : "normal"}`;
+    let fontSize = text.fontSize;
+    let overflow = false;
+    if (typeof document !== "undefined" && document.body) {
+      const measurement = document.createElement("div");
+      measurement.style.cssText = `${contentStyle};position:fixed;visibility:hidden;width:${layout.width}px;left:-100000px;top:0`;
+      measurement.innerHTML = html;
+      document.body.append(measurement);
+      try {
+        overflow = fitNativeLabel(measurement, text, layout.width, layout.height);
+        fontSize = Number.parseFloat(measurement.style.fontSize);
+      } finally {
+        measurement.remove();
+      }
+    }
+    const rotate = frame.rotation
+      ? ` transform="rotate(${frame.rotation} ${frame.center.x} ${frame.center.y})"`
+      : "";
+    return `<g transform="translate(${x} ${y})" opacity="${style.opacity}"><g${rotate}><foreignObject x="${layout.x}" y="${layout.y}" width="${layout.width}" height="${layout.height}"><div xmlns="${XHTML_NAMESPACE}" style="width:100%;height:100%;display:flex;flex-direction:column;justify-content:${overflow ? "start" : "center"};overflow:hidden"><div style="${contentStyle};font-size:${fontSize}px">${normalizeForeignObjectHtml(html)}</div></div></foreignObject>${overflow ? `<text x="${layout.x + layout.width}" y="${layout.y + layout.height}" text-anchor="end" font-size="${Math.min(text.fontSize, 14)}" fill="${text.color}">…</text>` : ""}</g></g>`;
+  }
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const marker =
       geometry.kind === "arrow"
@@ -505,9 +546,9 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
       const { start, control, end } = arrowCurve(element);
       const point = (value: { x: number; y: number }) =>
         `${numberValue(value.x - bounds.x)} ${numberValue(value.y - bounds.y)}`;
-      return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<path d="M ${point(start)} Q ${point(control)} ${point(end)}" fill="none" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" stroke-linecap="round" opacity="${numberValue(style.opacity)}" marker-end="url(#export-arrow-${element.id})"/></g>`;
+      return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<path d="M ${point(start)} Q ${point(control)} ${point(end)}" fill="none" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}"${dash} stroke-linecap="round" opacity="${numberValue(style.opacity)}" marker-end="url(#export-arrow-${element.id})"/></g>`;
     }
-    return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
+    return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}"${dash} opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
   }
   const fill = style.fillColor === null ? "none" : xmlAttribute(style.fillColor);
   if (geometry.kind === "table") {
@@ -519,9 +560,9 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
           : `<line x1="${numberValue(part.x1)}" y1="${numberValue(part.y1)}" x2="${numberValue(part.x2)}" y2="${numberValue(part.y2)}"/>`,
       )
       .join("");
-    return `<g stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}">${parts}</g>`;
+    return `<g stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}"${dash} opacity="${numberValue(style.opacity)}">${parts}</g>`;
   }
-  const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"`;
+  const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${dash}`;
   if (geometry.kind === "triangle") {
     const points = shapeOutline(element)
       .map((point) => `${numberValue(point.x - region.x)},${numberValue(point.y - region.y)}`)
@@ -536,7 +577,7 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
       ? ""
       : ` transform="rotate(${numberValue(rotation)} ${numberValue(left + geometry.width / 2)} ${numberValue(top + geometry.height / 2)})"`;
   if (geometry.kind === "rectangle") {
-    return `<rect x="${numberValue(left + style.strokeWidth / 2)}" y="${numberValue(top + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}"${transform} ${paint}/>`;
+    return `<rect x="${numberValue(left + style.strokeWidth / 2)}" y="${numberValue(top + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}"${geometry.radius === undefined ? "" : ` rx="${numberValue(geometry.radius)}"`}${transform} ${paint}/>`;
   }
   return `<ellipse cx="${numberValue(left + geometry.width / 2)}" cy="${numberValue(top + geometry.height / 2)}" rx="${numberValue(Math.max(0, geometry.width - style.strokeWidth) / 2)}" ry="${numberValue(Math.max(0, geometry.height - style.strokeWidth) / 2)}"${transform} ${paint}/>`;
 }

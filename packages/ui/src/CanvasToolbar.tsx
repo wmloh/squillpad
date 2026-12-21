@@ -360,7 +360,11 @@ export function CanvasToolbar({
     };
   }, [fullscreen, toolbarHeight, shapeOpacityMenuRef, onPositionShapeMenu]);
   const fillableShapes = selectedShapes.filter(
-    (shape) => shape.geometry.kind !== "line" && shape.geometry.kind !== "arrow",
+    (shape) =>
+      shape.geometry.kind !== "line" &&
+      shape.geometry.kind !== "arrow" &&
+      shape.geometry.kind !== "label" &&
+      !(shape.geometry.kind === "path" && !shape.geometry.closed),
   );
   const showFill =
     selectedShapes.length > 0

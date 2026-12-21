@@ -5,6 +5,8 @@ import {
   elementBounds,
   isLockedElement,
   isTableShape,
+  pathMarkerOutlines,
+  isPointShape,
   shapeOutline,
   tableLayout,
   tableMinimumSize,
@@ -275,9 +277,19 @@ export function updateSelectedShapeStyle(
 ): readonly CanvasElement[] {
   return elements.map((element) => {
     // Tables have their own controls; see updateSelectedTableStyle.
-    if (element.kind !== "shape" || !ids.has(element.id) || isTableShape(element)) return element;
+    if (
+      element.kind !== "shape" ||
+      !ids.has(element.id) ||
+      isTableShape(element) ||
+      element.geometry.kind === "label"
+    )
+      return element;
     const applicablePatch = { ...patch };
-    if (element.geometry.kind === "line" || element.geometry.kind === "arrow") {
+    if (
+      element.geometry.kind === "line" ||
+      element.geometry.kind === "arrow" ||
+      (element.geometry.kind === "path" && !element.geometry.closed)
+    ) {
       delete applicablePatch.fillColor;
     }
     if (Object.keys(applicablePatch).length === 0) return element;
@@ -382,11 +394,17 @@ export function elementContainsSelectionPoint(
     );
   }
   if (element.kind === "shape") {
+    if (element.geometry.kind === "label") return pointInPolygon(point, shapeOutline(element));
     const paths = selectionShapePaths(element);
-    return paths.some((path, index) =>
-      index === 1
-        ? pointInPolygon(point, path) || pointNearPath(point, path, tolerance)
-        : pointNearPath(point, path, tolerance + element.style.strokeWidth / 2),
+    return (
+      (isPointShape(element) &&
+        element.style.fillColor !== null &&
+        shapeContainsPoint(element, point)) ||
+      paths.some((path, index) =>
+        index > 0
+          ? pointInPolygon(point, path) || pointNearPath(point, path, tolerance)
+          : pointNearPath(point, path, tolerance + element.style.strokeWidth / 2),
+      )
     );
   }
   const bounds = elementBounds(element);
@@ -544,15 +562,21 @@ function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]
         ))
     );
   }
+  if (
+    ((isPointShape(element) && element.style.fillColor !== null) ||
+      element.geometry.kind === "label") &&
+    polygon.some((point) => shapeContainsPoint(element, point))
+  )
+    return true;
   return selectionShapePaths(element).some(
     (path, index) =>
       strokeTouchesPolygon(path, polygon) ||
       strokeIntersectsPath(
         path,
         closePath(polygon),
-        index === 1 ? 0 : element.style.strokeWidth / 2,
+        index > 0 ? 0 : element.style.strokeWidth / 2,
       ) ||
-      (index === 1 && polygon.some((point) => pointInPolygon(point, path))),
+      (index > 0 && polygon.some((point) => pointInPolygon(point, path))),
   );
 }
 
@@ -639,6 +663,13 @@ function tableFillRegions(element: TableShapeRecord): readonly (readonly Point[]
 
 function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Point[])[] {
   const { geometry, style } = element;
+  if (isPointShape(element)) {
+    const outline = shapeOutline(element);
+    return [
+      geometry.kind === "path" && !geometry.closed ? outline : closePath(outline),
+      ...pathMarkerOutlines(element).map(closePath),
+    ];
+  }
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const shaft = shapePath(element);
     if (geometry.kind === "line") return [shaft];
@@ -669,6 +700,21 @@ function shapeIntersectsPath(
   path: readonly Point[],
   radius: number,
 ): boolean {
+  if (isPointShape(element)) {
+    return (
+      selectionShapePaths(element).some(
+        (points, index) =>
+          strokeIntersectsPath(points, path, radius + element.style.strokeWidth / 2) ||
+          (index > 0 && path.some((p) => pointInPolygon(p, points))),
+      ) ||
+      (element.style.fillColor !== null && path.some((point) => shapeContainsPoint(element, point)))
+    );
+  }
+  if (element.geometry.kind === "label")
+    return (
+      path.some((point) => shapeContainsPoint(element, point)) ||
+      strokeIntersectsPath(closePath(shapeOutline(element)), path, radius)
+    );
   const points = shapePath(element);
   const strokeRadius = radius + element.style.strokeWidth / 2;
   if (element.geometry.kind === "line" || element.geometry.kind === "arrow") {
@@ -687,7 +733,12 @@ function shapePath(element: ShapeCanvasRecord): readonly Point[] {
 
 function shapeContainsPoint(element: ShapeCanvasRecord, point: Point): boolean {
   const kind = element.geometry.kind;
-  return kind !== "line" && kind !== "arrow" && pointInPolygon(point, shapeOutline(element));
+  return (
+    kind !== "line" &&
+    kind !== "arrow" &&
+    !(element.geometry.kind === "path" && !element.geometry.closed) &&
+    pointInPolygon(point, shapeOutline(element))
+  );
 }
 
 function survivingFragments(
