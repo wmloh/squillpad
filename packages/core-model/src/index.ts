@@ -46,3 +46,8 @@ export const CORE_MODEL_VERSION = 2;
 export * from "./canvas-measurement.js";
 
 export * from "./todo.js";
+export * from "./diagram-model.js";
+export * from "./diagram-validation.js";
+export * from "./diagram-commands.js";
+export * from "./diagram-history.js";
+export * from "./diagram-projection.js";
