@@ -23,6 +23,11 @@ function nativeRecord(part: NativeDiagramPart, key: string): ShapeCanvasRecord {
   return { kind: "shape", id: key, z: 0, ...part };
 }
 
+/** Reverse perceptual lightness while preserving hue and chroma. */
+function previewColor(color: string): string {
+  return `light-dark(${color}, oklch(from ${color} clamp(0.24, calc(1.12 - l * 0.88), 0.94) c h))`;
+}
+
 /** The editor draws the same native parts the notebook stores and exports. */
 function NativePart({ record }: { readonly record: ShapeCanvasRecord }) {
   const geometry = record.geometry;
@@ -31,13 +36,34 @@ function NativePart({ record }: { readonly record: ShapeCanvasRecord }) {
     return (
       <g pointerEvents="none">
         <NativeLabelGraphic
-          element={{ ...record, geometry }}
+          element={{
+            ...record,
+            geometry: {
+              ...geometry,
+              text: { ...geometry.text, color: previewColor(geometry.text.color) },
+            },
+          }}
           origin={{ x: 0, y: 0, width, height }}
         />
       </g>
     );
   }
-  return <NativePathGraphic element={record as PointShapeRecord} origin={origin} />;
+  const style = record.style;
+  return (
+    <NativePathGraphic
+      element={
+        {
+          ...record,
+          style: {
+            ...style,
+            strokeColor: previewColor(style.strokeColor),
+            fillColor: style.fillColor === null ? null : previewColor(style.fillColor),
+          },
+        } as PointShapeRecord
+      }
+      origin={origin}
+    />
+  );
 }
 
 function exteriorBounds(

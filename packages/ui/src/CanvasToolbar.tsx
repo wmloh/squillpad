@@ -29,7 +29,7 @@ import {
 
 import { LockIcon, ToolIcon } from "./ToolIcon";
 import { DiagramMenu } from "./diagram/DiagramMenu";
-import type { DiagramEditorServices } from "./diagram/diagram-editor-services";
+import type { DiagramEditorServices, DiagramEditTarget } from "./diagram/diagram-editor-services";
 import {
   BoardToolIcon,
   EraserToolIcon,
@@ -126,6 +126,10 @@ const TOOLBAR_DENSITIES = ["full", "compact", "minimal"] as const;
 
 export interface CanvasToolbarProps {
   readonly diagrams?: DiagramEditorServices | undefined;
+  readonly onOpenDiagram: (
+    target: DiagramEditTarget | undefined,
+    trigger: () => HTMLElement | null,
+  ) => void;
   readonly fullscreen: boolean;
   readonly readOnly: boolean;
   readonly allowLaserPointer: boolean;
@@ -240,6 +244,7 @@ export interface CanvasToolbarProps {
 
 export function CanvasToolbar({
   diagrams,
+  onOpenDiagram,
   fullscreen,
   readOnly,
   allowLaserPointer,
@@ -649,6 +654,7 @@ export function CanvasToolbar({
           <DiagramMenu
             key={diagrams.scope}
             services={diagrams}
+            onOpen={onOpenDiagram}
             readOnly={readOnly}
             fullscreen={fullscreen}
             position={onPositionMiscellaneousMenu}

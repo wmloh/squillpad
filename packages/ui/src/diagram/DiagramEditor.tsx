@@ -332,7 +332,14 @@ export function DiagramEditor({
         </div>
       )}
       {reservationStatus && (
-        <div className="diagram-editor-notice" role="status">
+        <div
+          className={
+            reservationStatus === "Diagram reserved for editing"
+              ? "visually-hidden"
+              : "diagram-editor-notice"
+          }
+          role="status"
+        >
           {reservationStatus}
         </div>
       )}

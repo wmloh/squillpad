@@ -253,10 +253,12 @@ import {
 import { canUseCanvasTool, toolForCommand, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { useShortcutBindings } from "./keyboard-shortcut-context";
 import { CanvasToolbar } from "./CanvasToolbar";
+import { DiagramEditor } from "./diagram/DiagramEditor";
 import type {
   DiagramDraft,
   DiagramCanvasState,
   DiagramEditorServices,
+  DiagramEditTarget,
 } from "./diagram/diagram-editor-services";
 import {
   copyLayerName,
@@ -927,6 +929,13 @@ function SpatialCanvasImpl(
   const openCanvasDiagramReservation = useCallback<
     NonNullable<DiagramEditorServices["openReservation"]>
   >((target, onStatus) => editingReservationRef.current(target, onStatus), []);
+  const [diagramSession, setDiagramSession] = useState<{
+    scope: string;
+    target: DiagramEditTarget | undefined;
+    trigger: () => HTMLElement | null;
+    open: boolean;
+  }>();
+  useEffect(() => setDiagramSession(undefined), [diagrams?.scope]);
   const [diagramPlacement, setDiagramPlacement] = useState<CanvasStamp>();
   const [diagramPlacing, setDiagramPlacing] = useState(false);
   const diagramPlacementPoint = useRef<Point | undefined>(undefined);
@@ -1003,6 +1012,8 @@ function SpatialCanvasImpl(
     CanvasContextMenuState & {
       readonly key: number;
       readonly selectionHit?: boolean;
+      readonly diagramGroupId?: string;
+      readonly diagramMemberId?: string;
     }
   >();
   const [undoRipples, setUndoRipples] = useState<
@@ -5680,12 +5691,22 @@ function SpatialCanvasImpl(
       anchor = { x: size.width / 2, y: size.height / 2 };
     }
     const world = viewportToWorld(anchor, cameraRef.current);
-    const hit = tool === "select" ? selectionElementAt(world) : undefined;
+    const hit = selectionElementAt(world);
+    const diagramHit =
+      diagrams &&
+      !diagramPlacement &&
+      hit &&
+      isNativeDiagramMember(hit) &&
+      !isLockedElement(hit) &&
+      !view.layerOf(hit).locked
+        ? hit
+        : undefined;
     setContextMenu({
       anchor,
       world,
       key: event.timeStamp,
-      selectionHit: hit !== undefined && effectiveSelectedIds.has(hit.id),
+      selectionHit: tool === "select" && hit !== undefined && effectiveSelectedIds.has(hit.id),
+      ...(diagramHit ? { diagramGroupId: diagramHit.groupId, diagramMemberId: diagramHit.id } : {}),
     });
   };
   const editableSourceTagId = (() => {
@@ -5849,14 +5870,92 @@ function SpatialCanvasImpl(
     resizeDragRef.current === undefined &&
     shapeEditDragRef.current === undefined &&
     (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
+  const diagramServices = diagrams && {
+    ...diagrams,
+    hasNativeDiagramSelection,
+    ...(selectedDiagram ? { selectedDiagram, detach: detachDiagramSelection } : {}),
+    ...(diagrams.mutateCanvas
+      ? { stageInsert: stageDiagram, placementActive: diagramPlacement !== undefined }
+      : {}),
+    ...(diagrams.openReservation ? { openReservation: openCanvasDiagramReservation } : {}),
+  };
+  function openDiagram(target: DiagramEditTarget | undefined, trigger: () => HTMLElement | null) {
+    if (!diagrams || diagramPlacement || (readOnly && !diagrams.allowOfflineDrafts)) return;
+    setDiagramSession({ scope: diagrams.scope, target, trigger, open: true });
+  }
+  const diagramMenuItems: readonly CanvasContextMenuItem[] = contextMenu?.diagramGroupId
+    ? [
+        {
+          id: "edit-diagram",
+          label: "Edit diagram…",
+          title: "Open this diagram in the diagram editor",
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <rect x="2" y="3" width="8" height="6" rx="1" />
+              <rect x="14" y="15" width="8" height="6" rx="1" />
+              <path d="M6 9v9h8" />
+            </svg>
+          ),
+          select: () => {
+            try {
+              const diagram = reconstructNativeDiagram(
+                elementsRef.current.filter(
+                  (record) => record.groupId === contextMenu.diagramGroupId,
+                ),
+              );
+              if (
+                diagram.locked ||
+                diagram.members.some(
+                  (member) => view.layerOf(member).locked || !view.layerOf(member).visible,
+                )
+              )
+                return;
+              setSelectedTextGroupId(undefined);
+              setSelectedIds(new Set(diagram.members.map(({ id }) => id)));
+              setTool("select");
+              openDiagram(
+                {
+                  id: contextMenu.diagramGroupId!,
+                  revision: diagram.revision,
+                  document: diagram.document,
+                },
+                () =>
+                  surfaceRef.current?.querySelector<HTMLElement>(
+                    `[data-canvas-element-id="${CSS.escape(contextMenu.diagramMemberId!)}"]`,
+                  ) ?? surfaceRef.current,
+              );
+            } catch {
+              // A diagram may have changed or disappeared while the context menu was open.
+            }
+          },
+        },
+      ]
+    : [];
   const contextMenuOverlay = contextMenu !== undefined && (
     <CanvasContextMenu
       key={contextMenu.key}
       menu={contextMenu}
       surfaceSize={effectiveViewportSize}
       zIndex={laserZIndex + 3}
-      label={contextMenu.selectionHit ? "Selected canvas elements" : "Add to canvas"}
-      items={contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)}
+      label={
+        contextMenu.diagramGroupId
+          ? "Diagram commands"
+          : contextMenu.selectionHit
+            ? "Selected canvas elements"
+            : "Add to canvas"
+      }
+      items={[
+        ...diagramMenuItems,
+        ...(contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)),
+      ]}
       onClosed={() =>
         setContextMenu((current) => (current?.key === contextMenu.key ? undefined : current))
       }
@@ -5908,19 +6007,8 @@ function SpatialCanvasImpl(
       {!presentationOnly && (
         <CanvasToolbar
           fullscreen={fullscreen}
-          diagrams={
-            diagrams && {
-              ...diagrams,
-              hasNativeDiagramSelection,
-              ...(selectedDiagram ? { selectedDiagram, detach: detachDiagramSelection } : {}),
-              ...(diagrams.mutateCanvas
-                ? { stageInsert: stageDiagram, placementActive: diagramPlacement !== undefined }
-                : {}),
-              ...(diagrams.openReservation
-                ? { openReservation: openCanvasDiagramReservation }
-                : {}),
-            }
-          }
+          diagrams={diagramServices}
+          onOpenDiagram={openDiagram}
           readOnly={readOnly}
           allowLaserPointer={allowLaserPointer}
           toolbarHeight={effectiveToolbarHeight}
@@ -6603,6 +6691,17 @@ function SpatialCanvasImpl(
   return (
     <TagReferenceContext.Provider value={tagReferences}>
       {frame}
+      {diagramSession && diagramServices && diagramSession.scope === diagramServices.scope && (
+        <DiagramEditor
+          open={diagramSession.open}
+          services={diagramServices}
+          target={diagramSession.target}
+          readOnly={readOnly}
+          trigger={diagramSession.trigger}
+          onClose={() => setDiagramSession((session) => session && { ...session, open: false })}
+          onClosed={() => setDiagramSession(undefined)}
+        />
+      )}
       <ConfirmationDialog
         open={recording.leaveRequest !== undefined}
         title="Discard unfinished ink recording?"

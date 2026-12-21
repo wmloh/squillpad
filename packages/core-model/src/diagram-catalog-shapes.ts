@@ -674,9 +674,9 @@ function operator(
     keywords: ["operator", "symbol", ...keywords],
     size: [32, 32],
     label: symbol,
-    fontScale: 1.2,
-    // A single glyph needs no text inset to fit a small circle at its minimum size.
-    labelPadding: 1,
+    fontScale: 1,
+    // Single-glyph operators use the full inscribed label region.
+    labelPadding: 0,
     fill: (palette) => palette.operator,
     geometry: (w, h) => ({ kind: "ellipse", width: w, height: h }),
   });
@@ -732,6 +732,7 @@ export const OPERATOR_PRESETS: readonly DiagramCatalogEntry[] = [
     size: [56, 32],
     label: "Split",
     fontScale: 0.85,
+    labelPadding: 1,
     fill: (palette) => palette.operator,
     geometry: (w, h) => diagramRectangle(w, h, 6),
   }),

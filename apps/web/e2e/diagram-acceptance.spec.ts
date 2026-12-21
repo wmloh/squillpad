@@ -135,7 +135,7 @@ test("QHD: encoder-decoder nested label edit, module reuse, export and synchroni
     const editor = await editDiagram(page, records[0]!.id);
     const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
     const button = (name: string) => editor.getByRole("button", { name, exact: true });
-    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
     await button("Fit").click();
     await select(page, surface, fixture.ids.model!);
     await button("Enter group").click();
@@ -184,7 +184,9 @@ test("QHD: encoder-decoder nested label edit, module reuse, export and synchroni
     await expect(pageElements(page)).toHaveCount(stored.canvas.length);
     expect(groupOf(stored, groupId).document).toEqual(saved);
     const reopened = await editDiagram(page, records[0]!.id);
-    await expect(reopened.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(
+      reopened.getByText("Diagram reserved for editing", { exact: true }),
+    ).toBeAttached();
     await expect(reopened.locator(".diagram-editor-surface .katex").first()).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(reopened).toHaveCount(0);
@@ -368,7 +370,7 @@ test("QHD: experts duplicate with remapped IDs, then copy, undo and paste onto a
     });
     const member = (await canonicalPage(page)).canvas.find((record) => record.groupId === pasted)!;
     const copy = await editDiagram(page, member.id);
-    await expect(copy.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(copy.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
     await expect(copy.locator(".diagram-object-list button")).toHaveCount(count + 2);
     await page.keyboard.press("Escape");
   } finally {
@@ -463,7 +465,7 @@ test("FHD: flowchart arrangement survives reload as a draft, then moves and deta
     // The reloaded tab is a new owner, so the old tab's lease must expire before Apply; the
     // recovered draft stays editable meanwhile and the editor reacquires the reservation.
     await expect(editor.getByText(/reserved by Host\. Retry/).first()).toBeVisible();
-    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible({
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached({
       timeout: 45_000,
     });
     const saved = await applyAndSave(
@@ -541,7 +543,7 @@ test("QHD: a reserved diagram blocks another tab's group edits but allows copyin
     await other.goto(page.url());
     await expect(pageElements(other)).toHaveCount(records.length);
     const editor = await editDiagram(page, records[0]!.id);
-    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
 
     await other.getByRole("button", { name: "Select", exact: true }).click();
     await selectMember(other, records[0]!.id);

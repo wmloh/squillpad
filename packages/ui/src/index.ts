@@ -1,3 +1,4 @@
+export { ScrollFrame, type ScrollFrameProps } from "./ScrollFrame";
 export type {
   DiagramDraft,
   DiagramDraftStore,

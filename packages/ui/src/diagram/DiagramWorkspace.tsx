@@ -34,6 +34,7 @@ import type { DiagramModuleLibrary } from "./diagram-editor-services";
 import { randomId } from "../random-id";
 import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
 
+import { ScrollFrame } from "../ScrollFrame";
 import { DiagramInspector } from "./DiagramInspector";
 import { useConnections, Trace } from "./DiagramConnections";
 import { insertion } from "./diagram-connections";
@@ -110,6 +111,9 @@ export function DiagramWorkspace({
   const [selection, setSelection] = useState<readonly string[]>([]);
   const [camera, setCamera] = useState(initialCamera);
   const [grid, setGrid] = useState(true);
+  const [darkPreview, setDarkPreview] = useState(
+    () => globalThis.document.documentElement.dataset.theme === "dark",
+  );
   const [size, setSize] = useState({ width: 1, height: 1 });
   const [panning, setPanning] = useState(false);
   const surfaceRef = useRef<SVGSVGElement>(null);
@@ -628,7 +632,11 @@ export function DiagramWorkspace({
   }
 
   return (
-    <div className="diagram-workspace" onKeyDown={keyDown}>
+    <div
+      className="diagram-workspace"
+      data-preview-theme={darkPreview ? "dark" : "light"}
+      onKeyDown={keyDown}
+    >
       <div className="diagram-toolbar" role="toolbar" aria-label="Diagram tools">
         <div className="diagram-tool-group">
           <button
@@ -744,6 +752,14 @@ export function DiagramWorkspace({
           ))}
         </div>
         <div className="diagram-tool-group diagram-zoom-tools">
+          <button
+            type="button"
+            aria-pressed={darkPreview}
+            onClick={() => setDarkPreview(!darkPreview)}
+            title="Switch the diagram and module previews between light and dark backgrounds"
+          >
+            Dark view
+          </button>
           <button type="button" aria-pressed={grid} onClick={() => setGrid(!grid)}>
             Grid
           </button>
@@ -1064,48 +1080,50 @@ export function DiagramWorkspace({
           </div>
         </div>
         {inspectorOpen && (
-          <aside className="diagram-inspector" aria-label="Diagram inspector">
-            <h3>Inspector</h3>
-            {selected.length === 0 ? (
-              <p>Select an object to inspect its properties.</p>
-            ) : (
-              <div className="diagram-properties">
-                <h4>
-                  {selected.length === 1
-                    ? itemName(selected[0]!)
-                    : `${selected.length} objects selected`}
-                </h4>
-                <DiagramInspector
-                  key={selectedIds.join(",")}
-                  document={document}
-                  selected={selected}
-                  bounds={drawing.boundsByRoot}
-                  world={world}
-                  suggest={connections.suggest}
-                  suggestion={connections.suggestion}
-                  commit={commit}
-                  select={setSelection}
-                  enter={enter}
-                  disabled={disabled}
-                />
+          <ScrollFrame className="diagram-inspector-frame" scrollbar>
+            <aside className="diagram-inspector" aria-label="Diagram inspector">
+              <h3>Inspector</h3>
+              {selected.length === 0 ? (
+                <p>Select an object to inspect its properties.</p>
+              ) : (
+                <div className="diagram-properties">
+                  <h4>
+                    {selected.length === 1
+                      ? itemName(selected[0]!)
+                      : `${selected.length} objects selected`}
+                  </h4>
+                  <DiagramInspector
+                    key={selectedIds.join(",")}
+                    document={document}
+                    selected={selected}
+                    bounds={drawing.boundsByRoot}
+                    world={world}
+                    suggest={connections.suggest}
+                    suggestion={connections.suggestion}
+                    commit={commit}
+                    select={setSelection}
+                    enter={enter}
+                    disabled={disabled}
+                  />
+                </div>
+              )}
+              <h4>Objects</h4>
+              <div className="diagram-object-list">
+                {roots.map((item, index) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    aria-pressed={selectedIds.includes(item.id)}
+                    onClick={(event) =>
+                      select(item.id, event.shiftKey || event.ctrlKey || event.metaKey)
+                    }
+                  >
+                    {itemName(item)} <small>#{index + 1}</small>
+                  </button>
+                ))}
               </div>
-            )}
-            <h4>Objects</h4>
-            <div className="diagram-object-list">
-              {roots.map((item, index) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  aria-pressed={selectedIds.includes(item.id)}
-                  onClick={(event) =>
-                    select(item.id, event.shiftKey || event.ctrlKey || event.metaKey)
-                  }
-                >
-                  {itemName(item)} <small>#{index + 1}</small>
-                </button>
-              ))}
-            </div>
-          </aside>
+            </aside>
+          </ScrollFrame>
         )}
       </div>
     </div>

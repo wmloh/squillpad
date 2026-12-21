@@ -169,10 +169,15 @@
   flex: 0 0 17rem;
   border-inline-end: 1px solid var(--app-border);
 }
-.diagram-inspector {
-  flex: 0 0 16rem;
+.diagram-inspector-frame {
+  flex: 0 0 19rem;
   border-inline-start: 1px solid var(--app-border);
+  background: var(--app-surface-muted);
+}
+.diagram-inspector {
+  display: block;
   overflow: auto;
+  padding-inline-end: 16px;
 }
 .diagram-library h3,
 .diagram-inspector h3 {
@@ -219,7 +224,8 @@
   display: block;
   width: 100%;
   height: 3.5rem;
-  background: #fff;
+  background: var(--diagram-preview-background);
+  color-scheme: var(--diagram-preview-scheme);
   border-radius: var(--ui-radius-action);
 }
 .diagram-preset-grid span {
@@ -245,13 +251,32 @@
   min-height: 0;
   flex-direction: column;
 }
-/* A light drawing background matches the explicit scientific preset colors and previews. */
+/* Preview colors are independent of the surrounding editor chrome. */
+.diagram-workspace {
+  --diagram-preview-scheme: light;
+  --diagram-preview-background: #fff;
+  --diagram-preview-grid: #d6ded9;
+  --diagram-preview-selection: #2f6b4f;
+  --diagram-preview-guide: #ad4283;
+  --diagram-preview-port: #3161ac;
+  --diagram-preview-warning: #b95025;
+}
+.diagram-workspace[data-preview-theme="dark"] {
+  --diagram-preview-scheme: dark;
+  --diagram-preview-background: #121619;
+  --diagram-preview-grid: #454d51;
+  --diagram-preview-selection: #81d6ae;
+  --diagram-preview-guide: #eb91c8;
+  --diagram-preview-port: #8fbaff;
+  --diagram-preview-warning: #f5ac80;
+}
 .diagram-editor-surface {
   width: 100%;
   flex: 1;
   min-height: 0;
   display: block;
-  background: #fff;
+  background: var(--diagram-preview-background);
+  color-scheme: var(--diagram-preview-scheme);
   touch-action: none;
   user-select: none;
 }
@@ -268,11 +293,11 @@
   cursor: pointer;
 }
 .diagram-grid-dot {
-  fill: #d6ded9;
+  fill: var(--diagram-preview-grid);
 }
 .diagram-selection-outline {
   fill: none;
-  stroke: #2f6b4f;
+  stroke: var(--diagram-preview-selection);
   stroke-width: 1.5px;
   stroke-dasharray: 4 3;
 }
@@ -330,10 +355,6 @@
   }
 }
 
-.diagram-editor-dialog .diagram-inspector {
-  flex-basis: 19rem;
-  scrollbar-gutter: stable;
-}
 .diagram-properties fieldset {
   padding: 0;
   margin: 0;
@@ -385,9 +406,9 @@
 .diagram-sketch,
 .diagram-port,
 .diagram-guide {
-  stroke: #22684d;
+  stroke: var(--diagram-preview-selection);
   stroke-width: 1.5;
-  fill: white;
+  fill: var(--diagram-preview-background);
   vector-effect: non-scaling-stroke;
 }
 .diagram-sketch,
@@ -397,7 +418,7 @@
   pointer-events: none;
 }
 .diagram-guide {
-  stroke: #ad4283;
+  stroke: var(--diagram-preview-guide);
   stroke-dasharray: 5 3;
 }
 .diagram-handles circle {
@@ -407,12 +428,12 @@
   cursor: nwse-resize;
 }
 .diagram-port {
-  stroke: #3161ac;
-  fill: white;
+  stroke: var(--diagram-preview-port);
+  fill: var(--diagram-preview-background);
 }
 
 .diagram-editor-surface [data-label-overflow] {
-  outline: 1px dashed #b95025;
+  outline: 1px dashed var(--diagram-preview-warning);
 }
 .diagram-stage:has([data-label-overflow]) .diagram-stage-status::after {
   content: " · Label overflow — increase the space or reduce the font size";
@@ -429,14 +450,14 @@
 .diagram-port:hover,
 .diagram-handles [data-attachment="port"],
 .diagram-handles [data-attachment="perimeter"] {
-  fill: #3161ac;
+  fill: var(--diagram-preview-port);
 }
 .diagram-trace,
 .diagram-target {
   pointer-events: none;
   vector-effect: non-scaling-stroke;
   fill: none;
-  stroke: #3161ac;
+  stroke: var(--diagram-preview-port);
   stroke-width: 3;
 }
 .diagram-trace {
@@ -446,7 +467,7 @@
   stroke-dasharray: 3 2;
 }
 [data-target="junction"][data-marked="true"] .diagram-target {
-  fill: #3161ac;
+  fill: var(--diagram-preview-port);
 }
 
 .diagram-module-manager {

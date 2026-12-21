@@ -90,12 +90,12 @@ test("QHD: a live diagram reservation prevents racing Apply and recovers when re
     await editor.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(editor.getByRole("alert")).toContainText("reserved by Host");
     await seed.requestDiagram({ action: "release", groupId, token: lease.lease.token });
-    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
     await page.context().setOffline(true);
     await expect(editor.getByText(/Page offline\. Continue editing/)).toBeVisible();
     await addModule(page, "Rectangle");
     await page.context().setOffline(false);
-    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
     await editor.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(editor).toHaveCount(0);
     await expectSaved(page, (saved) => {
@@ -115,7 +115,7 @@ test("QHD: a live diagram reservation prevents racing Apply and recovers when re
       await expect(editor).toHaveAttribute("data-dialog-phase", "open");
     }
     await reopenDiagram();
-    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
     await addModule(page, "Rectangle");
     await closeDirty(page, "Keep draft");
     const current = reconstructNativeDiagram(
@@ -177,6 +177,14 @@ test("FHD: light editor menu, keyboard selection, local undo and discard", async
   await expect(editor.getByRole("button", { name: "Insert", exact: true })).toBeDisabled();
   await addModule(page, "Rectangle");
   await expect(editor.locator(".diagram-selection-outline")).toHaveCount(1);
+  const frame = editor.locator(".diagram-inspector-frame");
+  await expect(frame).toHaveAttribute("data-scrollable", "");
+  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
+  const rail = (await frame.locator(".scroll-frame__rail").boundingBox())!;
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
+  await expect(frame).toHaveAttribute("data-scrollbar-visible", "");
+  await page.mouse.move(400, 300);
+  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
   await testInfo.attach("light-editor", {
     body: await page.screenshot({ path: testInfo.outputPath("editor.png") }),
     contentType: "image/png",
@@ -235,6 +243,20 @@ test("QHD: dark editor restores a composite draft after interruption", async ({
   expect(count).toBeGreaterThan(1);
   await editor.getByRole("button", { name: "Fit", exact: true }).click();
   await expect(editor).toBeVisible();
+  const surface = editor.locator(".diagram-editor-surface");
+  const blueFill = surface.locator('path[fill*="#cfe3f7"]').first();
+  await expect(editor.getByRole("button", { name: "Dark view" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(surface).toHaveCSS("background-color", "rgb(18, 22, 25)");
+  const darkFill = await blueFill.evaluate((path) => getComputedStyle(path).fill);
+  await editor.getByRole("button", { name: "Dark view" }).click();
+  await expect(surface).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const lightFill = await blueFill.evaluate((path) => getComputedStyle(path).fill);
+  expect(darkFill).not.toBe(lightFill);
+  await editor.getByRole("button", { name: "Dark view" }).click();
+  await expect(blueFill).toHaveCSS("fill", darkFill);
   await testInfo.attach("dark-editor", {
     body: await page.screenshot({ path: testInfo.outputPath("editor.png") }),
     contentType: "image/png",
@@ -682,12 +704,10 @@ test("FHD: place native diagrams, reopen, undo and detach atomically", async ({ 
   await expect(pageElements(page)).toHaveCount(0);
   await page.keyboard.press("Control+Shift+z");
   await expect(pageElements(page)).toHaveCount(1);
-  await pageElements(page)
-    .last()
-    .click({ position: { x: 4, y: 4 } });
-  await page.getByLabel("Diagrams", { exact: true }).click();
-  await page.getByRole("button", { name: "Edit diagram…" }).click();
-  await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+  await pageElements(page).last().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit diagram…" }).click();
+  await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached();
+  await expect(editor.locator(".diagram-editor-notice")).toHaveCount(0);
   await addModule(page, "Rectangle");
   await editor.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(editor).toHaveCount(0);
@@ -788,4 +808,32 @@ test("UWQHD: fit a diagram on a bounded page and recover cancelled placement", a
       fitElementsInLayout(group.members, { size: { width: 794, height: 1123 } }) === group.members
     );
   });
+});
+
+test("FHD: operator previews and placed symbols fit", async ({ page }, info) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  await editor.getByRole("searchbox").fill("operator");
+  await expect(editor.locator(".diagram-preset-grid [data-label-overflow]")).toHaveCount(0);
+  await editor.getByRole("button", { name: "Dark view" }).click();
+  await expect(editor.locator(".diagram-preset-grid [data-label-overflow]")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("operator-library.png") });
+  for (const name of [
+    "Addition",
+    "Multiplication",
+    "Concatenate",
+    "Summation",
+    "Dot product",
+    "Activation",
+    "Split",
+  ]) {
+    await addModule(page, name);
+    await expect(
+      editor.getByRole("button", { name, exact: true }).locator("[data-label-overflow]"),
+    ).toHaveCount(0);
+    await expect(editor.locator(".diagram-editor-surface [data-label-overflow]")).toHaveCount(0);
+  }
+  await page.screenshot({ path: info.outputPath("operators.png") });
+  await closeDirty(page, "Discard draft");
 });

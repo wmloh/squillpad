@@ -388,6 +388,7 @@ export function CanvasElementLayer({
           <div
             key={element.id}
             data-canvas-element-id={element.id}
+            tabIndex={isNativeDiagramMember(element) ? -1 : undefined}
             data-locked={locked ? "true" : undefined}
             className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && shapeEditPoints(element).length > 0 ? "has-edit-points" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
             style={{

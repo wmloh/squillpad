@@ -65,7 +65,7 @@ function operator(
     geometry: { kind: "ellipse", width: OPERATOR, height: OPERATOR },
     style: diagramShapeStyle(context.palette, context.palette.operator),
     labels: {
-      inside: diagramLabel(symbol, context.palette, context.fontSize * 1.2, { padding: 1 }),
+      inside: diagramLabel(symbol, context.palette, context.fontSize, { padding: 0 }),
     },
   });
 }
