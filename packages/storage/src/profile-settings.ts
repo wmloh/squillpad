@@ -127,6 +127,9 @@ export class ProfileSettingsStore {
         ...(previous?.diagramLibraryStates === undefined
           ? {}
           : { diagramLibraryStates: previous.diagramLibraryStates }),
+        ...(previous?.diagramConnectorPreferences === undefined
+          ? {}
+          : { diagramConnectorPreferences: previous.diagramConnectorPreferences }),
         ...preferences,
         ...(previous?.todo === undefined ? {} : { todo: previous.todo }),
       });
@@ -398,6 +401,9 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       shape: clonePalette(settings.drawingPalettes.shape),
     },
     ...optionalFavorites(settings.favoritePageIds),
+    ...(settings.diagramConnectorPreferences === undefined
+      ? {}
+      : { diagramConnectorPreferences: structuredClone(settings.diagramConnectorPreferences) }),
     ...(settings.diagramLibraryStates === undefined
       ? {}
       : { diagramLibraryStates: structuredClone(settings.diagramLibraryStates) }),

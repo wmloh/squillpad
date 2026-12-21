@@ -4,6 +4,7 @@ import {
   createDiagramAnchorResolver,
   diagramDistance,
   diagramFreeEndpoint,
+  diagramPolylineRoute,
   DiagramValidationError,
   diagramPathPoint,
   diagramSegmentPoints,
@@ -145,11 +146,138 @@ export interface Target {
   hit: PathHit | undefined;
 }
 
-export function attach(
+/** Snap to an axis or diagonal through a neighboring vertex, within a screen-space radius. */
+export function snapConnectorPoint(
+  point: CanonicalPoint,
+  neighbors: readonly CanonicalPoint[],
+  tolerance: number,
+): CanonicalPoint {
+  let best = point;
+  let distance = tolerance;
+  if (neighbors.length === 2) {
+    const [a, b] = neighbors as readonly [CanonicalPoint, CanonicalPoint];
+    for (const candidate of [
+      [a[0], b[1]],
+      [b[0], a[1]],
+    ] as CanonicalPoint[]) {
+      const offset = diagramDistance(point, candidate);
+      if (offset < distance) {
+        best = candidate;
+        distance = offset;
+      }
+    }
+    if (best !== point) return best;
+  }
+  for (const [x, y] of neighbors) {
+    const dx = point[0] - x,
+      dy = point[1] - y;
+    for (const candidate of [
+      [point[0], y],
+      [x, point[1]],
+      [x + (dx + dy) / 2, y + (dx + dy) / 2],
+      [x + (dx - dy) / 2, y - (dx - dy) / 2],
+    ] as CanonicalPoint[]) {
+      const offset = diagramDistance(point, candidate);
+      if (offset < distance) {
+        best = candidate;
+        distance = offset;
+      }
+    }
+  }
+  return best;
+}
+
+export function snapConnectionTarget(
   target: Target,
-  commands: DiagramCommand[],
-  marked: boolean,
-): DiagramEndpoint {
+  neighbors: readonly CanonicalPoint[],
+  tolerance: number,
+  edge: DiagramConnector,
+  resolver: Resolver,
+): Target {
+  if (target.hit || target.endpoint.kind === "port") return target;
+  const point = snapConnectorPoint(target.point, neighbors, tolerance);
+  if (point === target.point) return target;
+  if (target.endpoint.kind === "perimeter") {
+    const { itemId } = target.endpoint;
+    const { segment, t, distance } = resolver.nearestPerimeter(itemId, point);
+    if (distance > tolerance / 100) return target;
+    const endpoint = { kind: "perimeter" as const, itemId, perimeter: { segment, t } };
+    return { ...target, endpoint, point: resolver.resolveEndpoint(edge, endpoint).point };
+  }
+  return {
+    ...target,
+    point,
+    endpoint: diagramFreeEndpoint(diagramConnectorTransform(resolver, edge), point),
+  };
+}
+
+/** Remove tiny jogs and straighten near-aligned endpoints while keeping named attachments. */
+export function tidyConnector(
+  document: DiagramDocument,
+  edge: DiagramConnector,
+  zoom: number,
+): DiagramConnector {
+  if (edge.route.kind === "curved") return edge;
+  const resolver = createDiagramAnchorResolver(document);
+  const { worldPath } = resolveDiagramConnector(document, edge, resolver);
+  const points = [worldPath.start, ...worldPath.segments.map((segment) => segment.to)];
+  const tolerance = 8 / zoom;
+  for (let i = 1; i < points.length - 1; ) {
+    const start = points[i - 1]!,
+      end = points[i + 1]!;
+    const path: DiagramPath = { start, segments: [{ kind: "line", to: end }] };
+    const nearest = diagramPathPoint(path, closestDiagramPathPosition(path, points[i]!));
+    if (diagramDistance(nearest, points[i]!) <= tolerance) {
+      points.splice(i, 1);
+      i = Math.max(1, i - 1);
+    } else i++;
+  }
+  let next = edge;
+  const targets = connectionTargets(
+    document,
+    document.items.filter((item) => item.parentId === edge.parentId),
+    resolver,
+  );
+  // Prefer retaining the source when both ends could move.
+  for (const side of ["end", "start"] as const) {
+    const index = side === "start" ? 0 : points.length - 1;
+    const adjacent = points[side === "start" ? 1 : index - 1]!;
+    const original: Target = { point: points[index]!, endpoint: next[side], hit: undefined };
+    const nearby =
+      original.endpoint.kind === "free"
+        ? targets.anchor(
+            original.point,
+            zoom,
+            true,
+            side === "start" ? "output" : "input",
+            next,
+            edge.id,
+          )
+        : original;
+    const attached =
+      nearby.endpoint.kind !== "free" && diagramDistance(nearby.point, original.point) <= tolerance
+        ? nearby
+        : original;
+    const target = snapConnectionTarget(attached, [adjacent], tolerance, next, resolver);
+    points[index] = target.point;
+    next = { ...next, [side]: target.endpoint };
+  }
+  if (edge.route.kind === "straight") return next;
+  const inverse = invertDiagramTransform(diagramConnectorTransform(resolver, edge));
+  for (let i = 1; i < points.length - 1; i++) {
+    points[i] = snapConnectorPoint(points[i]!, [points[i - 1]!, points[i + 1]!], tolerance);
+  }
+  const local = points.map((point) => transformDiagramPoint(inverse, point));
+  return {
+    ...next,
+    route: diagramPolylineRoute({
+      start: local[0]!,
+      segments: local.slice(1).map((to) => ({ kind: "line", to })),
+    }),
+  };
+}
+
+export function attach(target: Target, commands: DiagramCommand[]): DiagramEndpoint {
   if (!target.hit) return target.endpoint;
   const { connector, position } = target.hit;
   const junctionId = randomId();
@@ -159,7 +287,7 @@ export function attach(
     secondId: randomId(),
     junctionId,
     position,
-    radius: marked ? 4 : 0,
+    radius: 0,
   });
   return { kind: "port", itemId: junctionId, portId: "center" };
 }
@@ -242,14 +370,15 @@ export function routeSuggestion(
   document: DiagramDocument,
   edge: DiagramConnector,
   bounds: BoundsMap,
+  resolver = createDiagramAnchorResolver(document),
 ) {
-  const resolver = createDiagramAnchorResolver(document);
-  const inverse = invertDiagramTransform(resolver.transforms.get(edge.id)!);
+  const inverse = invertDiagramTransform(diagramConnectorTransform(resolver, edge));
   const path = resolveDiagramConnector(document, edge, resolver).localPath;
   const obstacles = document.items.flatMap((item) => {
     if (
       item.parentId !== edge.parentId ||
       item.kind === "connector" ||
+      (item.kind === "node" && item.geometry.kind === "junction") ||
       [edge.start, edge.end].some((e) => e.kind !== "free" && e.itemId === item.id)
     )
       return [];
@@ -266,6 +395,6 @@ export function routeSuggestion(
     path.start,
     path.segments.at(-1)!.to,
     obstacles,
-    edge.route.kind === "orthogonal" ? edge.route.bends : [],
+    edge.route.kind === "orthogonal" || edge.route.kind === "polyline" ? edge.route.bends : [],
   );
 }

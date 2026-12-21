@@ -53,6 +53,30 @@ describe("profile settings format", () => {
     }
   });
 
+  it("validates and exports a nonempty connector cycle with an enabled active type", () => {
+    const settings = {
+      ...DEFAULT_PROFILE_SETTINGS,
+      diagramConnectorPreferences: {
+        enabled: ["connector-elbow", "connector-line"] as const,
+        active: "connector-line" as const,
+      },
+    };
+    expect(isProfileSettings(settings)).toBe(true);
+    expect(createProfileSettingsExport(settings).settings.diagramConnectorPreferences).toEqual(
+      settings.diagramConnectorPreferences,
+    );
+    for (const preferences of [
+      { enabled: [], active: "connector-line" },
+      { enabled: ["connector-elbow"], active: "connector-line" },
+      { enabled: ["connector-line", "connector-line"], active: "connector-line" },
+      { enabled: ["connector-unknown"], active: "connector-unknown" },
+    ]) {
+      expect(isProfileSettings({ ...settings, diagramConnectorPreferences: preferences })).toBe(
+        false,
+      );
+    }
+  });
+
   it.each([
     {
       name: "an unknown field nested inside a palette",

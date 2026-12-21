@@ -385,6 +385,8 @@ export function DiagramEditor({
           document={history.document}
           library={services.library}
           libraryPreferences={services.libraryPreferences}
+          connectorPreferences={services.connectorPreferences}
+          onConnectorPreferencesChange={services.onConnectorPreferencesChange}
           targetId={targetId}
           disabled={blocked}
           canUndo={history.past.length > 0}

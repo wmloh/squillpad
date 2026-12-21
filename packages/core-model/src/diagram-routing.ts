@@ -79,7 +79,11 @@ export function resolveDiagramConnector(
     };
   } else {
     const points =
-      route.kind === "straight" ? [start, end] : orthogonalPoints([start, ...route.bends, end]);
+      route.kind === "straight"
+        ? [start, end]
+        : route.kind === "polyline"
+          ? [start, ...route.bends, end]
+          : orthogonalPoints([start, ...route.bends, end]);
     localPath = {
       start,
       segments: (points.length === 1 ? [end] : points.slice(1)).map((to) => ({ kind: "line", to })),
@@ -115,7 +119,7 @@ export function diagramRouteHandles(
   route: DiagramRoute,
 ): readonly { readonly handle: DiagramRouteHandle; readonly point: CanonicalPoint }[] {
   if (route.kind === "straight") return [];
-  if (route.kind === "orthogonal")
+  if (route.kind === "orthogonal" || route.kind === "polyline")
     return route.bends.map((point, index) => ({ handle: { kind: "bend", index }, point }));
   return [
     ...route.knots.map((point, index) => ({ handle: { kind: "knot" as const, index }, point })),
@@ -131,7 +135,11 @@ export function moveDiagramRouteHandle(
   handle: DiagramRouteHandle,
   point: CanonicalPoint,
 ): DiagramRoute {
-  if (route.kind === "orthogonal" && handle.kind === "bend" && route.bends[handle.index])
+  if (
+    (route.kind === "orthogonal" || route.kind === "polyline") &&
+    handle.kind === "bend" &&
+    route.bends[handle.index]
+  )
     return {
       ...route,
       bends: route.bends.map((bend, index) => (index === handle.index ? point : bend)),
@@ -166,14 +174,15 @@ export function defaultDiagramRoute(
   end: CanonicalPoint,
 ): DiagramRoute {
   if (kind === "straight") return { kind };
-  if (kind === "orthogonal") {
+  if (kind === "orthogonal" || kind === "polyline") {
     const middle = (start[0] + end[0]) / 2;
+    const bends: CanonicalPoint[] = [
+      [middle, start[1]],
+      [middle, end[1]],
+    ];
     return {
       kind,
-      bends: [
-        [middle, start[1]],
-        [middle, end[1]],
-      ],
+      bends: kind === "polyline" ? orthogonalPoints([start, ...bends, end]).slice(1, -1) : bends,
     };
   }
   const dx = (end[0] - start[0]) / 2;
@@ -187,6 +196,13 @@ export function defaultDiagramRoute(
       ],
     ],
   };
+}
+
+/** Materialize the displayed corners, including implicit corners of legacy elbow routes. */
+export function diagramPolylineRoute(
+  path: DiagramPath,
+): Extract<DiagramRoute, { kind: "polyline" }> {
+  return { kind: "polyline", bends: path.segments.slice(0, -1).map((segment) => segment.to) };
 }
 
 function inside(point: CanonicalPoint, bounds: DiagramBounds): boolean {

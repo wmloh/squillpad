@@ -358,11 +358,12 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await button("Snap grid").click();
   await button("Rectangle").dragTo(surface, { targetPosition: { x: 303, y: 244 } });
   await expect(field("X")).toHaveValue("200");
-  await expect(surface).toHaveAttribute("data-tool", "select");
+  await expect(surface).toHaveAttribute("data-tool", "place");
   await button("Rectangle").click();
   await surface.click({ position: { x: 513, y: 245 }, modifiers: ["Alt"] });
   expect(Math.abs(Number(await field("X").inputValue()) - 413)).toBeLessThan(1);
   await button("Snap grid").click();
+  await button("Select").click();
   expect(Math.abs(Number(await field("Y").inputValue()) - 145)).toBeLessThan(1);
   const rect = (await surface.boundingBox())!;
   await page.mouse.move(rect.x + 530, rect.y + 260);
@@ -401,6 +402,7 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await button("Connect").click();
   await surface.locator("[data-port]").first().click();
   await surface.click({ position: { x: 810, y: 470 } });
+  await button("Select").click();
   await expect(surface.locator('[data-route="start"]')).toHaveAttribute("data-attachment", "port");
   const end = (await surface.locator('[data-route="end"]').boundingBox())!;
   expect(Math.abs(end.x + end.width / 2 - rect.x - 810)).toBeLessThan(1);
@@ -460,6 +462,7 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
     ] as const)
       await surface.click({ position: { x, y } });
     await page.keyboard.press("Enter");
+    await button("Select").click();
     await expect(surface.locator('[data-handle^="vertex"]')).toHaveCount(3);
   }
   await button("Dashed").click();
@@ -512,6 +515,7 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await at(700, 240);
   await button("Rectangle").click();
   await at(120, 140);
+  await button("Select").click();
   await button("Mirror X").click();
   const rect = (await surface.boundingBox())!;
   const move = (x: number, y: number) => page.mouse.move(rect.x + x, rect.y + y);
@@ -596,10 +600,11 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await page.screenshot({ path: info.outputPath("junction.png") });
   await at(500, 300);
   await expect(objects).toHaveCount(4);
+  await expect(
+    surface.locator('[data-diagram-item] [data-diagram-geometry="junction"][data-marked="false"]'),
+  ).toHaveCount(1);
   await button("Undo").click();
   await expect(objects).toHaveCount(1);
-  await button("Connect").click();
-  await button("Junction dot").click();
   await at(600, 300);
   await at(600, 500);
   await expect(objects).toHaveCount(4);
@@ -607,7 +612,6 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
     surface.locator('[data-diagram-item] [data-diagram-geometry="junction"][data-marked="false"]'),
   ).toHaveCount(1);
   await button("Undo").click();
-  await button("Connect").click();
   await at(500, 100);
   await at(500, 500);
   await expect(objects).toHaveCount(2);
@@ -615,6 +619,7 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await move(500, 300);
   await expect(surface.locator("[data-split]")).toHaveCount(0);
   await at(440, 580);
+  await button("Select").click();
   await move(500, 610);
   await page.mouse.down();
   await move(700, 300);
@@ -623,6 +628,162 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await expect(objects).toHaveCount(4);
   await button("Undo").click();
   await expect(objects).toHaveCount(3);
+  await closeDirty(page, "Discard draft");
+});
+
+test("FHD: cycle live connector routes, avoid obstacles, and cancel sticky drawing", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const at = (x: number, y: number) => surface.click({ position: { x, y } });
+  const right = (x: number, y: number) => surface.click({ button: "right", position: { x, y } });
+  const objects = editor.locator(".diagram-object-list button");
+  const status = editor.locator(".diagram-stage-status");
+  await button("General shapes").click();
+  await button("Rectangle").click();
+  await at(300, 200);
+  await at(750, 450);
+  await expect(objects).toHaveCount(2);
+  await expect(surface).toHaveAttribute("data-tool", "place");
+  await right(100, 100);
+  await expect(surface).toHaveAttribute("data-tool", "select");
+
+  const types = editor.getByRole("combobox", { name: "Connector types" });
+  await types.click();
+  await expect(editor.getByRole("listbox", { name: "Connector types" })).toHaveAttribute(
+    "aria-multiselectable",
+    "true",
+  );
+  await editor.getByRole("option", { name: "Curved arrow" }).click();
+  await expect(editor.getByRole("option", { name: "Curved arrow" })).toHaveAttribute(
+    "aria-selected",
+    "false",
+  );
+  const checks = await editor.locator(".dropdown__check").evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      const row = element.parentElement!.getBoundingClientRect();
+      return {
+        x: rect.x,
+        width: rect.width,
+        height: rect.height,
+        offset: rect.y + rect.height / 2 - row.y - row.height / 2,
+      };
+    }),
+  );
+  expect(checks).toHaveLength(4);
+  for (const check of checks) {
+    expect(check.x).toBeCloseTo(checks[0]!.x);
+    expect(check.width).toBeCloseTo(check.height);
+    expect(Math.abs(check.offset)).toBeLessThan(0.1);
+  }
+  await page.screenshot({ path: info.outputPath("connector-types.png") });
+  await page.keyboard.press("Escape");
+  await expect(types).toHaveAttribute("aria-expanded", "false");
+  await surface.focus();
+  await page.keyboard.press("c");
+  await at(100, 230);
+  const rect = (await surface.boundingBox())!;
+  await page.mouse.move(rect.x + 600, rect.y + 230);
+  const trace = surface.locator(".diagram-trace");
+  await expect(trace).toHaveAttribute("d", /^M[^L]+ L500,[\d.]+$/);
+  const [startY, endY] = (await trace.getAttribute("d"))!
+    .split(" ")
+    .map((part) => Number(part.split(",")[1]));
+  expect(startY).toBeCloseTo(130, 1);
+  expect(endY).toBeCloseTo(startY);
+  const straightPath = (await trace.getAttribute("d"))!;
+  await page.keyboard.press("c");
+  await expect(status).toContainText("Elbow arrow");
+  await expect(trace).not.toHaveAttribute("d", straightPath);
+  const routedPath = (await trace.getAttribute("d"))!;
+  expect(routedPath.split(" ")[0]).toBe(straightPath.split(" ")[0]);
+  expect(routedPath.split("L").length).toBeGreaterThan(3);
+  await page.screenshot({ path: info.outputPath("automatic-elbow.png") });
+  await at(600, 230);
+  await expect(objects).toHaveCount(3);
+  await expect(surface).toHaveAttribute("data-tool", "connect");
+  await button("Connect").click();
+  await expect(status).toContainText("Line");
+  await at(100, 350);
+  await page.mouse.move(rect.x + 550, rect.y + 350);
+  await expect(trace).not.toHaveAttribute("marker-end");
+  await right(550, 350);
+  await expect(trace).toHaveCount(0);
+  await expect(surface).toHaveAttribute("data-tool", "connect");
+  await right(550, 350);
+  await expect(surface).toHaveAttribute("data-tool", "select");
+  await expect(objects).toHaveCount(3);
+
+  await button("Polyline").click();
+  await at(100, 450);
+  await at(200, 500);
+  await page.keyboard.press("Enter");
+  await expect(surface).toHaveAttribute("data-tool", "polyline");
+  await at(300, 450);
+  await right(350, 500);
+  await expect(surface).toHaveAttribute("data-tool", "polyline");
+  await right(350, 500);
+  await expect(surface).toHaveAttribute("data-tool", "select");
+  await expect(objects).toHaveCount(4);
+  await closeDirty(page, "Discard draft");
+});
+
+test("FHD: insert and remove free-angle connector bends and tidy small offsets", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openNewPage(page);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  const editor = await openEditor(page);
+  const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  await editor.getByRole("combobox", { name: "Connector types" }).click();
+  await expect(editor.getByRole("option", { name: "Elbow arrow" })).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("dark-connector-types.png"),
+    animations: "disabled",
+  });
+  await page.keyboard.press("Escape");
+
+  await button("Connect").click();
+  await button("Connect").click();
+  await surface.click({ position: { x: 220, y: 200 } });
+  await surface.click({ position: { x: 660, y: 200 } });
+  await button("Select").click();
+  await editor.locator(".diagram-object-list button").last().click();
+  const handle = (name: string) => surface.locator(`[data-route="${name}"]`);
+  const drag = async (name: string, dx: number, dy: number, alt = false) => {
+    const box = (await handle(name).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    if (alt) await page.keyboard.down("Alt");
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 5 });
+    await page.mouse.up();
+    if (alt) await page.keyboard.up("Alt");
+  };
+  await drag("insert:0", 0, 80);
+  await expect(handle("0")).toBeVisible();
+  await expect(handle("insert:1")).toBeVisible();
+  await drag("insert:1", 0, 65);
+  await expect(handle("1")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("multiple-bends.png") });
+  await handle("1").dblclick();
+  await expect(handle("1")).toHaveCount(0);
+  const y = Number(await handle("start").getAttribute("cy"));
+  await drag("0", 15, y - Number(await handle("0").getAttribute("cy")) + 4);
+  expect(Number(await handle("0").getAttribute("cy"))).toBeCloseTo(y);
+  await drag("end", 0, 5, true);
+  expect(Number(await handle("end").getAttribute("cy"))).not.toBeCloseTo(y);
+  await button("Snap to best").click();
+  await expect(handle("0")).toHaveCount(0);
+  expect(Number(await handle("end").getAttribute("cy"))).toBeCloseTo(y);
+  await button("Undo").click();
+  await expect(handle("0")).toBeVisible();
   await closeDirty(page, "Discard draft");
 });
 
@@ -969,6 +1130,15 @@ test("QHD: diagram library preferences follow the signed-in profile across brows
     "title",
     "Select (Alt+S)",
   );
+  const connectorTypes = editor.getByRole("combobox", { name: "Connector types" });
+  await connectorTypes.click();
+  await editor.getByRole("option", { name: "Arrow", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await editor.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(editor.locator(".diagram-stage-status")).toContainText("Elbow arrow");
+  await page.keyboard.press("c");
+  await expect(editor.locator(".diagram-stage-status")).toContainText("Curved arrow");
+  await page.keyboard.press("Alt+s");
   await editor.getByRole("button", { name: "General shapes" }).click();
   await addModule(page, "Rectangle");
   await page.keyboard.press("Control+Alt+d");
@@ -997,6 +1167,15 @@ test("QHD: diagram library preferences follow the signed-in profile across brows
       return Object.values(data.settings?.diagramLibraryStates ?? {});
     })
     .toEqual([{ open: false, expandedCategories: ["general"] }]);
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`${base}/api/profile/settings`);
+      return (await response.json()).settings.diagramConnectorPreferences;
+    })
+    .toEqual({
+      enabled: ["connector-elbow", "connector-curved", "connector-line"],
+      active: "connector-curved",
+    });
 
   const otherContext = await browser.newContext({ viewport: { width: 2560, height: 1440 } });
   try {
@@ -1009,6 +1188,15 @@ test("QHD: diagram library preferences follow the signed-in profile across brows
     await other.goto(page.url());
     await expect(pageElements(other)).toHaveCount(1);
     const remote = await editDiagram(other, memberId);
+    await remote.getByRole("combobox", { name: "Connector types" }).click();
+    await expect(remote.getByRole("option", { name: "Arrow", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    await other.keyboard.press("Escape");
+    await remote.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(remote.locator(".diagram-stage-status")).toContainText("Curved arrow");
+    await other.keyboard.press("Alt+s");
     await expect(remote.getByRole("complementary", { name: "Module library" })).toHaveCount(0);
     await remote.getByRole("button", { name: "Library", exact: true }).click();
     await expect(remote.getByRole("button", { name: "General shapes" })).toHaveAttribute(

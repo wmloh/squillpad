@@ -477,6 +477,8 @@ export function App() {
     savePalmRejection,
     profileDrawingPalettes,
     saveProfileDrawingPalettes,
+    diagramConnectorPreferences,
+    saveDiagramConnectorPreferences,
     keyboardShortcuts,
     saveKeyboardShortcuts,
     canvasToolbarHeight,
@@ -1745,6 +1747,8 @@ export function App() {
                     />
                   ) : (
                     <PageWorkspace
+                      diagramConnectorPreferences={diagramConnectorPreferences}
+                      onDiagramConnectorPreferencesChange={saveDiagramConnectorPreferences}
                       diagramLibraryRevision={eventRevisions["diagram-modules"] ?? 0}
                       openPageDiagramReservation={openPageDiagramReservation}
                       mutatePageDiagrams={mutatePageDiagrams}

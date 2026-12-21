@@ -8,6 +8,7 @@ import type {
   NotebookSection,
   PageManifest,
   ProfileDrawingPalettes,
+  DiagramConnectorPreferences,
 } from "@squillpad/core-model";
 import { readNotebookIcon, readPageKey } from "@squillpad/core-model";
 import {
@@ -52,6 +53,8 @@ export interface PageWorkspaceProps {
     after: DiagramCanvasState,
   ) => Promise<readonly CanvasElement[]>;
   readonly diagramLibraryRevision: number;
+  readonly diagramConnectorPreferences: DiagramConnectorPreferences;
+  readonly onDiagramConnectorPreferencesChange: (preferences: DiagramConnectorPreferences) => void;
   readonly openPageDiagramReservation: (
     pageId: string,
     target: DiagramEditTarget,
@@ -141,6 +144,8 @@ export function PageWorkspace({
   diagramProfileUsername,
   mutatePageDiagrams,
   diagramLibraryRevision,
+  diagramConnectorPreferences,
+  onDiagramConnectorPreferencesChange,
   openPageDiagramReservation,
   selectedSection,
   selectedPage,
@@ -213,7 +218,7 @@ export function PageWorkspace({
     () => diagramLibraryPreferences(diagramScope, diagramProfileUsername),
     [diagramScope, diagramProfileUsername],
   );
-  const diagrams = useMemo(
+  const diagramServices = useMemo(
     () => ({
       scope: diagramScope,
       drafts,
@@ -238,6 +243,14 @@ export function PageWorkspace({
       openPageDiagramReservation,
       mutatePageDiagrams,
     ],
+  );
+  const diagrams = useMemo(
+    () => ({
+      ...diagramServices,
+      connectorPreferences: diagramConnectorPreferences,
+      onConnectorPreferencesChange: onDiagramConnectorPreferencesChange,
+    }),
+    [diagramServices, diagramConnectorPreferences, onDiagramConnectorPreferencesChange],
   );
   const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);

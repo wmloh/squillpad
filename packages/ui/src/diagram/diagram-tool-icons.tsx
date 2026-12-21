@@ -20,12 +20,10 @@ const paths = {
       <path d="M7 6h5v12h8m-4-4 4 4-4 4" />
     </>
   ),
-  junction: (
-    <>
-      <path d="M4 12h16M12 12v8" />
-      <circle cx="12" cy="12" r="2.5" fill="currentColor" />
-    </>
-  ),
+  "connector-arrow": <path d="M4 18 20 6m-7 0h7v7" />,
+  "connector-elbow": <path d="M4 18h8V6h8m-4-4 4 4-4 4" />,
+  "connector-curved": <path d="M4 18C16 18 8 6 20 6m-4-4 4 4-4 4" />,
+  "connector-line": <path d="M4 18 20 6" />,
   polygon: <path d="m4 17 4-12 10 2 3 12-10 1Z" />,
   polyline: <path d="m3 19 6-12 6 6 6-9" />,
   "snap-grid": (
@@ -65,6 +63,18 @@ const paths = {
   fit: <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M9 9h6v6H9z" />,
   chevron: <path d="m9 5 7 7-7 7" />,
 };
+
+export function connectorIcon(id: string): keyof typeof paths {
+  switch (id) {
+    case "connector-arrow":
+    case "connector-elbow":
+    case "connector-curved":
+    case "connector-line":
+      return id;
+    default:
+      return "connect";
+  }
+}
 
 export function DiagramToolIcon({ name }: { readonly name: keyof typeof paths }) {
   return <ToolIcon>{paths[name]}</ToolIcon>;

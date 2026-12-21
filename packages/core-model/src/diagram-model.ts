@@ -122,6 +122,7 @@ export type DiagramEndpoint =
 export type DiagramRoute =
   | { readonly kind: "straight" }
   | { readonly kind: "orthogonal"; readonly bends: readonly CanonicalPoint[] }
+  | { readonly kind: "polyline"; readonly bends: readonly CanonicalPoint[] }
   | {
       readonly kind: "curved";
       /** Explicit cubic handles; each segment ends at a knot except the final segment. */

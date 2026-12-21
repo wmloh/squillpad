@@ -47,6 +47,7 @@ export async function addModule(page: Page, name: string) {
   await dialog.getByRole("button", { name, exact: true }).click();
   await expect(dialog.getByRole("region", { name: "Diagram drawing surface" })).toBeFocused();
   await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Select", exact: true }).click();
   await expect(dialog.getByRole("status").first()).toContainText("Saved locally", {
     ignoreCase: true,
   });

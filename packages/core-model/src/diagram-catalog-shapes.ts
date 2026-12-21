@@ -979,9 +979,9 @@ function connectorPreset(
         route:
           connector.routeKind === "straight"
             ? { kind: "straight" }
-            : connector.routeKind === "orthogonal"
+            : connector.routeKind === "orthogonal" || connector.routeKind === "polyline"
               ? {
-                  kind: "orthogonal",
+                  kind: connector.routeKind,
                   bends: [
                     [w / 2, 0],
                     [w / 2, h],
@@ -1030,10 +1030,10 @@ export const CONNECTOR_PRESETS: readonly DiagramCatalogEntry[] = [
   connectorPreset(
     "connector-elbow",
     "Elbow arrow",
-    "Orthogonal arrow with editable bends.",
+    "Automatically routed arrow with freely editable bends.",
     ["orthogonal", "elbow", "right angle", "step"],
     {
-      routeKind: "orthogonal",
+      routeKind: "polyline",
       startMarker: "none",
       endMarker: "arrow",
       dash: [],

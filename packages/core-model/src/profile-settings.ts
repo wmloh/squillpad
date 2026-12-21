@@ -148,6 +148,36 @@ export function isDiagramLibraryStateId(value: unknown): value is string {
   return typeof value === "string" && PAGE_ID_PATTERN.test(value);
 }
 
+export const DIAGRAM_CONNECTOR_TYPES = [
+  "connector-arrow",
+  "connector-elbow",
+  "connector-curved",
+  "connector-line",
+] as const;
+export type DiagramConnectorType = (typeof DIAGRAM_CONNECTOR_TYPES)[number];
+export interface DiagramConnectorPreferences {
+  readonly enabled: readonly DiagramConnectorType[];
+  readonly active: DiagramConnectorType;
+}
+export const DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES: DiagramConnectorPreferences = {
+  enabled: DIAGRAM_CONNECTOR_TYPES,
+  active: "connector-arrow",
+};
+
+export function isDiagramConnectorPreferences(
+  value: unknown,
+): value is DiagramConnectorPreferences {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.enabled) &&
+    value.enabled.length > 0 &&
+    value.enabled.every((type: unknown) => DIAGRAM_CONNECTOR_TYPES.some((id) => id === type)) &&
+    new Set(value.enabled).size === value.enabled.length &&
+    value.enabled.includes(value.active) &&
+    Object.keys(value).every((key) => key === "enabled" || key === "active")
+  );
+}
+
 /** Complete profile preferences that may be synchronized and exported. */
 export interface ProfileSettings {
   readonly application: ProfileApplicationPreferences;
@@ -163,6 +193,7 @@ export interface ProfileSettings {
   readonly favoritePageIds?: readonly string[];
   readonly homeBoardPins?: readonly HomeBoardPin[];
   readonly diagramLibraryStates?: Readonly<Record<string, DiagramLibraryState>>;
+  readonly diagramConnectorPreferences?: DiagramConnectorPreferences;
   readonly todo?: TodoData;
   /** Keyboard shortcut changes from the defaults; optional, and absent means all defaults. */
   readonly keyboardShortcuts?: ShortcutOverrides;
@@ -231,6 +262,7 @@ const OPTIONAL_PROFILE_FIELDS = [
   "favoritePageIds",
   "homeBoardPins",
   "diagramLibraryStates",
+  "diagramConnectorPreferences",
   "keyboardShortcuts",
   "todo",
 ] as const;
@@ -335,6 +367,15 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
   }
   if (value.todo !== undefined && !isTodoData(value.todo)) {
     issues.push({ path: "$.todo", message: "must contain valid personal task groups" });
+  }
+  if (
+    value.diagramConnectorPreferences !== undefined &&
+    !isDiagramConnectorPreferences(value.diagramConnectorPreferences)
+  ) {
+    issues.push({
+      path: "$.diagramConnectorPreferences",
+      message: "must contain a valid connector cycle and active type",
+    });
   }
   return result<ProfileSettings>(value, issues);
 }

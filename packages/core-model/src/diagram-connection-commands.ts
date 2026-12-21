@@ -175,11 +175,11 @@ function splitRoute(
   end: CanonicalPoint,
 ): DiagramRoute {
   if (route.kind === "straight") return route;
-  if (route.kind === "orthogonal") {
+  if (route.kind === "orthogonal" || route.kind === "polyline") {
     const bends = [path.start, ...path.segments.map((segment) => segment.to)];
     if (samePoint(bends[0]!, start)) bends.shift();
     if (bends.length && samePoint(bends.at(-1)!, end)) bends.pop();
-    return { kind: "orthogonal", bends };
+    return { kind: route.kind, bends };
   }
   const segments = path.segments.map((segment) => {
     if (segment.kind !== "cubic") throw new Error("Expected a cubic connector");

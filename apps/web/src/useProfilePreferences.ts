@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type RefObject } from "react";
 import {
   DEFAULT_KEYBOARD_PAN_SPEED_MULTIPLIER,
+  DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
+  type DiagramConnectorPreferences,
   isProfileSettingsExport,
   readFavoritePageIds,
   readHomeBoardPins,
@@ -69,6 +71,9 @@ export function useProfilePreferences({
   const [canvasToolbarHeightDraft, setCanvasToolbarHeightDraft] = useState(
     String(DEFAULT_CANVAS_TOOLBAR_HEIGHT),
   );
+  const [diagramConnectorPreferences, setDiagramConnectorPreferences] = useState(
+    DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
+  );
   const [homeBoardPins, setHomeBoardPins] = useState<readonly HomeBoardPin[]>([]);
   const [favoritePageIds, setFavoritePageIds] = useState<readonly string[]>([]);
   const [session, setSession] = useState<ProfileSession>();
@@ -94,6 +99,9 @@ export function useProfilePreferences({
     setCanvasToolbarHeight(clampCanvasToolbarHeight(settings.toolbarHeight));
     setFavoritePageIds(readFavoritePageIds(settings.favoritePageIds));
     setHomeBoardPins(readHomeBoardPins(settings.homeBoardPins));
+    setDiagramConnectorPreferences(
+      settings.diagramConnectorPreferences ?? DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
+    );
   }, []);
 
   const openProfileSession = useCallback(
@@ -131,6 +139,7 @@ export function useProfilePreferences({
         setCanvasToolbarHeight(DEFAULT_CANVAS_TOOLBAR_HEIGHT);
         setFavoritePageIds([]);
         setHomeBoardPins([]);
+        setDiagramConnectorPreferences(DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES);
       }
     },
     [applyProfileSettings],
@@ -147,6 +156,7 @@ export function useProfilePreferences({
       drawingPalettes: profileDrawingPalettes,
       favoritePageIds,
       homeBoardPins,
+      diagramConnectorPreferences,
       // Profiles that keep the defaults leave the field out.
       ...(Object.keys(shortcutOverrides).length === 0
         ? {}
@@ -162,6 +172,7 @@ export function useProfilePreferences({
     profileDrawingPalettes,
     favoritePageIds,
     homeBoardPins,
+    diagramConnectorPreferences,
   ]);
 
   useEffect(() => {
@@ -285,6 +296,13 @@ export function useProfilePreferences({
     [clientReadOnlyRef],
   );
 
+  const saveDiagramConnectorPreferences = useCallback(
+    (preferences: DiagramConnectorPreferences) => {
+      setDiagramConnectorPreferences(preferences);
+    },
+    [],
+  );
+
   const commitCanvasToolbarHeight = () => {
     if (clientReadOnlyRef.current) return;
     const rawValue = canvasToolbarHeightDraft.trim();
@@ -332,6 +350,8 @@ export function useProfilePreferences({
     profileFavoritesAvailable: session !== undefined && profileSettingsReady,
     profileFavoritePageIds: favoritePageIds,
     profileHomeBoardPins: homeBoardPins,
+    diagramConnectorPreferences,
+    saveDiagramConnectorPreferences,
     saveProfileHomeBoardPins: setHomeBoardPins,
     saveProfileFavoritePageIds,
   };

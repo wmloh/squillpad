@@ -1,6 +1,7 @@
 import type {
   DiagramDocument,
   DiagramLibraryState,
+  DiagramConnectorPreferences,
   CanvasRecord,
   CanvasLayer,
   DiagramModuleSummary,
@@ -47,6 +48,8 @@ export interface DiagramEditorServices {
   readonly scope: string;
   readonly drafts: DiagramDraftStore;
   readonly libraryPreferences?: DiagramLibraryPreferences;
+  readonly connectorPreferences?: DiagramConnectorPreferences;
+  readonly onConnectorPreferencesChange?: (preferences: DiagramConnectorPreferences) => void;
   readonly library?: DiagramModuleLibrary;
   readonly selectedDiagram?: DiagramEditTarget;
   readonly allowOfflineDrafts?: boolean;

@@ -297,10 +297,12 @@ function endpoint(value: unknown, path: string): void {
 function route(value: unknown, path: string): void {
   const kind = (value as { kind?: unknown } | null)?.kind;
   if (kind === "straight") record(value, path, ["kind"]);
-  else if (kind === "orthogonal") {
-    list(record(value, path, ["kind", "bends"]).bends, path, DIAGRAM_LIMITS.pathSegments).forEach(
-      (entry) => point(entry, path),
-    );
+  else if (kind === "orthogonal" || kind === "polyline") {
+    list(
+      record(value, path, ["kind", "bends"]).bends,
+      path,
+      DIAGRAM_LIMITS.pathSegments - Number(kind === "polyline"),
+    ).forEach((entry) => point(entry, path));
   } else if (kind === "curved") {
     const object = record(value, path, ["kind", "knots", "controls"]);
     const knots = list(object.knots, path, DIAGRAM_LIMITS.pathSegments - 1);
@@ -395,7 +397,8 @@ function localGeometryPoints(item: DiagramItem): CanonicalPoint[] {
     const points: CanonicalPoint[] = [];
     if (item.start.kind === "free") points.push(item.start.point);
     if (item.end.kind === "free") points.push(item.end.point);
-    if (item.route.kind === "orthogonal") points.push(...item.route.bends);
+    if (item.route.kind === "orthogonal" || item.route.kind === "polyline")
+      points.push(...item.route.bends);
     if (item.route.kind === "curved") {
       points.push(...item.route.knots, ...item.route.controls.flat());
     }

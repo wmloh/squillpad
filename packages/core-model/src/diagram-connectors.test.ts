@@ -13,7 +13,9 @@ import {
   diagramWorldTransforms,
   emptyDiagram,
   moveDiagramRouteHandle,
+  materializeNativeDiagram,
   recommendedDiagramPorts,
+  reconstructNativeDiagram,
   redoDiagram,
   resolveDiagramConnector,
   suggestDiagramModuleInsertion,
@@ -200,6 +202,58 @@ describe("diagram anchors", () => {
 });
 
 describe("diagram routes", () => {
+  it("persists and splits arbitrary-angle elbow segments without adding orthogonal corners", () => {
+    const routed: DiagramConnector = {
+      ...line,
+      route: {
+        kind: "polyline",
+        bends: [
+          [20, 30],
+          [70, -10],
+        ],
+      },
+    };
+    const doc = document(routed);
+    const path = resolveDiagramConnector(doc, routed).localPath;
+    expect(path.segments.map((segment) => segment.to)).toEqual([
+      [20, 30],
+      [70, -10],
+      [100, 0],
+    ]);
+    const split = applyDiagramCommand(doc, {
+      kind: "junction",
+      id: routed.id,
+      secondId: "second",
+      junctionId: "join",
+      radius: 0,
+      position: { segment: 1, t: 0.5 },
+    });
+    expect(
+      resolveDiagramConnector(split, connector(split, routed.id)).localPath.segments.map(
+        (segment) => segment.to,
+      ),
+    ).toEqual([
+      [20, 30],
+      [45, 10],
+    ]);
+    expect(
+      resolveDiagramConnector(split, connector(split, "second")).localPath.segments.map(
+        (segment) => segment.to,
+      ),
+    ).toEqual([
+      [70, -10],
+      [100, 0],
+    ]);
+    let id = 0;
+    const records = materializeNativeDiagram(split, [0, 0], {
+      groupId: "group",
+      revision: "revision",
+      z: 0,
+      createId: () => `part-${++id}`,
+    });
+    expect(reconstructNativeDiagram(JSON.parse(JSON.stringify(records))).document).toEqual(split);
+  });
+
   it("keeps manual bends and curve handles through reconnection, movement, JSON and local/world resolution", () => {
     const left = box("left", 0, 0),
       right = box("right", 200, 80);

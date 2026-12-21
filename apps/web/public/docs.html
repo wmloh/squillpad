@@ -1836,15 +1836,28 @@
           </li>
           <li>
             <strong>Connect:</strong> drag from a module's port, or use <strong>Connect</strong> and
-            click the start and end. An end can attach to a suggested port, anywhere on a module's
-            outline, or stay free. Select a connection to choose a straight, orthogonal or curved
-            route, drag its bends, set arrowheads and dashes, or add a label.
+            click or drag between the start and end. Press <kbd>C</kbd> again or click the Connect
+            button to cycle through arrow, elbow arrow, curved arrow and line, even while drawing.
+            Use <strong>Types</strong> to choose which connector types are included in the cycle.
+            Your profile remembers your choice. An end can attach to a suggested port, anywhere on a
+            module's outline, or stay free. Select a connection to change its route, arrowheads,
+            dashes, or label. New elbow arrows automatically route around modules when possible.
+            Drag the small midpoint handles to add bends, drag a bend to move it freely, and
+            double-click a bend to remove it. With Snap edges enabled, bends and ends snap to nearby
+            horizontal, vertical, or 45-degree directions. Hold <kbd>Alt</kbd> to bypass snapping.
+            <strong>Snap to best</strong> straightens small offsets and removes tiny jogs in an
+            existing straight or elbow connector.
             <strong>Suggest route</strong> proposes a path around modules that you can accept.
+            Connect, polygon, polyline and module placement stay active after completion.
+            Right-click to cancel an unfinished connection or path, then right-click again to return
+            to Select. Right-click during placement or press <kbd>Escape</kbd> to exit the tool.
           </li>
           <li>
             <strong>Split and branch:</strong> drop a module onto a connection to insert it there;
-            the path is highlighted first, and <kbd>Escape</kbd> cancels. Connecting to the middle
-            of a path makes a junction for fan-out or merging. Paths that only cross stay separate.
+            the path is highlighted first, and <kbd>Escape</kbd> cancels. Connecting from the middle
+            of a path makes an outgoing branch; connecting to a path merges an incoming arrow. The
+            junction snap point highlights before you commit. Forks and merges create unmarked
+            junctions. Paths that only cross stay separate.
           </li>
           <li>
             <strong>Text and math:</strong> select a module and type in <strong>Label text</strong>,

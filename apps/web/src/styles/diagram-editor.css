@@ -425,6 +425,14 @@
 .diagram-handles circle {
   cursor: grab;
 }
+.diagram-handles .diagram-bend-insert {
+  fill: color-mix(in srgb, var(--diagram-preview-background) 75%, var(--diagram-preview-selection));
+  stroke-dasharray: 2 2;
+}
+.diagram-handles .diagram-bend-insert:hover {
+  fill: var(--diagram-preview-selection);
+  stroke-dasharray: none;
+}
 .diagram-handles rect {
   cursor: nwse-resize;
 }
@@ -464,11 +472,11 @@
 .diagram-trace {
   stroke-dasharray: 7 3;
 }
+.diagram-trace-arrow {
+  fill: var(--diagram-preview-port);
+}
 [data-target="free"] .diagram-target {
   stroke-dasharray: 3 2;
-}
-[data-target="junction"][data-marked="true"] .diagram-target {
-  fill: var(--diagram-preview-port);
 }
 
 .diagram-module-manager {
@@ -508,6 +516,27 @@
 .diagram-toolbar button.diagram-text-action {
   width: auto;
   padding-inline: var(--ui-space-6);
+}
+.diagram-toolbar .diagram-tool-group .diagram-connector-types {
+  width: 6.75rem;
+  min-width: 0;
+}
+.diagram-toolbar
+  .diagram-tool-group
+  .diagram-connector-types
+  > .dropdown__trigger[role="combobox"] {
+  min-height: var(--canvas-control-height, 2.5rem);
+  background: transparent;
+  border-color: transparent;
+  color: var(--app-muted);
+}
+.diagram-toolbar
+  .diagram-connector-types
+  > .dropdown__trigger[role="combobox"]:hover:not(:disabled),
+.diagram-toolbar .diagram-connector-types.is-open > .dropdown__trigger[role="combobox"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
 }
 .diagram-library-category {
   display: flex;

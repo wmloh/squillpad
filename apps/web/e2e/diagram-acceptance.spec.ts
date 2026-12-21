@@ -123,6 +123,7 @@ async function dropModule(editor: Locator, name: string, at: { x: number; y: num
   await editor
     .getByRole("button", { name, exact: true })
     .dragTo(surface, { targetPosition: { x: at.x - box.x, y: at.y - box.y } });
+  await editor.getByRole("button", { name: "Select", exact: true }).click();
 }
 
 test("QHD: encoder-decoder nested label edit, module reuse, export and synchronized reopen", async ({

@@ -8,6 +8,8 @@ import {
   type DiagramRoute,
   type DiagramConnector,
   defaultDiagramRoute,
+  diagramPolylineRoute,
+  DIAGRAM_LIMITS,
   resolveDiagramConnector,
   interpolateDiagramPoint,
   type DiagramItem,
@@ -32,7 +34,7 @@ import {
   type Commit,
 } from "./diagram-layout";
 import { Choice, ColorField, NumberField, TextField } from "./DiagramFields";
-import { routeSuggestion } from "./diagram-connections";
+import { routeSuggestion, tidyConnector } from "./diagram-connections";
 import { MatrixFields } from "./MatrixFields";
 
 function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModule) => void }) {
@@ -312,6 +314,7 @@ interface Props {
   document: DiagramDocument;
   selected: readonly DiagramItem[];
   bounds: BoundsMap;
+  zoom: number;
   world: ReadonlyMap<string, DiagramTransform>;
   suggest: (route?: DiagramRoute) => void;
   suggestion: DiagramRoute | undefined;
@@ -327,6 +330,7 @@ export function DiagramInspector({
   document,
   selected,
   bounds,
+  zoom,
   world,
   commit,
   suggest,
@@ -404,6 +408,7 @@ export function DiagramInspector({
           edge={single}
           document={document}
           bounds={bounds}
+          zoom={zoom}
           suggestion={suggestion}
           suggest={suggest}
           save={save}
@@ -554,10 +559,11 @@ function ConnectorFields({
   edge,
   document,
   bounds,
+  zoom,
   suggestion,
   suggest,
   save,
-}: Pick<Props, "document" | "bounds" | "suggestion" | "suggest"> & {
+}: Pick<Props, "document" | "bounds" | "zoom" | "suggestion" | "suggest"> & {
   edge: DiagramConnector;
   save: (e: DiagramConnector) => void;
 }) {
@@ -582,16 +588,27 @@ function ConnectorFields({
       <Choice
         name="Route"
         value={route.kind}
-        choices={["straight", "orthogonal", "curved"]}
+        choices={["straight", "polyline", "orthogonal", "curved"]}
         set={(kind) => {
-          if (kind !== route.kind) change(defaultDiagramRoute(kind, path.start, end));
+          if (kind !== route.kind)
+            change(
+              kind === "polyline" && route.kind !== "curved"
+                ? diagramPolylineRoute(path)
+                : defaultDiagramRoute(kind, path.start, end),
+            );
         }}
       />
-      {route.kind !== "straight" && <p>Changing route type resets its handles.</p>}
+      {route.kind !== "curved" && (
+        <p>
+          Drag midpoint handles to add bends. Double-click a bend to remove it. Alt bypasses angle
+          snapping.
+        </p>
+      )}
       <div className="diagram-actions">
-        {route.kind === "orthogonal" && (
+        {(route.kind === "orthogonal" || route.kind === "polyline") && (
           <>
             <button
+              disabled={route.bends.length >= DIAGRAM_LIMITS.pathSegments - 1}
               onClick={() =>
                 change({
                   ...route,
@@ -611,6 +628,14 @@ function ConnectorFields({
               Remove last bend
             </button>
           </>
+        )}
+        {route.kind !== "curved" && (
+          <button
+            title="Straighten small offsets and remove tiny jogs"
+            onClick={() => save(tidyConnector(document, edge, zoom))}
+          >
+            Snap to best
+          </button>
         )}
         {suggestion ? (
           <>

@@ -12,6 +12,10 @@ import {
 import {
   DIAGRAM_CATALOG,
   DEFAULT_DIAGRAM_LIBRARY_STATE,
+  DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
+  DIAGRAM_CONNECTOR_TYPES,
+  type DiagramConnectorPreferences,
+  type DiagramConnectorType,
   chordFromKeyEvent,
   ariaKeyShortcuts,
   formatShortcutChord,
@@ -45,6 +49,7 @@ import { randomId } from "../random-id";
 import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
 
 import { ScrollFrame } from "../ScrollFrame";
+import { Dropdown } from "../Dropdown";
 import {
   SelectToolIcon,
   HandToolIcon,
@@ -53,7 +58,7 @@ import {
   DeleteIcon,
   TextToolIcon,
 } from "../canvas-tool-icons";
-import { DiagramToolIcon } from "./diagram-tool-icons";
+import { connectorIcon, DiagramToolIcon } from "./diagram-tool-icons";
 import {
   isApplePlatform,
   shortcutAria,
@@ -126,6 +131,10 @@ interface Props {
   readonly document: DiagramDocument;
   readonly library?: DiagramModuleLibrary | undefined;
   readonly libraryPreferences?: DiagramLibraryPreferences | undefined;
+  readonly connectorPreferences?: DiagramConnectorPreferences | undefined;
+  readonly onConnectorPreferencesChange?:
+    | ((preferences: DiagramConnectorPreferences) => void)
+    | undefined;
   readonly targetId: string | null;
   readonly disabled: boolean;
   readonly canUndo: boolean;
@@ -138,6 +147,8 @@ export function DiagramWorkspace({
   document,
   library,
   libraryPreferences,
+  connectorPreferences,
+  onConnectorPreferencesChange,
   targetId,
   disabled,
   canUndo,
@@ -146,6 +157,14 @@ export function DiagramWorkspace({
   travel,
 }: Props) {
   const [query, setQuery] = useState("");
+  const [localConnectorPreferences, setLocalConnectorPreferences] = useState(
+    DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
+  );
+  const connectorTypes = connectorPreferences ?? localConnectorPreferences;
+  function changeConnectorTypes(next: DiagramConnectorPreferences) {
+    setLocalConnectorPreferences(next);
+    onConnectorPreferencesChange?.(next);
+  }
   const [libraryState, setLibraryState] = useState(
     () => libraryPreferences?.read(targetId) ?? DEFAULT_DIAGRAM_LIBRARY_STATE,
   );
@@ -375,7 +394,9 @@ export function DiagramWorkspace({
     single,
     camera.zoom,
     snapping.ports,
+    snapping.align,
     disabled,
+    diagramCatalogEntry(connectorTypes.active)!,
     commit,
     (id) => setSelection([id]),
   );
@@ -459,9 +480,38 @@ export function DiagramWorkspace({
   }
   function choose(entry: DiagramCatalogEntry) {
     reset();
-    if (entry.connector) connections.setPreset(entry);
-    else setPending(entry);
+    if (entry.connector) {
+      connections.setPreset(entry);
+      const type = connectorTypes.enabled.find((id) => id === entry.id);
+      if (type && type !== connectorTypes.active)
+        changeConnectorTypes({ ...connectorTypes, active: type });
+    } else setPending(entry);
     surfaceRef.current?.focus();
+  }
+  function cycleConnector() {
+    if (disabled) return;
+    if (!connections.creating) {
+      choose(diagramCatalogEntry(connectorTypes.active)!);
+      return;
+    }
+    const enabled = DIAGRAM_CONNECTOR_TYPES.filter((type) => connectorTypes.enabled.includes(type));
+    const current = enabled.findIndex(
+      (type) => type === (connections.preset?.id ?? connectorTypes.active),
+    );
+    const active = enabled[(current + 1) % enabled.length]!;
+    if (active !== connectorTypes.active) changeConnectorTypes({ ...connectorTypes, active });
+    connections.setPreset(diagramCatalogEntry(active));
+    surfaceRef.current?.focus();
+  }
+  function toggleConnectorType(type: DiagramConnectorType) {
+    const enabled = DIAGRAM_CONNECTOR_TYPES.filter((id) =>
+      id === type ? !connectorTypes.enabled.includes(id) : connectorTypes.enabled.includes(id),
+    );
+    if (!enabled.length) return;
+    const active = enabled.includes(connectorTypes.active) ? connectorTypes.active : enabled[0]!;
+    changeConnectorTypes({ enabled, active });
+    if (connections.active && connections.preset?.id === type && !enabled.includes(type))
+      connections.setPreset(diagramCatalogEntry(active));
   }
   function place(point: CanonicalPoint, bypass = false, entry = pending) {
     if (disabled || !entry) return;
@@ -469,7 +519,8 @@ export function DiagramWorkspace({
     const fragment = result.fragment ?? fragmentAt(entry, result.point);
     if (commit(result.split?.commands ?? { kind: "insert", items: fragment.items })) {
       setSelection([fragment.rootId]);
-      reset();
+      setPending(entry);
+      setHover(undefined);
       surfaceRef.current?.focus();
     }
   }
@@ -500,7 +551,8 @@ export function DiagramWorkspace({
       })
     ) {
       setSelection([id]);
-      reset();
+      setPoints([]);
+      setHover(undefined);
     }
   }
   function select(id: string, extend: boolean) {
@@ -839,7 +891,7 @@ export function DiagramWorkspace({
       if (event.shiftKey) ungroupSelection();
       else groupSelection();
     } else if (plain && key === "c") {
-      if (!disabled) choose(diagramCatalogEntry("connector-arrow")!);
+      if (!event.repeat) cycleConnector();
     } else if (plain && key === "p") {
       if (!disabled) reset("polygon");
     } else if (plain && key === "l") {
@@ -946,23 +998,32 @@ export function DiagramWorkspace({
           <button
             disabled={disabled}
             aria-pressed={connections.active}
-            {...fixedShortcut("Connect", "C")}
-            onClick={() => choose(diagramCatalogEntry("connector-arrow")!)}
+            {...fixedShortcut(
+              `Connect: ${(connections.preset ?? diagramCatalogEntry(connectorTypes.active)!).name} · ${connections.creating ? "Click to cycle" : "Click to activate"}`,
+              "C",
+            )}
+            onClick={cycleConnector}
             aria-label="Connect"
           >
-            <DiagramToolIcon name="connect" />
+            <DiagramToolIcon
+              name={connectorIcon(connections.preset?.id ?? connectorTypes.active)}
+            />
           </button>
-          {connections.active && (
-            <button
-              disabled={disabled}
-              aria-pressed={connections.marked}
-              title="Junction dot"
-              onClick={() => connections.setMarked(!connections.marked)}
-              aria-label="Junction dot"
-            >
-              <DiagramToolIcon name="junction" />
-            </button>
-          )}
+          <Dropdown<DiagramConnectorType>
+            className="diagram-connector-types"
+            ariaLabel="Connector types"
+            title="Choose which connector types to cycle through"
+            value={undefined}
+            placeholder="Types"
+            selectedValues={connectorTypes.enabled}
+            options={DIAGRAM_CONNECTOR_TYPES.map((id) => ({
+              value: id,
+              label: diagramCatalogEntry(id)!.name,
+              disabled: connectorTypes.enabled.length === 1 && connectorTypes.enabled.includes(id),
+            }))}
+            onChange={toggleConnectorType}
+            disabled={disabled}
+          />
           {(["polygon", "polyline"] as const).map((t) => (
             <button
               key={t}
@@ -1301,6 +1362,23 @@ export function DiagramWorkspace({
                 enter(id!);
             }}
             onPointerDown={pointerDown}
+            onContextMenu={(event) => {
+              if (
+                !connections.active &&
+                !pending &&
+                !drawingPath &&
+                tool === "select" &&
+                !dragRef.current
+              )
+                return;
+              event.preventDefault();
+              if (connections.drawing) connections.cancelGesture();
+              else if (drawingPath && points.length) {
+                setPoints([]);
+                setHover(undefined);
+              } else reset();
+              surfaceRef.current?.focus();
+            }}
             onPointerMove={pointerMove}
             onPointerUp={endPan}
             onPointerCancel={endPan}
@@ -1439,9 +1517,9 @@ export function DiagramWorkspace({
               ? "Drop to split connector · Alt keeps it separate · Escape cancels"
               : (connections.status ??
                 (drawingPath
-                  ? "Click vertices · Enter or double-click to finish · Backspace removes a point · Escape cancels"
+                  ? "Click vertices · Enter or double-click to finish · Backspace removes a point · Right-click cancels"
                   : pending
-                    ? `Place ${pending.name} — click the canvas or press Enter. Escape cancels.`
+                    ? `Place ${pending.name} — click the canvas or press Enter. Right-click exits.`
                     : `${selected.length ? `${selected.length} selected · ` : ""}${roots.length} ${roots.length === 1 ? "object" : "objects"} · ${tool === "pan" ? "Drag to pan" : "Wheel zoom · Middle drag or Space+drag pan · Alt bypasses snaps"}`))}
           </div>
         </div>
@@ -1463,6 +1541,7 @@ export function DiagramWorkspace({
                     document={document}
                     selected={selected}
                     bounds={drawing.boundsByRoot}
+                    zoom={camera.zoom}
                     world={world}
                     suggest={connections.suggest}
                     suggestion={connections.suggestion}
@@ -1483,9 +1562,10 @@ export function DiagramWorkspace({
                     type="button"
                     key={item.id}
                     aria-pressed={selectedIds.includes(item.id)}
-                    onClick={(event) =>
-                      select(item.id, event.shiftKey || event.ctrlKey || event.metaKey)
-                    }
+                    onClick={(event) => {
+                      reset();
+                      select(item.id, event.shiftKey || event.ctrlKey || event.metaKey);
+                    }}
                   >
                     {itemName(item)} <small>#{index + 1}</small>
                   </button>

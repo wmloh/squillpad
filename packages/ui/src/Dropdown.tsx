@@ -28,6 +28,8 @@ export interface DropdownOption<T extends string = string> {
 
 export interface DropdownProps<T extends string = string> {
   readonly value: T | undefined;
+  /** When provided, options toggle independently and the list stays open. */
+  readonly selectedValues?: readonly T[];
   readonly options: readonly DropdownOption<T>[];
   readonly onChange: (value: T) => void;
   /** Accessible name for the trigger; omit when a `<label>` names it through `id`. */
@@ -57,6 +59,7 @@ const LIST_MAX_HEIGHT = 320;
  */
 export function Dropdown<T extends string = string>({
   value,
+  selectedValues,
   options,
   onChange,
   ariaLabel,
@@ -77,6 +80,7 @@ export function Dropdown<T extends string = string>({
   const [activeIndex, setActiveIndex] = useState(selectedIndex);
   const typeahead = useRef({ text: "", time: 0 });
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined;
+  const multiple = selectedValues !== undefined;
 
   const close = () => setPhase((current) => (current === "open" ? "closing" : current));
 
@@ -176,6 +180,11 @@ export function Dropdown<T extends string = string>({
   const choose = (index: number) => {
     const option = options[index];
     if (option === undefined || option.disabled === true) return;
+    if (multiple) {
+      onChange(option.value);
+      triggerRef.current?.focus();
+      return;
+    }
     close();
     triggerRef.current?.focus();
     if (option.value !== value) onChange(option.value);
@@ -275,6 +284,7 @@ export function Dropdown<T extends string = string>({
           id={listId}
           className={`dropdown__list${phase === "closing" ? " is-closing" : ""}`}
           role="listbox"
+          aria-multiselectable={multiple || undefined}
           aria-label={ariaLabel}
           popover="manual"
           // Clicks inside must not reach a wrapping <label>, which would reopen the list.
@@ -285,6 +295,9 @@ export function Dropdown<T extends string = string>({
           onBeforeToggle={(event) => event.stopPropagation()}
         >
           {options.map((option, index) => {
+            const checked = multiple
+              ? selectedValues.includes(option.value)
+              : option.value === value;
             const heading =
               option.group !== undefined && option.group !== options[index - 1]?.group
                 ? option.group
@@ -301,13 +314,13 @@ export function Dropdown<T extends string = string>({
                   data-index={index}
                   role="option"
                   title={option.title}
-                  aria-selected={option.value === value}
+                  aria-selected={checked}
                   aria-disabled={option.disabled === true || undefined}
                   className={[
                     "dropdown__option",
                     option.group === undefined ? "" : "is-grouped",
                     index === activeIndex ? "is-active" : "",
-                    option.value === value ? "is-selected" : "",
+                    checked ? "is-selected" : "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -317,6 +330,7 @@ export function Dropdown<T extends string = string>({
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => choose(index)}
                 >
+                  {multiple && <span className="dropdown__check" aria-hidden="true" />}
                   {option.swatch !== undefined && <Swatch color={option.swatch} />}
                   <span className="dropdown__label">{option.label}</span>
                   {option.detail !== undefined && (
