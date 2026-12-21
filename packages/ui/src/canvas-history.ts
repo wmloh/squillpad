@@ -1,9 +1,12 @@
 import {
   countCanvasWork,
+  isNativeDiagramMember,
+  serializeCanonicalJson,
   layerIdOf,
   DEFAULT_LAYERS,
   orderedLayers,
   type CanvasLayer,
+  type NativeDiagramMember,
 } from "@squillpad/core-model";
 import type { CanvasElementsChange } from "./canvas-element-changes";
 import type {
@@ -53,7 +56,32 @@ const serialize = (value: unknown) => {
   countCanvasWork(work, "history.pointsSerialized", points);
   return json;
 };
-const equal = (a: unknown, b: unknown) => a === b || serialize(a) === serialize(b);
+function attached(value: unknown): value is NativeDiagramMember {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "kind" in value &&
+    value.kind === "shape" &&
+    "diagram" in value &&
+    "groupId" in value &&
+    isNativeDiagramMember(value as CanvasElement)
+  );
+}
+
+function historyDiagramRecord(value: NativeDiagramMember) {
+  const { revision: _revision, ...diagram } = value.diagram;
+  return { ...value, diagram };
+}
+
+const equal = (a: unknown, b: unknown) => {
+  if (a === b) return true;
+  if (attached(a) && attached(b))
+    return (
+      serializeCanonicalJson(historyDiagramRecord(a)) ===
+      serializeCanonicalJson(historyDiagramRecord(b))
+    );
+  return serialize(a) === serialize(b);
+};
 type MutableContainer = Record<string, unknown> | unknown[];
 const container = (value: unknown): value is MutableContainer =>
   value !== null && typeof value === "object";
@@ -70,6 +98,8 @@ const deleteValueAt = (value: MutableContainer, key: string): void => {
 
 function diff(before: unknown, after: unknown, path: string[] = []): Change[] {
   if (before === after) return [];
+  if (attached(before) || attached(after))
+    return equal(before, after) ? [] : [{ path, before, after }];
   if (container(before) && container(after)) {
     if (Array.isArray(before) !== Array.isArray(after)) return [{ path, before, after }];
     if (Array.isArray(before) && before.length !== (after as unknown[]).length) {
@@ -292,6 +322,25 @@ export class CanvasHistory {
     return entry === undefined ? current : applyEntry(entry, current).snapshot;
   }
 
+  /** Prepare a guarded history step and advance that exact entry after host acknowledgement. */
+  prepareTravel(pageId: string, current: CanvasHistorySnapshot, redo: boolean) {
+    const from = redo ? this.future : this.past;
+    const entry = from[this.findApplicableIndex(from, pageId)];
+    if (!entry) return { snapshot: current, accept: () => undefined };
+    const { snapshot, applied } = applyEntry(entry, current);
+    return {
+      snapshot,
+      accept: () => {
+        const entries = redo ? this.future : this.past;
+        const index = entries.indexOf(entry);
+        if (index < 0) return;
+        entries.splice(index, 1);
+        if (applied.length)
+          (redo ? this.past : this.future).push({ changes: applied, time: Date.now() });
+      },
+    };
+  }
+
   clear(): void {
     this.past = [];
     this.future = [];
@@ -351,6 +400,12 @@ function applyEntry(
   current: CanvasHistorySnapshot,
 ): { readonly snapshot: CanvasHistorySnapshot; readonly applied: CanvasChange[] } {
   const next = canvasState(current);
+  // A history step involving a diagram must never revert only some of its native parts.
+  for (const change of entry.changes) {
+    if (!(attached(change.before) || attached(change.after))) continue;
+    if (!equal(next.page.elements[change.path.at(-1)!], change.after))
+      return { snapshot: current, applied: [] };
+  }
   const applied: CanvasChange[] = [];
   const owned = new WeakSet<MutableContainer>([
     next,

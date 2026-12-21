@@ -1,0 +1,575 @@
+.canvas-toolbar.is-fullscreen .canvas-diagram-menu .canvas-tool-menu__content {
+  width: min(13rem, calc(100vw - 1rem));
+  min-width: min(13rem, calc(100vw - 1rem));
+}
+.diagram-editor-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 96vw;
+  height: 94dvh;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-card);
+  color: var(--app-text);
+  background: var(--app-surface);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-shadow-confirmation);
+  backdrop-filter: var(--app-frosted-backdrop);
+  transform-origin: var(--dialog-origin-x) var(--dialog-origin-y);
+}
+.diagram-editor-dialog::backdrop {
+  background: var(--app-overlay);
+  backdrop-filter: var(--app-overlay-backdrop);
+}
+.diagram-editor-dialog[data-dialog-phase="opening"] {
+  animation: confirmation-dialog-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
+  pointer-events: none;
+}
+.diagram-editor-dialog[data-dialog-phase="closing"] {
+  animation: confirmation-dialog-close var(--ui-motion-layout) var(--ui-motion-exit) both;
+  pointer-events: none;
+}
+.diagram-editor-dialog[data-dialog-phase="opening"]::backdrop {
+  animation: dialog-backdrop-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
+}
+.diagram-editor-dialog[data-dialog-phase="closing"]::backdrop {
+  animation: dialog-backdrop-close var(--ui-motion-layout) var(--ui-motion-exit) both;
+}
+.diagram-editor-heading,
+.diagram-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-7) var(--ui-space-9);
+  border-bottom: 1px solid var(--app-border);
+}
+.diagram-editor-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.diagram-draft-status,
+.diagram-commit-note {
+  color: var(--app-muted);
+  font-size: var(--type-label-size);
+}
+.diagram-editor-actions,
+.diagram-tool-group {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+}
+.diagram-editor-dialog button:where(:not(.confirmation-dialog button)) {
+  min-height: 2rem;
+  padding: var(--ui-space-3) var(--ui-space-6);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: transparent;
+}
+.diagram-editor-dialog button:where(:not(.confirmation-dialog button)):not(:disabled):hover,
+.diagram-editor-dialog button[aria-pressed="true"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
+}
+.diagram-editor-dialog :is(button, input, svg[tabindex]):focus-visible,
+.diagram-editor-dialog:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: -2px;
+}
+.diagram-editor-actions button {
+  border-color: var(--app-control-border);
+}
+/* The export disclosure reuses the Page menu surface; its items have no border at rest. */
+.diagram-editor-actions .diagram-export-menu > summary {
+  border-color: var(--app-control-border);
+  color: var(--app-text);
+}
+.diagram-editor-actions .diagram-export-menu[aria-disabled="true"] > summary {
+  cursor: default;
+  opacity: 0.5;
+}
+.diagram-editor-actions .diagram-export-menu > summary:focus-visible {
+  outline: 2px solid var(--app-accent-strong);
+  outline-offset: 2px;
+}
+.diagram-editor-actions .diagram-export-menu__content {
+  z-index: 30;
+  width: 18rem;
+}
+.diagram-editor-actions .diagram-export-menu__content button {
+  border-color: transparent;
+}
+.diagram-export-error {
+  margin: 0;
+  color: var(--app-danger);
+  font-size: var(--type-label-size);
+  white-space: normal;
+}
+.diagram-editor-actions .diagram-primary-action {
+  background: var(--app-accent);
+  color: var(--app-accent-contrast);
+}
+.diagram-editor-dialog .diagram-primary-action:not(:disabled):hover {
+  background: var(--app-accent-strong);
+  color: var(--app-accent-contrast);
+}
+.diagram-editor-notice {
+  padding: var(--ui-space-5) var(--ui-space-9);
+  color: var(--app-text);
+  background: var(--app-accent-soft);
+  border-bottom: 1px solid var(--app-border);
+}
+.diagram-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.diagram-toolbar {
+  justify-content: flex-start;
+  padding-block: var(--ui-space-4);
+  background: var(--app-toolbar-surface);
+}
+.diagram-tool-group + .diagram-tool-group {
+  border-inline-start: 1px solid var(--app-border);
+  padding-inline-start: var(--ui-space-6);
+}
+.diagram-zoom-tools {
+  margin-inline-start: auto;
+}
+.diagram-toolbar output {
+  color: var(--app-muted);
+  min-width: 3.4rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-editor-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.diagram-library,
+.diagram-inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--ui-space-7);
+  background: var(--app-surface-muted);
+}
+.diagram-library {
+  flex: 0 0 17rem;
+  border-inline-end: 1px solid var(--app-border);
+}
+.diagram-inspector-frame {
+  flex: 0 0 19rem;
+  border-inline-start: 1px solid var(--app-border);
+  background: var(--app-surface-muted);
+}
+.diagram-inspector {
+  display: block;
+  overflow: auto;
+  padding-inline-end: 16px;
+}
+.diagram-library h3,
+.diagram-inspector h3 {
+  margin: 0 0 0.6rem;
+  font-size: 1rem;
+}
+.diagram-library h4,
+.diagram-inspector h4 {
+  margin: 0.8rem 0 0.4rem;
+  font-size: var(--type-label-size);
+}
+.diagram-library input {
+  width: 100%;
+  color: var(--app-text);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-surface);
+  padding: 0.55rem 0.65rem;
+}
+.diagram-library-results {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 0.15rem 0.35rem;
+}
+.diagram-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.diagram-editor-dialog .diagram-preset-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.3rem;
+  min-width: 0;
+  text-align: center;
+  font-size: var(--type-label-size);
+  padding: 0.35rem;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+}
+.diagram-preset-grid svg {
+  display: block;
+  width: 100%;
+  height: 3.5rem;
+  background: var(--diagram-preview-background);
+  color-scheme: var(--diagram-preview-scheme);
+  border-radius: var(--ui-radius-action);
+}
+.diagram-preset-grid span {
+  overflow-wrap: anywhere;
+}
+.diagram-label {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: sans-serif;
+  line-height: 1.25;
+}
+.diagram-label > div {
+  flex-shrink: 0;
+  width: 100%;
+}
+.diagram-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+/* Preview colors are independent of the surrounding editor chrome. */
+.diagram-workspace {
+  --diagram-preview-scheme: light;
+  --diagram-preview-background: var(--canvas-light-background);
+  --diagram-preview-grid: var(--canvas-light-grid);
+  --diagram-preview-selection: #2f6b4f;
+  --diagram-preview-guide: #ad4283;
+  --diagram-preview-port: #3161ac;
+  --diagram-preview-warning: #b95025;
+}
+.diagram-workspace[data-preview-theme="dark"] {
+  --diagram-preview-scheme: dark;
+  --diagram-preview-background: var(--canvas-dark-background);
+  --diagram-preview-grid: var(--canvas-dark-grid);
+  --diagram-preview-selection: #81d6ae;
+  --diagram-preview-guide: #eb91c8;
+  --diagram-preview-port: #8fbaff;
+  --diagram-preview-warning: #f5ac80;
+}
+.diagram-editor-surface {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  display: block;
+  background: var(--diagram-preview-background);
+  color-scheme: var(--diagram-preview-scheme);
+  touch-action: none;
+  user-select: none;
+}
+.diagram-editor-surface[data-tool="pan"] {
+  cursor: grab;
+}
+.diagram-editor-surface[data-panning="true"] {
+  cursor: grabbing;
+}
+.diagram-editor-surface[data-tool="place"] {
+  cursor: crosshair;
+}
+.diagram-editor-surface[data-tool="select"] [data-diagram-item] {
+  cursor: pointer;
+}
+.diagram-grid-dot {
+  fill: var(--diagram-preview-grid);
+}
+.diagram-selection-outline {
+  fill: none;
+  stroke: var(--diagram-preview-selection);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+.diagram-stage-status {
+  min-height: 2rem;
+  color: var(--app-muted);
+  background: var(--app-surface-muted);
+  border-top: 1px solid var(--app-border);
+  padding: 0.4rem 0.7rem;
+  font-size: var(--type-label-size);
+}
+.diagram-inspector p {
+  color: var(--app-muted);
+  margin: 0.4rem 0;
+}
+.diagram-properties dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-properties dd {
+  margin: 0;
+  text-align: right;
+}
+.diagram-properties h4 {
+  overflow-wrap: anywhere;
+}
+.diagram-object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.diagram-editor-dialog .diagram-object-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.diagram-object-list small {
+  color: var(--app-muted);
+}
+.diagram-editor-loading {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--app-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .diagram-editor-dialog[data-dialog-phase],
+  .diagram-editor-dialog[data-dialog-phase]::backdrop {
+    animation-duration: 1ms;
+  }
+}
+
+.diagram-properties fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+  font-size: var(--type-label-size);
+}
+.diagram-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.diagram-properties :is(input, textarea) {
+  display: block;
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.4rem;
+  width: 100%;
+  min-height: 2rem;
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-surface);
+  color: var(--app-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-properties textarea {
+  resize: vertical;
+  min-height: 4rem;
+}
+.diagram-properties textarea:focus-visible {
+  outline: 2px solid var(--app-accent);
+}
+.diagram-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+.diagram-actions button {
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.diagram-editor-surface:is([data-tool="polygon"], [data-tool="polyline"]) {
+  cursor: crosshair;
+}
+.diagram-handles > *,
+.diagram-sketch,
+.diagram-port,
+.diagram-guide {
+  stroke: var(--diagram-preview-selection);
+  stroke-width: 1.5;
+  fill: var(--diagram-preview-background);
+  vector-effect: non-scaling-stroke;
+}
+.diagram-sketch,
+.diagram-guide,
+.diagram-port {
+  fill: none;
+  pointer-events: none;
+}
+.diagram-guide {
+  stroke: var(--diagram-preview-guide);
+  stroke-dasharray: 5 3;
+}
+.diagram-handles circle {
+  cursor: grab;
+}
+.diagram-handles .diagram-bend-insert {
+  fill: color-mix(in srgb, var(--diagram-preview-background) 75%, var(--diagram-preview-selection));
+  stroke-dasharray: 2 2;
+}
+.diagram-handles .diagram-bend-insert:hover {
+  fill: var(--diagram-preview-selection);
+  stroke-dasharray: none;
+}
+.diagram-handles rect {
+  cursor: nwse-resize;
+}
+.diagram-port {
+  stroke: var(--diagram-preview-port);
+  fill: var(--diagram-preview-background);
+}
+
+.diagram-editor-surface [data-label-overflow] {
+  outline: 1px dashed var(--diagram-preview-warning);
+}
+.diagram-stage:has([data-label-overflow]) .diagram-stage-status::after {
+  content: " · Label overflow — increase the space or reduce the font size";
+  color: var(--app-text);
+}
+
+.diagram-editor-surface[data-tool="connect"],
+.diagram-editor-surface .diagram-port {
+  cursor: crosshair;
+}
+.diagram-editor-surface .diagram-port {
+  pointer-events: all;
+}
+.diagram-port:hover,
+.diagram-handles [data-attachment="port"],
+.diagram-handles [data-attachment="perimeter"] {
+  fill: var(--diagram-preview-port);
+}
+.diagram-trace,
+.diagram-target {
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke: var(--diagram-preview-port);
+  stroke-width: 3;
+}
+.diagram-trace {
+  stroke-dasharray: 7 3;
+}
+.diagram-trace-arrow {
+  fill: var(--diagram-preview-port);
+}
+[data-target="free"] .diagram-target {
+  stroke-dasharray: 3 2;
+}
+
+.diagram-module-manager {
+  margin-top: 0.45rem;
+  font-size: var(--type-label-size);
+}
+.diagram-module-manager section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.4rem;
+}
+.diagram-module-manager .diagram-actions {
+  flex-wrap: wrap;
+}
+.diagram-preset-tile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diagram-preset-tile > button:first-child {
+  flex: 1;
+}
+
+.diagram-toolbar .diagram-tool-group {
+  gap: 0.15rem;
+  flex-wrap: wrap;
+}
+.diagram-toolbar button {
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-control-height, 2.5rem);
+  height: var(--canvas-control-height, 2.5rem);
+  padding: 0;
+  color: var(--app-muted);
+}
+.diagram-toolbar button.diagram-text-action {
+  width: auto;
+  padding-inline: var(--ui-space-6);
+}
+.diagram-toolbar .diagram-tool-group .diagram-connector-types {
+  width: 6.75rem;
+  min-width: 0;
+}
+.diagram-toolbar
+  .diagram-tool-group
+  .diagram-connector-types
+  > .dropdown__trigger[role="combobox"] {
+  min-height: var(--canvas-control-height, 2.5rem);
+  background: transparent;
+  border-color: transparent;
+  color: var(--app-muted);
+}
+.diagram-toolbar
+  .diagram-connector-types
+  > .dropdown__trigger[role="combobox"]:hover:not(:disabled),
+.diagram-toolbar .diagram-connector-types.is-open > .dropdown__trigger[role="combobox"] {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
+}
+.diagram-library-category {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  width: 100%;
+  text-align: left;
+  font-weight: 600;
+}
+.diagram-library h4 {
+  margin-block: var(--ui-space-4);
+}
+.diagram-library-category .tool-icon {
+  width: 1rem;
+  height: 1rem;
+  transition: transform var(--ui-motion-layout);
+}
+.diagram-editor-dialog .diagram-library-category:disabled {
+  color: var(--app-text);
+  opacity: 1;
+  cursor: default;
+}
+.diagram-library-category[aria-expanded="true"] .tool-icon {
+  transform: rotate(90deg);
+}
+.diagram-editor-surface[data-space-pan="true"] {
+  cursor: grab;
+}
+.diagram-editor-surface[data-panning="true"] {
+  cursor: grabbing;
+}
+.diagram-editor-surface[data-space-pan="true"] [data-diagram-item],
+.diagram-editor-surface[data-panning="true"] [data-diagram-item] {
+  cursor: inherit;
+}

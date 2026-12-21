@@ -7,6 +7,7 @@ import {
   isAutosaveIntervalSeconds,
   isCardTemplate,
   isCanvasStamp,
+  isNativeDiagramMember,
   isMarkdownTemplate,
   isLaserPointerSettings,
   isMarkdownBoxAppearance,
@@ -226,14 +227,24 @@ async function handlePageRequest(
       // Storage validates the records and their Markdown sources before writing.
       const canvas = requiredArray(body, "canvas") as unknown as readonly CanvasRecord[];
       const markdown = requiredStringRecord(body, "markdown");
-      const saved = await hierarchy.savePageContent(
-        sectionId,
-        pageId,
-        canvas,
-        markdown,
-        body.layers as readonly CanvasLayer[] | undefined,
-        body.pageSlots as readonly string[] | undefined,
-      );
+      const layers = body.layers as readonly CanvasLayer[] | undefined;
+      const slots = body.pageSlots as readonly string[] | undefined;
+      if (
+        !synchronization &&
+        (canvas.some(isNativeDiagramMember) ||
+          (await hierarchy.loadPage(sectionId, pageId)).canvas.some(isNativeDiagramMember))
+      )
+        throw new Error("Pages with attached diagrams require live guarded editing.");
+      const saved = synchronization
+        ? await synchronization.saveOrdinaryPageContent(
+            sectionId,
+            pageId,
+            canvas,
+            markdown,
+            layers,
+            slots,
+          )
+        : await hierarchy.savePageContent(sectionId, pageId, canvas, markdown, layers, slots);
       synchronization?.pageActivity.record(pageId, authentication?.status(request).username);
       synchronization?.tagRegistry.invalidate({ pageIds: [pageId] });
       sendJson(response, 200, saved);

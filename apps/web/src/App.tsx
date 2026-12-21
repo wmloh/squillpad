@@ -477,6 +477,8 @@ export function App() {
     savePalmRejection,
     profileDrawingPalettes,
     saveProfileDrawingPalettes,
+    diagramConnectorPreferences,
+    saveDiagramConnectorPreferences,
     keyboardShortcuts,
     saveKeyboardShortcuts,
     canvasToolbarHeight,
@@ -537,6 +539,8 @@ export function App() {
     updateLaserPointers,
     updateGeometryPreview,
     receiveLiveEdits,
+    openPageDiagramReservation,
+    mutatePageDiagrams,
     laserPointersByPage,
     geometryPreviewsByPage,
   } = useLivePages({
@@ -935,6 +939,7 @@ export function App() {
       const affected = domains.filter(
         (domain) =>
           domain === "hierarchy" ||
+          domain === "diagram-modules" ||
           domain === "sharing" ||
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
@@ -1742,6 +1747,21 @@ export function App() {
                     />
                   ) : (
                     <PageWorkspace
+                      diagramConnectorPreferences={diagramConnectorPreferences}
+                      onDiagramConnectorPreferencesChange={saveDiagramConnectorPreferences}
+                      diagramLibraryRevision={eventRevisions["diagram-modules"] ?? 0}
+                      openPageDiagramReservation={openPageDiagramReservation}
+                      mutatePageDiagrams={mutatePageDiagrams}
+                      diagramProfileUsername={authenticatedUsername}
+                      diagramScope={JSON.stringify([
+                        hierarchy.notebook.projectId,
+                        selectedPage?.id,
+                        authenticatedUsername !== undefined
+                          ? `profile:${authenticatedUsername}`
+                          : hostSession
+                            ? "host"
+                            : "guest",
+                      ])}
                       selectedSection={selectedSection}
                       selectedPage={selectedPage}
                       selectedPageData={selectedPageData}

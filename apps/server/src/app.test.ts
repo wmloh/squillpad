@@ -641,6 +641,83 @@ describe("host server", () => {
     );
   });
 
+  it("persists independent diagram library states across profile sessions and settings updates", async () => {
+    const project = await disposableProject();
+    const token = "p".repeat(43);
+    const profileStore = await ProfileSettingsStore.open(project.root);
+    const authentication = await AuthenticationService.open(project.root, token, profileStore, {
+      projectId: project.projectId,
+    });
+    const base = await startServer({
+      authentication,
+      authenticate: (credential) => authentication.acceptsCredential(credential),
+      token,
+    });
+    const profile = { cookie: await registerProfile(base, token, "diagram-reader") };
+    const other = { cookie: await registerProfile(base, token, "other-reader") };
+    const diagramId = "7d9b3c2e-4f1a-4b6c-8d2e-1a2b3c4d5e6f";
+    const anotherId = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    const endpoint = `${base}/api/profile/diagram-library`;
+    const state = { open: false, expandedCategories: ["general", "data"] };
+    const defaults = { open: true, expandedCategories: [] };
+    const update = {
+      expectedUsername: "diagram-reader",
+      expectedProjectId: project.projectId,
+      diagramId,
+      state,
+    };
+
+    expect(await (await postJson(endpoint, update, profile)).json()).toEqual({ state });
+    expect(
+      await (await postJson(endpoint, { ...update, state: undefined }, profile)).json(),
+    ).toEqual({ state });
+    expect(
+      await (
+        await postJson(endpoint, { ...update, diagramId: anotherId, state: undefined }, profile)
+      ).json(),
+    ).toEqual({ state: defaults });
+    expect(
+      await (
+        await postJson(endpoint, { diagramId, expectedUsername: "other-reader" }, other)
+      ).json(),
+    ).toEqual({ state: defaults });
+    expect((await postJson(endpoint, update, other)).status).toBe(409);
+    expect(
+      (await postJson(endpoint, { ...update, expectedProjectId: anotherId }, profile)).status,
+    ).toBe(409);
+    expect(
+      (
+        await postJson(
+          endpoint,
+          { ...update, state: { open: true, expandedCategories: ["invalid"] } },
+          profile,
+        )
+      ).status,
+    ).toBe(400);
+
+    const saved = await fetch(`${base}/api/profile/settings`, {
+      method: "PUT",
+      headers: { ...profile, "content-type": "application/json" },
+      body: JSON.stringify({ settings: { ...DEFAULT_PROFILE_SETTINGS, toolbarHeight: 72 } }),
+    });
+    expect(saved.status).toBe(200);
+    expect(
+      (await ProfileSettingsStore.open(project.root)).get("diagram-reader")?.diagramLibraryStates,
+    ).toEqual({
+      [diagramId]: state,
+    });
+    const exported = await (
+      await fetch(`${base}/api/profile/settings/export`, { headers: profile })
+    ).json();
+    expect(exported.settings).not.toHaveProperty("diagramLibraryStates");
+    expect(
+      (await postJson(`${base}/api/profile/settings/import`, { export: exported }, profile)).status,
+    ).toBe(200);
+    expect(profileStore.get("diagram-reader")?.diagramLibraryStates).toEqual({
+      [diagramId]: state,
+    });
+  });
+
   it("exports and imports project settings only for the host without hierarchy data", async () => {
     const project = await disposableProject();
     await project.hierarchy.updateMarkdownColorStyles({

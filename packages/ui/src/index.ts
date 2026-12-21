@@ -1,3 +1,14 @@
+export { ScrollFrame, type ScrollFrameProps } from "./ScrollFrame";
+export type {
+  DiagramDraft,
+  DiagramDraftStore,
+  DiagramEditorServices,
+  DiagramCanvasState,
+  DiagramEditTarget,
+  DiagramEditingReservation,
+  DiagramModuleLibrary,
+  DiagramLibraryPreferences,
+} from "./diagram/diagram-editor-services";
 export { AppShell } from "./AppShell";
 export { Dropdown, type DropdownOption, type DropdownProps } from "./Dropdown";
 export {
@@ -183,7 +194,10 @@ export {
 } from "./geometry-preview";
 export {
   assertPngExportSize,
+  diagramExportElements,
   downloadExport,
+  embedExportTypography,
+  exportDiagramToSvg,
   exportImageAssets,
   exportPageToSvg,
   exportSceneElements,
@@ -191,6 +205,7 @@ export {
   MAX_PNG_EXPORT_PIXELS,
   readMarkdownFile,
   rasterizeSvgToPng,
+  type DiagramExportOptions,
   type MarkdownFileLike,
   type PngExportResult,
   type SvgExportOptions,

@@ -18,8 +18,9 @@ export const CANVAS_PAGE_PRESETS = [
 
 export type CanvasPagePreset = (typeof CANVAS_PAGE_PRESETS)[number]["id"];
 
-// Allow half a canonical coordinate unit for fractional stroke and rotation bounds.
-const EDGE_TOLERANCE = 0.0005;
+// Allow half a canonical coordinate unit for fractional stroke and rotation bounds,
+// plus floating-point noise when a rounded translation lands exactly at that tolerance.
+const EDGE_TOLERANCE = 0.0005 + 1e-9;
 
 export const PAGE_GAP = 48;
 

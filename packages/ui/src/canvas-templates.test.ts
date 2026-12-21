@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LAYER,
+  materializeNativeDiagram,
+  reconstructNativeDiagram,
+  instantiateDiagramPreset,
+  diagramCatalogEntry,
   addBoardCard,
   createBoardRecord,
   orderedBoardColumns,
@@ -150,4 +154,28 @@ describe("canvas templates", () => {
     expect(content.layers?.map((layer) => layer.name)).toEqual(["Default", "Frames"]);
     expect(content.sources).toEqual({ [NOTE]: "# Title" });
   });
+});
+
+it("copies a diagram template as an independent graph-backed group", async () => {
+  const createId = counterIds();
+  const document = {
+    version: 1 as const,
+    items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+  };
+  const group = materializeNativeDiagram(document, [125, 100], {
+    groupId: GROUP,
+    revision: LAYER,
+    z: 0,
+    createId,
+  });
+  const selection = captureTemplateSelection(group, new Set([group[0]!.id]), {}, [DEFAULT_LAYER]);
+  const batch = await prepareTemplateBatch(
+    { ...selection, loadAsset: async () => new Blob() },
+    { point: { x: 600, y: 400 }, align: "center" },
+    { createId, saveImageAsset: undefined, isCurrent: () => true },
+  );
+  const copied = reconstructNativeDiagram(batch!.elements);
+  expect(copied.document).toEqual(document);
+  expect(copied.members[0]!.groupId).not.toBe(GROUP);
+  expect(copied.members[0]!.id).not.toBe(group[0]!.id);
 });

@@ -1,4 +1,4 @@
-import { useContext, type RefObject } from "react";
+import { useContext, useMemo, type RefObject } from "react";
 
 import type {
   CanvasElement,
@@ -8,6 +8,7 @@ import type {
   NotebookSection,
   PageManifest,
   ProfileDrawingPalettes,
+  DiagramConnectorPreferences,
 } from "@squillpad/core-model";
 import { readNotebookIcon, readPageKey } from "@squillpad/core-model";
 import {
@@ -19,6 +20,9 @@ import {
   MarkdownSearchControl,
   SpatialCanvas,
   type CanvasElementsChange,
+  type DiagramEditTarget,
+  type DiagramCanvasState,
+  type DiagramEditingReservation,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
   type DrawingPreferences,
@@ -30,6 +34,9 @@ import {
   type RestorableImageAsset,
 } from "@squillpad/ui";
 
+import { diagramModuleLibrary } from "./diagram-module-api";
+import { diagramLibraryPreferences } from "./diagram-library-preferences";
+import { diagramDraftStore } from "./diagram-drafts";
 import { EditableTitle } from "./AppChrome";
 import { PageHeadingIconMenuContext } from "./AppNavigation";
 import type { PageData } from "./app-types";
@@ -38,6 +45,21 @@ import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph } from "./notebook-icons";
 import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInPictureOverlay";
 
 export interface PageWorkspaceProps {
+  readonly diagramScope: string;
+  readonly diagramProfileUsername: string | undefined;
+  readonly mutatePageDiagrams: (
+    pageId: string,
+    before: DiagramCanvasState,
+    after: DiagramCanvasState,
+  ) => Promise<readonly CanvasElement[]>;
+  readonly diagramLibraryRevision: number;
+  readonly diagramConnectorPreferences: DiagramConnectorPreferences;
+  readonly onDiagramConnectorPreferencesChange: (preferences: DiagramConnectorPreferences) => void;
+  readonly openPageDiagramReservation: (
+    pageId: string,
+    target: DiagramEditTarget,
+    onStatus: (status: string) => void,
+  ) => DiagramEditingReservation;
   readonly selectedSection: NotebookSection | undefined;
   readonly selectedPage: PageManifest | undefined;
   readonly selectedPageData: PageData | undefined;
@@ -118,6 +140,13 @@ export interface PageWorkspaceProps {
 }
 
 export function PageWorkspace({
+  diagramScope,
+  diagramProfileUsername,
+  mutatePageDiagrams,
+  diagramLibraryRevision,
+  diagramConnectorPreferences,
+  onDiagramConnectorPreferencesChange,
+  openPageDiagramReservation,
   selectedSection,
   selectedPage,
   selectedPageData,
@@ -183,6 +212,46 @@ export function PageWorkspace({
   stamps,
   onSavePageAsTemplate,
 }: PageWorkspaceProps) {
+  const drafts = useMemo(() => diagramDraftStore(diagramScope), [diagramScope]);
+  const diagramPageId = selectedPage?.id;
+  const libraryPreferences = useMemo(
+    () => diagramLibraryPreferences(diagramScope, diagramProfileUsername),
+    [diagramScope, diagramProfileUsername],
+  );
+  const diagramServices = useMemo(
+    () => ({
+      scope: diagramScope,
+      drafts,
+      libraryPreferences,
+      allowOfflineDrafts: true,
+      library: diagramModuleLibrary(diagramLibraryRevision),
+      ...(diagramPageId
+        ? {
+            mutateCanvas: (before: DiagramCanvasState, after: DiagramCanvasState) =>
+              mutatePageDiagrams(diagramPageId, before, after),
+            openReservation: (target: DiagramEditTarget, onStatus: (status: string) => void) =>
+              openPageDiagramReservation(diagramPageId, target, onStatus),
+          }
+        : {}),
+    }),
+    [
+      diagramScope,
+      drafts,
+      libraryPreferences,
+      diagramLibraryRevision,
+      diagramPageId,
+      openPageDiagramReservation,
+      mutatePageDiagrams,
+    ],
+  );
+  const diagrams = useMemo(
+    () => ({
+      ...diagramServices,
+      connectorPreferences: diagramConnectorPreferences,
+      onConnectorPreferencesChange: onDiagramConnectorPreferencesChange,
+    }),
+    [diagramServices, diagramConnectorPreferences, onDiagramConnectorPreferencesChange],
+  );
   const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
   const pageKey = selectedPage === undefined ? undefined : readPageKey(selectedPage.metadata);
@@ -330,6 +399,7 @@ export function PageWorkspace({
               onSelectionChange={onSelectionChange}
               templates={templates}
               stamps={stamps}
+              diagrams={diagrams}
               onPictureInPictureCapture={onPictureInPictureCapture}
               elements={selectedPageData.canvas}
               layers={selectedPageData.layers}

@@ -1,6 +1,14 @@
 import {
+  isPointShape,
+  pointShapeBounds,
+  pointShapeHandles,
+  pointShapeOutline,
+  rebuildPointShape,
+} from "./path-geometry.js";
+import {
   canonicalCoordinate,
   type ArrowGeometry,
+  type BoundedShapeGeometry,
   type CanonicalPoint,
   type ShapeCanvasRecord,
   type ShapeGeometry,
@@ -24,7 +32,7 @@ export interface ShapeBounds {
 
 /** Shape records whose geometry is a rotatable width-by-height box. */
 export type BoxShapeRecord = ShapeCanvasRecord & {
-  readonly geometry: { readonly kind: "rectangle" | "ellipse" };
+  readonly geometry: BoundedShapeGeometry;
 };
 
 /** Arrow records that curve through a `via` point. */
@@ -71,7 +79,7 @@ export function normalizeShapeRotation(degrees: number): number | undefined {
 
 /** Reads a geometry's rotation in degrees, treating an omitted value as zero. */
 export function shapeRotation(geometry: ShapeGeometry): number {
-  return geometry.kind === "rectangle" || geometry.kind === "ellipse"
+  return geometry.kind === "rectangle" || geometry.kind === "ellipse" || geometry.kind === "label"
     ? (geometry.rotation ?? 0)
     : 0;
 }
@@ -226,7 +234,11 @@ export function resizeTableShape(element: TableShapeRecord, bounds: ShapeBounds)
 }
 
 export function isBoxShape(element: ShapeCanvasRecord): element is BoxShapeRecord {
-  return element.geometry.kind === "rectangle" || element.geometry.kind === "ellipse";
+  return (
+    element.geometry.kind === "rectangle" ||
+    element.geometry.kind === "ellipse" ||
+    element.geometry.kind === "label"
+  );
 }
 
 /** Returns the center of a box shape's unrotated frame. */
@@ -347,6 +359,8 @@ export function arrowHeadAngle(element: ShapeCanvasRecord): number {
  */
 export function shapeOutline(element: ShapeCanvasRecord, inset = 0): readonly ShapePoint[] {
   const { geometry, position } = element;
+  if (geometry.kind === "path" || geometry.kind === "polygon")
+    return pointShapeOutline({ ...element, geometry });
   if (isCurvedArrow(element)) return quadraticCurveSamples(arrowCurve(element));
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     return [
@@ -371,8 +385,20 @@ export function shapeOutline(element: ShapeCanvasRecord, inset = 0): readonly Sh
   const halfWidth = Math.max(0, geometry.width / 2 - inset);
   const halfHeight = Math.max(0, geometry.height / 2 - inset);
   const rotation = geometry.rotation ?? 0;
+  if (geometry.kind === "rectangle" && (geometry.radius ?? 0) > 0) {
+    const points = roundedBoxPath(
+      {
+        x: center.x - halfWidth,
+        y: center.y - halfHeight,
+        width: 2 * halfWidth,
+        height: 2 * halfHeight,
+      },
+      Math.min(geometry.radius ?? 0, halfWidth, halfHeight),
+    );
+    return points.slice(0, -1).map((point) => rotatePoint(point, center, rotation));
+  }
   const local =
-    geometry.kind === "rectangle"
+    geometry.kind !== "ellipse"
       ? [
           { x: -halfWidth, y: -halfHeight },
           { x: halfWidth, y: -halfHeight },
@@ -391,10 +417,11 @@ export function shapeOutline(element: ShapeCanvasRecord, inset = 0): readonly Sh
 /** Returns axis-aligned world bounds that contain a shape and its stroke. */
 export function shapeBounds(element: ShapeCanvasRecord): ShapeBounds {
   const { geometry, position } = element;
+  if (isPointShape(element)) return pointShapeBounds(element);
   if (geometry.kind === "table") {
     return { x: position[0], y: position[1], width: geometry.width, height: geometry.height };
   }
-  if (geometry.kind === "rectangle" || geometry.kind === "ellipse") {
+  if (geometry.kind === "rectangle" || geometry.kind === "ellipse" || geometry.kind === "label") {
     const rotation = geometry.rotation ?? 0;
     if (rotation === 0) {
       return { x: position[0], y: position[1], width: geometry.width, height: geometry.height };
@@ -405,9 +432,9 @@ export function shapeBounds(element: ShapeCanvasRecord): ShapeBounds {
     const a = geometry.width / 2;
     const b = geometry.height / 2;
     const halfWidth =
-      geometry.kind === "rectangle" ? a * cos + b * sin : Math.hypot(a * cos, b * sin);
+      geometry.kind !== "ellipse" ? a * cos + b * sin : Math.hypot(a * cos, b * sin);
     const halfHeight =
-      geometry.kind === "rectangle" ? a * sin + b * cos : Math.hypot(a * sin, b * cos);
+      geometry.kind !== "ellipse" ? a * sin + b * cos : Math.hypot(a * sin, b * cos);
     const center = { x: position[0] + a, y: position[1] + b };
     return {
       x: center.x - halfWidth,
@@ -483,6 +510,25 @@ export function boxShapeFromCenter(
   const canonicalWidth = canonicalCoordinate(Math.max(0.001, width));
   const canonicalHeight = canonicalCoordinate(Math.max(0.001, height));
   const normalized = normalizeShapeRotation(rotation);
+  const { rotation: _rotation, ...geometry } = element.geometry;
+  const sx = canonicalWidth / geometry.width;
+  const sy = canonicalHeight / geometry.height;
+  const proportional = Math.abs(sx - sy) <= Math.max(sx, sy) * 0.002;
+  const scaledText =
+    geometry.kind === "label" && proportional
+      ? {
+          text: {
+            ...geometry.text,
+            fontSize: canonicalCoordinate(
+              Math.min(10_000, Math.max(0.1, geometry.text.fontSize * sx)),
+            ),
+            minimumFontSize: canonicalCoordinate(
+              Math.min(10_000, Math.max(0.1, geometry.text.minimumFontSize * sx)),
+            ),
+            padding: canonicalCoordinate(Math.min(10_000, geometry.text.padding * sx)),
+          },
+        }
+      : {};
   return {
     ...element,
     position: [
@@ -490,7 +536,8 @@ export function boxShapeFromCenter(
       canonicalCoordinate(center.y - canonicalHeight / 2),
     ],
     geometry: {
-      kind: element.geometry.kind,
+      ...geometry,
+      ...scaledText,
       width: canonicalWidth,
       height: canonicalHeight,
       ...(normalized === undefined ? {} : { rotation: normalized }),
@@ -517,6 +564,11 @@ export function rotateShape(element: ShapeCanvasRecord, degrees: number): ShapeC
   }
   const bounds = shapeBounds(element);
   const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  if (isPointShape(element))
+    return rebuildPointShape(
+      element,
+      pointShapeHandles(element).map((point) => rotatePoint(point, center, degrees)),
+    );
   const kind = element.geometry.kind;
   if (kind === "triangle") {
     const rotated = shapeOutline(element).map((point) => rotatePoint(point, center, degrees));
@@ -563,6 +615,30 @@ export function resizeBoxShapeInFrame(
  */
 export function shapeEditPoints(element: ShapeCanvasRecord): readonly ShapePoint[] {
   const geometry = element.geometry;
+  if (isPointShape(element)) return pointShapeHandles(element);
+  if (geometry.kind === "rectangle" && geometry.radius !== undefined) {
+    const center = boxShapeCenter({ ...element, geometry });
+    const half = element.style.strokeWidth / 2;
+    return [
+      rotatePoint(
+        {
+          x:
+            element.position[0] +
+            half +
+            Math.min(
+              geometry.radius,
+              Math.max(
+                0,
+                (Math.min(geometry.width, geometry.height) - element.style.strokeWidth) / 2,
+              ),
+            ),
+          y: element.position[1] + half,
+        },
+        center,
+        geometry.rotation ?? 0,
+      ),
+    ];
+  }
   if (geometry.kind === "triangle") return triangleVertices({ ...element, geometry });
   return isCurvedArrow(element) ? arrowPoints(element) : [];
 }
@@ -573,6 +649,41 @@ export function moveShapeEditPoint(
   index: number,
   point: ShapePoint,
 ): ShapeCanvasRecord {
+  if (isPointShape(element)) {
+    const points = [...pointShapeHandles(element)];
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= points.length ||
+      !Number.isFinite(point.x) ||
+      !Number.isFinite(point.y)
+    )
+      return element;
+    points[index] = point;
+    return rebuildPointShape(element, points);
+  }
+  if (
+    element.geometry.kind === "rectangle" &&
+    element.geometry.radius !== undefined &&
+    index === 0 &&
+    Number.isFinite(point.x) &&
+    Number.isFinite(point.y)
+  ) {
+    const geometry = element.geometry;
+    const local = rotatePoint(
+      point,
+      boxShapeCenter({ ...element, geometry }),
+      -(geometry.rotation ?? 0),
+    );
+    const maximum = Math.max(
+      0,
+      (Math.min(geometry.width, geometry.height) - element.style.strokeWidth) / 2,
+    );
+    const radius = canonicalCoordinate(
+      Math.max(0, Math.min(maximum, local.x - element.position[0] - element.style.strokeWidth / 2)),
+    );
+    return { ...element, geometry: { ...geometry, radius } };
+  }
   if (element.geometry.kind === "triangle") return moveTriangleVertex(element, index, point);
   if (!isCurvedArrow(element) || index < 0 || index > 2) return element;
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return element;

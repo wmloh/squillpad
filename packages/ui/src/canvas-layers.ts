@@ -3,6 +3,8 @@ import {
   LAYER_OPACITY_MIN,
   DEFAULT_LAYERS,
   canvasElementsById,
+  canvasStackBlocks,
+  isNativeDiagramMember,
   elementsByZ,
   layerIdOf,
   orderedLayers,
@@ -79,6 +81,7 @@ export function layerView(
   const byId = new Map(layers.map((layer) => [layer.id, layer]));
   const layerOf = (element: CanvasElement) => byId.get(layerIdOf(element)) ?? DEFAULT_LAYER;
   const originals = canvasElementsById(all);
+  const hasDiagrams = all.some(isNativeDiagramMember);
   const hidden: CanvasElement[] = [];
   const editable = (records: readonly CanvasElement[], collectHidden?: CanvasElement[]) =>
     layers === DEFAULT_LAYERS
@@ -101,10 +104,13 @@ export function layerView(
     },
     // Dense display indices keep CSS, hit tests and visual export in the same order.
     display(records: readonly CanvasElement[]) {
-      if (layers.length === 1) return records;
+      if (layers.length === 1 && !hasDiagrams) return records;
       const groups = grouped(elementsByZ(records));
       return orderedLayers(layers)
-        .flatMap((layer) => groups.get(layer.id) ?? [])
+        .flatMap((layer) => {
+          const onLayer = groups.get(layer.id) ?? [];
+          return onLayer.some(isNativeDiagramMember) ? canvasStackBlocks(onLayer).flat() : onLayer;
+        })
         .map(stackedView);
     },
     canonical(records: readonly CanvasElement[], activeId: string) {

@@ -24,6 +24,47 @@ _Important note: SquillPad is a personal project. The code produced by this proj
 - Sections and pages with reordering, duplication, copy/paste, image handling, undo/redo, laser
   pointer, fullscreen and picture-in-picture views, and Markdown/SVG/PNG export.
 
+## Diagram drafts
+
+Open **Diagrams → New diagram** to work on a local draft. Drag a module from the library,
+or choose one and click the drawing surface. Enter places it at the center of the view.
+For polygons and polylines, click each vertex and press Enter to finish.
+
+Drag around objects or Shift-click to select several. Drag the square handle to stretch the
+selection, hold Shift to scale its text too, or use the circular handle to rotate. The arrow
+keys nudge a selection. Grid, edge and port snapping work independently. Hold Alt during
+placement or movement to bypass them.
+
+Use the inspector to align, distribute, group and style objects. Double-click a group to edit
+its contents and press Escape to leave it. Select a matrix to change its grid or apply a mask.
+Enter the group to edit individual cells. Moving cells out of the regular grid turns it into
+a free layout.
+
+Drag from a selected module’s blue port, or choose **Connect** and click the two endpoints.
+Aim at a port or anywhere on an outline to attach. Click empty space or hold Alt for a
+free endpoint. Drag either end to reconnect. Select a connector to edit its route, markers,
+stroke and label in the inspector. Drag bends and curve handles on the drawing surface.
+**Suggest route** previews an orthogonal path through existing bends. Choose **Accept route**
+to apply it. Changing the route type directly resets the handles.
+
+To branch, start or finish a connection on a highlighted path. Toggle **Junction dot** to
+show or hide the join. To split a connector, drag a library module onto it or move an
+existing module’s center over it. Look for two highlighted segments before dropping.
+At a crossing, move along the intended path until only that path highlights. Alt keeps a
+module separate, Escape cancels the preview, and Undo reverses the entire split or branch.
+
+To reuse a composition, select its modules and choose **Save selection as module** in the
+library. Name the module and save it to the project. Connections internal to the selection
+are included. Group the composition first if you want to define its external ports in the
+inspector, using a position or a binding to an internal port. Saved modules appear under
+**Custom modules** with previews and support the same click and drag placement as presets.
+Use **Manage** to rename a module, replace it with the current selection, or delete it.
+Other connected editors refresh automatically. Every placed instance has its own editable
+shapes, labels, ports and connections.
+
+Choose **Keep draft** when closing to resume in the same browser. Inserting drafts into
+notebook pages is currently unavailable.
+
 ## Install
 
 SquillPad is currently run from this repository; it does not include a separate desktop installer.

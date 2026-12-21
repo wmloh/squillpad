@@ -6,7 +6,9 @@ import {
   moveElements,
   moveTextBoxGroupBlock,
   preserveLockedElements,
+  reconstructNativeDiagram,
   resizeElement,
+  scaleNativeDiagram,
   type CanvasBounds,
   type CanvasElement,
   type CanvasPageLayout,
@@ -27,6 +29,14 @@ export type GeometryPreview =
       readonly kind: "resize";
       readonly elementId: string;
       readonly bounds: CanvasBounds;
+    }
+  | {
+      /** Local only. The host admits the complete replacement group on commit. */
+      readonly kind: "diagram-scale";
+      readonly groupId: string;
+      readonly revision: string;
+      readonly anchor: Point;
+      readonly scale: number;
     }
   | {
       /** Replaces one shape's position and geometry, as rotation and vertex edits do. */
@@ -75,6 +85,7 @@ function applyPreview(
   if (preview.kind === "resize") {
     return resizeElement(current, preview.elementId, preview.bounds);
   }
+  if (preview.kind === "diagram-scale") return applyDiagramScale(current, preview);
   if (preview.kind === "shape") {
     return current.map((element) =>
       element.id === preview.elementId && element.kind === "shape"
@@ -93,6 +104,7 @@ function applyBoundedPreview(
   preview: GeometryPreview,
   layout: CanvasPageLayout,
 ): readonly CanvasElement[] {
+  if (preview.kind === "diagram-scale") return applyDiagramScale(current, preview, layout);
   const apply = (change: GeometryPreview) =>
     preserveLockedElements(current, applyPreview(current, change));
   const fits = (records: readonly CanvasElement[]) =>
@@ -149,6 +161,49 @@ function applyBoundedPreview(
     }
   }
   return result;
+}
+
+function applyDiagramScale(
+  current: readonly CanvasElement[],
+  preview: Extract<GeometryPreview, { kind: "diagram-scale" }>,
+  layout?: CanvasPageLayout,
+): readonly CanvasElement[] {
+  if (preview.scale === 1 || !Number.isFinite(preview.scale) || preview.scale <= 0) return current;
+  try {
+    const diagram = reconstructNativeDiagram(
+      current.filter((record) => record.groupId === preview.groupId),
+    );
+    if (diagram.locked || diagram.revision !== preview.revision) return current;
+    const attempt = (scale: number) => {
+      try {
+        const members = scaleNativeDiagram(diagram, scale, [preview.anchor.x, preview.anchor.y]);
+        return layout && fitElementsInLayout(members, layout) !== members ? undefined : members;
+      } catch {
+        return undefined;
+      }
+    };
+    let members = attempt(preview.scale);
+    if (!members) {
+      // Find the largest part of the gesture allowed by the graph and page limits.
+      let lower = 0;
+      let upper = 1;
+      for (let step = 0; step < 14; step += 1) {
+        const fraction = (lower + upper) / 2;
+        const candidate = attempt(1 + (preview.scale - 1) * fraction);
+        if (candidate) {
+          lower = fraction;
+          members = candidate;
+        } else {
+          upper = fraction;
+        }
+      }
+    }
+    if (!members) return current;
+    const byId = new Map(members.map((member) => [member.id, member]));
+    return current.map((record) => byId.get(record.id) ?? record);
+  } catch {
+    return current;
+  }
 }
 
 /** Parses an untrusted awareness value into a bounded geometry preview. */

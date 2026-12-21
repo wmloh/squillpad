@@ -4,7 +4,10 @@ import {
   canonicalCoordinate,
   elementBounds,
   isLockedElement,
+  isNativeDiagramMember,
   isTableShape,
+  pathMarkerOutlines,
+  isPointShape,
   shapeOutline,
   tableLayout,
   tableMinimumSize,
@@ -275,9 +278,19 @@ export function updateSelectedShapeStyle(
 ): readonly CanvasElement[] {
   return elements.map((element) => {
     // Tables have their own controls; see updateSelectedTableStyle.
-    if (element.kind !== "shape" || !ids.has(element.id) || isTableShape(element)) return element;
+    if (
+      element.kind !== "shape" ||
+      !ids.has(element.id) ||
+      isTableShape(element) ||
+      element.geometry.kind === "label"
+    )
+      return element;
     const applicablePatch = { ...patch };
-    if (element.geometry.kind === "line" || element.geometry.kind === "arrow") {
+    if (
+      element.geometry.kind === "line" ||
+      element.geometry.kind === "arrow" ||
+      (element.geometry.kind === "path" && !element.geometry.closed)
+    ) {
       delete applicablePatch.fillColor;
     }
     if (Object.keys(applicablePatch).length === 0) return element;
@@ -305,7 +318,22 @@ export function eraseElements(
   if (path.length === 0) return elements;
   const pathBounds = paddedPointBounds(path, radius);
   const result: CanvasElement[] = [];
+  const diagrams = elements.filter(isNativeDiagramMember);
+  const erasedGroups = new Set(
+    diagrams
+      .filter(
+        (element) =>
+          !isLockedElement(element) &&
+          boundsOverlap(elementBounds(element), pathBounds) &&
+          shapeIntersectsPath(element, path, radius),
+      )
+      .map((element) => element.groupId),
+  );
   for (const element of elements) {
+    if (isNativeDiagramMember(element)) {
+      if (!erasedGroups.has(element.groupId)) result.push(element);
+      continue;
+    }
     if (isLockedElement(element)) {
       result.push(element);
       continue;
@@ -342,7 +370,7 @@ export function eraseElements(
         ...element,
         ...createInkRecord(
           index === 0 ? element.id : deterministicFragmentId(element.id, points),
-          result.length,
+          diagrams.length ? element.z : result.length,
           points,
           element.style,
         ),
@@ -350,7 +378,9 @@ export function eraseElements(
       });
     });
   }
-  return result.map((element, z) => (element.z === z ? element : { ...element, z }));
+  return diagrams.length
+    ? result
+    : result.map((element, z) => (element.z === z ? element : { ...element, z }));
 }
 
 /** Keeps the historical API name while applying the general drawing eraser. */
@@ -382,11 +412,17 @@ export function elementContainsSelectionPoint(
     );
   }
   if (element.kind === "shape") {
+    if (element.geometry.kind === "label") return pointInPolygon(point, shapeOutline(element));
     const paths = selectionShapePaths(element);
-    return paths.some((path, index) =>
-      index === 1
-        ? pointInPolygon(point, path) || pointNearPath(point, path, tolerance)
-        : pointNearPath(point, path, tolerance + element.style.strokeWidth / 2),
+    return (
+      (isPointShape(element) &&
+        element.style.fillColor !== null &&
+        shapeContainsPoint(element, point)) ||
+      paths.some((path, index) =>
+        index > 0
+          ? pointInPolygon(point, path) || pointNearPath(point, path, tolerance)
+          : pointNearPath(point, path, tolerance + element.style.strokeWidth / 2),
+      )
     );
   }
   const bounds = elementBounds(element);
@@ -451,12 +487,22 @@ export function insertSpace(
   const normalX = vector.x / length;
   const normalY = vector.y / length;
   const cut = remove ? { x: origin.x + vector.x, y: origin.y + vector.y } : origin;
-  return elements.map((element) => {
+  const reachesCut = (element: CanvasElement) => {
     const bounds = elementBounds(element);
     // The bounds corner farthest along the drag decides whether any part reaches the drag side.
     const farX = normalX >= 0 ? bounds.x + bounds.width : bounds.x;
     const farY = normalY >= 0 ? bounds.y + bounds.height : bounds.y;
-    if ((farX - cut.x) * normalX + (farY - cut.y) * normalY < 0) return element;
+    return (farX - cut.x) * normalX + (farY - cut.y) * normalY >= 0;
+  };
+  const diagramGroups = new Set(
+    elements
+      .filter(isNativeDiagramMember)
+      .filter(reachesCut)
+      .map((element) => element.groupId),
+  );
+  return elements.map((element) => {
+    if (isNativeDiagramMember(element) ? !diagramGroups.has(element.groupId) : !reachesCut(element))
+      return element;
     return {
       ...element,
       position: [
@@ -544,15 +590,21 @@ function elementTouchesPolygon(element: CanvasElement, polygon: readonly Point[]
         ))
     );
   }
+  if (
+    ((isPointShape(element) && element.style.fillColor !== null) ||
+      element.geometry.kind === "label") &&
+    polygon.some((point) => shapeContainsPoint(element, point))
+  )
+    return true;
   return selectionShapePaths(element).some(
     (path, index) =>
       strokeTouchesPolygon(path, polygon) ||
       strokeIntersectsPath(
         path,
         closePath(polygon),
-        index === 1 ? 0 : element.style.strokeWidth / 2,
+        index > 0 ? 0 : element.style.strokeWidth / 2,
       ) ||
-      (index === 1 && polygon.some((point) => pointInPolygon(point, path))),
+      (index > 0 && polygon.some((point) => pointInPolygon(point, path))),
   );
 }
 
@@ -639,6 +691,13 @@ function tableFillRegions(element: TableShapeRecord): readonly (readonly Point[]
 
 function selectionShapePaths(element: ShapeCanvasRecord): readonly (readonly Point[])[] {
   const { geometry, style } = element;
+  if (isPointShape(element)) {
+    const outline = shapeOutline(element);
+    return [
+      geometry.kind === "path" && !geometry.closed ? outline : closePath(outline),
+      ...pathMarkerOutlines(element).map(closePath),
+    ];
+  }
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const shaft = shapePath(element);
     if (geometry.kind === "line") return [shaft];
@@ -669,6 +728,21 @@ function shapeIntersectsPath(
   path: readonly Point[],
   radius: number,
 ): boolean {
+  if (isPointShape(element)) {
+    return (
+      selectionShapePaths(element).some(
+        (points, index) =>
+          strokeIntersectsPath(points, path, radius + element.style.strokeWidth / 2) ||
+          (index > 0 && path.some((p) => pointInPolygon(p, points))),
+      ) ||
+      (element.style.fillColor !== null && path.some((point) => shapeContainsPoint(element, point)))
+    );
+  }
+  if (element.geometry.kind === "label")
+    return (
+      path.some((point) => shapeContainsPoint(element, point)) ||
+      strokeIntersectsPath(closePath(shapeOutline(element)), path, radius)
+    );
   const points = shapePath(element);
   const strokeRadius = radius + element.style.strokeWidth / 2;
   if (element.geometry.kind === "line" || element.geometry.kind === "arrow") {
@@ -687,7 +761,12 @@ function shapePath(element: ShapeCanvasRecord): readonly Point[] {
 
 function shapeContainsPoint(element: ShapeCanvasRecord, point: Point): boolean {
   const kind = element.geometry.kind;
-  return kind !== "line" && kind !== "arrow" && pointInPolygon(point, shapeOutline(element));
+  return (
+    kind !== "line" &&
+    kind !== "arrow" &&
+    !(element.geometry.kind === "path" && !element.geometry.closed) &&
+    pointInPolygon(point, shapeOutline(element))
+  );
 }
 
 function survivingFragments(

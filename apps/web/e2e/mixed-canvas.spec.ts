@@ -377,7 +377,7 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
     ["Select", "Hand"],
     ["Layers", "Stamps"],
     ["Pen", "Text", "Erase", "Highlighter"],
-    ["Shapes", "More tools", "Edit"],
+    ["Shapes", "More tools", "Diagrams", "Edit"],
     ["Undo", "Redo"],
   ]);
   // Docked groups and the fullscreen button share one row, so their centers line up.
@@ -396,7 +396,7 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
     throw new Error("Normal toolbar control geometry is unavailable");
   }
   expect(styleBounds.x).toBeGreaterThanOrEqual(historyBounds.x + historyBounds.width);
-  await expect(toolbar.locator("> .canvas-toolbar-group .canvas-tool-menu")).toHaveCount(3);
+  await expect(toolbar.locator("> .canvas-toolbar-group .canvas-tool-menu")).toHaveCount(4);
 
   const moreTools = toolbar.locator(".canvas-more-tools-menu");
   const moreToolsSummary = moreTools.locator("> summary");
@@ -433,7 +433,7 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
   await expect(page.locator(".notebook-app.is-canvas-fullscreen")).toBeVisible();
   await expect(
     page.locator(".canvas-toolbar.is-fullscreen > .canvas-toolbar-group .canvas-tool-menu"),
-  ).toHaveCount(3);
+  ).toHaveCount(4);
   await expect(page.locator(".notebook-app[data-fullscreen-phase='open']")).toBeVisible();
   const fullscreenToolbar = page.locator(".canvas-toolbar.is-fullscreen");
   const fullscreenContentAlignment = await fullscreenToolbar.evaluate((toolbar) => {

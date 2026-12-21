@@ -15,6 +15,8 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 
 import {
   EMPTY_TRASH_MANIFEST,
+  assertDiagramModuleDefinition,
+  type DiagramModuleDefinition,
   TEMPLATES_DIRECTORY,
   TRASH_MANIFEST_PATH,
   elementFitsLayout,
@@ -56,6 +58,8 @@ import { isProjectRoot, replaceFile, retrySharingViolation } from "./filesystem-
 import { canonicalObservationMatches, contentDigest } from "./canonical-file-observation.js";
 import {
   UUID_PATTERN,
+  DIAGRAM_MODULES_DIRECTORY,
+  diagramModulePath,
   canvasPath,
   isImageAssetPath,
   markdownPath,
@@ -495,6 +499,45 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const asset = `assets/${digest}.${extension}`;
     await this.#writeFileAtomically(pageAssetPath(sectionId, pageId, asset), bytes);
     return asset;
+  }
+
+  async listDiagramModuleIds(): Promise<readonly string[]> {
+    const directory = await this.#safeWritePath(DIAGRAM_MODULES_DIRECTORY);
+    await this.#assertNoSymlinks(directory);
+    try {
+      const entries = await readdir(directory, { withFileTypes: true });
+      return entries
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            entry.name.endsWith(".json") &&
+            UUID_PATTERN.test(entry.name.slice(0, -5)),
+        )
+        .map((entry) => entry.name.slice(0, -5))
+        .sort();
+    } catch (error) {
+      if (isMissingFileError(error)) return [];
+      throw error;
+    }
+  }
+
+  async loadDiagramModule(id: string): Promise<DiagramModuleDefinition> {
+    assertStableId(id, "diagram module ID");
+    const path = await this.#safeExistingPath(diagramModulePath(id));
+    const value = parseJsonDocument(await readUtf8(path), path);
+    assertDiagramModuleDefinition(value);
+    if (value.id !== id) throw identityMismatch(path, id, value.id);
+    return value;
+  }
+
+  async saveDiagramModule(definition: DiagramModuleDefinition): Promise<void> {
+    assertDiagramModuleDefinition(definition);
+    await this.#atomicWrite(diagramModulePath(definition.id), serializeCanonicalJson(definition));
+  }
+
+  async removeDiagramModule(id: string): Promise<void> {
+    assertStableId(id, "diagram module ID");
+    await unlink(await this.#safeExistingPath(diagramModulePath(id)));
   }
 
   /** Lists the IDs of template directories, ignoring anything else under `templates/`. */

@@ -21,11 +21,16 @@ import {
   isCurvedArrow,
   arrowCurve,
   shapeOutline,
+  pathMarkerOutlines,
+  pointShapeSvgPath,
   elementsByZ,
+  nativeDiagramAdapter,
+  projectDiagram,
   textBoxGroupBounds,
   type BoardCanvasRecord,
   type CanvasBounds,
   type CanvasElement,
+  type DiagramDocument,
   type ImageCanvasRecord,
   type InkCanvasRecord,
   type ShapeCanvasRecord,
@@ -35,6 +40,14 @@ import {
   tagElementSize,
 } from "@squillpad/core-model";
 
+import {
+  fitNativeLabel,
+  inlineCss,
+  nativeLabelContentStyle,
+  nativeLabelFrame,
+  nativeLabelHtml,
+} from "./native-shape-rendering";
+import { blobDataUrl } from "./canvas-clipboard";
 import { renderInkPath } from "./ink-engine";
 import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
 import { CanvasOperationError, failAs } from "./canvas-operation-failure";
@@ -61,6 +74,14 @@ export interface SvgExportOptions {
   readonly region?: CanvasBounds;
   readonly padding?: number;
   readonly background?: string | null;
+  readonly scale?: number;
+}
+
+/** Options for a diagram-only export of its native projection. */
+export interface DiagramExportOptions {
+  /** A solid color, or `null` for a transparent background. Defaults to white paper. */
+  readonly background?: string | null;
+  readonly padding?: number;
   readonly scale?: number;
 }
 
@@ -194,6 +215,141 @@ export function exportPageToSvg(options: SvgExportOptions): SvgExportResult {
     width,
     height,
   };
+}
+
+/** The native shapes a diagram projects to, in paint order, as the notebook would store them. */
+export function diagramExportElements(document: DiagramDocument): readonly ShapeCanvasRecord[] {
+  return projectDiagram(document, [0, 0], nativeDiagramAdapter(document)).map((part, index) => ({
+    kind: "shape",
+    id: `diagram-part-${index}`,
+    z: index,
+    ...part.native,
+  }));
+}
+
+/**
+ * Serializes only a diagram, cropped to its content bounds. It uses the same native projection and
+ * renderer as notebook exports, so geometry, markers and label fitting match the placed diagram.
+ */
+export function exportDiagramToSvg(
+  document: DiagramDocument,
+  options: DiagramExportOptions = {},
+): SvgExportResult {
+  return exportPageToSvg({
+    elements: diagramExportElements(document),
+    theme: "light",
+    background: options.background === undefined ? "#ffffff" : options.background,
+    padding: options.padding ?? 8,
+    ...(options.scale === undefined ? {} : { scale: options.scale }),
+  });
+}
+
+const KATEX_FAMILY = /^KaTeX_/;
+const fontDataUrls = new Map<string, Promise<string>>();
+
+/**
+ * Makes math in an exported scene standalone. The page's KaTeX rules the scene uses are copied
+ * into the SVG, and the KaTeX fonts they name are embedded as WOFF2 data URLs, so SVG files and
+ * rasterized PNG and PDF pages keep their scientific typography. Scenes without math, or pages
+ * without the KaTeX stylesheet, are returned unchanged.
+ */
+export async function embedExportTypography(exported: SvgExportResult): Promise<SvgExportResult> {
+  if (typeof document === "undefined" || !/class="[^"]*\bkatex\b/.test(exported.svg))
+    return exported;
+  const used = new Set(
+    [...exported.svg.matchAll(/class="([^"]*)"/g)].flatMap((match) => match[1]!.split(/\s+/)),
+  );
+  const rules: string[] = [];
+  const families = new Set<string>();
+  const faces: CSSFontFaceRule[] = [];
+  for (const rule of documentCssRules()) {
+    if (isRule(rule, "CSSFontFaceRule")) {
+      if (KATEX_FAMILY.test(unquote(rule.style.getPropertyValue("font-family")))) faces.push(rule);
+    } else if (isRule(rule, "CSSStyleRule") && /\.katex\b/.test(rule.selectorText)) {
+      const applies = rule.selectorText
+        .replace(/:not\([^)]*\)/g, "")
+        .split(",")
+        .some((selector) =>
+          [...selector.matchAll(/\.([\w-]+)/g)].every(([, name]) => used.has(name!)),
+        );
+      if (!applies) continue;
+      rules.push(rule.cssText);
+      for (const family of rule.style.fontFamily.split(","))
+        if (KATEX_FAMILY.test(unquote(family))) families.add(unquote(family));
+    }
+  }
+  if (rules.length === 0) return exported;
+  const fonts = await Promise.all(
+    faces
+      .filter((face) => families.has(unquote(face.style.getPropertyValue("font-family"))))
+      .map(async (face) => {
+        const source = woff2Source(face);
+        if (source === undefined) return "";
+        const data = await fontDataUrl(source);
+        const property = (name: string) => face.style.getPropertyValue(name) || "normal";
+        return `@font-face{font-family:${unquote(face.style.getPropertyValue("font-family"))};src:url(${data}) format("woff2");font-weight:${property("font-weight")};font-style:${property("font-style")}}`;
+      }),
+  );
+  const css = [...fonts, ...rules].join("").replaceAll("]]>", "]]\\>");
+  const at = exported.svg.indexOf("<style>");
+  return {
+    ...exported,
+    svg: `${exported.svg.slice(0, at)}<style><![CDATA[${css}]]></style>${exported.svg.slice(at)}`,
+  };
+}
+
+function documentCssRules(): CSSRule[] {
+  const rules: CSSRule[] = [];
+  const visit = (list: CSSRuleList) => {
+    for (const rule of Array.from(list)) {
+      if ("cssRules" in rule && !isRule(rule, "CSSStyleRule"))
+        visit((rule as CSSGroupingRule).cssRules);
+      else rules.push(rule);
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      visit(sheet.cssRules);
+    } catch {
+      // Cross-origin stylesheets cannot be read; KaTeX is bundled with the application.
+    }
+  }
+  return rules;
+}
+
+function isRule<T extends "CSSFontFaceRule" | "CSSStyleRule">(
+  rule: CSSRule,
+  name: T,
+): rule is T extends "CSSFontFaceRule" ? CSSFontFaceRule : CSSStyleRule {
+  const constructor = (globalThis as Record<string, unknown>)[name];
+  return typeof constructor === "function" && rule instanceof constructor;
+}
+
+function unquote(value: string): string {
+  return value.trim().replace(/^(['"])(.*)\1$/, "$2");
+}
+
+function woff2Source(face: CSSFontFaceRule): string | undefined {
+  const source = face.style.getPropertyValue("src");
+  const match = /url\(\s*(['"]?)([^'")]+)\1\s*\)\s*format\(\s*['"]?woff2/i.exec(source);
+  if (match === null) return undefined;
+  return new URL(match[2]!, face.parentStyleSheet?.href ?? document.baseURI).href;
+}
+
+function fontDataUrl(url: string): Promise<string> {
+  let pending = fontDataUrls.get(url);
+  if (pending === undefined) {
+    pending = fetch(url)
+      .then((response) => {
+        if (!response.ok) throw new Error(`Export could not load the math font ${url}`);
+        return response.blob();
+      })
+      .then((blob) => blobDataUrl(new Blob([blob], { type: "font/woff2" })));
+    // A failed load can be retried by the next export.
+    pending.catch(() => fontDataUrls.delete(url));
+    fontDataUrls.set(url, pending);
+  }
+  return pending;
 }
 
 function textGroupFrames(elements: readonly CanvasElement[]) {
@@ -496,6 +652,44 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
   const y = bounds.y - region.y;
   const style = element.style;
   const geometry = element.geometry;
+  const dash = style.dash?.length ? ` stroke-dasharray="${style.dash.join(" ")}"` : "";
+  if (geometry.kind === "polygon" || geometry.kind === "path") {
+    const pointShape = { ...element, geometry };
+    const fill =
+      geometry.kind === "path" && !geometry.closed ? "none" : (style.fillColor ?? "none");
+    const markers = pathMarkerOutlines(pointShape)
+      .map(
+        (points) =>
+          `<polygon points="${points.map((p) => `${numberValue(p.x - region.x)},${numberValue(p.y - region.y)}`).join(" ")}" fill="${xmlAttribute(style.strokeColor)}"/>`,
+      )
+      .join("");
+    return `<g opacity="${style.opacity}"><path d="${pointShapeSvgPath(pointShape, region)}" fill="${xmlAttribute(fill)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${style.strokeWidth}"${dash} stroke-linejoin="round" stroke-linecap="round"/>${markers}</g>`;
+  }
+  if (geometry.kind === "label") {
+    const frame = nativeLabelFrame(geometry, element.position, bounds);
+    const { text } = geometry;
+    const layout = frame.bounds;
+    const html = nativeLabelHtml(text.source);
+    const contentStyle = nativeLabelContentStyle(text);
+    let fontSize = text.fontSize;
+    let overflow = false;
+    if (typeof document !== "undefined" && document.body) {
+      const measurement = document.createElement("div");
+      measurement.style.cssText = `${inlineCss(contentStyle)};position:fixed;visibility:hidden;width:${layout.width}px;left:-100000px;top:0`;
+      measurement.innerHTML = html;
+      document.body.append(measurement);
+      try {
+        overflow = fitNativeLabel(measurement, text, layout.width, layout.height);
+        fontSize = Number.parseFloat(measurement.style.fontSize);
+      } finally {
+        measurement.remove();
+      }
+    }
+    const rotate = frame.rotation
+      ? ` transform="rotate(${frame.rotation} ${frame.center.x} ${frame.center.y})"`
+      : "";
+    return `<g transform="translate(${x} ${y})" opacity="${style.opacity}"><g${rotate}><foreignObject x="${layout.x}" y="${layout.y}" width="${layout.width}" height="${layout.height}"><div xmlns="${XHTML_NAMESPACE}" style="width:100%;height:100%;display:flex;flex-direction:column;justify-content:${overflow ? "start" : "center"};overflow:hidden"><div style="${xmlAttribute(inlineCss({ ...contentStyle, fontSize }))}">${normalizeForeignObjectHtml(html)}</div></div></foreignObject>${overflow ? `<text x="${layout.x + layout.width}" y="${layout.y + layout.height}" text-anchor="end" font-size="${Math.min(text.fontSize, 14)}" fill="${text.color}">…</text>` : ""}</g></g>`;
+  }
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const marker =
       geometry.kind === "arrow"
@@ -505,9 +699,9 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
       const { start, control, end } = arrowCurve(element);
       const point = (value: { x: number; y: number }) =>
         `${numberValue(value.x - bounds.x)} ${numberValue(value.y - bounds.y)}`;
-      return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<path d="M ${point(start)} Q ${point(control)} ${point(end)}" fill="none" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" stroke-linecap="round" opacity="${numberValue(style.opacity)}" marker-end="url(#export-arrow-${element.id})"/></g>`;
+      return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<path d="M ${point(start)} Q ${point(control)} ${point(end)}" fill="none" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}"${dash} stroke-linecap="round" opacity="${numberValue(style.opacity)}" marker-end="url(#export-arrow-${element.id})"/></g>`;
     }
-    return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
+    return `<g transform="translate(${numberValue(x)} ${numberValue(y)})">${marker}<line x1="${numberValue(element.position[0] + geometry.start[0] - bounds.x)}" y1="${numberValue(element.position[1] + geometry.start[1] - bounds.y)}" x2="${numberValue(element.position[0] + geometry.end[0] - bounds.x)}" y2="${numberValue(element.position[1] + geometry.end[1] - bounds.y)}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}"${dash} opacity="${numberValue(style.opacity)}"${geometry.kind === "arrow" ? ` marker-end="url(#export-arrow-${element.id})"` : ""}/></g>`;
   }
   const fill = style.fillColor === null ? "none" : xmlAttribute(style.fillColor);
   if (geometry.kind === "table") {
@@ -519,9 +713,9 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
           : `<line x1="${numberValue(part.x1)}" y1="${numberValue(part.y1)}" x2="${numberValue(part.x2)}" y2="${numberValue(part.y2)}"/>`,
       )
       .join("");
-    return `<g stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}">${parts}</g>`;
+    return `<g stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}"${dash} opacity="${numberValue(style.opacity)}">${parts}</g>`;
   }
-  const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"`;
+  const paint = `fill="${fill}" stroke="${xmlAttribute(style.strokeColor)}" stroke-width="${numberValue(style.strokeWidth)}" opacity="${numberValue(style.opacity)}"${dash}`;
   if (geometry.kind === "triangle") {
     const points = shapeOutline(element)
       .map((point) => `${numberValue(point.x - region.x)},${numberValue(point.y - region.y)}`)
@@ -536,7 +730,7 @@ function serializeShape(element: ShapeCanvasRecord, region: CanvasBounds): strin
       ? ""
       : ` transform="rotate(${numberValue(rotation)} ${numberValue(left + geometry.width / 2)} ${numberValue(top + geometry.height / 2)})"`;
   if (geometry.kind === "rectangle") {
-    return `<rect x="${numberValue(left + style.strokeWidth / 2)}" y="${numberValue(top + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}"${transform} ${paint}/>`;
+    return `<rect x="${numberValue(left + style.strokeWidth / 2)}" y="${numberValue(top + style.strokeWidth / 2)}" width="${numberValue(Math.max(0, geometry.width - style.strokeWidth))}" height="${numberValue(Math.max(0, geometry.height - style.strokeWidth))}"${geometry.radius === undefined ? "" : ` rx="${numberValue(geometry.radius)}"`}${transform} ${paint}/>`;
   }
   return `<ellipse cx="${numberValue(left + geometry.width / 2)}" cy="${numberValue(top + geometry.height / 2)}" rx="${numberValue(Math.max(0, geometry.width - style.strokeWidth) / 2)}" ry="${numberValue(Math.max(0, geometry.height - style.strokeWidth) / 2)}"${transform} ${paint}/>`;
 }
@@ -646,7 +840,8 @@ function exportStyles(theme: "light" | "dark", markdownFontSize: number): string
         `.markdown-export-content blockquote[data-markdown-callout="${kind}"]{border-left-color:rgb(${rgb});background:rgb(${rgb} / 10%)}.markdown-export-content [data-markdown-callout="${kind}"]>.markdown-callout__title{color:rgb(${rgb})}`,
     ),
     ".markdown-export-source{box-sizing:border-box;width:100%;height:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;font:16px/1.5 var(--markdown-export-mono)}",
-    ".katex{font-size:1em;line-height:1.2}.katex-display{display:block;margin:1em 0;overflow:hidden;text-align:center}.katex-display>.katex{display:inline-block}.katex-error{color:#a3203e}",
+    // Markdown math is sized like its text; label math keeps KaTeX's own size, as on the canvas.
+    ".markdown-export-content .katex{font-size:1em;line-height:1.2}.markdown-export-content .katex-display{display:block;margin:1em 0;overflow:hidden;text-align:center}.markdown-export-content .katex-display>.katex{display:inline-block}.katex-error{color:#a3203e}",
   ].join("");
 }
 
@@ -709,6 +904,8 @@ async function rasterizeSvgUrl<T>(
   const context = canvas.getContext("2d");
   if (context === null) throw new Error("PNG export could not create a 2D canvas");
   const image = await loadImage(url);
+  // Decoding first lets embedded fonts settle before the scene is drawn.
+  await image.decode?.().catch(() => undefined);
   context.drawImage(image, 0, 0, width, height);
   return encode(canvas, context);
 }
@@ -746,8 +943,9 @@ function sanitizeSvgForCanvas(svg: string, preserveSameOriginResources: boolean)
       element.removeAttribute("style");
     }
   }
+  // Embedded data URLs, such as math fonts, cannot taint the canvas; other URLs are removed.
   for (const style of parsed.querySelectorAll("style")) {
-    if (/\burl\s*\(/i.test(style.textContent ?? "")) style.remove();
+    if (/\burl\s*\(\s*(?!['"]?data:)/i.test(style.textContent ?? "")) style.remove();
   }
   return new XMLSerializer().serializeToString(parsed.documentElement);
 }

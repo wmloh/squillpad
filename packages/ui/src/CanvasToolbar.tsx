@@ -28,6 +28,8 @@ import {
 } from "@squillpad/core-model";
 
 import { LockIcon, ToolIcon } from "./ToolIcon";
+import { DiagramMenu } from "./diagram/DiagramMenu";
+import type { DiagramEditorServices, DiagramEditTarget } from "./diagram/diagram-editor-services";
 import {
   BoardToolIcon,
   EraserToolIcon,
@@ -37,6 +39,11 @@ import {
   TableToolIcon,
   TemplateIcon,
   TextToolIcon,
+  SelectToolIcon,
+  HandToolIcon,
+  UndoIcon,
+  RedoIcon,
+  DeleteIcon,
 } from "./canvas-tool-icons";
 import { DockIcon, FLOATING_PALETTE_TRIGGER_ATTRIBUTE, FloatIcon } from "./CanvasFloatingPalette";
 import { usePaletteInteractionGroup } from "./palette-interaction-group";
@@ -123,6 +130,11 @@ const MORE_TOOLS = [
 const TOOLBAR_DENSITIES = ["full", "compact", "minimal"] as const;
 
 export interface CanvasToolbarProps {
+  readonly diagrams?: DiagramEditorServices | undefined;
+  readonly onOpenDiagram: (
+    target: DiagramEditTarget | undefined,
+    trigger: () => HTMLElement | null,
+  ) => void;
   readonly fullscreen: boolean;
   readonly readOnly: boolean;
   readonly allowLaserPointer: boolean;
@@ -236,6 +248,8 @@ export interface CanvasToolbarProps {
 }
 
 export function CanvasToolbar({
+  diagrams,
+  onOpenDiagram,
   fullscreen,
   readOnly,
   allowLaserPointer,
@@ -360,7 +374,11 @@ export function CanvasToolbar({
     };
   }, [fullscreen, toolbarHeight, shapeOpacityMenuRef, onPositionShapeMenu]);
   const fillableShapes = selectedShapes.filter(
-    (shape) => shape.geometry.kind !== "line" && shape.geometry.kind !== "arrow",
+    (shape) =>
+      shape.geometry.kind !== "line" &&
+      shape.geometry.kind !== "arrow" &&
+      shape.geometry.kind !== "label" &&
+      !(shape.geometry.kind === "path" && !shape.geometry.closed),
   );
   const showFill =
     selectedShapes.length > 0
@@ -637,6 +655,16 @@ export function CanvasToolbar({
             )}
           </div>
         </details>
+        {diagrams && (
+          <DiagramMenu
+            key={diagrams.scope}
+            services={diagrams}
+            onOpen={onOpenDiagram}
+            readOnly={readOnly}
+            fullscreen={fullscreen}
+            position={onPositionMiscellaneousMenu}
+          />
+        )}
         <details
           className="canvas-tool-menu canvas-edit-menu"
           ref={editMenuRef}
@@ -738,12 +766,31 @@ export function CanvasToolbar({
               <span>Bring to front</span>
             </button>
             <button
-              disabled={readOnly || (editableSelectedCount < 2 && !hasGroupedSelection)}
-              title={hasGroupedSelection ? "Ungroup selection" : "Group selection"}
-              onClick={hasGroupedSelection ? onUngroupSelection : onGroupSelection}
+              disabled={
+                readOnly ||
+                (diagrams?.detach === undefined &&
+                  !hasGroupedSelection &&
+                  (editableSelectedCount < 2 || diagrams?.hasNativeDiagramSelection === true))
+              }
+              title={
+                diagrams?.detach
+                  ? "Detach diagram"
+                  : hasGroupedSelection
+                    ? "Ungroup selection"
+                    : "Group selection"
+              }
+              onClick={
+                diagrams?.detach ?? (hasGroupedSelection ? onUngroupSelection : onGroupSelection)
+              }
             >
-              {hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
-              <span>{hasGroupedSelection ? "Ungroup selection" : "Group selection"}</span>
+              {diagrams?.detach || hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
+              <span>
+                {diagrams?.detach
+                  ? "Detach diagram"
+                  : hasGroupedSelection
+                    ? "Ungroup selection"
+                    : "Group selection"}
+              </span>
             </button>
             {onSaveSelectionAsTemplate !== undefined && (
               <button
@@ -2089,23 +2136,6 @@ function PictureInPictureIcon() {
   );
 }
 
-function SelectToolIcon() {
-  return (
-    <ToolIcon>
-      {/* A tailless arrowhead: a cursor tail is too thin to read cleanly at toolbar size. */}
-      <path d="M4.5 4.5 19.8 10.7l-6.6 2.5-2.5 6.6Z" />
-    </ToolIcon>
-  );
-}
-
-function HandToolIcon() {
-  return (
-    <ToolIcon>
-      <path d="M7.2 11V6.3a1.3 1.3 0 1 1 2.6 0V11m0 0V4.8a1.3 1.3 0 1 1 2.6 0V11m0 0V6.1a1.3 1.3 0 1 1 2.6 0V12m0 0V8.2a1.3 1.3 0 1 1 2.6 0v6.4c0 3.5-2.8 6.3-6.3 6.3H10c-1.6 0-2.8-.7-3.7-1.9L4.4 16a1.5 1.5 0 0 1 2.3-1.9l.5.6V11Z" />
-    </ToolIcon>
-  );
-}
-
 function MoreToolsIcon() {
   return (
     <ToolIcon>
@@ -2143,24 +2173,6 @@ function ArrangeIcon({
   );
 }
 
-function UndoIcon() {
-  return (
-    <ToolIcon>
-      <path d="M9 7 4 12l5 5" />
-      <path d="M4.5 12H14a5.5 5.5 0 0 1 5.5 5.5" />
-    </ToolIcon>
-  );
-}
-
-function RedoIcon() {
-  return (
-    <ToolIcon>
-      <path d="m15 7 5 5-5 5" />
-      <path d="M19.5 12H10a5.5 5.5 0 0 0-5.5 5.5" />
-    </ToolIcon>
-  );
-}
-
 function ChainIcon() {
   return (
     <ToolIcon>
@@ -2193,14 +2205,6 @@ function PasteIcon() {
     <ToolIcon>
       <path d="M8 7h8v12H8z" />
       <path d="M10 7V5h4v2M10 12h4M10 15h4" />
-    </ToolIcon>
-  );
-}
-
-function DeleteIcon() {
-  return (
-    <ToolIcon>
-      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7" />
     </ToolIcon>
   );
 }

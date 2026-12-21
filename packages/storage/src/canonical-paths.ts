@@ -35,3 +35,9 @@ export function templateDirectory(templateId: string): string {
 export function templateManifestPath(templateId: string): string {
   return `${templateDirectory(templateId)}/template.json`;
 }
+
+export const DIAGRAM_MODULES_DIRECTORY = "diagram-modules";
+
+export function diagramModulePath(id: string): string {
+  return `${DIAGRAM_MODULES_DIRECTORY}/${id}.json`;
+}

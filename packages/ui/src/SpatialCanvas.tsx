@@ -67,6 +67,15 @@ import {
   insertElement,
   insertTextBoxGroupBlock,
   isLockedElement,
+  isNativeDiagramMember,
+  detachNativeDiagramMember,
+  materializeNativeDiagram,
+  serializeCanonicalJson,
+  diagramHeaderChanged,
+  scaleDiagramDocument,
+  type DiagramDocument,
+  type CanvasStamp,
+  reconstructNativeDiagram,
   layoutContentBottom,
   scrollPageHeight,
   insertPage,
@@ -79,6 +88,7 @@ import {
   removePage,
   markdownSourceIds,
   moveShapeEditPoint,
+  isShapeGeometry,
   arrowPoints,
   preserveLockedElements,
   resizeBoxShapeInFrame,
@@ -95,7 +105,6 @@ import {
   textBoxGroupBounds,
   ungroupElements,
   unlockedElementIds,
-  type BoxShapeRecord,
   type CanvasBounds,
   type CanvasElement,
   type CanvasFlow,
@@ -208,6 +217,8 @@ import {
   CanvasElementLayer,
   CanvasStampPlacementPreview,
   type ShapeEditDrag,
+  type ResizeDragShape,
+  type ResizeHandle,
   InkToolCursor as CanvasInkToolCursor,
   pointsToSvgPath as canvasPointsToSvgPath,
 } from "./CanvasElementLayer";
@@ -243,6 +254,13 @@ import {
 import { canUseCanvasTool, toolForCommand, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { useShortcutBindings } from "./keyboard-shortcut-context";
 import { CanvasToolbar } from "./CanvasToolbar";
+import { DiagramEditor } from "./diagram/DiagramEditor";
+import type {
+  DiagramDraft,
+  DiagramCanvasState,
+  DiagramEditorServices,
+  DiagramEditTarget,
+} from "./diagram/diagram-editor-services";
 import {
   copyLayerName,
   insertLayerAbove,
@@ -348,6 +366,7 @@ export interface SpatialCanvasProps {
   /** Shared template picker and saver; template commands are hidden when omitted. */
   readonly templates?: CanvasTemplateServices;
   readonly stamps?: CanvasStampServices;
+  readonly diagrams?: DiagramEditorServices | undefined;
   readonly onPictureInPictureCapture?: (capture: PictureInPictureCapture) => void;
   readonly onPerformanceMetrics?: (metrics: CanvasPerformanceSnapshot) => void;
   /**
@@ -411,23 +430,15 @@ export function clampCanvasToolbarHeight(value: number): number {
 
 export type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 
+/** Pause after the last keyboard scaling press before the combined change is saved. */
+const DIAGRAM_KEY_SCALE_DELAY = 250;
+
 interface ElementDrag {
   readonly ids: ReadonlySet<string>;
   readonly pointerId: number;
   readonly point: Point;
   readonly attachableMarkdownId?: string;
   readonly textGroupMarkdownId?: string;
-}
-
-type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
-
-interface ResizeDrag {
-  readonly bounds: CanvasBounds;
-  readonly elementId: string;
-  readonly handle: ResizeHandle;
-  readonly pointerId: number;
-  readonly point: Point;
-  readonly rotatedShape?: BoxShapeRecord;
 }
 
 interface ActivePath {
@@ -547,6 +558,7 @@ function SpatialCanvasImpl(
     onSelectionChange,
     templates,
     stamps,
+    diagrams,
     onPictureInPictureCapture,
     toolbarHeight = DEFAULT_CANVAS_TOOLBAR_HEIGHT,
     pageId,
@@ -562,6 +574,16 @@ function SpatialCanvasImpl(
     receivedViewRef.current = { view, pageId };
     publishedElementsRef.current = allElements;
   }
+  const guardedPublishRef = useRef<
+    (
+      records: readonly CanvasElement[],
+      nextLayers?: readonly CanvasLayer[],
+      nextSlots?: readonly string[],
+      recordMutation?: (change: CanvasElementsChange) => void,
+      changes?: CanvasElementsChange,
+      sourceBefore?: Readonly<Record<string, string>>,
+    ) => Promise<readonly CanvasElement[] | undefined> | undefined
+  >(() => undefined);
   const publish = useCallback(
     (
       records: readonly CanvasElement[],
@@ -574,10 +596,19 @@ function SpatialCanvasImpl(
         nextLayers === undefined && nextSlots === undefined
           ? describeElementChanges(publishedElementsRef.current, records)
           : undefined;
+      const guarded = guardedPublishRef.current(
+        records,
+        nextLayers,
+        nextSlots,
+        recordMutation,
+        change,
+      );
+      if (guarded !== undefined) return guarded;
       publishedElementsRef.current = records;
       if (change !== undefined) recordMutation?.(change);
       if (nextSlots === undefined) publishElements?.(records, nextLayers, change);
       else publishElements?.(records, nextLayers, change, nextSlots);
+      return undefined;
     },
     [publishElements],
   );
@@ -677,8 +708,12 @@ function SpatialCanvasImpl(
     return false;
   };
   const emitElements = useCallback(
-    (records: readonly CanvasElement[], recordMutation?: (change: CanvasElementsChange) => void) =>
-      publish(view.canonical(records, activeLayer.id), undefined, recordMutation),
+    (
+      records: readonly CanvasElement[],
+      recordMutation?: (change: CanvasElementsChange) => void,
+    ) => {
+      void publish(view.canonical(records, activeLayer.id), undefined, recordMutation);
+    },
     [publish, view, activeLayer.id],
   );
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -705,7 +740,7 @@ function SpatialCanvasImpl(
   const touchOverrideHeldRef = useRef(false);
   const pendingElementDragRef = useRef<ElementDrag | undefined>(undefined);
   const elementDragRef = useRef<ElementDrag | undefined>(undefined);
-  const resizeDragRef = useRef<ResizeDrag | undefined>(undefined);
+  const resizeDragRef = useRef<ResizeDragShape | undefined>(undefined);
   const shapeEditDragRef = useRef<ShapeEditDrag | undefined>(undefined);
   const manualMarkdownHeightRef = useRef(new Set<string>());
   const activeInkRef = useRef<ActiveInkStroke | undefined>(undefined);
@@ -881,6 +916,34 @@ function SpatialCanvasImpl(
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [hoveredId, setHoveredId] = useState<string>();
   const [activeStampId, setActiveStampId] = useState<string>();
+  const editingReservationRef = useRef<NonNullable<DiagramEditorServices["openReservation"]>>(
+    null!,
+  );
+  const openCanvasDiagramReservation = useCallback<
+    NonNullable<DiagramEditorServices["openReservation"]>
+  >((target, onStatus) => editingReservationRef.current(target, onStatus), []);
+  const [diagramSession, setDiagramSession] = useState<{
+    scope: string;
+    target: DiagramEditTarget | undefined;
+    trigger: () => HTMLElement | null;
+    open: boolean;
+  }>();
+  useEffect(() => setDiagramSession(undefined), [diagrams?.scope]);
+  const [diagramPlacement, setDiagramPlacement] = useState<CanvasStamp>();
+  const [diagramPlacing, setDiagramPlacing] = useState(false);
+  const diagramPlacementPoint = useRef<Point | undefined>(undefined);
+  const [diagramKeyboardPoint, setDiagramKeyboardPoint] = useState<Point>();
+  const diagramBusy = useRef(false);
+  /** Keyboard scaling not yet saved; quick presses combine into one change. */
+  const diagramKeyScaleRef = useRef<
+    { readonly groupId: string; readonly scale: number; readonly timer: number } | undefined
+  >(undefined);
+  const diagramKeyHandleRef = useRef<ResizeHandle>("se");
+  const commitDiagramKeyScaleRef = useRef(() => {});
+  useEffect(() => {
+    setDiagramPlacement(undefined);
+    setDiagramKeyboardPoint(undefined);
+  }, [pageId, readOnly]);
   const [stampTouchPoint, setStampTouchPoint] = useState<Point>();
   const pendingStampTapRef = useRef<{ pointerId: number; point: Point; world: Point }>(undefined);
   const activeStamp = [...(stamps?.permanent ?? []), ...(stamps?.temporary ?? [])].find(
@@ -948,6 +1011,8 @@ function SpatialCanvasImpl(
     CanvasContextMenuState & {
       readonly key: number;
       readonly selectionHit?: boolean;
+      readonly diagramGroupId?: string;
+      readonly diagramMemberId?: string;
     }
   >();
   const [undoRipples, setUndoRipples] = useState<
@@ -1038,6 +1103,7 @@ function SpatialCanvasImpl(
   const setTool = useCallback(
     (next: Tool) => {
       setActiveStampId(undefined);
+      setDiagramPlacement(undefined);
       pendingStampTapRef.current = undefined;
       setStampTouchPoint(undefined);
       if (next === "picture-in-picture") {
@@ -1114,6 +1180,7 @@ function SpatialCanvasImpl(
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      window.clearTimeout(diagramKeyScaleRef.current?.timer);
     };
   }, []);
   const renderActiveInkPreview = useCallback(
@@ -1245,27 +1312,135 @@ function SpatialCanvasImpl(
     ...(pageSlots === undefined || pageSlots.length === 0 ? {} : { pageSlots }),
     elements: publishedElementsRef.current,
   });
-  const recordMutation =
-    (before: ReturnType<typeof historyValues>, group?: string) =>
-    (change: CanvasElementsChange) => {
+  editingReservationRef.current = (target, onStatus) => {
+    const reservation = diagrams!.openReservation!(target, onStatus);
+    return {
+      close: () => reservation.close(),
+      async apply(draft) {
+        const before = snapshot();
+        const accepted = await reservation.apply(draft);
+        if (accepted && mountedRef.current && pageIdRef.current === pageId) {
+          const ids = new Set(
+            before.elements
+              .filter((record) => record.groupId === target.id)
+              .map((record) => record.id),
+          );
+          const next = [...before.elements.filter((record) => !ids.has(record.id)), ...accepted];
+          canvasHistory.record(pageId, before, { ...before, elements: next });
+          setSelectedIds(new Set(accepted.map((record) => record.id)));
+        }
+        return accepted;
+      },
+    };
+  };
+  const asDiagramState = (
+    records: readonly CanvasElement[],
+    canvasLayers: readonly CanvasLayer[],
+    slots: readonly string[] | undefined,
+    sources: Readonly<Record<string, string>>,
+  ): DiagramCanvasState => ({
+    canvas: records,
+    layers: canvasLayers,
+    ...(slots === undefined ? {} : { pageSlots: slots }),
+    markdown: Object.fromEntries(markdownSourceIds(records).map((id) => [id, sources[id] ?? ""])),
+  });
+  const affectsDiagram = (
+    before: readonly CanvasElement[],
+    after: readonly CanvasElement[],
+    nextLayers?: readonly CanvasLayer[],
+    nextSlots?: readonly string[],
+    changes?: CanvasElementsChange,
+  ) => {
+    if (
+      (nextLayers !== undefined || nextSlots !== undefined) &&
+      before.some(
+        (record) =>
+          isNativeDiagramMember(record) &&
+          diagramHeaderChanged(
+            record,
+            { layers, ...(pageSlots === undefined ? {} : { pageSlots }) },
+            {
+              layers: nextLayers ?? layers,
+              ...((nextSlots ?? pageSlots) === undefined
+                ? {}
+                : { pageSlots: (nextSlots ?? pageSlots)! }),
+            },
+          ),
+      )
+    )
+      return true;
+    const change = changes ?? describeElementChanges(before, after);
+    return (
+      change.inserted.some(isNativeDiagramMember) ||
+      change.removed.some(isNativeDiagramMember) ||
+      change.updated.some(
+        ({ before, after }) =>
+          (isNativeDiagramMember(before) || isNativeDiagramMember(after)) &&
+          serializeCanonicalJson(before) !== serializeCanonicalJson(after),
+      )
+    );
+  };
+  guardedPublishRef.current = (records, nextLayers, nextSlots, record, changes, sourceBefore) => {
+    const before = publishedElementsRef.current;
+    if (!affectsDiagram(before, records, nextLayers, nextSlots, changes)) return undefined;
+    elementsRef.current = view.editable(before);
+    const sourcesBefore = sourceBefore ?? { ...markdownSources, ...sourcesRef.current };
+    const prior = asDiagramState(before, layers, pageSlots, sourcesBefore);
+    const next = asDiagramState(
+      records,
+      nextLayers ?? layers,
+      nextSlots ?? pageSlots,
+      sourcesRef.current,
+    );
+    // Sources belonging to a staged mixed operation become visible with its accepted records.
+    sourcesRef.current = prior.markdown;
+    if (!diagrams?.mutateCanvas || diagramBusy.current) {
+      setNotice("Wait for the current diagram operation or reconnect to edit this diagram.");
+      return Promise.resolve(undefined);
+    }
+    diagramBusy.current = true;
+    return diagrams
+      .mutateCanvas(prior, next)
+      .then((accepted) => {
+        const change = describeElementChanges(before, accepted);
+        if (mountedRef.current && pageIdRef.current === pageId) {
+          record?.(change);
+        }
+        return accepted;
+      })
+      .catch((error: unknown) => {
+        if (mountedRef.current && pageIdRef.current === pageId)
+          setNotice(
+            error instanceof Error ? error.message : "The diagram change could not be accepted.",
+          );
+        return undefined;
+      })
+      .finally(() => {
+        diagramBusy.current = false;
+      });
+  };
+  const recordMutation = (before: ReturnType<typeof historyValues>, group?: string) => {
+    const requested = historyValues();
+    return (change: CanvasElementsChange) => {
       sourcesRef.current = reconcileElementSources(change, sourcesRef.current);
       canvasHistory.recordMutation(
         pageId,
         change,
         before,
-        historyValues(),
+        { ...requested, sources: reconcileElementSources(change, requested.sources) },
         group,
         group === undefined ? Date.now() : 0,
       );
     };
+  };
   const recordAndEmit = (
     before: ReturnType<typeof historyValues>,
     records?: readonly CanvasElement[],
     group?: string,
   ) => {
     const record = recordMutation(before, group);
-    if (records === undefined) record({ inserted: [], updated: [], removed: [] });
-    else emitElements(records, record);
+    if (records !== undefined) emitElements(records, record);
+    else record({ inserted: [], updated: [], removed: [] });
   };
   const setMarkdownColorStylesValue = (next: MarkdownColorStyleLibrary) => {
     markdownColorStylesRef.current = next;
@@ -1331,6 +1506,126 @@ function SpatialCanvasImpl(
     recordAndEmit(before, next, gestureHistoryRef.current);
     return true;
   };
+  const stageDiagram = (draft: DiagramDraft) => {
+    if (!canInsert() || readOnlyRef.current) throw new Error("Choose a writable layer first.");
+    let graph: DiagramDocument = draft.document;
+    const groupId = randomId();
+    const revision = randomId();
+    const project = () =>
+      materializeNativeDiagram(graph, [0, 0], {
+        groupId,
+        revision,
+        z: 0,
+        createId: randomId,
+      });
+    let records = project();
+    let bounds = combinedBounds(records)!;
+    if (
+      pageLayout &&
+      (bounds.width > pageLayout.size.width ||
+        (pageLayout.flow !== "scroll" && bounds.height > pageLayout.size.height))
+    ) {
+      const factor =
+        Math.min(
+          pageLayout.size.width / bounds.width,
+          pageLayout.flow === "scroll" ? 1 : pageLayout.size.height / bounds.height,
+        ) * 0.97;
+      graph = scaleDiagramDocument(graph, factor);
+      records = project();
+      bounds = combinedBounds(records)!;
+    }
+    const centered = records.map((record) => ({
+      ...record,
+      position: [
+        canonicalCoordinate(record.position[0] - canonicalCoordinate(bounds.x + bounds.width / 2)),
+        canonicalCoordinate(record.position[1] - canonicalCoordinate(bounds.y + bounds.height / 2)),
+      ] as const,
+    }));
+    if (pageLayout && !fitElementsInLayout(centered, pageLayout))
+      throw new Error("The diagram is too large for this page. Resize it in the editor.");
+    setTool("select");
+    setSelectedIds(new Set());
+    const point = viewportToWorld(
+      { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+      cameraRef.current,
+    );
+    setDiagramKeyboardPoint(point);
+    diagramPlacementPoint.current = point;
+    setDiagramPlacement({ id: groupId, elements: centered });
+    setNotice(
+      graph === draft.document
+        ? "Click or press Enter to place the diagram. Arrow keys move it; Escape cancels."
+        : "Diagram scaled to fit the page. Click or press Enter to place it; Escape cancels.",
+    );
+  };
+  const placeDiagram = async (point: Point) => {
+    if (
+      !diagramPlacement ||
+      diagramPlacing ||
+      diagramBusy.current ||
+      readOnlyRef.current ||
+      !canInsert()
+    )
+      return;
+    const records = diagramPlacement.elements.map((record) => ({
+      ...record,
+      position: [
+        canonicalCoordinate(record.position[0] + canonicalCoordinate(point.x)),
+        canonicalCoordinate(record.position[1] + canonicalCoordinate(point.y)),
+      ] as const,
+    }));
+    const fitted = pageLayout ? fitElementsInLayout(records, pageLayout) : records;
+    if (!fitted) {
+      setNotice("The diagram does not fit at this location.");
+      return;
+    }
+    const before = snapshot();
+    setDiagramPlacing(true);
+    try {
+      const existing = before.elements.filter((record) => record.groupId === diagramPlacement.id);
+      if (existing.length) {
+        // A lost acknowledgement can leave the exact staged group already committed.
+        const committed = reconstructNativeDiagram(existing);
+        const staged = reconstructNativeDiagram(fitted);
+        if (
+          serializeCanonicalJson(committed.document) !== serializeCanonicalJson(staged.document) ||
+          committed.members.some((record, index) => record.id !== staged.members[index]?.id)
+        )
+          throw new Error("The staged diagram identity is already in use.");
+        canvasHistory.record(
+          pageId,
+          {
+            ...before,
+            elements: before.elements.filter((record) => record.groupId !== diagramPlacement.id),
+          },
+          before,
+        );
+      } else {
+        const next = fitted.reduce<readonly CanvasElement[]>(
+          (all, record) => insertElement(all, onLayer(record, activeLayer.id)),
+          before.elements,
+        );
+        const accepted = await publish(next, undefined, recordMutation(before));
+        if (!accepted) return;
+      }
+      if (mountedRef.current && pageIdRef.current === pageId) {
+        setSelectedIds(new Set(records.map(({ id }) => id)));
+        setDiagramPlacement(undefined);
+        setDiagramKeyboardPoint(undefined);
+        setNotice(undefined);
+      }
+      diagrams?.libraryPreferences?.promoteDraft(diagramPlacement.id);
+      await diagrams?.drafts.discard(null);
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? error.message
+          : "The diagram was placed, but its draft could not be cleared.",
+      );
+    } finally {
+      setDiagramPlacing(false);
+    }
+  };
   const insertCanvasElement = (element: CanvasElement, source?: string) => {
     if (readOnlyRef.current || !canInsert()) return undefined;
     const fitted = fitAdditions([], [element])?.[0];
@@ -1341,7 +1636,7 @@ function SpatialCanvasImpl(
     const inserted = next.at(-1)!;
     elementsRef.current = view.editable(next);
     if (source !== undefined) sourcesRef.current = { ...sourcesRef.current, [inserted.id]: source };
-    publish(next, undefined, recordMutation(before, gestureHistoryRef.current));
+    void publish(next, undefined, recordMutation(before, gestureHistoryRef.current));
     return inserted;
   };
   useEffect(() => {
@@ -1381,7 +1676,14 @@ function SpatialCanvasImpl(
     if (readOnlyRef.current && preview !== undefined) return;
     localGeometryPreviewRef.current = preview;
     setLocalGeometryPreview(preview);
-    onGeometryPreviewChangeRef.current?.(preview);
+    const attached =
+      preview?.kind === "move"
+        ? elementsRef.current.some(
+            (record) => isNativeDiagramMember(record) && preview.elementIds.includes(record.id),
+          )
+        : preview?.kind === "diagram-scale" ||
+          (preview?.kind === "space" && elementsRef.current.some(isNativeDiagramMember));
+    onGeometryPreviewChangeRef.current?.(attached ? undefined : preview);
   };
   const setTextGroupDropTarget = useCallback((groupId: string | undefined) => {
     if (textGroupDropTargetRef.current === groupId) return;
@@ -1543,12 +1845,59 @@ function SpatialCanvasImpl(
   };
   /** Applies one history step to the latest canvas state. */
   const applyHistoryStep = (redo: boolean) => {
+    if (diagramKeyScaleRef.current !== undefined) {
+      // Undo first takes back keyboard scaling that has not been saved yet.
+      window.clearTimeout(diagramKeyScaleRef.current.timer);
+      diagramKeyScaleRef.current = undefined;
+      updateGeometryPreview(undefined);
+      if (!redo) return;
+    }
     const before = snapshot();
     if (pageSize !== undefined) {
       const preview = canvasHistory.preview(pageId, before, redo);
       if (!acceptsPageGeometry(preview.elements, layoutForSlots(preview.pageSlots))) return;
     }
-    const next = redo ? canvasHistory.redo(pageId, before) : canvasHistory.undo(pageId, before);
+    const travel = canvasHistory.prepareTravel(pageId, before, redo);
+    const preview = travel.snapshot;
+    const nextLayers =
+      JSON.stringify(preview.layers ?? DEFAULT_LAYERS) === JSON.stringify(layers)
+        ? undefined
+        : (preview.layers ?? DEFAULT_LAYERS);
+    const nextSlots =
+      JSON.stringify(preview.pageSlots ?? []) === JSON.stringify(before.pageSlots ?? [])
+        ? undefined
+        : (preview.pageSlots ?? []);
+    if (affectsDiagram(before.elements, preview.elements, nextLayers, nextSlots)) {
+      historyRestoreActiveRef.current = true;
+      const savedSources = sourcesRef.current;
+      sourcesRef.current = preview.sources;
+      const pending = guardedPublishRef.current(
+        preview.elements,
+        nextLayers,
+        nextSlots,
+        undefined,
+        undefined,
+        savedSources,
+      );
+      sourcesRef.current = savedSources;
+      void pending
+        ?.then((accepted) => {
+          if (!accepted || !mountedRef.current || pageIdRef.current !== pageId) return;
+          travel.accept();
+          if (preview.markdownColorStyles !== before.markdownColorStyles)
+            setMarkdownColorStylesValue(preview.markdownColorStyles);
+          if (preview.profileDrawingPalettes !== before.profileDrawingPalettes)
+            updateProfileDrawingPalettes(preview.profileDrawingPalettes);
+          setSelectedIds(new Set());
+          surfaceRef.current?.focus();
+        })
+        .finally(() => {
+          historyRestoreActiveRef.current = false;
+        });
+      return;
+    }
+    travel.accept();
+    const next = preview;
     const stylesChanged =
       JSON.stringify(before.markdownColorStyles) !== JSON.stringify(next.markdownColorStyles);
     const palettesChanged =
@@ -1570,7 +1919,7 @@ function SpatialCanvasImpl(
         if (before.sources[id] !== source) emitSource?.(id, source);
       }
     }
-    publish(
+    void publish(
       next.elements,
       JSON.stringify(next.layers ?? DEFAULT_LAYERS) === JSON.stringify(layers)
         ? undefined
@@ -2004,6 +2353,15 @@ function SpatialCanvasImpl(
       }),
     [],
   );
+  useEscapeLayer(diagramPlacement !== undefined, {
+    onEscape: () => {
+      if (!diagramPlacing) {
+        setDiagramPlacement(undefined);
+        setDiagramKeyboardPoint(undefined);
+        setNotice(undefined);
+      }
+    },
+  });
   useEscapeLayer(activeStampId !== undefined, {
     onEscape: () => {
       setActiveStampId(undefined);
@@ -2030,6 +2388,25 @@ function SpatialCanvasImpl(
         event.defaultPrevented
       )
         return;
+      if (diagramPlacement && !diagramPlacing && !command && !event.altKey) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          if (diagramPlacementPoint.current) void placeDiagram(diagramPlacementPoint.current);
+          return;
+        }
+        const delta = keyboardPanDelta(event.key);
+        if (delta !== undefined && diagramPlacementPoint.current) {
+          event.preventDefault();
+          const point = diagramPlacementPoint.current;
+          const next = {
+            x: point.x + (event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0),
+            y: point.y + (event.key === "ArrowUp" ? -10 : event.key === "ArrowDown" ? 10 : 0),
+          };
+          diagramPlacementPoint.current = next;
+          setDiagramKeyboardPoint(next);
+          return;
+        }
+      }
       // Escape is routed by the shared Escape stack registered above.
       if (event.code === "Space") {
         spaceHeldRef.current = true;
@@ -2116,6 +2493,8 @@ function SpatialCanvasImpl(
       setCursorViewport(point);
       setCursorWorld(viewportToWorld(point, cameraRef.current));
       setCursorVisible(true);
+      diagramPlacementPoint.current = viewportToWorld(point, cameraRef.current);
+      setDiagramKeyboardPoint(undefined);
     },
     [cameraRef],
   );
@@ -2501,18 +2880,25 @@ function SpatialCanvasImpl(
     }
     const sources = { ...sourcesRef.current, ...batch.sources };
     sourcesRef.current = sources;
-    for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
+    if (!affectsDiagram(before.elements, canonical, match.changed ? match.layers : undefined))
+      for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
     elementsRef.current = [...elementsRef.current, ...copies];
     gestureHistoryRef.current = undefined;
     if (match.changed) {
-      canvasHistory.record(pageId, before, {
-        ...before,
-        layers: match.layers,
-        elements: canonical,
-        sources,
-      });
-      publish(canonical, match.layers);
-    } else publish(canonical, undefined, recordMutation(before));
+      const record = (accepted: readonly CanvasElement[]) =>
+        canvasHistory.record(pageId, before, {
+          ...before,
+          layers: match.layers,
+          elements: accepted,
+          sources,
+        });
+      const pending = publish(canonical, match.layers);
+      if (pending)
+        void pending.then((accepted) => {
+          if (accepted) record(accepted);
+        });
+      else record(canonical);
+    } else void publish(canonical, undefined, recordMutation(before));
     setSelectedIds(new Set(copies.map((element) => element.id)));
     setTool("select");
   };
@@ -3247,8 +3633,9 @@ function SpatialCanvasImpl(
       }
 
       if (
-        activeStamp !== undefined &&
-        (element === undefined || !effectiveSelectedIds.has(element.id))
+        diagramPlacement !== undefined ||
+        (activeStamp !== undefined &&
+          (element === undefined || !effectiveSelectedIds.has(element.id)))
       ) {
         if (!canInsert()) return;
         beginCapturedPointer(event);
@@ -3290,7 +3677,10 @@ function SpatialCanvasImpl(
               ? { textGroupMarkdownId: element.id }
               : {}),
           };
-          if (element.kind === "markdown") {
+          if (
+            element.kind === "markdown" ||
+            (element.kind === "shape" && element.geometry.kind === "label")
+          ) {
             if (event.pointerType !== "mouse") {
               event.currentTarget.setPointerCapture(event.pointerId);
             }
@@ -3586,6 +3976,19 @@ function SpatialCanvasImpl(
     if (resizeDrag?.pointerId === event.pointerId) {
       event.preventDefault();
       const delta = { x: world.x - resizeDrag.point.x, y: world.y - resizeDrag.point.y };
+      if (resizeDrag.diagram !== undefined) {
+        const { bounds, handle } = resizeDrag;
+        const x = (handle.includes("e") ? 1 : -1) * bounds.width;
+        const y = (handle.includes("s") ? 1 : -1) * bounds.height;
+        const projected = 1 + (delta.x * x + delta.y * y) / (x * x + y * y);
+        updateGeometryPreview({
+          kind: "diagram-scale",
+          ...resizeDrag.diagram,
+          anchor: diagramScaleAnchor(bounds, handle),
+          scale: Math.max(Math.min(1, 12 / Math.max(bounds.width, bounds.height)), projected),
+        });
+        return;
+      }
       const resizedElement = elementsRef.current.find(
         (element) => element.id === resizeDrag.elementId,
       );
@@ -3776,7 +4179,9 @@ function SpatialCanvasImpl(
     if (pendingStampTap?.pointerId === event.pointerId) {
       pendingStampTapRef.current = undefined;
       setStampTouchPoint(undefined);
-      if (activeStamp !== undefined && !readOnlyRef.current && canInsert()) {
+      if (diagramPlacement !== undefined) {
+        void placeDiagram(pendingStampTap.world);
+      } else if (activeStamp !== undefined && !readOnlyRef.current && canInsert()) {
         const copies = stampElementsAt(
           activeStamp,
           pendingStampTap.world,
@@ -4055,7 +4460,8 @@ function SpatialCanvasImpl(
       resizeDragRef.current?.pointerId === event.pointerId ||
       shapeEditDragRef.current?.pointerId === event.pointerId
     ) {
-      commitGeometryPreview();
+      if (resizeDragRef.current?.diagram) updateGeometryPreview(undefined);
+      else commitGeometryPreview();
     }
     if (activeSpaceRef.current?.pointerId === event.pointerId) {
       commitGeometryPreview();
@@ -4167,6 +4573,26 @@ function SpatialCanvasImpl(
     };
   }, []);
   const selectedElements = elements.filter((element) => effectiveSelectedIds.has(element.id));
+  const selectedDiagram = useMemo(() => {
+    if (!diagrams || effectiveSelectedIds.size === 0) return undefined;
+    const selected = elements.filter((element) => effectiveSelectedIds.has(element.id));
+    const first = selected[0];
+    if (
+      !first ||
+      !isNativeDiagramMember(first) ||
+      selected.some((record) => record.groupId !== first.groupId)
+    )
+      return undefined;
+    try {
+      const diagram = reconstructNativeDiagram(
+        elements.filter((record) => record.groupId === first.groupId),
+      );
+      if (diagram.members.length !== selected.length || diagram.locked) return undefined;
+      return { id: first.groupId, document: diagram.document, revision: diagram.revision };
+    } catch {
+      return undefined;
+    }
+  }, [diagrams, elements, effectiveSelectedIds]);
   const localMarkdownSearch = useMemo(
     () =>
       providedMarkdownSearchResult === undefined
@@ -4317,6 +4743,75 @@ function SpatialCanvasImpl(
   const visibleSelectedElements = visibleElements.filter((element) =>
     effectiveSelectedIds.has(element.id),
   );
+  const diagramResize =
+    selectedDiagram &&
+    diagrams?.mutateCanvas &&
+    !readOnly &&
+    tool === "select" &&
+    visibleSelectedElements.length > 0
+      ? {
+          groupId: selectedDiagram.id,
+          revision: selectedDiagram.revision,
+          elementId: selectedElements[0]!.id,
+          bounds: combinedBounds(
+            displayElements.filter((record) => record.groupId === selectedDiagram.id),
+          )!,
+        }
+      : undefined;
+  const diagramKeyScalePreview = (scale: number): GeometryPreview | undefined =>
+    diagramResize && {
+      kind: "diagram-scale",
+      groupId: diagramResize.groupId,
+      revision: diagramResize.revision,
+      anchor: diagramScaleAnchor(diagramResize.bounds, diagramKeyHandleRef.current),
+      scale,
+    };
+  const scaleDiagramByKeyboard = (handle: ResizeHandle, factor: number) => {
+    if (!diagramResize || resizeDragRef.current) return;
+    const { groupId, revision, bounds } = diagramResize;
+    const pending = diagramKeyScaleRef.current;
+    window.clearTimeout(pending?.timer);
+    let scale = pending?.groupId === groupId ? pending.scale : 1;
+    const shown = localGeometryPreviewRef.current;
+    if (shown?.kind === "diagram-scale" && shown.revision === revision) {
+      // Continue from the size the page or graph limits allowed, not from the requested one.
+      const saved = combinedBounds(elements.filter((record) => record.groupId === groupId))!;
+      const actual = bounds.width / saved.width;
+      if (Math.abs(actual / scale - 1) > 0.01) scale = actual;
+    }
+    scale *= factor;
+    diagramKeyHandleRef.current = handle;
+    diagramKeyScaleRef.current = {
+      groupId,
+      scale,
+      timer: window.setTimeout(() => commitDiagramKeyScaleRef.current(), DIAGRAM_KEY_SCALE_DELAY),
+    };
+    // A change still being saved replaces the revision, so its follow-up is shown on commit.
+    if (!diagramBusy.current) updateGeometryPreview(diagramKeyScalePreview(scale));
+  };
+  commitDiagramKeyScaleRef.current = () => {
+    const pending = diagramKeyScaleRef.current;
+    if (pending === undefined) return;
+    if (diagramBusy.current) {
+      diagramKeyScaleRef.current = {
+        ...pending,
+        timer: window.setTimeout(() => commitDiagramKeyScaleRef.current(), 50),
+      };
+      return;
+    }
+    diagramKeyScaleRef.current = undefined;
+    // A pointer drag that started meanwhile owns the preview.
+    if (resizeDragRef.current) return;
+    const preview =
+      diagramResize?.groupId === pending.groupId && Math.abs(pending.scale - 1) > 1e-9
+        ? diagramKeyScalePreview(pending.scale)
+        : undefined;
+    if (preview) {
+      gestureHistoryRef.current = undefined;
+      onElementsChange(applyGeometryPreviews(elementsRef.current, [preview], pageLayout));
+    }
+    if (localGeometryPreviewRef.current?.kind === "diagram-scale") updateGeometryPreview(undefined);
+  };
   const selectionZIndex = useMemo(
     () => Math.max(0, ...displayElements.map((element) => element.z)) + 1,
     [displayElements],
@@ -4334,7 +4829,10 @@ function SpatialCanvasImpl(
   );
   const selectedShapes = selectedElements.filter(
     (element): element is ShapeCanvasRecord =>
-      element.kind === "shape" && element.geometry.kind !== "table",
+      element.kind === "shape" &&
+      !isNativeDiagramMember(element) &&
+      element.geometry.kind !== "table" &&
+      element.geometry.kind !== "label",
   );
   const selectedTables = selectedElements.filter(
     (element): element is TableShapeRecord =>
@@ -4367,8 +4865,10 @@ function SpatialCanvasImpl(
   );
   const inkDimensionLabel = inkHighlighterForControls ? "Height" : "Thickness";
   const inkDimensionAriaLabel = inkHighlighterForControls ? "Ink height" : "Ink thickness";
+  const hasNativeDiagramSelection = selectedElements.some(isNativeDiagramMember);
   const hasGroupedSelection = selectedElements.some(
-    (element) => element.groupId !== undefined && !isLockedElement(element),
+    (element) =>
+      element.groupId !== undefined && !isNativeDiagramMember(element) && !isLockedElement(element),
   );
   const lockedSelectedCount = selectedElements.filter(isLockedElement).length;
 
@@ -4378,7 +4878,12 @@ function SpatialCanvasImpl(
   };
 
   const groupSelection = () => {
-    if (readOnlyRef.current || editableSelectedIds.size < 2) return;
+    if (
+      readOnlyRef.current ||
+      editableSelectedIds.size < 2 ||
+      selectedElements.some(isNativeDiagramMember)
+    )
+      return;
     const next = groupElements(elementsRef.current, editableSelectedIds, randomId());
     onElementsChange?.(next);
     setSelectedIds(expandGroupedSelection(next, effectiveSelectedIds));
@@ -4389,6 +4894,19 @@ function SpatialCanvasImpl(
     const next = ungroupElements(elementsRef.current, editableSelectedIds);
     onElementsChange?.(next);
     setSelectedIds(new Set(effectiveSelectedIds));
+  };
+
+  const detachDiagramSelection = () => {
+    if (readOnlyRef.current || !selectedDiagram) return;
+    onElementsChange(
+      elementsRef.current.map((record) =>
+        isNativeDiagramMember(record) &&
+        record.groupId === selectedDiagram.id &&
+        !isLockedElement(record)
+          ? detachNativeDiagramMember(record)
+          : record,
+      ),
+    );
   };
 
   const setSelectionLocked = (locked: boolean) => {
@@ -4815,7 +5333,8 @@ function SpatialCanvasImpl(
       const placed = fitAdditions(elementsRef.current, next.elements);
       if (placed === undefined || !acceptsPageGeometry(placed)) return;
       sourcesRef.current = next.sources;
-      for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
+      if (!affectsDiagram(publishedElementsRef.current, view.canonical(placed, activeLayer.id)))
+        for (const [id, source] of Object.entries(batch.sources)) emitSource?.(id, source);
       elementsRef.current = placed;
       recordAndEmit(before, placed);
       setSelectedIds(new Set(batch.elements.map((element) => element.id)));
@@ -4844,19 +5363,26 @@ function SpatialCanvasImpl(
     if (!acceptsPageGeometry(nextElements)) return;
     if (newSources !== undefined) {
       sourcesRef.current = { ...sourcesRef.current, ...newSources };
-      for (const [id, source] of Object.entries(newSources)) emitSource?.(id, source);
+      if (!affectsDiagram(before.elements, nextElements, nextLayers))
+        for (const [id, source] of Object.entries(newSources)) emitSource?.(id, source);
     }
     const sources = Object.fromEntries(
       markdownSourceIds(nextElements).map((id) => [id, sourcesRef.current[id] ?? ""]),
     );
     sourcesRef.current = sources;
-    canvasHistory.record(
-      pageId,
-      before,
-      { ...before, layers: nextLayers, elements: nextElements, sources },
-      group,
-    );
-    publish(nextElements, nextLayers);
+    const record = (accepted: readonly CanvasElement[]) =>
+      canvasHistory.record(
+        pageId,
+        before,
+        { ...before, layers: nextLayers, elements: accepted, sources },
+        group,
+      );
+    const pending = publish(nextElements, nextLayers);
+    if (pending)
+      void pending.then((accepted) => {
+        if (accepted) record(accepted);
+      });
+    else record(nextElements);
     if (!nextLayers.some((layer) => layer.id === activeLayer.id)) activate(DEFAULT_LAYER.id);
     setSelectedIds(
       new Set(
@@ -4886,14 +5412,22 @@ function SpatialCanvasImpl(
     cancelActiveInk();
     finishGesture();
     const before = snapshot();
-    canvasHistory.record(pageId, before, {
-      ...before,
-      elements: edit.elements,
-      pageSlots: edit.pageSlots,
-    });
-    elementsRef.current = layerView(edit.elements, layers).elements;
-    pageSlotsRef.current = edit.pageSlots;
-    publish(edit.elements, undefined, undefined, edit.pageSlots);
+    const record = (accepted: readonly CanvasElement[]) =>
+      canvasHistory.record(pageId, before, {
+        ...before,
+        elements: accepted,
+        pageSlots: edit.pageSlots,
+      });
+    const pending = publish(edit.elements, undefined, undefined, edit.pageSlots);
+    if (pending)
+      void pending.then((accepted) => {
+        if (accepted) record(accepted);
+      });
+    else {
+      record(edit.elements);
+      elementsRef.current = layerView(edit.elements, layers).elements;
+      pageSlotsRef.current = edit.pageSlots;
+    }
   };
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -4933,7 +5467,7 @@ function SpatialCanvasImpl(
             }
           : layer,
       );
-      publish(publishedElementsRef.current, next);
+      void publish(publishedElementsRef.current, next);
     } else {
       setNotice("No strokes were recorded.");
     }
@@ -4960,9 +5494,10 @@ function SpatialCanvasImpl(
   /** Moves the given unlocked objects to a layer without changing where they sit on the page. */
   const moveToLayer = (ids: ReadonlySet<string>, id: string) => {
     if (readOnlyRef.current) return;
+    const selected = expandGroupedSelection(elementsRef.current, ids);
     onElementsChange(
       elementsRef.current.map((element) =>
-        ids.has(element.id) && !isLockedElement(element) ? onLayer(element, id) : element,
+        selected.has(element.id) && !isLockedElement(element) ? onLayer(element, id) : element,
       ),
     );
   };
@@ -5243,12 +5778,22 @@ function SpatialCanvasImpl(
       anchor = { x: size.width / 2, y: size.height / 2 };
     }
     const world = viewportToWorld(anchor, cameraRef.current);
-    const hit = tool === "select" ? selectionElementAt(world) : undefined;
+    const hit = selectionElementAt(world);
+    const diagramHit =
+      diagrams &&
+      !diagramPlacement &&
+      hit &&
+      isNativeDiagramMember(hit) &&
+      !isLockedElement(hit) &&
+      !view.layerOf(hit).locked
+        ? hit
+        : undefined;
     setContextMenu({
       anchor,
       world,
       key: event.timeStamp,
-      selectionHit: hit !== undefined && effectiveSelectedIds.has(hit.id),
+      selectionHit: tool === "select" && hit !== undefined && effectiveSelectedIds.has(hit.id),
+      ...(diagramHit ? { diagramGroupId: diagramHit.groupId, diagramMemberId: diagramHit.id } : {}),
     });
   };
   const editableSourceTagId = (() => {
@@ -5258,8 +5803,8 @@ function SpatialCanvasImpl(
     return element?.kind === "source-tag" && !isLockedElement(element) ? element.id : undefined;
   })();
   const selectedStampElements = selectedElements.filter(isStampElement);
-  const recolorableElements = selectedStampElements.filter((element) =>
-    editableSelectedIds.has(element.id),
+  const recolorableElements = selectedStampElements.filter(
+    (element) => editableSelectedIds.has(element.id) && !isNativeDiagramMember(element),
   );
   // Follow the palette currently shown for this selection in the drawing toolbar.
   const selectionPalette =
@@ -5310,7 +5855,7 @@ function SpatialCanvasImpl(
             elementsRef.current.map((element) => {
               if (!editableSelectedIds.has(element.id)) return element;
               if (element.kind === "ink") return { ...element, style: { ...element.style, color } };
-              if (element.kind === "shape")
+              if (element.kind === "shape" && !isNativeDiagramMember(element))
                 return { ...element, style: { ...element.style, strokeColor: color } };
               return element;
             }),
@@ -5412,14 +5957,92 @@ function SpatialCanvasImpl(
     resizeDragRef.current === undefined &&
     shapeEditDragRef.current === undefined &&
     (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
+  const diagramServices = diagrams && {
+    ...diagrams,
+    hasNativeDiagramSelection,
+    ...(selectedDiagram ? { selectedDiagram, detach: detachDiagramSelection } : {}),
+    ...(diagrams.mutateCanvas
+      ? { stageInsert: stageDiagram, placementActive: diagramPlacement !== undefined }
+      : {}),
+    ...(diagrams.openReservation ? { openReservation: openCanvasDiagramReservation } : {}),
+  };
+  function openDiagram(target: DiagramEditTarget | undefined, trigger: () => HTMLElement | null) {
+    if (!diagrams || diagramPlacement || (readOnly && !diagrams.allowOfflineDrafts)) return;
+    setDiagramSession({ scope: diagrams.scope, target, trigger, open: true });
+  }
+  const diagramMenuItems: readonly CanvasContextMenuItem[] = contextMenu?.diagramGroupId
+    ? [
+        {
+          id: "edit-diagram",
+          label: "Edit diagram…",
+          title: "Open this diagram in the diagram editor",
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <rect x="2" y="3" width="8" height="6" rx="1" />
+              <rect x="14" y="15" width="8" height="6" rx="1" />
+              <path d="M6 9v9h8" />
+            </svg>
+          ),
+          select: () => {
+            try {
+              const diagram = reconstructNativeDiagram(
+                elementsRef.current.filter(
+                  (record) => record.groupId === contextMenu.diagramGroupId,
+                ),
+              );
+              if (
+                diagram.locked ||
+                diagram.members.some(
+                  (member) => view.layerOf(member).locked || !view.layerOf(member).visible,
+                )
+              )
+                return;
+              setSelectedTextGroupId(undefined);
+              setSelectedIds(new Set(diagram.members.map(({ id }) => id)));
+              setTool("select");
+              openDiagram(
+                {
+                  id: contextMenu.diagramGroupId!,
+                  revision: diagram.revision,
+                  document: diagram.document,
+                },
+                () =>
+                  surfaceRef.current?.querySelector<HTMLElement>(
+                    `[data-canvas-element-id="${CSS.escape(contextMenu.diagramMemberId!)}"]`,
+                  ) ?? surfaceRef.current,
+              );
+            } catch {
+              // A diagram may have changed or disappeared while the context menu was open.
+            }
+          },
+        },
+      ]
+    : [];
   const contextMenuOverlay = contextMenu !== undefined && (
     <CanvasContextMenu
       key={contextMenu.key}
       menu={contextMenu}
       surfaceSize={effectiveViewportSize}
       zIndex={laserZIndex + 3}
-      label={contextMenu.selectionHit ? "Selected canvas elements" : "Add to canvas"}
-      items={contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)}
+      label={
+        contextMenu.diagramGroupId
+          ? "Diagram commands"
+          : contextMenu.selectionHit
+            ? "Selected canvas elements"
+            : "Add to canvas"
+      }
+      items={[
+        ...diagramMenuItems,
+        ...(contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)),
+      ]}
       onClosed={() =>
         setContextMenu((current) => (current?.key === contextMenu.key ? undefined : current))
       }
@@ -5471,6 +6094,8 @@ function SpatialCanvasImpl(
       {!presentationOnly && (
         <CanvasToolbar
           fullscreen={fullscreen}
+          diagrams={diagramServices}
+          onOpenDiagram={openDiagram}
           readOnly={readOnly}
           allowLaserPointer={allowLaserPointer}
           toolbarHeight={effectiveToolbarHeight}
@@ -5786,6 +6411,8 @@ function SpatialCanvasImpl(
             cursorWorld={cursorWorld}
             textGroupDropTargetId={textGroupDropTargetId}
             selectionZIndex={selectionZIndex}
+            diagramResize={diagramResize}
+            onScaleDiagramByKeyboard={scaleDiagramByKeyboard}
             readOnly={readOnly}
             dimmedElementIds={dimmedElementIds}
             layerOpacity={layerOpacity}
@@ -5823,6 +6450,24 @@ function SpatialCanvasImpl(
             detachTextGroupBlock={detachTextGroupBlock}
             changeMarkdownStyle={changeMarkdownStyle}
             updateBoard={updateBoard}
+            updateLabel={(id, previous, source) => {
+              const current = elementsRef.current.find((record) => record.id === id);
+              if (
+                current?.kind !== "shape" ||
+                current.geometry.kind !== "label" ||
+                current.geometry.text.source !== previous ||
+                previous === source
+              )
+                return;
+              const geometry = { ...current.geometry, text: { ...current.geometry.text, source } };
+              if (!isShapeGeometry(geometry)) return;
+              gestureHistoryRef.current = undefined;
+              onElementsChange(
+                elementsRef.current.map((record) =>
+                  record.id === id ? { ...current, geometry } : record,
+                ),
+              );
+            }}
             boardCanvas={boardCanvas}
             onMarkdownHeightChange={handleMarkdownHeightChange}
             {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
@@ -5841,6 +6486,17 @@ function SpatialCanvasImpl(
             laserZIndex={laserZIndex}
           >
             {children}
+            {diagramPlacement !== undefined &&
+              !diagramPlacing &&
+              (diagramKeyboardPoint ?? stampPreviewWorld) !== undefined && (
+                <CanvasStampPlacementPreview
+                  stamp={diagramPlacement}
+                  point={(diagramKeyboardPoint ?? stampPreviewWorld)!}
+                  pageLayout={pageLayout}
+                  zIndex={selectionZIndex}
+                  cameraZoom={camera.zoom}
+                />
+              )}
             {showStampPreview && activeStamp !== undefined && stampPreviewWorld !== undefined && (
               <CanvasStampPlacementPreview
                 stamp={activeStamp}
@@ -5980,9 +6636,12 @@ function SpatialCanvasImpl(
               onShowPanel={showLayers}
             />
           )}
-          {notice && (
+          {(notice || diagramPlacement) && (
             <div className="layer-notice" role="status">
-              {notice}
+              {notice ??
+                (diagramPlacing
+                  ? "Placing diagram…"
+                  : "Click or press Enter to place the diagram. Escape cancels.")}
             </div>
           )}
           {!presentationOnly && (
@@ -6121,6 +6780,17 @@ function SpatialCanvasImpl(
   return (
     <TagReferenceContext.Provider value={tagReferences}>
       {frame}
+      {diagramSession && diagramServices && diagramSession.scope === diagramServices.scope && (
+        <DiagramEditor
+          open={diagramSession.open}
+          services={diagramServices}
+          target={diagramSession.target}
+          readOnly={readOnly}
+          trigger={diagramSession.trigger}
+          onClose={() => setDiagramSession((session) => session && { ...session, open: false })}
+          onClosed={() => setDiagramSession(undefined)}
+        />
+      )}
       <ConfirmationDialog
         open={recording.leaveRequest !== undefined}
         title="Discard unfinished ink recording?"
@@ -6436,6 +7106,13 @@ function resizeBoundsForHandle(
   }
 
   return { x, y, width, height };
+}
+
+function diagramScaleAnchor(bounds: CanvasBounds, handle: ResizeHandle): Point {
+  return {
+    x: handle.includes("w") ? bounds.x + bounds.width : bounds.x,
+    y: handle.includes("n") ? bounds.y + bounds.height : bounds.y,
+  };
 }
 
 /** Scales from the opposite corner, or symmetrically about the far edge's midpoint. */

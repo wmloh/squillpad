@@ -9,6 +9,7 @@ import {
 } from "@squillpad/core-model";
 import {
   materializePageDocument,
+  type DiagramUpdateAdmission,
   type observePageProjection,
   type PagePersistenceSnapshot,
   type PageRoomIdentity,
@@ -20,6 +21,7 @@ import type { WebSocket } from "ws";
 import type * as Y from "yjs";
 
 import type { RuntimeFiles } from "./runtime-page-store.js";
+import type { DiagramReservations } from "./diagram-reservations.js";
 
 export type CanonicalMaterializationStatus = PagePersistenceSnapshot["status"];
 
@@ -27,6 +29,8 @@ export type CanonicalMaterializationStatus = PagePersistenceSnapshot["status"];
 export interface HostPageRoom extends RuntimeFiles {
   readonly roomId: string;
   readonly document: Y.Doc;
+  readonly diagramAdmission: DiagramUpdateAdmission;
+  readonly diagramReservations: DiagramReservations;
   readonly awareness: Awareness;
   readonly clients: Set<WebSocket>;
   readonly localClients: Set<WebSocket>;
@@ -140,6 +144,8 @@ export function clearIdleTimer(room: HostPageRoom): void {
 /** Releases the room's in-memory document and awareness; the room must not be used afterward. */
 export function disposeRoom(room: HostPageRoom): void {
   clearIdleTimer(room);
+  room.diagramReservations.dispose();
+  room.diagramAdmission.dispose();
   room.projection.dispose();
   room.awareness.destroy();
   room.document.destroy();

@@ -1,3 +1,7 @@
+import {
+  DIAGRAM_CATALOG_CATEGORIES,
+  type DiagramCatalogCategory,
+} from "./diagram-preset-builder.js";
 import { isTodoData, type TodoData } from "./todo.js";
 import {
   serializeCanonicalJson,
@@ -116,6 +120,64 @@ export interface ProfileDrawingPreferences {
   readonly table: ProfileTablePreferences;
 }
 
+/** Personal library view for a committed diagram, independent of its graph. */
+export interface DiagramLibraryState {
+  readonly open: boolean;
+  readonly expandedCategories: readonly DiagramCatalogCategory[];
+}
+
+export const DEFAULT_DIAGRAM_LIBRARY_STATE: DiagramLibraryState = {
+  open: true,
+  expandedCategories: [],
+};
+
+export function isDiagramLibraryState(value: unknown): value is DiagramLibraryState {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) => key === "open" || key === "expandedCategories") &&
+    typeof value.open === "boolean" &&
+    Array.isArray(value.expandedCategories) &&
+    value.expandedCategories.every((id) =>
+      DIAGRAM_CATALOG_CATEGORIES.some((category) => category.id === id),
+    ) &&
+    new Set(value.expandedCategories).size === value.expandedCategories.length
+  );
+}
+
+export function isDiagramLibraryStateId(value: unknown): value is string {
+  return typeof value === "string" && PAGE_ID_PATTERN.test(value);
+}
+
+export const DIAGRAM_CONNECTOR_TYPES = [
+  "connector-arrow",
+  "connector-elbow",
+  "connector-curved",
+  "connector-line",
+] as const;
+export type DiagramConnectorType = (typeof DIAGRAM_CONNECTOR_TYPES)[number];
+export interface DiagramConnectorPreferences {
+  readonly enabled: readonly DiagramConnectorType[];
+  readonly active: DiagramConnectorType;
+}
+export const DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES: DiagramConnectorPreferences = {
+  enabled: DIAGRAM_CONNECTOR_TYPES,
+  active: "connector-arrow",
+};
+
+export function isDiagramConnectorPreferences(
+  value: unknown,
+): value is DiagramConnectorPreferences {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.enabled) &&
+    value.enabled.length > 0 &&
+    value.enabled.every((type: unknown) => DIAGRAM_CONNECTOR_TYPES.some((id) => id === type)) &&
+    new Set(value.enabled).size === value.enabled.length &&
+    value.enabled.includes(value.active) &&
+    Object.keys(value).every((key) => key === "enabled" || key === "active")
+  );
+}
+
 /** Complete profile preferences that may be synchronized and exported. */
 export interface ProfileSettings {
   readonly application: ProfileApplicationPreferences;
@@ -130,6 +192,8 @@ export interface ProfileSettings {
    */
   readonly favoritePageIds?: readonly string[];
   readonly homeBoardPins?: readonly HomeBoardPin[];
+  readonly diagramLibraryStates?: Readonly<Record<string, DiagramLibraryState>>;
+  readonly diagramConnectorPreferences?: DiagramConnectorPreferences;
   readonly todo?: TodoData;
   /** Keyboard shortcut changes from the defaults; optional, and absent means all defaults. */
   readonly keyboardShortcuts?: ShortcutOverrides;
@@ -197,6 +261,8 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
 const OPTIONAL_PROFILE_FIELDS = [
   "favoritePageIds",
   "homeBoardPins",
+  "diagramLibraryStates",
+  "diagramConnectorPreferences",
   "keyboardShortcuts",
   "todo",
 ] as const;
@@ -207,6 +273,7 @@ export function createProfileSettingsExport(settings: ProfileSettings): ProfileS
   const {
     favoritePageIds: _favoritePageIds,
     homeBoardPins: _homeBoardPins,
+    diagramLibraryStates: _diagramLibraryStates,
     todo: _todo,
     ...portable
   } = settings;
@@ -286,8 +353,29 @@ export function validateProfileSettings(value: unknown): ValidationResult<Profil
       message: "must list valid, distinct board pins and filters",
     });
   }
+  if (
+    value.diagramLibraryStates !== undefined &&
+    (!isRecord(value.diagramLibraryStates) ||
+      !Object.entries(value.diagramLibraryStates).every(
+        ([id, state]) => isDiagramLibraryStateId(id) && isDiagramLibraryState(state),
+      ))
+  ) {
+    issues.push({
+      path: "$.diagramLibraryStates",
+      message: "must contain valid diagram library preferences",
+    });
+  }
   if (value.todo !== undefined && !isTodoData(value.todo)) {
     issues.push({ path: "$.todo", message: "must contain valid personal task groups" });
+  }
+  if (
+    value.diagramConnectorPreferences !== undefined &&
+    !isDiagramConnectorPreferences(value.diagramConnectorPreferences)
+  ) {
+    issues.push({
+      path: "$.diagramConnectorPreferences",
+      message: "must contain a valid connector cycle and active type",
+    });
   }
   return result<ProfileSettings>(value, issues);
 }

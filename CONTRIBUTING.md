@@ -68,10 +68,6 @@ to build through the creation command, launch an actual temporary notebook, save
 page, interrupt and reopen the host, relocate and re-register the notebook, and stop gracefully.
 It creates a uniquely named disposable registration and notebook and removes them afterward.
 
-The [verification workflow](.github/workflows/verify.yml) runs these checks, the workspace build,
-lint, typecheck and unit suites, and focused Chromium workflows on Windows, Linux and macOS. It
-uses Node.js 24.20.0 and the pinned pnpm version.
-
 ### Native Windows verification status
 
 Windows 11 26H2 x64 (build 26300), Node.js 24.22.3, Git for Windows 2.56.0.windows.4,

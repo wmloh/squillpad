@@ -6,6 +6,8 @@ export * from "./canvas-elements.js";
 export * from "./canvas-stamps.js";
 export * from "./bounded-canvas.js";
 export * from "./shape-geometry.js";
+export * from "./path-geometry.js";
+export * from "./label-geometry.js";
 export * from "./canvas-spatial-index.js";
 export * from "./hierarchy.js";
 export * from "./kanban-board.js";
@@ -46,3 +48,51 @@ export const CORE_MODEL_VERSION = 2;
 export * from "./canvas-measurement.js";
 
 export * from "./todo.js";
+export * from "./diagram-model.js";
+export * from "./diagram-validation.js";
+export * from "./diagram-commands.js";
+export * from "./diagram-anchors.js";
+export * from "./diagram-path.js";
+export * from "./diagram-routing.js";
+export { suggestDiagramModuleInsertion } from "./diagram-connection-commands.js";
+export type {
+  DiagramConnection,
+  DiagramConnectionCommand,
+  DiagramModuleEndpoint,
+} from "./diagram-connection-commands.js";
+export * from "./diagram-history.js";
+export * from "./diagram-projection.js";
+export * from "./diagram-preset-builder.js";
+export * from "./diagram-catalog.js";
+export {
+  diagramEdgePorts,
+  diagramPolygon,
+  diagramRectangle,
+  diagramRegularPolygon,
+} from "./diagram-catalog-shapes.js";
+export {
+  DIAGRAM_MATRIX_LIMITS,
+  assertDiagramMatrixSpec,
+  buildDiagramMatrix,
+  buildDiagramTensor,
+  createDiagramMatrix,
+  createDiagramMatrixSpec,
+  createDiagramTensor,
+  diagramMaskActive,
+  diagramMatrixCellFill,
+  resizeDiagramMatrix,
+  updateDiagramMatrixCells,
+} from "./diagram-matrices.js";
+export type {
+  DiagramMaskPattern,
+  DiagramMatrixCell,
+  DiagramMatrixCellPatch,
+  DiagramMatrixMask,
+  DiagramMatrixRegion,
+  DiagramMatrixSpec,
+  DiagramTensorSpec,
+} from "./diagram-matrices.js";
+
+export * from "./diagram-modules.js";
+export * from "./diagram-native.js";
+export * from "./diagram-fixtures.js";

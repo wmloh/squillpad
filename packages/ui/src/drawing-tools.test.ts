@@ -400,6 +400,31 @@ describe("drawing tools", () => {
     expect(elementContainsSelectionPoint(markdown, { x: 10, y: 40 }, 4)).toBe(false);
   });
 
+  it("hits the native connector shaft and both markers without closing an open path", () => {
+    const connector: CanvasElement = {
+      id: ID,
+      kind: "shape",
+      position: [0, 0],
+      z: 0,
+      style: { ...SHAPE_STYLE, fillColor: "#abcdef" },
+      geometry: {
+        kind: "path",
+        start: [0, 0],
+        closed: false,
+        segments: [
+          { kind: "line", to: [100, 0] },
+          { kind: "line", to: [100, 100] },
+        ],
+        startMarker: "diamond",
+        endMarker: "triangle",
+      },
+    };
+    expect(elementContainsSelectionPoint(connector, { x: 6, y: 3 })).toBe(true);
+    expect(elementContainsSelectionPoint(connector, { x: 104, y: 91 })).toBe(true);
+    expect(elementContainsSelectionPoint(connector, { x: 50, y: 50 })).toBe(false);
+    expect(eraseElements([connector], [{ x: 104, y: 91 }], 0.5, "stroke")).toEqual([]);
+  });
+
   it("lassos all semantic shapes and erases each shape geometry", () => {
     const shapes: readonly CanvasElement[] = [
       {

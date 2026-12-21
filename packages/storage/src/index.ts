@@ -42,3 +42,5 @@ export {
   type OperationStep,
   type OperationStepHook,
 } from "./operation-journal.js";
+
+export { ProjectDiagramModuleService } from "./diagram-modules.js";

@@ -1532,6 +1532,9 @@
   background: var(--app-accent-strong);
   touch-action: none;
 }
+.canvas-selection-overlay.kind-diagram .canvas-resize-handle {
+  pointer-events: auto;
+}
 .canvas-resize-handle.is-nw {
   top: -6px;
   left: -6px;

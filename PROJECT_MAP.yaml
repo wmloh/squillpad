@@ -26,20 +26,23 @@ apps/:
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
+      diagram-library-preferences.ts: Profile-synced per-diagram module library preferences with browser draft and offline cache
+      diagram-drafts.ts: Private IndexedDB diagram drafts scoped to notebook, page and profile
+      diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded canvas and editor mutations, and retry recovery
+      diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
       GlobalTooltips.tsx: App-wide styled tooltip that replaces native titles and shows shortcut hints
-      ScrollFrame.tsx: Scroller wrapper with edge fades and carets, and an optional hover-revealed overlay scrollbar
       useRepositorySynchronization.ts: Snapshot operation state and API calls
       "{RepositorySnapshotReview,RepositoryChangeSummary}.tsx": Snapshot and conflict review
       "{host-access,host-api,latest-value-publisher}.ts": Browser access, host requests, and update delivery
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
-    public/: Built-in guide with a locally saved theme, service worker, and browser assets
-    e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
+    public/: Built-in guide, including diagram editor usage, with a locally saved theme, service worker, and browser assets
+    e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers, and diagram-support.ts seeds committed diagrams
   server/:
     scripts/:
       check-storage.mjs: Disposable host authentication, file watching and crash recovery checks
@@ -51,7 +54,7 @@ apps/:
       host-service.ts: Host and project lifecycle, LAN access, and personal task clearing deadlines
       lan-auto-off.ts: Efficiency-mode deadline that turns off LAN sharing with no remote browsers
       app.ts: HTTP server, central request checks, and route table
-      http/: Request parsing, authorization, route groups including templates, and static assets
+      http/: Request parsing, authorization, route groups including templates and custom diagram modules, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
       project-events.ts: Revisioned resource invalidations, project presence and LAN browser liveness
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
@@ -60,9 +63,9 @@ apps/:
       tag-registry.ts: Incremental index of page IDs, source tags and reference counts from canonical pages and live rooms
       "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
       notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
-      live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
+      live/: Canonical file watching, save scheduling, runtime state, wire messages, presence, and expiring diagram reservations
       "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
-      "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot and template validation
+      "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot, template and diagram-module validation
     e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
 packages/:
   core-model/:
@@ -72,10 +75,12 @@ packages/:
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
-      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations including object locking, board scaling, spatial queries, and rotated, triangle, curved arrow or table shape geometry
+      "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
+      "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
+      "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
-      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
+      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages, diagram library views and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown and board ordering and export
@@ -97,6 +102,7 @@ packages/:
       project-lifecycle.ts: Project creation, writable sessions, locking, and save recovery
       hierarchy.ts: Cached hierarchy manifests and section and page operations, including templates and recycle bin
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
+      diagram-modules.ts: Project custom module catalog and serialized version-checked changes
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
       "{profile-settings,diagnostics}.ts": Profile preference compatibility on open, personal task persistence, and storage maintenance
       notebook-health.ts: Incrementally cached per-page health summaries, shared images and issue detection from canonical files
@@ -105,13 +111,16 @@ packages/:
       index.ts: Shared Yjs page documents, page slots, and synchronization types
       project-events.ts: Versioned project event protocol and resource domains
       "{page-sync-client,browser-replica}.ts": Client page synchronization, offline replicas, and persistence requests
+      "diagram-{reservations,update-admission}.ts": Guarded diagram and mixed canvas command protocol and incremental admission of ordinary Yjs updates
       save-stages.ts: Per-page save stage tracking and derivation
       page-persistence.ts: Ordered persistence request and response messages
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      SpatialCanvas.tsx: Canvas event adapters, history integration, discrete page controls, and composition
+      diagram/: Diagram workspace with light and dark previews, collapsible module library, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, inspectors, local history, drafts, and diagram-only SVG and PNG export
+      SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
+      native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow, shared by the canvas, diagram editor and export
       "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Colored source pills with adjustable width, reference pills, tag services and animated camera travel
@@ -135,10 +144,11 @@ packages/:
       tag-registry.ts: Tag registry context, resolution hook and reference target completions
       tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
       "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
-      "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
+      "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Page and diagram export with embedded math typography, menu and motion timing, and shared UI helpers
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
       HoldToConfirmButton.tsx: Press-and-hold button with a filling ring for mouse, pen and touch
       escape-stack.ts: Shared Escape routing that closes the most recently opened menu, dialog, editor or fullscreen first
+      ScrollFrame.tsx: Scroller wrapper with edge fades and carets, and an optional hover-revealed overlay scrollbar
       Dropdown.tsx: Themed dropdown used in place of native selects, shown in the top layer
       "{AppShell.tsx,index.ts}": Shell and public UI exports
 scripts/:

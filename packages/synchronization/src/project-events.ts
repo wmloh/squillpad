@@ -10,6 +10,7 @@ export const PROJECT_EVENT_DOMAINS = [
   "activity",
   "health",
   "templates",
+  "diagram-modules",
   "profiles",
   "profile",
   "todo",

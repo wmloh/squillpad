@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import {
   elementFitsLayout,
+  assertDiagramModuleDefinition,
+  DIAGRAM_MODULE_COUNT_MAX,
   pageCountForSlots,
   isWindowsDeviceName,
   markdownSourceIds,
@@ -122,6 +124,15 @@ export async function loadSnapshotHierarchy(
     );
   }
   await validateSnapshotTemplates(git, commit, paths);
+  const modules = [...paths].filter((path) => path.startsWith("diagram-modules/"));
+  if (modules.length > DIAGRAM_MODULE_COUNT_MAX)
+    throw new Error("Too many diagram module definitions in snapshot");
+  for (const path of modules) {
+    const value: unknown = JSON.parse(await git.showText(commit, path));
+    assertDiagramModuleDefinition(value);
+    if (path !== `diagram-modules/${value.id}.json`)
+      throw new Error(`Module identity mismatch in ${path}`);
+  }
   return { notebook, sections };
 }
 
@@ -318,6 +329,8 @@ export function isAllowedProjectPath(path: string): boolean {
     assertNativeSnapshotPath(path);
     return true;
   }
+  if (path.startsWith("diagram-modules/") && path.endsWith(".json"))
+    return ID_PATTERN.test(path.slice("diagram-modules/".length, -5));
   if (/^assets\/(?:[0-9a-f-]{36}|[0-9a-f]{64})\.[A-Za-z0-9]+$/.test(path)) return true;
   if (/^sections\/[0-9a-f-]{36}\/section\.json$/.test(path)) return true;
   if (
@@ -342,6 +355,7 @@ function isAllowedProjectDirectory(path: string): boolean {
     path === "profiles" ||
     path === "sections" ||
     path === "templates" ||
+    path === "diagram-modules" ||
     /^templates\/[0-9a-f-]{36}(?:\/(?:markdown|assets))?$/.test(path) ||
     /^sections\/[0-9a-f-]{36}$/.test(path) ||
     /^sections\/[0-9a-f-]{36}\/pages$/.test(path) ||

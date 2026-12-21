@@ -38,6 +38,7 @@ import {
 
 import { isProjectRoot, retrySharingViolation, assertRegularFile } from "./filesystem-safety.js";
 import { CanonicalStorageError } from "./canonical-documents.js";
+import { assertDiagramModuleDefinition, type DiagramModuleDefinition } from "@squillpad/core-model";
 import { FileSystemProjectStorage, type ProjectStorage } from "./filesystem-storage.js";
 import type { StoredPage, StoredPageContent, StoredTemplate } from "./page-content.js";
 import {
@@ -218,6 +219,24 @@ export class ProjectSession implements ProjectStorage {
 
   saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
     return this.#trackWrite(() => this.#storage.saveImageAsset(sectionId, pageId, bytes));
+  }
+
+  listDiagramModuleIds(): Promise<readonly string[]> {
+    this.#assertOpen();
+    return this.#storage.listDiagramModuleIds();
+  }
+
+  loadDiagramModule(id: string): Promise<DiagramModuleDefinition> {
+    this.#assertOpen();
+    return this.#storage.loadDiagramModule(id);
+  }
+
+  saveDiagramModule(definition: DiagramModuleDefinition): Promise<void> {
+    return this.#trackWrite(() => this.#storage.saveDiagramModule(definition));
+  }
+
+  removeDiagramModule(id: string): Promise<void> {
+    return this.#trackWrite(() => this.#storage.removeDiagramModule(id));
   }
 
   listTemplateIds(): Promise<readonly string[]> {
@@ -811,6 +830,7 @@ function temporaryTargetPath(temporaryPath: string, root: string): string | unde
     new RegExp(`^sections/${UUID_PATTERN}/section\\.json$`),
     new RegExp(`^sections/${UUID_PATTERN}/pages/${UUID_PATTERN}/(?:page\\.json|canvas\\.jsonl)$`),
     new RegExp(`^sections/${UUID_PATTERN}/pages/${UUID_PATTERN}/markdown/${UUID_PATTERN}\\.md$`),
+    /^diagram-modules\/[0-9a-f-]{36}\.json$/,
     /^profiles\/[a-z0-9][a-z0-9._-]{2,31}\.json$/,
   ];
   return canonicalPatterns.some((pattern) => pattern.test(projectRelative))
@@ -851,6 +871,12 @@ async function validateTemporaryFile(
       filePath,
       error,
     );
+  }
+  if (targetRelative.startsWith("diagram-modules/")) {
+    assertDiagramModuleDefinition(parsed);
+    if (parsed.id !== targetName.slice(0, -5))
+      throw new Error("Interrupted module identity mismatch");
+    return;
   }
   const profileResult = targetRelative.startsWith("profiles/")
     ? validateProfileSettingsRecord(parsed)

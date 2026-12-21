@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +9,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_PROFILE_SETTINGS,
+  captureDiagramModule,
+  diagramCatalogEntry,
+  emptyDiagram,
+  instantiateDiagramPreset,
   serializeCanonicalJson,
   serializeCanvasJsonLines,
 } from "@squillpad/core-model";
@@ -191,6 +196,35 @@ describe("repository synchronization", () => {
     await git(remoteClone, ["commit", "-m", "Break template"]);
     await git(remoteClone, ["push", "origin", "main"]);
     await expect(service.check()).rejects.toThrow(/canvas\.jsonl/);
+  });
+
+  it("publishes independent custom modules and rejects a malformed module snapshot", async () => {
+    const fixture = await createFixture();
+    const library = new ProjectHierarchyService(fixture.session).diagramModules;
+    const preset = instantiateDiagramPreset(diagramCatalogEntry("rectangle")!);
+    const module = await library.save(
+      "Projection",
+      captureDiagramModule({ ...emptyDiagram(), items: preset.items }, [preset.rootId], randomUUID),
+    );
+    const service = fixture.service();
+    await expect(service.configure(fixture.remoteUrl)).resolves.toMatchObject({
+      outcome: "synced",
+    });
+    const path = `diagram-modules/${module.id}.json`;
+    expect(
+      await gitOutput(fixture.projectRoot, ["ls-tree", "-r", "--name-only", "HEAD"]),
+    ).toContain(path);
+    const clone = join(fixture.root, "module-remote-clone");
+    await git(fixture.root, ["clone", fixture.remoteUrl, clone]);
+    await configureIdentity(clone);
+    await writeFile(
+      join(clone, path),
+      serializeCanonicalJson({ ...module, document: emptyDiagram() }),
+    );
+    await git(clone, ["add", path]);
+    await git(clone, ["commit", "-m", "Break module graph"]);
+    await git(clone, ["push", "origin", "main"]);
+    await expect(service.check()).rejects.toThrow(/module|snapshot/i);
   });
 
   it("checks remote changes without committing, applying them or pausing the host", async () => {

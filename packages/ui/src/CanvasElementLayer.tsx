@@ -1,6 +1,8 @@
+import { isNativeDiagramMember } from "@squillpad/core-model";
 import {
   memo,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -35,6 +37,8 @@ import {
   boxShapeCenter,
   elementBounds,
   isBoxShape,
+  isPointShape,
+  SHAPE_LABEL_MAX_LENGTH,
   isLockedElement,
   shapeRotation,
   type BoxShapeRecord,
@@ -63,6 +67,7 @@ import { randomId } from "./random-id";
 import { LockIcon } from "./ToolIcon";
 import { SourceTagView, TagReferenceView } from "./CanvasTagViews";
 import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
+import { NativeLabel, NativePointShape, themedDiagramShape } from "./native-shape-rendering";
 import type { LaserPointer } from "./canvas-types";
 
 export type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
@@ -75,6 +80,7 @@ export interface ResizeDragShape {
   readonly point: Point;
   /** A rotated box resizes in its own frame from this starting record. */
   readonly rotatedShape?: BoxShapeRecord;
+  readonly diagram?: { readonly groupId: string; readonly revision: string };
 }
 
 /** A select-tool rotation or triangle-vertex drag, measured from the starting record. */
@@ -111,6 +117,15 @@ export interface CanvasElementLayerProps {
   readonly cursorWorld: Point;
   readonly textGroupDropTargetId: string | undefined;
   readonly selectionZIndex: number;
+  readonly diagramResize:
+    | {
+        readonly groupId: string;
+        readonly revision: string;
+        readonly elementId: string;
+        readonly bounds: CanvasBounds;
+      }
+    | undefined;
+  readonly onScaleDiagramByKeyboard: (handle: ResizeHandle, scale: number) => void;
   readonly readOnly: boolean;
   readonly dimmedElementIds: ReadonlySet<string> | undefined;
   /** The opacity of an object's layer, or undefined when the layer is fully opaque. */
@@ -159,6 +174,7 @@ export interface CanvasElementLayerProps {
   readonly changeMarkdownStyle: (elementId: string, styleId: string | undefined) => void;
   /** Applies one board edit to the latest copy of the board as one undo step. */
   readonly updateBoard: (boardId: string, update: BoardUpdate) => void;
+  readonly updateLabel: (id: string, previous: string, source: string) => void;
   /** Moves content between boards and the canvas, and highlights a card reached from Home. */
   readonly boardCanvas?: KanbanCanvasServices;
   readonly onMarkdownHeightChange: (
@@ -250,6 +266,8 @@ export function CanvasElementLayer({
   cursorWorld,
   textGroupDropTargetId,
   selectionZIndex,
+  diagramResize,
+  onScaleDiagramByKeyboard,
   readOnly,
   dimmedElementIds,
   layerOpacity,
@@ -287,6 +305,7 @@ export function CanvasElementLayer({
   detachTextGroupBlock,
   changeMarkdownStyle,
   updateBoard,
+  updateLabel,
   boardCanvas,
   onMarkdownHeightChange,
   loadImageForCanvas,
@@ -305,6 +324,9 @@ export function CanvasElementLayer({
   laserPointerDecaySeconds,
   laserZIndex,
 }: CanvasElementLayerProps) {
+  const [editingLabel, setEditingLabel] = useState<string>();
+  const selectionOverlays =
+    selectedTextGroupId === undefined && !diagramResize ? visibleSelectedElements : [];
   const work = globalThis.__squillpadCanvasMeasurement?.work;
   if (work !== undefined) countCanvasWork(work, "rendering.recordsVisited", visibleElements.length);
   return (
@@ -372,14 +394,17 @@ export function CanvasElementLayer({
       {visibleElements.map((element) => {
         const bounds = elementBounds(element);
         const selected = effectiveSelectedIds.has(element.id);
-        const showElementSelection = selected && selectedTextGroupId === undefined;
+        const showElementSelection =
+          selected && selectedTextGroupId === undefined && !diagramResize;
         const searchBlock = markdownSearchBlocks.get(element.id);
         const isDimmed = dimmedElementIds?.has(element.id) === true;
         const locked = isLockedElement(element);
+        const editing = !readOnly && !locked && editingLabel === element.id && tool === "select";
         return (
           <div
             key={element.id}
             data-canvas-element-id={element.id}
+            tabIndex={isNativeDiagramMember(element) ? -1 : undefined}
             data-locked={locked ? "true" : undefined}
             className={`canvas-element kind-${element.kind} ${element.kind === "shape" && shapeRotation(element.geometry) !== 0 ? "is-rotated" : ""} ${element.kind === "shape" && shapeEditPoints(element).length > 0 ? "has-edit-points" : ""} ${showElementSelection ? "is-selected" : ""} ${hoveredId === element.id ? "is-hovered" : ""} ${effectiveEditingMarkdownId === element.id ? "is-editing" : ""} ${isDimmed ? "is-dimmed" : ""}`}
             style={{
@@ -410,6 +435,18 @@ export function CanvasElementLayer({
               beginMarkdownEditing(element.id);
             }}
             onDoubleClick={(event) => {
+              if (
+                !readOnly &&
+                !locked &&
+                element.kind === "shape" &&
+                element.geometry.kind === "label" &&
+                !isNativeDiagramMember(element) &&
+                tool === "select"
+              ) {
+                event.stopPropagation();
+                setEditingLabel(element.id);
+                return;
+              }
               if (readOnly || element.kind !== "markdown" || (tool !== "select" && tool !== "text"))
                 return;
               event.stopPropagation();
@@ -489,6 +526,15 @@ export function CanvasElementLayer({
               />
             ) : element.kind === "tag-reference" ? (
               <TagReferenceView element={element} pageId={pageId} onFollow={onFollowTag} />
+            ) : editing && element.kind === "shape" && element.geometry.kind === "label" ? (
+              <LabelSourceEditor
+                source={element.geometry.text.source}
+                onFinish={(previous, source, restoreFocus) => {
+                  setEditingLabel(undefined);
+                  if (source !== undefined) updateLabel(element.id, previous, source);
+                  if (restoreFocus) surfaceRef.current?.focus({ preventScroll: true });
+                }}
+              />
             ) : (
               <CanvasElementView
                 element={element}
@@ -502,8 +548,10 @@ export function CanvasElementLayer({
             )}
             {!readOnly &&
               showElementSelection &&
+              !editing &&
               selectedElements.length === 1 &&
               !locked &&
+              !isNativeDiagramMember(element) &&
               isResizableElement(element) &&
               (() => {
                 const worldPoint = (event: ReactPointerEvent) =>
@@ -600,7 +648,11 @@ export function CanvasElementLayer({
                       const label =
                         geometry.kind === "triangle"
                           ? `Move triangle corner ${index + 1}`
-                          : `Move arrow ${CURVED_ARROW_POINT_NAMES[index] ?? "point"}`;
+                          : geometry.kind === "arrow"
+                            ? `Move arrow ${CURVED_ARROW_POINT_NAMES[index] ?? "point"}`
+                            : geometry.kind === "rectangle"
+                              ? "Adjust corner radius"
+                              : `Move ${geometry.kind} point ${index + 1}`;
                       return (
                         <button
                           key={`vertex-${index}`}
@@ -628,12 +680,59 @@ export function CanvasElementLayer({
           </div>
         );
       })}
-      {(selectedTextGroupId === undefined ? visibleSelectedElements : []).map((element) => {
+      {diagramResize && (
+        <div
+          className="canvas-selection-overlay kind-diagram"
+          style={{
+            left: diagramResize.bounds.x,
+            top: diagramResize.bounds.y,
+            width: diagramResize.bounds.width,
+            height: diagramResize.bounds.height,
+            zIndex: selectionZIndex,
+          }}
+        >
+          {(["nw", "ne", "se", "sw"] as const).map((handle) => (
+            <button
+              key={handle}
+              type="button"
+              className={`canvas-resize-handle is-${handle}`}
+              aria-label={`Scale diagram from ${resizeHandleLabel(handle)}`}
+              title="Drag to scale proportionately. Press + or − while focused."
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                gestureHistoryRef.current = randomId();
+                resizeDragRef.current = {
+                  bounds: diagramResize.bounds,
+                  elementId: diagramResize.elementId,
+                  handle,
+                  pointerId: event.pointerId,
+                  point: viewportToWorld(
+                    localPoint(event.clientX, event.clientY),
+                    cameraRef.current,
+                  ),
+                  diagram: { groupId: diagramResize.groupId, revision: diagramResize.revision },
+                };
+                surfaceRef.current?.setPointerCapture(event.pointerId);
+              }}
+              onKeyDown={(event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                if (event.key !== "+" && event.key !== "=" && event.key !== "-") return;
+                event.preventDefault();
+                event.stopPropagation();
+                onScaleDiagramByKeyboard(handle, event.key === "-" ? 1 / 1.1 : 1.1);
+              }}
+            />
+          ))}
+        </div>
+      )}
+      {selectionOverlays.map((element) => {
         const bounds = elementBounds(element);
         const rotation =
           element.kind === "shape" && isBoxShape(element) ? shapeRotation(element.geometry) : 0;
         const frame =
-          element.kind === "shape" && shapeEditPoints(element).length > 0
+          element.kind === "shape" && !isBoxShape(element) && shapeEditPoints(element).length > 0
             ? {
                 x: bounds.x - TRIANGLE_FRAME_PADDING,
                 y: bounds.y - TRIANGLE_FRAME_PADDING,
@@ -881,8 +980,55 @@ export function InkToolCursor({
   );
 }
 
+function LabelSourceEditor({
+  source,
+  onFinish,
+}: {
+  readonly source: string;
+  readonly onFinish: (previous: string, source?: string, restoreFocus?: boolean) => void;
+}) {
+  const initial = useRef(source);
+  const [draft, setDraft] = useState(source);
+  const finished = useRef(false);
+  const finish = (value?: string, restoreFocus = false) => {
+    if (finished.current) return;
+    finished.current = true;
+    onFinish(initial.current, value, restoreFocus);
+  };
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    editor.current?.focus();
+  }, []);
+  return (
+    <textarea
+      ref={editor}
+      aria-label="Edit diagram label"
+      maxLength={SHAPE_LABEL_MAX_LENGTH}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => finish(draft)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(event.key === "Escape" ? undefined : draft, true);
+        }
+      }}
+      style={{
+        width: "100%",
+        height: "100%",
+        boxSizing: "border-box",
+        resize: "none",
+        font: "inherit",
+        background: "var(--app-surface, Canvas)",
+        color: "var(--app-text, CanvasText)",
+      }}
+    />
+  );
+}
+
 export function CanvasElementView({
-  element,
+  element: record,
   bounds,
   loadImageAsset,
   renderTolerance = 0,
@@ -894,6 +1040,11 @@ export function CanvasElementView({
   readonly renderTolerance?: number;
   readonly inkPlayback?: InkPlayback | undefined;
 }) {
+  // Memoized so that label fitting only reruns when the stored record changes.
+  const element = useMemo(
+    () => (isNativeDiagramMember(record) ? themedDiagramShape(record) : record),
+    [record],
+  );
   const replayProgress = useReplayStrokeProgress(inkPlayback, element.id, element.kind !== "ink");
   if (replayProgress === 0) return null;
   if (element.kind === "markdown" || element.kind === "board") return null;
@@ -922,6 +1073,9 @@ export function CanvasElementView({
   }
 
   const { geometry, style } = element;
+  if (isPointShape(element)) return <NativePointShape element={element} bounds={bounds} />;
+  if (geometry.kind === "label")
+    return <NativeLabel element={{ ...element, geometry }} bounds={bounds} />;
   if (geometry.kind === "line" || geometry.kind === "arrow") {
     const markerId = `arrow-${element.id}`;
     return (
@@ -951,6 +1105,7 @@ export function CanvasElementView({
             fill="none"
             stroke={style.strokeColor}
             strokeWidth={style.strokeWidth}
+            strokeDasharray={style.dash?.join(" ")}
             strokeLinecap="round"
             opacity={style.opacity}
             markerEnd={`url(#${markerId})`}
@@ -963,6 +1118,7 @@ export function CanvasElementView({
             y2={element.position[1] + geometry.end[1] - bounds.y}
             stroke={style.strokeColor}
             strokeWidth={style.strokeWidth}
+            strokeDasharray={style.dash?.join(" ")}
             opacity={style.opacity}
             markerEnd={geometry.kind === "arrow" ? `url(#${markerId})` : undefined}
           />
@@ -975,6 +1131,7 @@ export function CanvasElementView({
     stroke: style.strokeColor,
     strokeWidth: style.strokeWidth,
     opacity: style.opacity,
+    strokeDasharray: style.dash?.join(" "),
   };
   if (geometry.kind === "table") {
     return (
@@ -984,7 +1141,12 @@ export function CanvasElementView({
         preserveAspectRatio="none"
       >
         {/* Group opacity keeps crossing borders from darkening where they overlap. */}
-        <g stroke={style.strokeColor} strokeWidth={style.strokeWidth} opacity={style.opacity}>
+        <g
+          stroke={style.strokeColor}
+          strokeWidth={style.strokeWidth}
+          strokeDasharray={style.dash?.join(" ")}
+          opacity={style.opacity}
+        >
           {tableSvgParts({ ...element, geometry }, bounds).map((part, index) =>
             part.kind === "rect" ? (
               <rect
@@ -1022,6 +1184,7 @@ export function CanvasElementView({
       </svg>
     );
   }
+  if (geometry.kind !== "rectangle" && geometry.kind !== "ellipse") return null;
   // Box shapes draw in their unrotated frame, offset inside the rotated bounds.
   const left = element.position[0] - bounds.x;
   const top = element.position[1] - bounds.y;
@@ -1043,6 +1206,7 @@ export function CanvasElementView({
           width={Math.max(0, geometry.width - style.strokeWidth)}
           height={Math.max(0, geometry.height - style.strokeWidth)}
           transform={transform}
+          rx={geometry.radius}
           {...paint}
         />
       ) : (

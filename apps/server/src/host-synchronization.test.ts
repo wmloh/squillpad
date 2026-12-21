@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Y from "yjs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { randomUUID } from "node:crypto";
 
 import {
   addBoardCard,
@@ -22,6 +23,15 @@ import {
   serializeCanvasJsonLines,
   setBoardCardDetail,
   setBoardDoneColumn,
+  diagramCatalogEntry,
+  DEFAULT_LAYER,
+  instantiateDiagramPreset,
+  nativeDiagramAdapter,
+  materializeNativeDiagram,
+  detachNativeDiagramMember,
+  projectDiagram,
+  reconstructNativeDiagram,
+  type ShapeCanvasRecord,
   type BoardCanvasRecord,
 } from "@squillpad/core-model";
 import {
@@ -80,6 +90,369 @@ afterEach(async () => {
 });
 
 describe("host synchronization", () => {
+  it("admits mixed canvas commands atomically and protects the original diagram during a lease", async () => {
+    const fixture = await startHost();
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    const second = client(fixture.url, fixture.projectId, fixture.pageId);
+    await Promise.all([synced(first), synced(second)]);
+    const document = {
+      version: 1 as const,
+      items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+    };
+    const groupId = randomUUID();
+    const records = materializeNativeDiagram(document, [100, 100], {
+      groupId,
+      revision: randomUUID(),
+      z: 0,
+      createId: randomUUID,
+    });
+    const before = materializePageDocument(first.document);
+    const note = markdownRecord();
+    const after = {
+      ...before,
+      canvas: [...records, note],
+      markdown: { [note.id]: "from clipboard" },
+    };
+    const inserted = await first.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: null, records }],
+      page: { before, after },
+    });
+    expect(inserted.kind).toBe("mutated");
+    await eventually(
+      () => materializePageDocument(second.document).canvas.length === records.length + 1,
+    );
+    const committed = materializePageDocument(second.document);
+    const original = reconstructNativeDiagram(
+      committed.canvas.filter((record) => record.groupId === groupId),
+    );
+    const lease = await first.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: original.revision,
+    });
+    expect(lease.kind).toBe("lease");
+    const detached = original.members.map(detachNativeDiagramMember);
+    const next = { ...committed, canvas: [...detached, note] };
+    const change = { groupId, revision: original.revision, records: detached };
+    const request = {
+      action: "mutate" as const,
+      changes: [change],
+      page: { before: committed, after: next },
+    };
+    await expect(second.requestDiagram(request)).rejects.toThrow(/reserved/);
+    expect(materializePageDocument(second.document).markdown[note.id]).toBe("from clipboard");
+    if (lease.kind !== "lease") throw new Error("Missing lease");
+    await first.requestDiagram({ action: "release", groupId, token: lease.lease.token });
+    await second.requestDiagram(request);
+    await eventually(() =>
+      materializePageDocument(first.document).canvas.every(
+        (record) => record.groupId === undefined,
+      ),
+    );
+    const detachedPage = materializePageDocument(first.document);
+    await first.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: null, records: original.members }],
+      page: {
+        before: detachedPage,
+        after: { ...detachedPage, canvas: [...original.members, note] },
+      },
+    });
+    await eventually(() =>
+      materializePageDocument(second.document).canvas.some((record) => record.groupId === groupId),
+    );
+    expect(
+      reconstructNativeDiagram(
+        materializePageDocument(second.document).canvas.filter(
+          (record) => record.groupId === groupId,
+        ),
+      ).document,
+    ).toEqual(document);
+    const restored = materializePageDocument(second.document);
+    const current = reconstructNativeDiagram(
+      restored.canvas.filter((record) => record.groupId === groupId),
+    );
+    const layerId = randomUUID();
+    const moved = current.members.map((record) => ({
+      ...record,
+      layerId,
+      position: [record.position[0] + 45, record.position[1]] as const,
+    }));
+    const layers = [DEFAULT_LAYER, { ...DEFAULT_LAYER, id: layerId, name: "Diagrams", order: 1 }];
+    await second.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: current.revision, records: moved }],
+      page: { before: restored, after: { ...restored, layers, canvas: [...moved, note] } },
+    });
+    await eventually(() =>
+      materializePageDocument(first.document).canvas.some((record) => record.layerId === layerId),
+    );
+    const relocated = materializePageDocument(first.document);
+    const newGroup = reconstructNativeDiagram(
+      relocated.canvas.filter((record) => record.groupId === groupId),
+    );
+    expect(newGroup.origin).toEqual([145, 100]);
+    const secondLease = await second.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: newGroup.revision,
+    });
+    const lockCommand = {
+      action: "mutate" as const,
+      changes: [{ groupId, revision: newGroup.revision, records: newGroup.members }],
+      page: {
+        before: relocated,
+        after: { ...relocated, layers: [DEFAULT_LAYER, { ...layers[1]!, locked: true }] },
+      },
+    };
+    await expect(first.requestDiagram(lockCommand)).rejects.toThrow(/reserved/);
+    if (secondLease.kind !== "lease") throw new Error("Missing lease");
+    await second.requestDiagram({ action: "release", groupId, token: secondLease.lease.token });
+    await first.requestDiagram(lockCommand);
+    await eventually(
+      () =>
+        materializePageDocument(second.document).layers?.find((layer) => layer.id === layerId)
+          ?.locked === true,
+    );
+  });
+
+  it("fences diagram reservations and repairs raw mixed updates without losing unrelated edits", async () => {
+    const realNow = Date.now;
+    let clockOffset = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffset);
+    const fixture = await startHost();
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    const second = client(fixture.url, fixture.projectId, fixture.pageId);
+    await Promise.all([synced(first), synced(second)]);
+    const groupId = randomUUID();
+    const provisionalRevision = randomUUID();
+    const graph = {
+      version: 1 as const,
+      items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+    };
+    const records: ShapeCanvasRecord[] = projectDiagram(
+      graph,
+      [100, 100],
+      nativeDiagramAdapter(graph),
+    ).map((member, z) => ({
+      kind: "shape",
+      ...member.native,
+      id: randomUUID(),
+      groupId,
+      z,
+      diagram: {
+        partKey: member.partKey,
+        ...(member.source ? { source: member.source, revision: provisionalRevision } : {}),
+      },
+    }));
+    const insertRequest = {
+      action: "mutate" as const,
+      changes: [{ groupId, revision: null, records }],
+    };
+    const note = { ...markdownRecord(), z: 100 };
+    replacePageContent(first.document, {
+      canvas: [...records, note],
+      markdown: { [note.id]: "initial unrelated" },
+    });
+    for (const page of [first, second])
+      await eventually(() => {
+        const content = materializePageDocument(page.document);
+        return (
+          content.canvas.length === 1 &&
+          content.canvas[0]?.id === note.id &&
+          content.markdown[note.id] === "initial unrelated"
+        );
+      });
+    const requestId = randomUUID();
+    const inserted = await first.requestDiagram(insertRequest, requestId);
+    expect(inserted.kind).toBe("mutated");
+    expect(await first.requestDiagram(insertRequest, requestId)).toMatchObject({
+      kind: "mutated",
+      revisions: inserted.kind === "mutated" ? inserted.revisions : undefined,
+    });
+    await eventually(
+      () => materializePageDocument(second.document).canvas.length === records.length + 1,
+    );
+    const original = reconstructNativeDiagram(
+      materializePageDocument(second.document).canvas.filter(
+        (record) => record.groupId === groupId,
+      ),
+    );
+    const acquire = { action: "acquire" as const, groupId, revision: original.revision };
+    const attempts = await Promise.allSettled([
+      first.requestDiagram(acquire),
+      second.requestDiagram(acquire),
+    ]);
+    expect(attempts.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const winner = attempts[0]?.status === "fulfilled" ? first : second;
+    const loser = winner === first ? second : first;
+    const won = attempts.find((result) => result.status === "fulfilled");
+    if (won?.status !== "fulfilled" || won.value.kind !== "lease")
+      throw new Error("Missing winning lease");
+    const token = won.value.lease.token;
+    const moved = original.members.map((record) => ({
+      ...record,
+      position: [record.position[0] + 50, record.position[1]] as const,
+    }));
+    await expect(
+      loser.requestDiagram({
+        action: "mutate",
+        changes: [{ groupId, revision: original.revision, records: moved, token }],
+      }),
+    ).rejects.toThrow(/reserved/);
+    replacePageContent(loser.document, {
+      canvas: [...moved, note],
+      markdown: { [note.id]: "unrelated" },
+      layers: [{ ...DEFAULT_LAYER, locked: true }],
+    });
+    for (const page of [first, second])
+      await eventually(() => {
+        const content = materializePageDocument(page.document);
+        return (
+          content.markdown[note.id] === "unrelated" &&
+          content.layers?.[0]?.locked !== true &&
+          reconstructNativeDiagram(content.canvas.filter((record) => record.groupId === groupId))
+            .origin[0] === 100
+        );
+      });
+    const renewed = await winner.requestDiagram({ action: "renew", groupId, token });
+    expect(renewed.kind).toBe("lease");
+    const badProjection = moved.map((record, index) =>
+      index === 0 ? { ...record, style: { ...record.style, strokeColor: "#000000" } } : record,
+    );
+    await expect(
+      winner.requestDiagram({
+        action: "mutate",
+        changes: [{ groupId, revision: original.revision, records: badProjection, token }],
+      }),
+    ).rejects.toThrow(/differs from source/);
+    const result = await winner.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: original.revision, records: moved, token }],
+    });
+    expect(result.kind).toBe("mutated");
+    await expect(loser.requestDiagram(acquire)).rejects.toThrow(/changed/);
+    await eventually(
+      () =>
+        reconstructNativeDiagram(
+          materializePageDocument(loser.document).canvas.filter(
+            (record) => record.groupId === groupId,
+          ),
+        ).origin[0] === 150,
+    );
+    // Replaying an old native group from an ordinary browser replica cannot revert the revision.
+    replacePageContent(loser.document, {
+      canvas: [...original.members, note],
+      markdown: { [note.id]: "unrelated update after Apply" },
+    });
+    await eventually(() => {
+      const content = materializePageDocument(loser.document);
+      return (
+        content.markdown[note.id] === "unrelated update after Apply" &&
+        reconstructNativeDiagram(content.canvas.filter((record) => record.groupId === groupId))
+          .origin[0] === 150
+      );
+    });
+    await fixture.synchronization.flush();
+    const saved = await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId);
+    expect(saved.markdown[note.id]).toBe("unrelated update after Apply");
+    expect(
+      reconstructNativeDiagram(saved.canvas.filter((record) => record.groupId === groupId)).origin,
+    ).toEqual([150, 100]);
+    const snapshot = await winner.readPersistence();
+    expect(snapshot.persistedRevision).toBe(snapshot.revision);
+    const current = reconstructNativeDiagram(
+      saved.canvas.filter((record) => record.groupId === groupId),
+    );
+    const held = await winner.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: current.revision,
+    });
+    if (held.kind !== "lease") throw new Error("Missing reservation");
+    winner.provider.disconnect();
+    await expect(
+      winner.requestDiagram({ action: "renew", groupId, token: held.lease.token }),
+    ).rejects.toThrow(/offline/);
+    await expect(
+      loser.requestDiagram({ action: "acquire", groupId, revision: current.revision }),
+    ).rejects.toThrow(/reserved/);
+    clockOffset += 31_000;
+    const reacquired = await loser.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: current.revision,
+    });
+    if (reacquired.kind !== "lease") throw new Error("Missing replacement reservation");
+    expect(reacquired.lease.token).not.toBe(held.lease.token);
+    await expect(
+      loser.requestDiagram({
+        action: "mutate",
+        changes: [{ groupId, revision: current.revision, token: held.lease.token, records: [] }],
+      }),
+    ).rejects.toThrow(/reserved/);
+    await loser.requestDiagram({ action: "release", groupId, token: reacquired.lease.token });
+    const status = await loser.requestDiagram({ action: "status", groupId });
+    expect(status).toEqual({ kind: "status", revision: current.revision });
+    const http = fixture.url.replace("ws:", "http:").replace(/\/sync$/, "");
+    const bypass = await fetch(`${http}/api/pages/${fixture.sectionId}/${fixture.pageId}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ canvas: [note], markdown: { [note.id]: "unrelated" } }),
+    });
+    expect(bypass.status).toBe(400);
+    const externalLease = await loser.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: current.revision,
+    });
+    if (externalLease.kind !== "lease") throw new Error("Missing external-edit reservation");
+    await fixture.hierarchy.savePageContent(
+      fixture.sectionId,
+      fixture.pageId,
+      [
+        ...current.members.map((member) => ({
+          ...member,
+          position: [member.position[0] + 20, member.position[1]] as const,
+        })),
+        note,
+      ],
+      saved.markdown,
+    );
+    await eventually(
+      () =>
+        reconstructNativeDiagram(
+          materializePageDocument(loser.document).canvas.filter(
+            (record) => record.groupId === groupId,
+          ),
+        ).revision !== current.revision,
+    );
+    await expect(
+      loser.requestDiagram({ action: "renew", groupId, token: externalLease.lease.token }),
+    ).rejects.toThrow(/expired|lost/);
+    const external = reconstructNativeDiagram(
+      materializePageDocument(loser.document).canvas.filter((record) => record.groupId === groupId),
+    );
+    const beforeRestart = await loser.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: external.revision,
+    });
+    if (beforeRestart.kind !== "lease") throw new Error("Missing pre-restart reservation");
+    await fixture.stop();
+    const restarted = await restartHost(fixture);
+    const reconnected = client(restarted.url, restarted.projectId, restarted.pageId);
+    await synced(reconnected);
+    await expect(
+      reconnected.requestDiagram({
+        action: "mutate",
+        changes: [
+          { groupId, revision: external.revision, token: beforeRestart.lease.token, records: [] },
+        ],
+      }),
+    ).rejects.toThrow(/expired/);
+  });
   it("observes canonical changes through a directory alias", async () => {
     const project = await disposableProject();
     const alias = join(project.directory, "alias");

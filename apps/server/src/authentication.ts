@@ -7,6 +7,10 @@ import {
   createProfileSettingsExport,
   DEFAULT_PROFILE_SETTINGS,
   isProfileSettings,
+  DEFAULT_DIAGRAM_LIBRARY_STATE,
+  isDiagramLibraryStateId,
+  isDiagramLibraryState,
+  type DiagramLibraryState,
   isProfileUsername,
   isPortableProfileUsername,
   type TodoData,
@@ -166,6 +170,14 @@ export class AuthenticationService {
     return this.#sessionUsername(
       requestSessionCredential(request) ?? requestCredential(request, websocket),
     );
+  }
+
+  /** Opaque session identity for host-side fences; never expose the credential to clients. */
+  synchronizationSessionIdentity(request: IncomingMessage): string | undefined {
+    const credential = requestSessionCredential(request) ?? requestCredential(request, true);
+    return credential !== undefined && this.acceptsRequest(request, true)
+      ? hashToken(credential)
+      : undefined;
   }
 
   acceptsCredential(credential: string | undefined): boolean {
@@ -356,6 +368,37 @@ export class AuthenticationService {
       }
       const saved = await this.#profileSettings.save(username, settings);
       return cloneProfileSettings(saved);
+    });
+  }
+
+  /** Read or update one personal diagram library view without replacing other preferences. */
+  async diagramLibraryState(
+    request: IncomingMessage,
+    expectedUsername: string,
+    diagramId: string,
+    state?: unknown,
+    expectedProjectId?: string,
+  ): Promise<DiagramLibraryState> {
+    return this.#exclusive(async () => {
+      const username = this.#requireProfileUsername(request, expectedUsername);
+      if (
+        expectedProjectId !== undefined &&
+        this.#projectId !== undefined &&
+        expectedProjectId !== this.#projectId
+      )
+        throw new AuthenticationError(409, "The open notebook changed. Reopen the diagram.");
+      if (!isDiagramLibraryStateId(diagramId)) throw new Error("Invalid diagram ID");
+      if (this.#profileSettings === undefined)
+        throw new AuthenticationError(503, "Profile settings storage is unavailable");
+      const current = this.#profileSettings.get(username) ?? DEFAULT_PROFILE_SETTINGS;
+      if (state === undefined)
+        return current.diagramLibraryStates?.[diagramId] ?? DEFAULT_DIAGRAM_LIBRARY_STATE;
+      if (!isDiagramLibraryState(state)) throw new Error("Invalid diagram library state");
+      await this.#profileSettings.save(username, {
+        ...current,
+        diagramLibraryStates: { ...current.diagramLibraryStates, [diagramId]: state },
+      });
+      return state;
     });
   }
 
@@ -746,6 +789,9 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       highlighter: clonePalette(settings.drawingPalettes.highlighter),
       shape: clonePalette(settings.drawingPalettes.shape),
     },
+    ...(settings.diagramLibraryStates === undefined
+      ? {}
+      : { diagramLibraryStates: structuredClone(settings.diagramLibraryStates) }),
     ...(settings.homeBoardPins === undefined
       ? {}
       : { homeBoardPins: structuredClone(settings.homeBoardPins) }),
