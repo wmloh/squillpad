@@ -62,3 +62,33 @@ export type {
 } from "./diagram-connection-commands.js";
 export * from "./diagram-history.js";
 export * from "./diagram-projection.js";
+export * from "./diagram-preset-builder.js";
+export * from "./diagram-catalog.js";
+export {
+  diagramEdgePorts,
+  diagramPolygon,
+  diagramRectangle,
+  diagramRegularPolygon,
+} from "./diagram-catalog-shapes.js";
+export {
+  DIAGRAM_MATRIX_LIMITS,
+  assertDiagramMatrixSpec,
+  buildDiagramMatrix,
+  buildDiagramTensor,
+  createDiagramMatrix,
+  createDiagramMatrixSpec,
+  createDiagramTensor,
+  diagramMaskActive,
+  diagramMatrixCellFill,
+  resizeDiagramMatrix,
+  updateDiagramMatrixCells,
+} from "./diagram-matrices.js";
+export type {
+  DiagramMaskPattern,
+  DiagramMatrixCell,
+  DiagramMatrixCellPatch,
+  DiagramMatrixMask,
+  DiagramMatrixRegion,
+  DiagramMatrixSpec,
+  DiagramTensorSpec,
+} from "./diagram-matrices.js";
