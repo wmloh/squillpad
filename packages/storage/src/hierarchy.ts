@@ -62,6 +62,7 @@ import {
 import { HierarchyError } from "./hierarchy-error.js";
 import type { CanonicalPageSaveOptions, StoredPage, StoredPageContent } from "./page-content.js";
 import type { ProjectSession } from "./project-lifecycle.js";
+import { ProjectDiagramModuleService } from "./diagram-modules.js";
 import { ProjectTemplateService } from "./templates.js";
 
 export { HierarchyError };
@@ -95,9 +96,13 @@ export class ProjectHierarchyService {
 
   /** Shared templates, whose changes join this service's serialized mutations. */
   readonly templates: ProjectTemplateService;
+  readonly diagramModules: ProjectDiagramModuleService;
 
   constructor(session: ProjectSession) {
     this.#session = session;
+    this.diagramModules = new ProjectDiagramModuleService(session, (operation) =>
+      this.#mutateContent(operation),
+    );
     this.templates = new ProjectTemplateService(session, (operation) =>
       this.#mutateContent(operation),
     );

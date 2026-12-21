@@ -422,3 +422,25 @@
 [data-target="junction"][data-marked="true"] .diagram-target {
   fill: #3161ac;
 }
+
+.diagram-module-manager {
+  margin-top: 0.45rem;
+  font-size: var(--type-label-size);
+}
+.diagram-module-manager section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.4rem;
+}
+.diagram-module-manager .diagram-actions {
+  flex-wrap: wrap;
+}
+.diagram-preset-tile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diagram-preset-tile > button:first-child {
+  flex: 1;
+}

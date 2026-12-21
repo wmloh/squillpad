@@ -8,7 +8,9 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  DIAGRAM_CATALOG,
   DIAGRAM_CATALOG_CATEGORIES,
+  type DiagramModuleDefinition,
   DIAGRAM_LIGHT_PALETTE,
   emptyDiagram,
   instantiateDiagramPreset,
@@ -27,6 +29,8 @@ import {
   type DiagramItem,
   type DiagramDocument,
 } from "@squillpad/core-model";
+import { DiagramModuleManager, useDiagramModuleLibrary } from "./DiagramModuleLibrary";
+import type { DiagramModuleLibrary } from "./diagram-editor-services";
 import { randomId } from "../random-id";
 import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
 
@@ -59,12 +63,12 @@ function zoomCamera(current: Camera, factor: number, x: number, y: number): Came
   };
 }
 
-const previewCache = new Map<string, DiagramDocument>();
+const previewCache = new WeakMap<DiagramCatalogEntry, DiagramDocument>();
 function presetPreview(entry: DiagramCatalogEntry): DiagramDocument {
-  let preview = previewCache.get(entry.id);
+  let preview = previewCache.get(entry);
   if (preview === undefined) {
     preview = { ...emptyDiagram(), items: instantiateDiagramPreset(entry).items };
-    previewCache.set(entry.id, preview);
+    previewCache.set(entry, preview);
   }
   return preview;
 }
@@ -81,6 +85,7 @@ function itemName(item: DiagramDocument["items"][number]): string {
 
 interface Props {
   readonly document: DiagramDocument;
+  readonly library?: DiagramModuleLibrary | undefined;
   readonly disabled: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
@@ -88,7 +93,15 @@ interface Props {
   readonly travel: (redo: boolean) => void;
 }
 
-export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit, travel }: Props) {
+export function DiagramWorkspace({
+  document,
+  library,
+  disabled,
+  canUndo,
+  canRedo,
+  commit,
+  travel,
+}: Props) {
   const [query, setQuery] = useState("");
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -130,7 +143,12 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
     setPreview(undefined);
   }, [document, groupId, group]);
 
-  const entries = useMemo(() => searchDiagramCatalog(query), [query]);
+  const custom = useDiagramModuleLibrary(library, libraryOpen);
+  const [managing, setManaging] = useState<DiagramModuleDefinition | "new">();
+  const entries = useMemo(
+    () => searchDiagramCatalog(query, [...custom.entries, ...DIAGRAM_CATALOG]),
+    [query, custom.entries],
+  );
   const roots = useMemo(() => diagramChildren(document, scope), [document, scope]);
   const selected = useMemo(() => {
     const ids = new Set(selection);
@@ -759,6 +777,20 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                 onChange={(event) => setQuery(event.target.value)}
               />
             </header>
+            {library && (
+              <DiagramModuleManager
+                service={library}
+                disabled={disabled}
+                document={document}
+                selection={selectedIds}
+                definitions={custom.definitions}
+                loading={custom.loading}
+                error={custom.error}
+                refresh={custom.refresh}
+                managing={managing}
+                setManaging={setManaging}
+              />
+            )}
             <div className="diagram-library-results">
               {DIAGRAM_CATALOG_CATEGORIES.map((category) => {
                 const matching = entries.filter((entry) => entry.category === category.id);
@@ -768,74 +800,88 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                       <h4>{category.name}</h4>
                       <div className="diagram-preset-grid">
                         {matching.map((entry) => (
-                          <button
-                            key={entry.id}
-                            type="button"
-                            disabled={disabled}
-                            aria-pressed={(pending ?? connections.preset)?.id === entry.id}
-                            aria-label={entry.name}
-                            title={entry.description}
-                            onClick={(event) => {
-                              // Pointer capture also sends the synthetic click after a drop to this button.
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              if (
-                                event.detail === 0 ||
-                                (event.clientX >= rect.left &&
+                          <div className="diagram-preset-tile" key={entry.id}>
+                            <button
+                              key={entry.id}
+                              type="button"
+                              disabled={disabled}
+                              aria-pressed={(pending ?? connections.preset)?.id === entry.id}
+                              aria-label={entry.name}
+                              title={entry.description}
+                              onClick={(event) => {
+                                // Pointer capture also sends the synthetic click after a drop to this button.
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                if (
+                                  event.detail === 0 ||
+                                  (event.clientX >= rect.left &&
+                                    event.clientX <= rect.right &&
+                                    event.clientY >= rect.top &&
+                                    event.clientY <= rect.bottom)
+                                )
+                                  choose(entry);
+                              }}
+                              onPointerDown={(event) => {
+                                if (event.button === 0 && event.isPrimary) {
+                                  connections.cancel();
+                                  libraryDrag.current = entry;
+                                  event.currentTarget.setPointerCapture(event.pointerId);
+                                }
+                              }}
+                              onPointerMove={(event) => {
+                                if (libraryDrag.current !== entry) return;
+                                const rect = surfaceRef.current!.getBoundingClientRect();
+                                if (
+                                  event.clientX < rect.left ||
+                                  event.clientX > rect.right ||
+                                  event.clientY < rect.top ||
+                                  event.clientY > rect.bottom
+                                ) {
+                                  setHover(undefined);
+                                  return;
+                                }
+                                setPending(entry);
+                                setTool("select");
+                                setPoints([]);
+                                setHover(
+                                  placement(
+                                    entry,
+                                    worldAt(event.clientX, event.clientY),
+                                    event.altKey,
+                                  ),
+                                );
+                              }}
+                              onPointerUp={(event) => {
+                                if (libraryDrag.current !== entry) return;
+                                libraryDrag.current = undefined;
+                                const rect = surfaceRef.current!.getBoundingClientRect();
+                                if (
+                                  event.clientX >= rect.left &&
                                   event.clientX <= rect.right &&
                                   event.clientY >= rect.top &&
-                                  event.clientY <= rect.bottom)
-                              )
-                                choose(entry);
-                            }}
-                            onPointerDown={(event) => {
-                              if (event.button === 0 && event.isPrimary) {
-                                connections.cancel();
-                                libraryDrag.current = entry;
-                                event.currentTarget.setPointerCapture(event.pointerId);
-                              }
-                            }}
-                            onPointerMove={(event) => {
-                              if (libraryDrag.current !== entry) return;
-                              const rect = surfaceRef.current!.getBoundingClientRect();
-                              if (
-                                event.clientX < rect.left ||
-                                event.clientX > rect.right ||
-                                event.clientY < rect.top ||
-                                event.clientY > rect.bottom
-                              ) {
-                                setHover(undefined);
-                                return;
-                              }
-                              setPending(entry);
-                              setTool("select");
-                              setPoints([]);
-                              setHover(
-                                placement(
-                                  entry,
-                                  worldAt(event.clientX, event.clientY),
-                                  event.altKey,
-                                ),
-                              );
-                            }}
-                            onPointerUp={(event) => {
-                              if (libraryDrag.current !== entry) return;
-                              libraryDrag.current = undefined;
-                              const rect = surfaceRef.current!.getBoundingClientRect();
-                              if (
-                                event.clientX >= rect.left &&
-                                event.clientX <= rect.right &&
-                                event.clientY >= rect.top &&
-                                event.clientY <= rect.bottom
-                              ) {
-                                event.currentTarget.releasePointerCapture(event.pointerId);
-                                place(worldAt(event.clientX, event.clientY), event.altKey, entry);
-                              } else if (pending === entry) reset();
-                            }}
-                            onPointerCancel={() => reset()}
-                          >
-                            <DiagramPreview document={presetPreview(entry)} />
-                            <span>{entry.name}</span>
-                          </button>
+                                  event.clientY <= rect.bottom
+                                ) {
+                                  event.currentTarget.releasePointerCapture(event.pointerId);
+                                  place(worldAt(event.clientX, event.clientY), event.altKey, entry);
+                                } else if (pending === entry) reset();
+                              }}
+                              onPointerCancel={() => reset()}
+                            >
+                              <DiagramPreview document={presetPreview(entry)} />
+                              <span>{entry.name}</span>
+                            </button>
+                            {entry.category === "custom" && library && (
+                              <button
+                                type="button"
+                                disabled={disabled}
+                                aria-label={`Manage ${entry.name}`}
+                                onClick={() =>
+                                  setManaging(custom.definitions.find((def) => def.id === entry.id))
+                                }
+                              >
+                                Manage
+                              </button>
+                            )}
+                          </div>
                         ))}
                       </div>
                     </section>

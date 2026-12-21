@@ -30,6 +30,7 @@ import {
   type RestorableImageAsset,
 } from "@squillpad/ui";
 
+import { diagramModuleLibrary } from "./diagram-module-api";
 import { diagramDraftStore } from "./diagram-drafts";
 import { EditableTitle } from "./AppChrome";
 import { PageHeadingIconMenuContext } from "./AppNavigation";
@@ -40,6 +41,7 @@ import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInP
 
 export interface PageWorkspaceProps {
   readonly diagramScope: string;
+  readonly diagramLibraryRevision: number;
   readonly selectedSection: NotebookSection | undefined;
   readonly selectedPage: PageManifest | undefined;
   readonly selectedPageData: PageData | undefined;
@@ -121,6 +123,7 @@ export interface PageWorkspaceProps {
 
 export function PageWorkspace({
   diagramScope,
+  diagramLibraryRevision,
   selectedSection,
   selectedPage,
   selectedPageData,
@@ -186,9 +189,10 @@ export function PageWorkspace({
   stamps,
   onSavePageAsTemplate,
 }: PageWorkspaceProps) {
+  const drafts = useMemo(() => diagramDraftStore(diagramScope), [diagramScope]);
   const diagrams = useMemo(
-    () => ({ scope: diagramScope, drafts: diagramDraftStore(diagramScope) }),
-    [diagramScope],
+    () => ({ scope: diagramScope, drafts, library: diagramModuleLibrary(diagramLibraryRevision) }),
+    [diagramScope, drafts, diagramLibraryRevision],
   );
   const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);

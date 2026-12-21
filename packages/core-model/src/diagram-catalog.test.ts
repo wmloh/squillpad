@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   applyDiagramCommand,
+  captureDiagramModule,
+  assertDiagramModuleDefinition,
+  diagramModuleCatalogEntry,
+  diagramTranslation,
+  type DiagramConnector,
+  type DiagramGroup,
   assertDiagramDocument,
   createDiagramAnchorResolver,
   createDiagramMatrixSpec,
@@ -68,8 +74,11 @@ describe("diagram catalog", () => {
   it("instantiates every preset as a valid independent fragment across parameter boundaries", () => {
     const ids = new Set(DIAGRAM_CATALOG.map((target) => target.id));
     expect(ids.size).toBe(DIAGRAM_CATALOG.length);
-    for (const category of DIAGRAM_CATALOG_CATEGORIES)
-      expect(diagramCatalogByCategory(category.id).length, category.id).toBeGreaterThan(0);
+    for (const category of DIAGRAM_CATALOG_CATEGORIES) {
+      const count = diagramCatalogByCategory(category.id).length;
+      if (category.id === "custom") expect(count).toBe(0);
+      else expect(count, category.id).toBeGreaterThan(0);
+    }
     for (const target of DIAGRAM_CATALOG) {
       for (const parameters of [{}, ...boundaryValues(target)]) {
         const fragment = instantiateDiagramPreset(target, { parameters });
@@ -429,4 +438,77 @@ describe("composite ML presets", () => {
     expect(path.segments[0]!.to[0]).toBeCloseTo(path.start[0]);
     expect(path.segments.at(-2)!.to[1]).toBeCloseTo(end[1]);
   });
+});
+
+it("captures internal links and bound external ports in independent reusable compositions", () => {
+  const a = instantiateDiagramPreset(entry("rectangle"), {
+    newId: () => "a",
+    transform: diagramTranslation(50, 100),
+    label: "Query",
+  });
+  const b = instantiateDiagramPreset(entry("rectangle"), {
+    newId: () => "b",
+    transform: diagramTranslation(280, 100),
+    label: "Key",
+  });
+  const c = instantiateDiagramPreset(entry("rectangle"), {
+    newId: () => "c",
+    transform: diagramTranslation(500, 100),
+  });
+  const first = a.items[0] as DiagramNode;
+  const second = b.items[0] as DiagramNode;
+  const connector = (id: string, start: DiagramNode, end: DiagramNode): DiagramConnector => ({
+    kind: "connector",
+    id,
+    parentId: null,
+    transform: [1, 0, 0, 1, 0, 0],
+    start: { kind: "port", itemId: start.id, portId: start.ports[0]!.id },
+    end: { kind: "port", itemId: end.id, portId: end.ports[0]!.id },
+    route: { kind: "straight" },
+    style: first.style,
+    startMarker: "none",
+    endMarker: "arrow",
+  });
+  let n = 0;
+  const graph = captureDiagramModule(
+    document(
+      ...a.items,
+      ...b.items,
+      ...c.items,
+      connector("internal", first, second),
+      connector("external", second, c.items[0] as DiagramNode),
+    ),
+    [a.rootId, b.rootId],
+    () => `local-${++n}`,
+  );
+  const group = graph.items.find((item) => item.parentId === null) as DiagramGroup;
+  expect(group.ports.every((port) => port.location.kind === "binding")).toBe(true);
+  expect(group.ports).toHaveLength(first.ports.length + second.ports.length);
+  expect(graph.items.filter((item) => item.kind === "connector")).toHaveLength(1);
+  const definition = {
+    version: 1 as const,
+    id: "123e4567-e89b-42d3-a456-426614174001",
+    revision: "123e4567-e89b-42d3-a456-426614174002",
+    name: "QK projection",
+    document: graph,
+  };
+  assertDiagramModuleDefinition(definition);
+  const preset = diagramModuleCatalogEntry(definition);
+  expect(searchDiagramCatalog("qk projection", [preset])).toEqual([preset]);
+  const instance = instantiateDiagramPreset(preset, { newId: (key) => `instance-${key}` });
+  const placed = document(...instance.items);
+  assertDiagramDocument(placed);
+  expectResolvableConnectors(placed);
+  expect(
+    instance.items.every((item) => !graph.items.some((original) => original.id === item.id)),
+  ).toBe(true);
+  const copiedNode = instance.items.find((item) => item.kind === "node") as DiagramNode;
+  expect(copiedNode.style).not.toBe(
+    (graph.items.find((item) => item.kind === "node") as DiagramNode).style,
+  );
+  const localPort = group.ports[0]!;
+  const instanceRoot = instance.items.find((item) => item.id === instance.rootId) as DiagramGroup;
+  expect(
+    createDiagramAnchorResolver(placed).resolvePort(instanceRoot.id, localPort.id).point,
+  ).toEqual(createDiagramAnchorResolver(graph).resolvePort(group.id, localPort.id).point);
 });

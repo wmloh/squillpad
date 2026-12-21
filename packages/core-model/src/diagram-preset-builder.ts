@@ -16,7 +16,7 @@ import {
   type DiagramTransform,
 } from "./diagram-model.js";
 import { diagramPointBounds } from "./diagram-path.js";
-import { assertDiagramDocument } from "./diagram-validation.js";
+import { assertDiagramDocument, DIAGRAM_LIMITS } from "./diagram-validation.js";
 import { isHexColor } from "./value-normalization.js";
 
 /** Explicit diagram colors. Presets never depend on the UI theme after creation. */
@@ -178,12 +178,14 @@ export type DiagramCatalogCategory =
   | "ml-blocks"
   | "ml-composites"
   | "data"
-  | "connectors";
+  | "connectors"
+  | "custom";
 
 export const DIAGRAM_CATALOG_CATEGORIES: readonly {
   readonly id: DiagramCatalogCategory;
   readonly name: string;
 }[] = [
+  { id: "custom", name: "Custom modules" },
   { id: "general", name: "General shapes" },
   { id: "flowchart", name: "Flowchart" },
   { id: "operators", name: "Operators" },
@@ -390,7 +392,8 @@ function presetContext(
   }
   const dimension = (value: number | undefined, fallback: number): number => {
     const result = value ?? fallback;
-    if (!Number.isFinite(result) || result < 0 || result > 100_000)
+    const maximum = entry.category === "custom" ? DIAGRAM_LIMITS.coordinate * 2 : 100_000;
+    if (!Number.isFinite(result) || result < 0 || result > maximum)
       throw new Error("Invalid preset dimension");
     return result;
   };

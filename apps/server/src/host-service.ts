@@ -192,6 +192,7 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
                     "persistence",
                     "health",
                     "templates",
+                    "diagram-modules",
                     "profiles",
                     "profile",
                     "todo",

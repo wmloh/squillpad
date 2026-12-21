@@ -27,6 +27,7 @@ apps/:
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
       diagram-drafts.ts: Private IndexedDB diagram drafts scoped to notebook, page and profile
+      diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
@@ -52,7 +53,7 @@ apps/:
       host-service.ts: Host and project lifecycle, LAN access, and personal task clearing deadlines
       lan-auto-off.ts: Efficiency-mode deadline that turns off LAN sharing with no remote browsers
       app.ts: HTTP server, central request checks, and route table
-      http/: Request parsing, authorization, route groups including templates, and static assets
+      http/: Request parsing, authorization, route groups including templates and custom diagram modules, and static assets
       "{authentication,security,logging}.ts": Profile passwords and sessions, request access, and logging
       project-events.ts: Revisioned resource invalidations, project presence and LAN browser liveness
       host-synchronization.ts: Live page room lifecycle, admission, and shutdown
@@ -63,7 +64,7 @@ apps/:
       notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
       live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
       "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
-      "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot and template validation
+      "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot, template and diagram-module validation
     e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
 packages/:
   core-model/:
@@ -76,7 +77,7 @@ packages/:
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
       "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      "diagram-*.ts": Versioned diagram graphs, affine transforms, ports and connector routing, junction and module insertion commands, history, projection and reconstruction, and the searchable module catalog of shapes, ML composites, matrices and tensors
+      "diagram-*.ts": Versioned diagram graphs, affine transforms, ports and connector routing, junction and module insertion commands, history, projection and reconstruction, and the searchable module catalog of shapes, ML composites, matrices, tensors and reusable project compositions
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
@@ -100,6 +101,7 @@ packages/:
       project-lifecycle.ts: Project creation, writable sessions, locking, and save recovery
       hierarchy.ts: Cached hierarchy manifests and section and page operations, including templates and recycle bin
       "{templates,hierarchy-error}.ts": Shared project templates with staged saves, rename and delete, listed with the read-only starters
+      diagram-modules.ts: Project custom module catalog and serialized version-checked changes
       operation-journal.ts: Recoverable multi-file page saves and page or recycle bin moves
       "{profile-settings,diagnostics}.ts": Profile preference compatibility on open, personal task persistence, and storage maintenance
       notebook-health.ts: Incrementally cached per-page health summaries, shared images and issue detection from canonical files
@@ -113,7 +115,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Diagram workspace, catalog placement, layout and snapping, connector routing, splitting and branching, inspectors, local history and drafts
+      diagram/: Diagram workspace, built-in and custom module catalog management and placement, layout and snapping, connector routing, splitting and branching, inspectors, local history and drafts
       SpatialCanvas.tsx: Canvas event adapters, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow

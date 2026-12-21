@@ -288,6 +288,7 @@ export function DiagramEditor({
       {loaded ? (
         <DiagramWorkspace
           document={history.document}
+          library={services.library}
           disabled={blocked}
           canUndo={history.past.length > 0}
           canRedo={history.future.length > 0}

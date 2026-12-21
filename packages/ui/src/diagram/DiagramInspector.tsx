@@ -5,6 +5,7 @@ import {
   diagramTranslation,
   DIAGRAM_IDENTITY,
   diagramChildren,
+  expandDiagramSelection,
   type DiagramDocument,
   type DiagramRoute,
   type DiagramConnector,
@@ -19,6 +20,7 @@ import {
   type DiagramStyle,
   type DiagramTransform,
 } from "@squillpad/core-model";
+import { Dropdown } from "../Dropdown";
 import { randomId } from "../random-id";
 import {
   arrange,
@@ -159,6 +161,19 @@ function Ports({
               p.location.portId === port.id,
           ),
     );
+  const targets =
+    item.kind === "group"
+      ? expandDiagramSelection(document, [item.id]).flatMap((child, index) =>
+          child.id === item.id || child.kind === "connector"
+            ? []
+            : child.ports.map((candidate) => ({
+                value: JSON.stringify([child.id, candidate.id]),
+                label: `${child.labels.inside?.source || child.labels.above?.source || `Module ${index}`} · ${candidate.name}`,
+                itemId: child.id,
+                portId: candidate.id,
+              })),
+        )
+      : [];
   function patch(change: Partial<DiagramPort>) {
     save({ ...item, ports: item.ports.map((p) => (p === port ? { ...p, ...change } : p)) });
   }
@@ -229,6 +244,26 @@ function Ports({
             </div>
           ) : (
             <button onClick={() => patch({ direction: [1, 0] })}>Set direction</button>
+          )}
+          {item.kind === "group" && targets.length > 0 && (
+            <div className="diagram-choice">
+              <span>Bind to internal port</span>
+              <Dropdown
+                ariaLabel="Bind to internal port"
+                options={targets}
+                value={
+                  port.location.kind === "binding"
+                    ? JSON.stringify([port.location.itemId, port.location.portId])
+                    : undefined
+                }
+                onChange={(value) => {
+                  const target = targets.find((option) => option.value === value)!;
+                  patch({
+                    location: { kind: "binding", itemId: target.itemId, portId: target.portId },
+                  });
+                }}
+              />
+            </div>
           )}
           {port.location.kind === "relative" ? (
             <div className="diagram-fields">

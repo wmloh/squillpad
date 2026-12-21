@@ -469,3 +469,61 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await expect(objects).toHaveCount(3);
   await closeDirty(page, "Discard draft");
 });
+
+test("UWQHD: project module management refreshes another open editor and preserves instances", async ({
+  page,
+  context,
+}, testInfo) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  await addModule(page, "Transformer encoder");
+  const peer = await context.newPage();
+  await peer.setViewportSize({ width: 3440, height: 1440 });
+  await peer.goto("/");
+  await openNewPage(peer);
+  await peer.getByRole("button", { name: "Switch to dark mode" }).click();
+  const other = await openEditor(peer);
+  try {
+    await editor.getByRole("button", { name: "Save selection as module" }).click();
+    await editor.getByLabel("Module name").fill("Shared encoder");
+    await editor.getByRole("button", { name: "Save module", exact: true }).click();
+    await other.getByRole("searchbox").fill("Shared encoder");
+    await expect(other.getByRole("button", { name: "Shared encoder", exact: true })).toBeVisible();
+    await addModule(peer, "Shared encoder");
+    const instances = other.locator(".diagram-editor-surface [data-diagram-item]");
+    const count = await instances.count();
+    expect(count).toBeGreaterThan(1);
+    await editor.getByRole("searchbox").fill("Shared encoder");
+    await editor.getByRole("button", { name: "Manage Shared encoder" }).click();
+    await editor.getByLabel("Module name").fill("Reusable encoder");
+    await editor.getByRole("button", { name: "Rename module" }).click();
+    await other.getByRole("searchbox").fill("Reusable encoder");
+    await expect(
+      other.getByRole("button", { name: "Reusable encoder", exact: true }),
+    ).toBeVisible();
+    await addModule(page, "Rectangle");
+    await editor.getByRole("searchbox").fill("Reusable encoder");
+    await editor.getByRole("button", { name: "Manage Reusable encoder" }).click();
+    await editor.getByRole("button", { name: "Replace with selection" }).click();
+    const preview = other
+      .getByRole("button", { name: "Reusable encoder", exact: true })
+      .locator("svg [data-diagram-item]");
+    await expect(preview).toHaveCount(1);
+    await expect(instances).toHaveCount(count);
+    await testInfo.attach("module-editor", {
+      body: await peer.screenshot({ path: testInfo.outputPath("module-editor.png") }),
+      contentType: "image/png",
+    });
+    await editor.getByRole("button", { name: "Manage Reusable encoder" }).click();
+    await editor.getByRole("button", { name: "Delete module", exact: true }).click();
+    await editor.getByRole("button", { name: "Confirm delete module" }).click();
+    await expect(other.getByRole("button", { name: "Reusable encoder", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(instances).toHaveCount(count);
+  } finally {
+    await peer.close();
+  }
+});

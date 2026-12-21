@@ -23,6 +23,22 @@ const CANVAS_PATH =
 const MARKDOWN_PATH = `sections/123e4567-e89b-42d3-a456-426614174001/pages/223e4567-e89b-42d3-a456-426614174004/markdown/${MARKDOWN_ID}.md`;
 
 describe("canonical repository merge", () => {
+  it("keeps definitions whole when merging independent additions and conflicting edits", () => {
+    const a = "diagram-modules/123e4567-e89b-42d3-a456-426614174001.json";
+    const b = "diagram-modules/123e4567-e89b-42d3-a456-426614174002.json";
+    const base = new Map([[a, Buffer.from('{"name":"Base","revision":1}')]]);
+    const local = new Map([[a, Buffer.from('{"name":"Local","revision":2}')]]);
+    const remote = new Map([...base, [b, Buffer.from('{"name":"Other"}')]]);
+    const merged = mergeCanonicalFiles(base, local, remote);
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.files.get(a)).toEqual(local.get(a));
+    expect(merged.files.get(b)).toEqual(remote.get(b));
+    const conflicting = new Map([[a, Buffer.from('{"name":"Remote","revision":3}')]]);
+    expect(mergeCanonicalFiles(base, local, conflicting).conflicts).toMatchObject([
+      { kind: "canonical-file", path: a, editable: false },
+    ]);
+  });
+
   it("keeps ordered page slots when merging independent canvas changes", () => {
     const baseSlots = [LINE_ID];
     const nextSlots = [LINE_ID, MARKDOWN_ID];

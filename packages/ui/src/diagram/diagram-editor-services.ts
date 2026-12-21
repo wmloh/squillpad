@@ -1,4 +1,8 @@
-import type { DiagramDocument } from "@squillpad/core-model";
+import type {
+  DiagramDocument,
+  DiagramModuleSummary,
+  DiagramModuleDefinition,
+} from "@squillpad/core-model";
 
 /** The source revision is retained with a draft for later guarded Apply. */
 export interface DiagramEditTarget {
@@ -22,7 +26,17 @@ export interface DiagramEditorServices {
   /** Changes when the notebook, page or owning profile changes. */
   readonly scope: string;
   readonly drafts: DiagramDraftStore;
+  readonly library?: DiagramModuleLibrary;
   readonly selectedDiagram?: DiagramEditTarget;
   /** Resolves only after insertion or application has been accepted. Rejection retains the draft. */
   readonly commit?: (draft: DiagramDraft, targetId: string | null) => Promise<void>;
+}
+
+export interface DiagramModuleLibrary {
+  readonly revision: number;
+  list(): Promise<readonly DiagramModuleSummary[]>;
+  load(id: string): Promise<DiagramModuleDefinition>;
+  save(name: string, document: DiagramDocument, replace?: DiagramModuleSummary): Promise<unknown>;
+  rename(module: DiagramModuleSummary, name: string): Promise<unknown>;
+  delete(module: DiagramModuleSummary): Promise<unknown>;
 }

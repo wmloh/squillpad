@@ -92,3 +92,5 @@ export type {
   DiagramMatrixSpec,
   DiagramTensorSpec,
 } from "./diagram-matrices.js";
+
+export * from "./diagram-modules.js";

@@ -20,6 +20,7 @@ import {
 import { hierarchyRoutes, pageRoutes, projectSettingsRoutes } from "./http/project-routes.js";
 import { repositoryRoutes } from "./http/repository-routes.js";
 import { sendJson } from "./http/request-io.js";
+import { diagramModuleRoutes } from "./http/diagram-module-routes.js";
 import { templateRoutes } from "./http/template-routes.js";
 import { webApplicationRoute } from "./http/web-assets.js";
 import { createRequestGuard } from "./security.js";
@@ -50,6 +51,7 @@ const API_ROUTES: readonly HostRoute[] = [
   hierarchyRoutes,
   pageRoutes,
   templateRoutes,
+  diagramModuleRoutes,
 ];
 
 /**
@@ -108,6 +110,7 @@ export function createHostServer(options: HostServerOptions = {}): Server {
         const events = options.projectEvents;
         if (events === undefined) return;
         if (route === pageRoutes) events.invalidate(["activity", "health", "persistence"]);
+        if (route === diagramModuleRoutes) events.invalidate(["diagram-modules"]);
         if (route === templateRoutes) events.invalidate(["templates", "health"]);
         if (
           route === repositoryRoutes &&

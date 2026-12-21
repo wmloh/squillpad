@@ -935,6 +935,7 @@ export function App() {
       const affected = domains.filter(
         (domain) =>
           domain === "hierarchy" ||
+          domain === "diagram-modules" ||
           domain === "sharing" ||
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
@@ -1742,6 +1743,7 @@ export function App() {
                     />
                   ) : (
                     <PageWorkspace
+                      diagramLibraryRevision={eventRevisions["diagram-modules"] ?? 0}
                       diagramScope={JSON.stringify([
                         hierarchy.notebook.projectId,
                         selectedPage?.id,

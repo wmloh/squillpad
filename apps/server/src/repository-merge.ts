@@ -74,6 +74,7 @@ function mergeFile(
     if (sameCanvasFile(local, base, path)) return cloneBytes(remote);
     if (sameCanvasFile(remote, base, path)) return cloneBytes(local);
   }
+  if (path.startsWith("diagram-modules/")) return mergeBytes(path, base, local, remote, conflicts);
   if (path.endsWith(".json") && base !== undefined && local !== undefined && remote !== undefined) {
     return mergeJsonFile(path, base, local, remote, conflicts);
   }
@@ -250,6 +251,14 @@ function mergeGitHubBaseFile(
   }
   if (path.endsWith("/section.json")) {
     return mergeGitHubBaseSection(local, remote);
+  }
+  if (path.startsWith("diagram-modules/")) {
+    conflicts.push({
+      kind: "canonical-file",
+      path,
+      message: `Both snapshots changed ${path}.`,
+      editable: false,
+    });
   }
   if (path.startsWith("profiles/") && path.endsWith(".json")) {
     conflicts.push({

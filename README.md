@@ -53,6 +53,15 @@ existing module’s center over it. Look for two highlighted segments before dro
 At a crossing, move along the intended path until only that path highlights. Alt keeps a
 module separate, Escape cancels the preview, and Undo reverses the entire split or branch.
 
+To reuse a composition, select its modules and choose **Save selection as module** in the
+library. Name the module and save it to the project. Connections internal to the selection
+are included. Group the composition first if you want to define its external ports in the
+inspector, using a position or a binding to an internal port. Saved modules appear under
+**Custom modules** with previews and support the same click and drag placement as presets.
+Use **Manage** to rename a module, replace it with the current selection, or delete it.
+Other connected editors refresh automatically. Every placed instance has its own editable
+shapes, labels, ports and connections.
+
 Choose **Keep draft** when closing to resume in the same browser. Inserting drafts into
 notebook pages is currently unavailable.
 
