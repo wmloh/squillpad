@@ -173,6 +173,7 @@ export interface DiagramPresetContext {
 
 export type DiagramCatalogCategory =
   | "general"
+  | "icons"
   | "flowchart"
   | "operators"
   | "ml-blocks"
@@ -187,6 +188,7 @@ export const DIAGRAM_CATALOG_CATEGORIES: readonly {
 }[] = [
   { id: "custom", name: "Custom modules" },
   { id: "general", name: "General shapes" },
+  { id: "icons", name: "Icons" },
   { id: "flowchart", name: "Flowchart" },
   { id: "operators", name: "Operators" },
   { id: "ml-blocks", name: "ML blocks" },

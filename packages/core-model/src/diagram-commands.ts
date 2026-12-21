@@ -99,7 +99,34 @@ function scaleLabel(label: DiagramLabel, scale: number): DiagramLabel {
     fontSize: label.fontSize * scale,
     minimumFontSize: label.minimumFontSize * scale,
     padding: label.padding * scale,
+    frameScale: (label.frameScale ?? 1) * scale,
   };
+}
+
+/** Uniformly scale the diagram's geometry, typography, stroke widths and dash lengths. */
+export function scaleDiagramDocument(document: DiagramDocument, scale: number): DiagramDocument {
+  if (scale === 1) return document;
+  const items = transformSelection(
+    document,
+    document.items.filter((item) => item.parentId === null).map((item) => item.id),
+    [scale, 0, 0, scale, 0, 0],
+    scale,
+  ).map(
+    (item): DiagramItem =>
+      item.kind === "group"
+        ? item
+        : {
+            ...item,
+            style: {
+              ...item.style,
+              strokeWidth: item.style.strokeWidth * scale,
+              dash: item.style.dash.map((length) => length * scale),
+            },
+          },
+  );
+  const result = { ...document, items };
+  assertDiagramDocument(result);
+  return result;
 }
 
 function scaleItemLabels(item: DiagramItem, scale: number): DiagramItem {

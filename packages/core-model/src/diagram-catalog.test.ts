@@ -166,6 +166,11 @@ describe("diagram catalog", () => {
     expect(ids("moe")).toEqual(expect.arrayContaining(["ml-router", "ml-mixture-of-experts"]));
     expect(ids("résidual")).toContain("ml-residual");
     expect(ids("elbow")[0]).toBe("connector-elbow");
+    expect(ids("ice")).toContain("icon-snowflake");
+    expect(ids("fire")).toContain("icon-flame");
+    expect(ids("trainable")).toContain("icon-flame");
+    expect(ids("frozen")).toContain("icon-snowflake");
+    expect(ids("gpu")).toContain("icon-chip");
     expect(ids("zzz nothing")).toEqual([]);
     const custom = { ...entry("rectangle"), id: "project-unet", name: "My U-Net level" };
     expect(searchDiagramCatalog("u-net level", [custom, ...DIAGRAM_CATALOG])[0]).toBe(custom);

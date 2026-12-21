@@ -153,22 +153,28 @@ function style(value: unknown, path: string): void {
 }
 
 function label(value: unknown, path: string): void {
-  const object = record(value, path, [
-    "source",
-    "color",
-    "fontSize",
-    "minimumFontSize",
-    "alignment",
-    "wrap",
-    "fit",
-    "rotateWithItem",
-    "padding",
-  ]);
+  const object = record(
+    value,
+    path,
+    [
+      "source",
+      "color",
+      "fontSize",
+      "minimumFontSize",
+      "alignment",
+      "wrap",
+      "fit",
+      "rotateWithItem",
+      "padding",
+    ],
+    ["frameScale"],
+  );
   text(object.source, path, DIAGRAM_LIMITS.labelLength);
   requireValue(isHexColor(object.color), path, "invalid label color");
   number(object.fontSize, path, 0.1, 10_000);
   number(object.minimumFontSize, path, 0.1, object.fontSize);
   number(object.padding, path, 0, 10_000);
+  if (object.frameScale !== undefined) number(object.frameScale, path, 0.000001);
   enumeration(object.alignment, path, ["left", "center", "right"]);
   [object.wrap, object.fit, object.rotateWithItem].forEach((value) => boolean(value, path));
 }

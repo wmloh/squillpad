@@ -72,7 +72,7 @@ import {
   materializeNativeDiagram,
   serializeCanonicalJson,
   diagramHeaderChanged,
-  applyDiagramCommand,
+  scaleDiagramDocument,
   type DiagramDocument,
   type CanvasStamp,
   reconstructNativeDiagram,
@@ -105,7 +105,6 @@ import {
   textBoxGroupBounds,
   ungroupElements,
   unlockedElementIds,
-  type BoxShapeRecord,
   type CanvasBounds,
   type CanvasElement,
   type CanvasFlow,
@@ -218,6 +217,8 @@ import {
   CanvasElementLayer,
   CanvasStampPlacementPreview,
   type ShapeEditDrag,
+  type ResizeDragShape,
+  type ResizeHandle,
   InkToolCursor as CanvasInkToolCursor,
   pointsToSvgPath as canvasPointsToSvgPath,
 } from "./CanvasElementLayer";
@@ -429,23 +430,15 @@ export function clampCanvasToolbarHeight(value: number): number {
 
 export type { LaserPointer, RestorableImageAsset } from "./canvas-types";
 
+/** Pause after the last keyboard scaling press before the combined change is saved. */
+const DIAGRAM_KEY_SCALE_DELAY = 250;
+
 interface ElementDrag {
   readonly ids: ReadonlySet<string>;
   readonly pointerId: number;
   readonly point: Point;
   readonly attachableMarkdownId?: string;
   readonly textGroupMarkdownId?: string;
-}
-
-type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
-
-interface ResizeDrag {
-  readonly bounds: CanvasBounds;
-  readonly elementId: string;
-  readonly handle: ResizeHandle;
-  readonly pointerId: number;
-  readonly point: Point;
-  readonly rotatedShape?: BoxShapeRecord;
 }
 
 interface ActivePath {
@@ -747,7 +740,7 @@ function SpatialCanvasImpl(
   const touchOverrideHeldRef = useRef(false);
   const pendingElementDragRef = useRef<ElementDrag | undefined>(undefined);
   const elementDragRef = useRef<ElementDrag | undefined>(undefined);
-  const resizeDragRef = useRef<ResizeDrag | undefined>(undefined);
+  const resizeDragRef = useRef<ResizeDragShape | undefined>(undefined);
   const shapeEditDragRef = useRef<ShapeEditDrag | undefined>(undefined);
   const manualMarkdownHeightRef = useRef(new Set<string>());
   const activeInkRef = useRef<ActiveInkStroke | undefined>(undefined);
@@ -941,6 +934,12 @@ function SpatialCanvasImpl(
   const diagramPlacementPoint = useRef<Point | undefined>(undefined);
   const [diagramKeyboardPoint, setDiagramKeyboardPoint] = useState<Point>();
   const diagramBusy = useRef(false);
+  /** Keyboard scaling not yet saved; quick presses combine into one change. */
+  const diagramKeyScaleRef = useRef<
+    { readonly groupId: string; readonly scale: number; readonly timer: number } | undefined
+  >(undefined);
+  const diagramKeyHandleRef = useRef<ResizeHandle>("se");
+  const commitDiagramKeyScaleRef = useRef(() => {});
   useEffect(() => {
     setDiagramPlacement(undefined);
     setDiagramKeyboardPoint(undefined);
@@ -1181,6 +1180,7 @@ function SpatialCanvasImpl(
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      window.clearTimeout(diagramKeyScaleRef.current?.timer);
     };
   }, []);
   const renderActiveInkPreview = useCallback(
@@ -1530,12 +1530,7 @@ function SpatialCanvasImpl(
           pageLayout.size.width / bounds.width,
           pageLayout.flow === "scroll" ? 1 : pageLayout.size.height / bounds.height,
         ) * 0.97;
-      graph = applyDiagramCommand(graph, {
-        kind: "transform",
-        ids: graph.items.filter((item) => item.parentId === null).map((item) => item.id),
-        delta: [factor, 0, 0, factor, 0, 0],
-        labelScale: factor,
-      });
+      graph = scaleDiagramDocument(graph, factor);
       records = project();
       bounds = combinedBounds(records)!;
     }
@@ -1686,7 +1681,8 @@ function SpatialCanvasImpl(
         ? elementsRef.current.some(
             (record) => isNativeDiagramMember(record) && preview.elementIds.includes(record.id),
           )
-        : preview?.kind === "space" && elementsRef.current.some(isNativeDiagramMember);
+        : preview?.kind === "diagram-scale" ||
+          (preview?.kind === "space" && elementsRef.current.some(isNativeDiagramMember));
     onGeometryPreviewChangeRef.current?.(attached ? undefined : preview);
   };
   const setTextGroupDropTarget = useCallback((groupId: string | undefined) => {
@@ -1849,6 +1845,13 @@ function SpatialCanvasImpl(
   };
   /** Applies one history step to the latest canvas state. */
   const applyHistoryStep = (redo: boolean) => {
+    if (diagramKeyScaleRef.current !== undefined) {
+      // Undo first takes back keyboard scaling that has not been saved yet.
+      window.clearTimeout(diagramKeyScaleRef.current.timer);
+      diagramKeyScaleRef.current = undefined;
+      updateGeometryPreview(undefined);
+      if (!redo) return;
+    }
     const before = snapshot();
     if (pageSize !== undefined) {
       const preview = canvasHistory.preview(pageId, before, redo);
@@ -3973,6 +3976,19 @@ function SpatialCanvasImpl(
     if (resizeDrag?.pointerId === event.pointerId) {
       event.preventDefault();
       const delta = { x: world.x - resizeDrag.point.x, y: world.y - resizeDrag.point.y };
+      if (resizeDrag.diagram !== undefined) {
+        const { bounds, handle } = resizeDrag;
+        const x = (handle.includes("e") ? 1 : -1) * bounds.width;
+        const y = (handle.includes("s") ? 1 : -1) * bounds.height;
+        const projected = 1 + (delta.x * x + delta.y * y) / (x * x + y * y);
+        updateGeometryPreview({
+          kind: "diagram-scale",
+          ...resizeDrag.diagram,
+          anchor: diagramScaleAnchor(bounds, handle),
+          scale: Math.max(Math.min(1, 12 / Math.max(bounds.width, bounds.height)), projected),
+        });
+        return;
+      }
       const resizedElement = elementsRef.current.find(
         (element) => element.id === resizeDrag.elementId,
       );
@@ -4444,7 +4460,8 @@ function SpatialCanvasImpl(
       resizeDragRef.current?.pointerId === event.pointerId ||
       shapeEditDragRef.current?.pointerId === event.pointerId
     ) {
-      commitGeometryPreview();
+      if (resizeDragRef.current?.diagram) updateGeometryPreview(undefined);
+      else commitGeometryPreview();
     }
     if (activeSpaceRef.current?.pointerId === event.pointerId) {
       commitGeometryPreview();
@@ -4726,6 +4743,75 @@ function SpatialCanvasImpl(
   const visibleSelectedElements = visibleElements.filter((element) =>
     effectiveSelectedIds.has(element.id),
   );
+  const diagramResize =
+    selectedDiagram &&
+    diagrams?.mutateCanvas &&
+    !readOnly &&
+    tool === "select" &&
+    visibleSelectedElements.length > 0
+      ? {
+          groupId: selectedDiagram.id,
+          revision: selectedDiagram.revision,
+          elementId: selectedElements[0]!.id,
+          bounds: combinedBounds(
+            displayElements.filter((record) => record.groupId === selectedDiagram.id),
+          )!,
+        }
+      : undefined;
+  const diagramKeyScalePreview = (scale: number): GeometryPreview | undefined =>
+    diagramResize && {
+      kind: "diagram-scale",
+      groupId: diagramResize.groupId,
+      revision: diagramResize.revision,
+      anchor: diagramScaleAnchor(diagramResize.bounds, diagramKeyHandleRef.current),
+      scale,
+    };
+  const scaleDiagramByKeyboard = (handle: ResizeHandle, factor: number) => {
+    if (!diagramResize || resizeDragRef.current) return;
+    const { groupId, revision, bounds } = diagramResize;
+    const pending = diagramKeyScaleRef.current;
+    window.clearTimeout(pending?.timer);
+    let scale = pending?.groupId === groupId ? pending.scale : 1;
+    const shown = localGeometryPreviewRef.current;
+    if (shown?.kind === "diagram-scale" && shown.revision === revision) {
+      // Continue from the size the page or graph limits allowed, not from the requested one.
+      const saved = combinedBounds(elements.filter((record) => record.groupId === groupId))!;
+      const actual = bounds.width / saved.width;
+      if (Math.abs(actual / scale - 1) > 0.01) scale = actual;
+    }
+    scale *= factor;
+    diagramKeyHandleRef.current = handle;
+    diagramKeyScaleRef.current = {
+      groupId,
+      scale,
+      timer: window.setTimeout(() => commitDiagramKeyScaleRef.current(), DIAGRAM_KEY_SCALE_DELAY),
+    };
+    // A change still being saved replaces the revision, so its follow-up is shown on commit.
+    if (!diagramBusy.current) updateGeometryPreview(diagramKeyScalePreview(scale));
+  };
+  commitDiagramKeyScaleRef.current = () => {
+    const pending = diagramKeyScaleRef.current;
+    if (pending === undefined) return;
+    if (diagramBusy.current) {
+      diagramKeyScaleRef.current = {
+        ...pending,
+        timer: window.setTimeout(() => commitDiagramKeyScaleRef.current(), 50),
+      };
+      return;
+    }
+    diagramKeyScaleRef.current = undefined;
+    // A pointer drag that started meanwhile owns the preview.
+    if (resizeDragRef.current) return;
+    const preview =
+      diagramResize?.groupId === pending.groupId && Math.abs(pending.scale - 1) > 1e-9
+        ? diagramKeyScalePreview(pending.scale)
+        : undefined;
+    if (preview) {
+      gestureHistoryRef.current = undefined;
+      onElementsChange(applyGeometryPreviews(elementsRef.current, [preview], pageLayout));
+    }
+    if (localGeometryPreviewRef.current?.kind === "diagram-scale") updateGeometryPreview(undefined);
+  };
   const selectionZIndex = useMemo(
     () => Math.max(0, ...displayElements.map((element) => element.z)) + 1,
     [displayElements],
@@ -6325,6 +6411,8 @@ function SpatialCanvasImpl(
             cursorWorld={cursorWorld}
             textGroupDropTargetId={textGroupDropTargetId}
             selectionZIndex={selectionZIndex}
+            diagramResize={diagramResize}
+            onScaleDiagramByKeyboard={scaleDiagramByKeyboard}
             readOnly={readOnly}
             dimmedElementIds={dimmedElementIds}
             layerOpacity={layerOpacity}
@@ -7018,6 +7106,13 @@ function resizeBoundsForHandle(
   }
 
   return { x, y, width, height };
+}
+
+function diagramScaleAnchor(bounds: CanvasBounds, handle: ResizeHandle): Point {
+  return {
+    x: handle.includes("w") ? bounds.x + bounds.width : bounds.x,
+    y: handle.includes("n") ? bounds.y + bounds.height : bounds.y,
+  };
 }
 
 /** Scales from the opposite corner, or symmetrically about the far edge's midpoint. */

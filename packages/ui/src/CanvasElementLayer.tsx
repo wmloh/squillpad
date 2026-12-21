@@ -2,6 +2,7 @@ import { isNativeDiagramMember } from "@squillpad/core-model";
 import {
   memo,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -66,7 +67,7 @@ import { randomId } from "./random-id";
 import { LockIcon } from "./ToolIcon";
 import { SourceTagView, TagReferenceView } from "./CanvasTagViews";
 import { TABLE_FILL_OPACITY, tableSvgParts } from "./drawing-tools";
-import { NativeLabel, NativePointShape } from "./native-shape-rendering";
+import { NativeLabel, NativePointShape, themedDiagramShape } from "./native-shape-rendering";
 import type { LaserPointer } from "./canvas-types";
 
 export type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
@@ -79,6 +80,7 @@ export interface ResizeDragShape {
   readonly point: Point;
   /** A rotated box resizes in its own frame from this starting record. */
   readonly rotatedShape?: BoxShapeRecord;
+  readonly diagram?: { readonly groupId: string; readonly revision: string };
 }
 
 /** A select-tool rotation or triangle-vertex drag, measured from the starting record. */
@@ -115,6 +117,15 @@ export interface CanvasElementLayerProps {
   readonly cursorWorld: Point;
   readonly textGroupDropTargetId: string | undefined;
   readonly selectionZIndex: number;
+  readonly diagramResize:
+    | {
+        readonly groupId: string;
+        readonly revision: string;
+        readonly elementId: string;
+        readonly bounds: CanvasBounds;
+      }
+    | undefined;
+  readonly onScaleDiagramByKeyboard: (handle: ResizeHandle, scale: number) => void;
   readonly readOnly: boolean;
   readonly dimmedElementIds: ReadonlySet<string> | undefined;
   /** The opacity of an object's layer, or undefined when the layer is fully opaque. */
@@ -255,6 +266,8 @@ export function CanvasElementLayer({
   cursorWorld,
   textGroupDropTargetId,
   selectionZIndex,
+  diagramResize,
+  onScaleDiagramByKeyboard,
   readOnly,
   dimmedElementIds,
   layerOpacity,
@@ -312,6 +325,8 @@ export function CanvasElementLayer({
   laserZIndex,
 }: CanvasElementLayerProps) {
   const [editingLabel, setEditingLabel] = useState<string>();
+  const selectionOverlays =
+    selectedTextGroupId === undefined && !diagramResize ? visibleSelectedElements : [];
   const work = globalThis.__squillpadCanvasMeasurement?.work;
   if (work !== undefined) countCanvasWork(work, "rendering.recordsVisited", visibleElements.length);
   return (
@@ -379,7 +394,8 @@ export function CanvasElementLayer({
       {visibleElements.map((element) => {
         const bounds = elementBounds(element);
         const selected = effectiveSelectedIds.has(element.id);
-        const showElementSelection = selected && selectedTextGroupId === undefined;
+        const showElementSelection =
+          selected && selectedTextGroupId === undefined && !diagramResize;
         const searchBlock = markdownSearchBlocks.get(element.id);
         const isDimmed = dimmedElementIds?.has(element.id) === true;
         const locked = isLockedElement(element);
@@ -664,7 +680,54 @@ export function CanvasElementLayer({
           </div>
         );
       })}
-      {(selectedTextGroupId === undefined ? visibleSelectedElements : []).map((element) => {
+      {diagramResize && (
+        <div
+          className="canvas-selection-overlay kind-diagram"
+          style={{
+            left: diagramResize.bounds.x,
+            top: diagramResize.bounds.y,
+            width: diagramResize.bounds.width,
+            height: diagramResize.bounds.height,
+            zIndex: selectionZIndex,
+          }}
+        >
+          {(["nw", "ne", "se", "sw"] as const).map((handle) => (
+            <button
+              key={handle}
+              type="button"
+              className={`canvas-resize-handle is-${handle}`}
+              aria-label={`Scale diagram from ${resizeHandleLabel(handle)}`}
+              title="Drag to scale proportionately. Press + or − while focused."
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                gestureHistoryRef.current = randomId();
+                resizeDragRef.current = {
+                  bounds: diagramResize.bounds,
+                  elementId: diagramResize.elementId,
+                  handle,
+                  pointerId: event.pointerId,
+                  point: viewportToWorld(
+                    localPoint(event.clientX, event.clientY),
+                    cameraRef.current,
+                  ),
+                  diagram: { groupId: diagramResize.groupId, revision: diagramResize.revision },
+                };
+                surfaceRef.current?.setPointerCapture(event.pointerId);
+              }}
+              onKeyDown={(event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                if (event.key !== "+" && event.key !== "=" && event.key !== "-") return;
+                event.preventDefault();
+                event.stopPropagation();
+                onScaleDiagramByKeyboard(handle, event.key === "-" ? 1 / 1.1 : 1.1);
+              }}
+            />
+          ))}
+        </div>
+      )}
+      {selectionOverlays.map((element) => {
         const bounds = elementBounds(element);
         const rotation =
           element.kind === "shape" && isBoxShape(element) ? shapeRotation(element.geometry) : 0;
@@ -965,7 +1028,7 @@ function LabelSourceEditor({
 }
 
 export function CanvasElementView({
-  element,
+  element: record,
   bounds,
   loadImageAsset,
   renderTolerance = 0,
@@ -977,6 +1040,11 @@ export function CanvasElementView({
   readonly renderTolerance?: number;
   readonly inkPlayback?: InkPlayback | undefined;
 }) {
+  // Memoized so that label fitting only reruns when the stored record changes.
+  const element = useMemo(
+    () => (isNativeDiagramMember(record) ? themedDiagramShape(record) : record),
+    [record],
+  );
   const replayProgress = useReplayStrokeProgress(inkPlayback, element.id, element.kind !== "ink");
   if (replayProgress === 0) return null;
   if (element.kind === "markdown" || element.kind === "board") return null;

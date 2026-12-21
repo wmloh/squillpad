@@ -205,7 +205,7 @@ export interface LabelGeometry {
   readonly width: number;
   readonly height: number;
   readonly rotation?: number;
-  readonly text: DiagramLabel;
+  readonly text: Omit<DiagramLabel, "frameScale">;
   readonly region?: readonly CanonicalPoint[];
 }
 

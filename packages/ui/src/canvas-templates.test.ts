@@ -140,10 +140,6 @@ describe("canvas templates", () => {
     const { elements, sources } = template();
     const layers = [
       DEFAULT_LAYER,
-      materializeNativeDiagram,
-      reconstructNativeDiagram,
-      instantiateDiagramPreset,
-      diagramCatalogEntry,
       { id: LAYER, name: "Frames", visible: true, locked: false, order: 1 },
       {
         id: "b23e4567-e89b-42d3-a456-42661417400a",

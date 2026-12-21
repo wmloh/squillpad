@@ -41,6 +41,8 @@ export interface DiagramLabel {
   readonly fit: boolean;
   readonly rotateWithItem: boolean;
   readonly padding: number;
+  /** Scales the default annotation frame dimensions along with the typography. */
+  readonly frameScale?: number;
 }
 
 export type DiagramLabelSlot = "inside" | "above" | "below";

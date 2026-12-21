@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { CanvasElement } from "@squillpad/core-model";
+import {
+  diagramCatalogEntry,
+  elementBounds,
+  instantiateDiagramPreset,
+  materializeNativeDiagram,
+  type CanvasElement,
+} from "@squillpad/core-model";
 
 import { applyGeometryPreviews, parseGeometryPreview } from "./geometry-preview";
 
@@ -89,6 +95,34 @@ describe("geometry previews", () => {
     );
     expect(block?.position).toEqual(markdown.position);
     expect(block?.kind === "markdown" && block.position[0] + block.width).toBeCloseTo(800, 1);
+  });
+
+  it("keeps diagram scaling anchored and bounded, and ignores a stale or remote preview", () => {
+    let index = 0;
+    const records = materializeNativeDiagram(
+      {
+        version: 1,
+        items: instantiateDiagramPreset(diagramCatalogEntry("flow-process")!).items,
+      },
+      [100, 100],
+      { groupId: "diagram", revision: "revision", z: 0, createId: () => `part-${index++}` },
+    );
+    const before = elementBounds(records[0]!);
+    const preview = {
+      kind: "diagram-scale",
+      groupId: "diagram",
+      revision: "revision",
+      anchor: { x: before.x, y: before.y },
+      scale: 10,
+    } as const;
+    const result = applyGeometryPreviews(records, [preview], { size: { width: 400, height: 600 } });
+    const after = elementBounds(result[0]!);
+    expect(after.x).toBeCloseTo(before.x, 2);
+    expect(after.y).toBeCloseTo(before.y, 2);
+    expect(after.x + after.width).toBeCloseTo(400, 0);
+    expect(after.width / after.height).toBeCloseTo(before.width / before.height, 2);
+    expect(parseGeometryPreview(preview)).toBeUndefined();
+    expect(applyGeometryPreviews(records, [{ ...preview, revision: "stale" }])).toEqual(records);
   });
 
   it("rejects malformed awareness payloads", () => {

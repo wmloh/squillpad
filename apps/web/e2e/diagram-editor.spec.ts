@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   diagramCatalogEntry,
+  elementBounds,
   fitElementsInLayout,
   instantiateDiagramPreset,
   nativeDiagramAdapter,
@@ -15,15 +16,18 @@ import {
 } from "@squillpad/synchronization";
 import {
   canvasOf,
+  canonicalPage,
   expect,
   expectSaved,
   HOST,
+  type Locator,
   openNewPage,
+  openToolbarMenu,
   pageElements,
   reopenHost,
   test,
 } from "./support";
-import { addModule, closeDirty, editDiagram, openEditor } from "./diagram-support";
+import { addModule, closeDirty, editDiagram, openEditor, selectMember } from "./diagram-support";
 
 test("QHD: a live diagram reservation prevents racing Apply and recovers when released", async ({
   page,
@@ -1000,6 +1004,152 @@ test("FHD: operator previews and placed symbols fit", async ({ page }, info) => 
   }
   await page.screenshot({ path: info.outputPath("operators.png") });
   await closeDirty(page, "Discard draft");
+});
+
+test("QHD: place ML icons and proportionately resize an editable canvas diagram", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  const editor = await openEditor(page);
+  const library = editor.getByRole("complementary", { name: "Module library" });
+  const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
+  await library.getByRole("button", { name: "Icons", exact: true }).click();
+  await expect(library.getByRole("button", { name: "Snowflake", exact: true })).toBeVisible();
+  await expect(library.getByRole("button", { name: "Flame", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("icon-library.png") });
+  for (const [query, name, x, y] of [
+    ["linear", "Linear", 350, 250],
+    ["ice", "Snowflake", 270, 180],
+    ["fire", "Flame", 430, 180],
+  ] as const) {
+    await library.getByRole("searchbox").fill(query);
+    await library.getByRole("button", { name, exact: true }).click();
+    await surface.click({ position: { x, y } });
+  }
+  // An outline icon responds inside its shape, not only on its thin lines.
+  await library.getByRole("searchbox").fill("lock");
+  await library.getByRole("button", { name: "Lock", exact: true }).click();
+  await surface.click({ position: { x: 350, y: 320 } });
+  await editor.getByRole("button", { name: "Select", exact: true }).click();
+  await surface.click({ position: { x: 600, y: 420 } });
+  // The flame and the lock body are the closed icon outlines.
+  const outlines = surface.locator('[data-diagram-geometry="path"] path[fill="transparent"]');
+  await expect(outlines).toHaveCount(2);
+  const body = (await outlines.last().boundingBox())!;
+  await page.mouse.click(body.x + body.width / 4, body.y + body.height / 2);
+  await page.keyboard.press("Delete");
+  await expect(outlines).toHaveCount(1);
+  await editor.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expectSaved(page, ({ canvas }) => canvas.length > 3);
+  const initial = reconstructNativeDiagram((await canonicalPage(page)).canvas);
+  const frame = page.locator(".canvas-selection-overlay.kind-diagram");
+  await expect(frame).toBeVisible();
+  await expect(frame.getByRole("button")).toHaveCount(4);
+  await page.screenshot({ path: info.outputPath("diagram-selected.png") });
+
+  const resize = async (corner: "bottom-right" | "top-left", factor: number) => {
+    const handle = frame.getByRole("button", { name: `Scale diagram from ${corner} corner` });
+    const box = (await frame.boundingBox())!;
+    const point = (await handle.boundingBox())!;
+    const x = point.x + point.width / 2;
+    const y = point.y + point.height / 2;
+    const direction = corner === "bottom-right" ? 1 : -1;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(
+      x + direction * box.width * (factor - 1),
+      y + direction * box.height * (factor - 1),
+      { steps: 5 },
+    );
+    await page.mouse.up();
+  };
+  const label = initial.members.find((member) => member.geometry.kind === "label")!;
+  const initialBounds = elementBounds(label);
+  const expectScale = async (scale: number) => {
+    await expectSaved(page, (saved) => {
+      const group = reconstructNativeDiagram(saved.canvas);
+      const member = group.members.find(({ id }) => id === label.id);
+      return (
+        group.members.length === initial.members.length &&
+        member !== undefined &&
+        Math.abs(elementBounds(member).width / initialBounds.width - scale) < 0.02 &&
+        Math.abs(elementBounds(member).height / initialBounds.height - scale) < 0.02
+      );
+    });
+  };
+  await resize("bottom-right", 1.5);
+  await expectScale(1.5);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(frame).toBeVisible();
+  await page.screenshot({ path: info.outputPath("diagram-scaled-dark.png") });
+  // The canvas shows the same theme-adapted colors as the editor.
+  const paints = (root: Locator) =>
+    root.evaluate((node) => {
+      const colors = new Set<string>();
+      for (const path of node.querySelectorAll("g > path[stroke-linejoin]")) {
+        const { fill, stroke } = getComputedStyle(path);
+        colors.add(`${fill} ${stroke}`);
+      }
+      for (const label of node.querySelectorAll("foreignObject > div > div"))
+        colors.add(getComputedStyle(label).color);
+      return [...colors].sort();
+    });
+  const labelColor = () =>
+    page
+      .locator(`[data-canvas-element-id="${label.id}"] foreignObject > div > div`)
+      .evaluate((node) => getComputedStyle(node).color);
+  const canvasDark = await paints(page.locator(".canvas-world"));
+  const darkLabel = await labelColor();
+  await editDiagram(page, label.id);
+  expect(await paints(surface)).toEqual(canvasDark);
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect.poll(labelColor).not.toBe(darkLabel);
+  expect(await paints(page.locator(".canvas-world"))).not.toEqual(canvasDark);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(frame).toBeVisible();
+  await resize("top-left", 0.5);
+  await expectScale(0.75);
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await expectScale(1.5);
+  await page.keyboard.press("Control+Shift+z");
+  await expectScale(0.75);
+  const keyboardHandle = frame.getByRole("button", {
+    name: "Scale diagram from bottom-right corner",
+  });
+  // Undo and redo clear the selection.
+  await selectMember(page, label.id);
+  await keyboardHandle.focus();
+  // Quick presses combine into one saved change; browser zoom shortcuts are left alone.
+  for (let press = 0; press < 5; press += 1) await page.keyboard.press("+");
+  await expectScale(0.75 * 1.1 ** 5);
+  await expect(keyboardHandle).toBeFocused();
+  const enlarged = (await frame.boundingBox())!.width;
+  await page.keyboard.press("Control+=");
+  await page.waitForTimeout(400);
+  expect((await frame.boundingBox())!.width).toBeCloseTo(enlarged, 0);
+  await page.keyboard.press("Control+z");
+  await expectScale(0.75);
+  await selectMember(page, label.id);
+  const menu = await openToolbarMenu(page, "Edit");
+  await menu.getByRole("button", { name: "Lock selected objects", exact: true }).click();
+  await expectSaved(page, (saved) => saved.canvas.every((record) => record.locked));
+  await expect(page.getByRole("button", { name: /Scale diagram from/u })).toHaveCount(0);
+  await openToolbarMenu(page, "Edit");
+  await menu.getByRole("button", { name: "Unlock selected objects", exact: true }).click();
+  await expectSaved(page, (saved) => saved.canvas.every((record) => !record.locked));
+  await expect(frame).toBeVisible();
+  await reopenHost(page.request);
+  await page.reload();
+  await expectScale(0.75);
+  await editDiagram(page, label.id);
+  await expect(editor.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
 });
 
 test("FHD: keyboard and mouse navigation, library categories and editable clipboard", async ({

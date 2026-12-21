@@ -16,9 +16,11 @@ import {
   emptyDiagram,
   diagramCatalogEntry,
   instantiateDiagramPreset,
+  scaleDiagramDocument,
   type DiagramDocument,
 } from "@squillpad/core-model";
 import { snap, arrange } from "./diagram-layout";
+import { diagramDrawing } from "./DiagramDrawing";
 import { copyDiagramSelection, pasteDiagramSelection } from "./diagram-clipboard";
 import { previewDrag } from "./DiagramGestures";
 import { matrixEdit, matrixGrid } from "./MatrixFields";
@@ -188,4 +190,17 @@ it("copies internal links from nested selections and preserves the position of d
     createDiagramAnchorResolver(transformed).resolveEndpoint(original, original.start).point,
   );
   expect(pasteDiagramSelection("ordinary text", [0, 0], null, DIAGRAM_IDENTITY)).toBeUndefined();
+});
+
+it("keeps selection bounds around exterior labels proportional in a scaled diagram", () => {
+  const { items, rootId } = instantiateDiagramPreset(diagramCatalogEntry("icon-flame")!, {
+    label: "Hot",
+    fontSize: 10,
+  });
+  const document: DiagramDocument = { version: 1, items };
+  const height = (graph: DiagramDocument) => {
+    const { top, bottom } = diagramDrawing(graph).selectionBounds.get(rootId)!;
+    return bottom - top;
+  };
+  expect(height(scaleDiagramDocument(document, 0.5))).toBeCloseTo(height(document) / 2, 2);
 });

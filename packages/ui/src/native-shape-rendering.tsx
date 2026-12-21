@@ -12,6 +12,31 @@ import {
   type ShapeCanvasRecord,
 } from "@squillpad/core-model";
 
+/** In dark mode, reverse perceptual lightness while preserving hue and chroma. */
+function diagramThemeColor(color: string): string {
+  return `light-dark(${color}, oklch(from ${color} clamp(0.24, calc(1.12 - l * 0.88), 0.94) c h))`;
+}
+
+/**
+ * A display copy of a diagram part whose colors follow the inherited CSS `color-scheme`. The canvas
+ * and the diagram editor share it so they match; stored and exported colors stay unchanged.
+ */
+export function themedDiagramShape(record: ShapeCanvasRecord): ShapeCanvasRecord {
+  const { geometry, style } = record;
+  if (geometry.kind === "label") {
+    const text = { ...geometry.text, color: diagramThemeColor(geometry.text.color) };
+    return { ...record, geometry: { ...geometry, text } };
+  }
+  return {
+    ...record,
+    style: {
+      ...style,
+      strokeColor: diagramThemeColor(style.strokeColor),
+      fillColor: style.fillColor === null ? null : diagramThemeColor(style.fillColor),
+    },
+  };
+}
+
 /** Point coordinates are drawn relative to `origin`, the top-left of the containing frame. */
 export function NativePathGraphic({
   element,

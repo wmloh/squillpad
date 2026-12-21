@@ -10,6 +10,7 @@ import {
   type ShapeStyle,
 } from "./canonical-format.js";
 import { createDiagramAnchorResolver } from "./diagram-anchors.js";
+import { scaleDiagramDocument } from "./diagram-commands.js";
 import {
   transformDiagramPoint,
   type DiagramDocument,
@@ -199,6 +200,7 @@ function nativeLabel(
   angle = 0,
   region?: readonly CanonicalPoint[],
 ): NativeDiagramPart {
+  const { frameScale: _frameScale, ...text } = label;
   const width = Math.max(0.001, canonicalCoordinate(bounds.right - bounds.left));
   const height = Math.max(0.001, canonicalCoordinate(bounds.bottom - bounds.top));
   const [x, y] = [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
@@ -215,7 +217,7 @@ function nativeLabel(
       width,
       height,
       text: {
-        ...label,
+        ...text,
         fontSize: canonicalCoordinate(label.fontSize),
         minimumFontSize: canonicalCoordinate(label.minimumFontSize),
         padding: canonicalCoordinate(label.padding),
@@ -264,7 +266,7 @@ export function nativeDiagramAdapter(
           point: [x, y],
           text,
         } = connector.label!;
-        const width = Math.max(100, text.fontSize * 6);
+        const width = Math.max(100 * (text.frameScale ?? 1), text.fontSize * 6);
         const height = text.fontSize * 2 + 2 * text.padding;
         return nativeLabel(text, {
           left: x - width / 2,
@@ -297,7 +299,7 @@ export function nativeDiagramAdapter(
         );
       const height = Math.max(
         part.label.fontSize * 1.5 * part.label.source.split("\n").length + 2 * part.label.padding,
-        24,
+        24 * (part.label.frameScale ?? 1),
       );
       return nativeLabel(
         part.label,
@@ -368,21 +370,51 @@ export function materializeNativeDiagram(
     readonly z: number;
     readonly createId: () => string;
     readonly previous?: readonly NativeDiagramMember[];
+    readonly projectionVersion?: DiagramProjectionVersion;
   },
 ): readonly NativeDiagramMember[] {
   const ids = new Map(options.previous?.map((member) => [member.diagram.partKey, member.id]));
-  return projectDiagram(document, origin, nativeDiagramAdapter(document)).map((part, index) => ({
-    kind: "shape",
-    ...part.native,
-    id: ids.get(part.partKey) ?? options.createId(),
-    groupId: options.groupId,
-    ...(options.layerId === undefined ? {} : { layerId: options.layerId }),
-    z: options.z + index,
-    diagram: {
-      partKey: part.partKey,
-      ...(part.source ? { source: part.source, revision: options.revision } : {}),
+  const version = options.projectionVersion ?? DIAGRAM_PROJECTION_VERSION;
+  return projectDiagram(document, origin, nativeDiagramAdapter(document, version), version).map(
+    (part, index) => ({
+      kind: "shape",
+      ...part.native,
+      id: ids.get(part.partKey) ?? options.createId(),
+      groupId: options.groupId,
+      ...(options.layerId === undefined ? {} : { layerId: options.layerId }),
+      z: options.z + index,
+      diagram: {
+        partKey: part.partKey,
+        ...(part.source ? { source: part.source, revision: options.revision } : {}),
+      },
+    }),
+  );
+}
+
+/** Scale an attached diagram about a canvas-space anchor, retaining its member identities. */
+export function scaleNativeDiagram(
+  diagram: ReturnType<typeof reconstructNativeDiagram>,
+  scale: number,
+  anchor: CanonicalPoint,
+): readonly NativeDiagramMember[] {
+  if (diagram.locked || scale === 1) return diagram.members;
+  const first = diagram.members[0]!;
+  const origin = coordinate([
+    anchor[0] + (diagram.origin[0] - anchor[0]) * scale,
+    anchor[1] + (diagram.origin[1] - anchor[1]) * scale,
+  ]);
+  const zById = new Map(diagram.members.map(({ id, z }) => [id, z]));
+  return materializeNativeDiagram(scaleDiagramDocument(diagram.document, scale), origin, {
+    groupId: first.groupId,
+    revision: diagram.revision,
+    projectionVersion: diagram.projectionVersion,
+    ...(first.layerId === undefined ? {} : { layerId: first.layerId }),
+    z: first.z,
+    previous: diagram.members,
+    createId: () => {
+      throw new Error("Scaling must preserve diagram parts.");
     },
-  }));
+  }).map((record) => ({ ...record, z: zById.get(record.id)! }));
 }
 
 export function nativeDiagramGroups(

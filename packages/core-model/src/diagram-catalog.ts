@@ -8,6 +8,7 @@ import {
 import type { DiagramConnection } from "./diagram-connection-commands.js";
 import type { DiagramEndpoint } from "./diagram-model.js";
 import { DATA_PRESETS } from "./diagram-matrices.js";
+import { ICON_PRESETS } from "./diagram-icon-presets.js";
 import { ML_COMPOSITE_PRESETS } from "./diagram-ml-presets.js";
 import {
   DIAGRAM_LIGHT_PALETTE,
@@ -20,6 +21,7 @@ import {
 /** Built-in entries in library order. Project modules are supplied separately at search time. */
 export const DIAGRAM_CATALOG: readonly DiagramCatalogEntry[] = [
   ...GENERAL_SHAPE_PRESETS,
+  ...ICON_PRESETS,
   ...FLOWCHART_PRESETS,
   ...OPERATOR_PRESETS,
   ...ML_BLOCK_PRESETS,

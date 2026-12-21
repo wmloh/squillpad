@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   applyDiagramCommand,
   materializeNativeDiagram,
+  scaleNativeDiagram,
+  elementBounds,
   nativeDiagramAdapter,
   reconstructNativeDiagram,
   validateCanvasRecords,
@@ -583,6 +585,53 @@ it("preserves complete native diagram groups through canonical records, copies a
   ]);
 });
 
+it("scales a complete diagram about a canvas anchor, including annotation frames and markers", () => {
+  let sequence = 0;
+  const id = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
+  const small = { ...label, source: "Note", fontSize: 6, minimumFontSize: 4, padding: 1 };
+  const graph = {
+    ...fixture,
+    items: fixture.items.map((item) =>
+      item.id === target.id
+        ? { ...target, labels: { ...target.labels, above: small } }
+        : item.id === external.id
+          ? {
+              ...external,
+              style: { ...style, dash: [6, 4] },
+              label: { ...external.label!, text: small },
+            }
+          : item,
+    ),
+  };
+  const records = materializeNativeDiagram(graph, [100, 200], {
+    groupId: id(),
+    revision: id(),
+    z: 5,
+    createId: id,
+  });
+  const original = reconstructNativeDiagram(records);
+  const anchor: CanonicalPoint = [200, 300];
+  for (const scale of [0.4, 2]) {
+    const resized = scaleNativeDiagram(original, scale, anchor);
+    expect(validateCanvasRecords(resized).success).toBe(true);
+    expect(reconstructNativeDiagram(resized).members.map(({ id, z }) => ({ id, z }))).toEqual(
+      records.map(({ id, z }) => ({ id, z })),
+    );
+    resized.forEach((record, index) => {
+      const before = records[index]!;
+      const bounds = elementBounds(before);
+      const after = elementBounds(record);
+      expect(after.x).toBeCloseTo(anchor[0] + (bounds.x - anchor[0]) * scale, 1);
+      expect(after.y).toBeCloseTo(anchor[1] + (bounds.y - anchor[1]) * scale, 1);
+      expect(after.width).toBeCloseTo(bounds.width * scale, 1);
+      expect(after.height).toBeCloseTo(bounds.height * scale, 1);
+      expect(record.style.strokeWidth).toBeCloseTo(before.style.strokeWidth * scale, 3);
+      if (before.geometry.kind === "label" && record.geometry.kind === "label")
+        expect(record.geometry.text.fontSize).toBeCloseTo(before.geometry.text.fontSize * scale, 3);
+    });
+  }
+});
+
 it("fits inside labels to non-rectangular outlines and still reopens version 1 groups", () => {
   let sequence = 0;
   const id = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
@@ -633,6 +682,10 @@ it("fits inside labels to non-rectangular outlines and still reopens version 1 g
     origin: [10, 20],
     projectionVersion: 1,
   });
+  const scaledLegacy = scaleNativeDiagram(reconstructNativeDiagram(legacy), 1.5, [10, 20]);
+  expect(validateCanvasRecords(scaledLegacy).success).toBe(true);
+  expect(reconstructNativeDiagram(scaledLegacy).projectionVersion).toBe(1);
+  expect(labels(scaledLegacy).every((label) => label.region === undefined)).toBe(true);
   // A version 1 source cannot carry version 2 native parts.
   const mixed = legacy.map((record, index) => ({ ...record, geometry: current[index]!.geometry }));
   expect(() => reconstructNativeDiagram(mixed)).toThrow();

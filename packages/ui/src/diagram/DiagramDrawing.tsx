@@ -10,12 +10,15 @@ import {
   resolveDiagramConnector,
   type DiagramBounds,
   type DiagramDocument,
-  type DiagramLabel,
   type NativeDiagramPart,
   type PointShapeRecord,
   type ShapeCanvasRecord,
 } from "@squillpad/core-model";
-import { NativeLabelGraphic, NativePathGraphic } from "../native-shape-rendering";
+import {
+  NativeLabelGraphic,
+  NativePathGraphic,
+  themedDiagramShape,
+} from "../native-shape-rendering";
 
 const origin = { x: 0, y: 0 };
 
@@ -23,61 +26,47 @@ function nativeRecord(part: NativeDiagramPart, key: string): ShapeCanvasRecord {
   return { kind: "shape", id: key, z: 0, ...part };
 }
 
-/** Reverse perceptual lightness while preserving hue and chroma. */
-function previewColor(color: string): string {
-  return `light-dark(${color}, oklch(from ${color} clamp(0.24, calc(1.12 - l * 0.88), 0.94) c h))`;
-}
-
 /** The editor draws the same native parts the notebook stores and exports. */
 function NativePart({ record }: { readonly record: ShapeCanvasRecord }) {
-  const geometry = record.geometry;
+  const themed = themedDiagramShape(record);
+  const { geometry } = themed;
   if (geometry.kind === "label") {
     const { width, height } = elementBounds(record);
     return (
       <g pointerEvents="none">
         <NativeLabelGraphic
-          element={{
-            ...record,
-            geometry: {
-              ...geometry,
-              text: { ...geometry.text, color: previewColor(geometry.text.color) },
-            },
-          }}
+          element={{ ...themed, geometry }}
           origin={{ x: 0, y: 0, width, height }}
         />
       </g>
     );
   }
-  const style = record.style;
+  return <NativePathGraphic element={themed as PointShapeRecord} origin={origin} />;
+}
+
+/** An invisible wider outline that makes thin lines and unfilled icons easy to click. */
+function HitPath({
+  record,
+  fill,
+}: {
+  readonly record: ShapeCanvasRecord;
+  readonly fill: "none" | "transparent";
+}) {
   return (
-    <NativePathGraphic
-      element={
-        {
-          ...record,
-          style: {
-            ...style,
-            strokeColor: previewColor(style.strokeColor),
-            fillColor: style.fillColor === null ? null : previewColor(style.fillColor),
-          },
-        } as PointShapeRecord
-      }
-      origin={origin}
+    <path
+      d={pointShapeSvgPath(record as PointShapeRecord, origin)}
+      fill={fill}
+      stroke="transparent"
+      strokeWidth={10}
+      vectorEffect="non-scaling-stroke"
     />
   );
 }
 
-function exteriorBounds(
-  bounds: DiagramBounds,
-  label: DiagramLabel,
-  slot: "above" | "below",
-): DiagramBounds {
-  const height = Math.max(
-    label.fontSize * 1.5 * label.source.split("\n").length + 2 * label.padding,
-    24,
-  );
-  return slot === "above"
-    ? { ...bounds, top: bounds.top - height, bottom: bounds.top }
-    : { ...bounds, top: bounds.bottom, bottom: bounds.bottom + height };
+/** The drawn frame, so selection matches the label at any diagram scale. */
+function frameBounds(record: ShapeCanvasRecord): DiagramBounds {
+  const { x, y, width, height } = elementBounds(record);
+  return { left: x, top: y, right: x + width, bottom: y + height };
 }
 
 export function diagramDrawing(document: DiagramDocument, scope: string | null = null) {
@@ -115,12 +104,17 @@ export function diagramDrawing(document: DiagramDocument, scope: string | null =
               fill="transparent"
             />
           )}
+          {geometry.kind === "path" && (
+            <HitPath record={record} fill={geometry.closed ? "transparent" : "none"} />
+          )}
           <NativePart record={record} />
         </g>
       );
     } else if (part.kind === "label") {
-      bounds = resolver.bounds(part.item.id, part.transform);
-      if (part.slot !== "inside") bounds = exteriorBounds(bounds, part.label, part.slot);
+      bounds =
+        part.slot === "inside"
+          ? resolver.bounds(part.item.id, part.transform)
+          : frameBounds(record);
       const frame = elementBounds(record);
       drawing = (
         <>
@@ -146,24 +140,12 @@ export function diagramDrawing(document: DiagramDocument, scope: string | null =
       ]);
       drawing = (
         <>
-          <path
-            d={pointShapeSvgPath(record as PointShapeRecord, origin)}
-            fill="none"
-            stroke="transparent"
-            strokeWidth={10}
-            vectorEffect="non-scaling-stroke"
-          />
+          <HitPath record={record} fill="none" />
           <NativePart record={record} />
         </>
       );
     } else {
-      const frame = elementBounds(record);
-      bounds = {
-        left: frame.x,
-        top: frame.y,
-        right: frame.x + frame.width,
-        bottom: frame.y + frame.height,
-      };
+      bounds = frameBounds(record);
       drawing = <NativePart record={record} />;
     }
     visual.push(bounds);
