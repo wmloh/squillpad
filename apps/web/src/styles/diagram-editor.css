@@ -303,3 +303,92 @@
     animation-duration: 1ms;
   }
 }
+
+.diagram-editor-dialog .diagram-inspector {
+  flex-basis: 19rem;
+  scrollbar-gutter: stable;
+}
+.diagram-properties fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+  font-size: var(--type-label-size);
+}
+.diagram-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.diagram-properties :is(input, textarea) {
+  display: block;
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.4rem;
+  width: 100%;
+  min-height: 2rem;
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-surface);
+  color: var(--app-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-properties textarea {
+  resize: vertical;
+  min-height: 4rem;
+}
+.diagram-properties textarea:focus-visible {
+  outline: 2px solid var(--app-accent);
+}
+.diagram-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+.diagram-actions button {
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.diagram-editor-surface:is([data-tool="polygon"], [data-tool="polyline"]) {
+  cursor: crosshair;
+}
+.diagram-handles > *,
+.diagram-sketch,
+.diagram-port,
+.diagram-guide {
+  stroke: #22684d;
+  stroke-width: 1.5;
+  fill: white;
+  vector-effect: non-scaling-stroke;
+}
+.diagram-sketch,
+.diagram-guide,
+.diagram-port {
+  fill: none;
+  pointer-events: none;
+}
+.diagram-guide {
+  stroke: #ad4283;
+  stroke-dasharray: 5 3;
+}
+.diagram-handles circle {
+  cursor: grab;
+}
+.diagram-handles rect {
+  cursor: nwse-resize;
+}
+.diagram-port {
+  stroke: #3161ac;
+  fill: white;
+}
+
+.diagram-editor-surface [data-label-overflow] {
+  outline: 1px dashed #b95025;
+}
+.diagram-stage:has([data-label-overflow]) .diagram-stage-status::after {
+  content: " · Label overflow — increase the space or reduce the font size";
+  color: var(--app-text);
+}

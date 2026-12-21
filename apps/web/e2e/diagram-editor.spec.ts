@@ -194,3 +194,144 @@ test("FHD: Insert and Apply retain drafts on rejection and clear them on accepta
     "true",
   );
 });
+
+test("FHD: drag modules, mix grid and free placement, transform and edit nested groups", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const surface = editor.locator(".diagram-editor-surface");
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const field = (name: string) => editor.getByRole("spinbutton", { name, exact: true });
+  await button("Snap grid").click();
+  await button("Rectangle").dragTo(surface, { targetPosition: { x: 303, y: 244 } });
+  await expect(field("X")).toHaveValue("200");
+  await expect(surface).toHaveAttribute("data-tool", "select");
+  await button("Rectangle").click();
+  await surface.click({ position: { x: 513, y: 245 }, modifiers: ["Alt"] });
+  expect(Math.abs(Number(await field("X").inputValue()) - 413)).toBeLessThan(1);
+  await button("Snap grid").click();
+  expect(Math.abs(Number(await field("Y").inputValue()) - 145)).toBeLessThan(1);
+  const rect = (await surface.boundingBox())!;
+  await page.mouse.move(rect.x + 530, rect.y + 260);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 580, rect.y + 260);
+  await expect(surface.locator(".diagram-guide")).toHaveCount(1);
+  await page.mouse.up();
+  await expect(field("Y")).toHaveValue("140");
+  const resize = (await surface.locator('[data-handle="resize"]').boundingBox())!;
+  await page.mouse.move(resize.x + 6, resize.y + 6);
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(resize.x + 66, resize.y + 6, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(field("Height")).toHaveValue("90");
+  await page.keyboard.press("Control+z");
+  await expect(field("Height")).toHaveValue("60");
+  await button("To back").click();
+  await expect(editor.locator(".diagram-object-list button").first()).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button("To front").click();
+  await surface.focus();
+  await page.keyboard.press("Control+a");
+  await button("Group").click();
+  await button("Duplicate").click();
+  await surface.focus();
+  await page.keyboard.press("Control+a");
+  await button("Group").click();
+  await button("Mirror X").click();
+  await button("Enter group").click();
+  await editor.locator(".diagram-object-list button").first().click();
+  await button("Enter group").click();
+  await editor.locator(".diagram-object-list button").first().click();
+  await field("Width").fill("180");
+  await field("Width").press("Enter");
+  await expect(field("Width")).toHaveValue("180");
+  await field("Scale by %").fill("150");
+  await field("Scale by %").press("Enter");
+  await expect(field("Width")).toHaveValue("270");
+  await button("Add port").click();
+  await editor.getByLabel("Port name").fill("Residual");
+  await editor.getByLabel("Port name").press("Enter");
+  await expect(button("Residual")).toBeVisible();
+  await button("Exit group").click();
+  await button("Exit group").click();
+  await expect(button("Exit group")).toHaveCount(0);
+  await button("Ungroup").click();
+  await button("Top").click();
+  await page.screenshot({ path: testInfo.outputPath("layout.png") });
+  await closeDirty(page, "Discard draft");
+});
+
+test("QHD: edit matrix dimensions, apply masks and author labeled free geometry", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  const editor = await openEditor(page);
+  const surface = editor.locator(".diagram-editor-surface");
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  await addModule(page, "Matrix");
+  await editor.getByLabel("Rows", { exact: true }).fill("5");
+  await editor.getByLabel("Rows", { exact: true }).press("Enter");
+  await expect(surface.locator("[data-diagram-item] rect")).toHaveCount(20);
+  await editor.getByLabel("Row axis").fill("Query");
+  await editor.getByLabel("Row axis").press("Enter");
+  await expect(surface.getByText("Query")).toBeVisible();
+  await editor.getByRole("combobox", { name: "Mask pattern" }).click();
+  await editor.getByRole("option", { name: "Diagonal" }).click();
+  await button("Fill mask").click();
+  const cells = surface.locator("[data-diagram-item] rect");
+  expect(await cells.nth(0).getAttribute("fill")).not.toEqual(
+    await cells.nth(1).getAttribute("fill"),
+  );
+  await page.screenshot({ path: testInfo.outputPath("matrix.png") });
+  for (const tool of ["Polyline", "Polygon"]) {
+    await button(tool).click();
+    for (const [x, y] of [
+      [200, 200],
+      [380, 300],
+      [240, 400],
+    ] as const)
+      await surface.click({ position: { x, y } });
+    await page.keyboard.press("Enter");
+    await expect(surface.locator('[data-handle^="vertex"]')).toHaveCount(3);
+  }
+  await button("Dashed").click();
+  await editor.getByLabel("Stroke width").fill("3");
+  await editor.getByLabel("Stroke width").press("Enter");
+  await expect(surface.locator("polygon")).toHaveAttribute("stroke-width", "3");
+  await expect(surface.locator("polygon")).toHaveAttribute("stroke-dasharray", "6 4");
+  const text = editor.getByLabel("Label text");
+  await text.fill("Q");
+  await text.press("Control+Enter");
+  const inside = (await surface.getByText("Q", { exact: true }).boundingBox())!;
+  expect(inside.width).toBeLessThan(150);
+  await editor.getByRole("combobox", { name: "Position" }).click();
+  await editor.getByRole("option", { name: "Above" }).click();
+  await text.fill("Query projection");
+  await text.press("Control+Enter");
+  const above = (await surface.getByText("Query projection").boundingBox())!;
+  const rotate = (await surface.locator('[data-handle="rotate"]').boundingBox())!;
+  expect(rotate.y + rotate.height).toBeLessThan(above.y);
+  await surface.click({ position: { x: 50, y: 50 } });
+  await page.mouse.click(above.x + above.width / 2, above.y + above.height / 2);
+  await expect(surface.locator('[data-handle^="vertex"]')).toHaveCount(3);
+  await button("Add text").click();
+  await surface.click({ position: { x: 500, y: 500 } });
+  const label = editor.getByLabel("Label text");
+  await label.fill("Attention $QK$");
+  await label.press("Control+Enter");
+  await expect(surface.locator(".katex")).toHaveCount(1);
+  await button("Rotate text").click();
+  await editor.getByLabel("Angle °").fill("45");
+  await editor.getByLabel("Angle °").press("Enter");
+  await expect(surface.locator('g[transform*="rotate(45"]')).toHaveCount(1);
+  await closeDirty(page, "Discard draft");
+});

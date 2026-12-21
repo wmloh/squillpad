@@ -113,10 +113,12 @@ export function DiagramEditor({
     void save().catch(() => undefined);
   }
 
-  function command(command: DiagramCommand): boolean {
+  function command(command: DiagramCommand | DiagramCommand[]): boolean {
     if (!loaded || readOnly || operationInProgress.current || committed) return false;
     try {
-      update(commitDiagramCommands(historyRef.current, [command]));
+      update(
+        commitDiagramCommands(historyRef.current, Array.isArray(command) ? command : [command]),
+      );
       return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Diagram change failed.");

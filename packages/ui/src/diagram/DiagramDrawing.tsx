@@ -1,6 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   createDiagramAnchorResolver,
+  labelLayoutBounds,
+  transformDiagramPoint,
+  type CanonicalPoint,
+  type DiagramTransform,
   diagramPointBounds,
   diagramSegmentPoints,
   pathMarkerOutlines,
@@ -135,17 +139,63 @@ function exteriorBounds(
     : { ...bounds, top: bounds.bottom, bottom: bounds.bottom + height };
 }
 
-export function diagramDrawing(document: DiagramDocument) {
+// Measure in the label's axes so a reflected shape never reflects its glyphs.
+function interior(
+  node: DiagramNode,
+  transform: DiagramTransform,
+  bounds: DiagramBounds,
+  label: DiagramLabel,
+) {
+  const g = node.geometry;
+  const width = bounds.right - bounds.left,
+    height = bounds.bottom - bounds.top;
+  if (!width || !height) return bounds;
+  let points: readonly CanonicalPoint[];
+  if (g.kind === "polygon") points = g.points;
+  else if (g.kind === "ellipse")
+    points = Array.from({ length: 32 }, (_, i) => [
+      ((1 + Math.cos((i * Math.PI) / 16)) * g.width) / 2,
+      ((1 + Math.sin((i * Math.PI) / 16)) * g.height) / 2,
+    ]);
+  else if (g.kind === "rectangle" && (transform[1] || transform[2]))
+    points = [
+      [0, 0],
+      [g.width, 0],
+      [g.width, g.height],
+      [0, g.height],
+    ];
+  else return bounds;
+  const region = points.map((p) => {
+    const [x, y] = transformDiagramPoint(transform, p);
+    return [(x - bounds.left) / width, (y - bounds.top) / height] as const;
+  });
+  const layout = labelLayoutBounds({
+    kind: "label",
+    width,
+    height,
+    region,
+    text: { ...label, padding: node.style.strokeWidth / 2 },
+  });
+  const left = bounds.left + layout.x,
+    top = bounds.top + layout.y;
+  return { left, top, right: left + layout.width, bottom: top + layout.height };
+}
+
+export function diagramDrawing(document: DiagramDocument, scope: string | null = null) {
   const resolver = createDiagramAnchorResolver(document);
   const parents = new Map(document.items.map((item) => [item.id, item.parentId]));
   const rootOf = (id: string): string => {
     let root = id;
-    while (parents.get(root) != null) root = parents.get(root)!;
+    while (parents.get(root) != null && parents.get(root) !== scope) root = parents.get(root)!;
     return root;
   };
+  const visual: DiagramBounds[] = [];
+  const selectionBounds = new Map<string, DiagramBounds>();
   const boundsByRoot = new Map<string, DiagramBounds>();
+  const partRoots: string[] = [];
   const parts = planDiagramProjection(document).map((part) => {
     const id = rootOf(part.item.id);
+    partRoots.push(id);
     let bounds: DiagramBounds;
     let drawing;
     if (part.kind === "geometry") {
@@ -158,7 +208,40 @@ export function diagramDrawing(document: DiagramDocument) {
     } else if (part.kind === "label") {
       bounds = resolver.bounds(part.item.id, part.transform);
       if (part.slot !== "inside") bounds = exteriorBounds(bounds, part.label, part.slot);
-      drawing = <Label label={part.label} bounds={bounds} />;
+      const [a, b, c, d, e, f] = part.transform;
+      const rotate = part.label.rotateWithItem && part.slot === "inside";
+      const angle = rotate ? Math.atan2(b, a) : 0;
+      const cos = Math.cos(angle),
+        sin = Math.sin(angle);
+      const axes: DiagramTransform = rotate
+        ? [
+            a * cos + b * sin,
+            b * cos - a * sin,
+            c * cos + d * sin,
+            d * cos - c * sin,
+            e * cos + f * sin,
+            f * cos - e * sin,
+          ]
+        : part.transform;
+      const frame = rotate ? resolver.bounds(part.item.id, axes) : bounds;
+      const region =
+        part.slot === "inside" && part.item.kind === "node"
+          ? interior(part.item, axes, frame, part.label)
+          : frame;
+      drawing = (
+        <g transform={rotate ? `rotate(${(angle * 180) / Math.PI})` : undefined}>
+          {part.slot !== "inside" && (
+            <rect
+              x={frame.left}
+              y={frame.top}
+              width={frame.right - frame.left}
+              height={frame.bottom - frame.top}
+              fill="transparent"
+            />
+          )}
+          <Label label={part.label} bounds={region} />
+        </g>
+      );
     } else {
       const resolved = resolveDiagramConnector(document, part.item, resolver);
       if (part.kind === "connector") {
@@ -214,15 +297,38 @@ export function diagramDrawing(document: DiagramDocument) {
         drawing = <Label label={label} bounds={bounds} />;
       }
     }
-    const previous = boundsByRoot.get(id);
-    boundsByRoot.set(id, previous ? combineBounds([previous, bounds]) : bounds);
+    visual.push(bounds);
+    const selectable = parents.get(id) === scope;
+    if (selectable) {
+      const previous = selectionBounds.get(id);
+      selectionBounds.set(id, previous ? combineBounds([previous, bounds]) : bounds);
+    }
+    if (selectable && (part.kind === "geometry" || part.kind === "connector")) {
+      const previous = boundsByRoot.get(id);
+      boundsByRoot.set(id, previous ? combineBounds([previous, bounds]) : bounds);
+    }
     return (
-      <g key={part.partKey} data-diagram-item={id}>
+      <g
+        key={part.partKey}
+        data-diagram-item={selectable ? id : undefined}
+        opacity={selectable ? 1 : 0.32}
+        pointerEvents={selectable ? undefined : "none"}
+      >
         {drawing}
       </g>
     );
   });
-  return { parts, boundsByRoot, bounds: combineBounds([...boundsByRoot.values()]) };
+  for (const item of document.items)
+    if (item.parentId === scope && !boundsByRoot.has(item.id))
+      boundsByRoot.set(item.id, resolver.bounds(item.id, resolver.transforms.get(item.id)));
+  return {
+    parts,
+    partRoots,
+    selectionBounds,
+    boundsByRoot,
+    resolver,
+    bounds: combineBounds(visual),
+  };
 }
 
 function combineBounds(bounds: readonly DiagramBounds[]): DiagramBounds {

@@ -1,4 +1,5 @@
 import {
+  cloneElement,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,12 +15,32 @@ import {
   searchDiagramCatalog,
   type CanonicalPoint,
   type DiagramCatalogEntry,
-  type DiagramCommand,
+  diagramCatalogEntry,
+  diagramTranslation,
+  diagramShapeStyle,
+  DIAGRAM_IDENTITY,
+  invertDiagramTransform,
+  composeDiagramTransforms,
+  transformDiagramPoint,
+  diagramChildren,
+  type DiagramBounds,
+  type DiagramItem,
   type DiagramDocument,
 } from "@squillpad/core-model";
 import { randomId } from "../random-id";
 import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
 
+import { DiagramInspector } from "./DiagramInspector";
+import { snap, union, type Commit, type Guide } from "./diagram-layout";
+import {
+  Handles,
+  previewDrag,
+  polyGeometry,
+  vertices,
+  type Drag,
+  type Preview,
+} from "./DiagramGestures";
+type Tool = "pan" | "select" | "polygon" | "polyline";
 interface Camera {
   x: number;
   y: number;
@@ -61,7 +82,7 @@ interface Props {
   readonly disabled: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
-  readonly commit: (command: DiagramCommand) => boolean;
+  readonly commit: Commit;
   readonly travel: (redo: boolean) => void;
 }
 
@@ -69,7 +90,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   const [query, setQuery] = useState("");
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [tool, setTool] = useState<"select" | "pan">("select");
+  const [tool, setTool] = useState<Tool>("select");
   const [pending, setPending] = useState<DiagramCatalogEntry>();
   const [selection, setSelection] = useState<readonly string[]>([]);
   const [camera, setCamera] = useState(initialCamera);
@@ -81,10 +102,34 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   const panRef = useRef<{ pointerId: number; x: number; y: number; camera: Camera } | undefined>(
     undefined,
   );
-  const drawing = useMemo(() => diagramDrawing(document), [document]);
+  const [groupId, setGroup] = useState<string | null>(null);
+  const group = document.items.find((i) => i.id === groupId && i.kind === "group");
+  const scope = group?.id ?? null;
+  const drawing = useMemo(() => diagramDrawing(document, scope), [document, scope]);
+  const [snapping, setSnapping] = useState({ grid: false, align: true, ports: true });
+  const [points, setPoints] = useState<CanonicalPoint[]>([]);
+  const [hover, setHover] = useState<{ point: CanonicalPoint; guide: Guide }>();
+  const [preview, setPreview] = useState<Preview>();
+  const dragRef = useRef<Drag | undefined>(undefined);
+  const libraryDrag = useRef<DiagramCatalogEntry | undefined>(undefined);
+  const draft = useMemo(
+    () => (pending ? diagramDrawing(presetPreview(pending)) : undefined),
+    [pending],
+  );
+  const drawingPath = tool === "polygon" || tool === "polyline";
+  const minimum = tool === "polygon" ? 3 : 2;
+  useLayoutEffect(() => {
+    if (groupId && !group) setGroup(null);
+    dragRef.current = undefined;
+    setPreview(undefined);
+  }, [document, groupId, group]);
+
   const entries = useMemo(() => searchDiagramCatalog(query), [query]);
-  const roots = document.items.filter((item) => item.parentId === null);
-  const selected = roots.filter((item) => selection.includes(item.id));
+  const roots = useMemo(() => diagramChildren(document, scope), [document, scope]);
+  const selected = useMemo(() => {
+    const ids = new Set(selection);
+    return roots.filter((item) => ids.has(item.id));
+  }, [roots, selection]);
   const selectedIds = selected.map((item) => item.id);
 
   useLayoutEffect(() => {
@@ -163,25 +208,127 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
     });
   }
 
+  const box = selected.length
+    ? union(selectedIds.map((id) => drawing.boundsByRoot.get(id)!))
+    : undefined;
+  const selectionBox = box
+    ? union(
+        selectedIds.map((id) => drawing.selectionBounds.get(id) ?? drawing.boundsByRoot.get(id)!),
+      )
+    : undefined;
+  const single = selected.length === 1 ? selected[0] : undefined;
+  const node = single?.kind === "node" ? single : undefined;
+  const world = drawing.resolver.transforms;
+  const inverse = scope ? invertDiagramTransform(world.get(scope)!) : DIAGRAM_IDENTITY;
+  const guide = preview?.guide ?? hover?.guide;
+  const portsOf = (items: readonly DiagramItem[], source = drawing) =>
+    items.flatMap((i) =>
+      i.kind === "connector"
+        ? []
+        : i.ports.map((port) => source.resolver.resolvePort(i.id, port.id).point),
+    );
+  const activePorts = portsOf(selected);
+  function snapped(
+    point: CanonicalPoint,
+    bypass: boolean,
+    exclude: string[] = [],
+    bounds?: DiagramBounds,
+    ports: CanonicalPoint[] = [],
+  ) {
+    if (bypass) return { point, guide: {} };
+    const excluded = new Set(exclude);
+    const targets = roots.filter((i) => !excluded.has(i.id));
+    return snap(
+      point,
+      snapping,
+      camera.zoom,
+      targets.map((i) => drawing.boundsByRoot.get(i.id)!),
+      snapping.ports ? portsOf(targets) : [],
+      bounds,
+      ports,
+    );
+  }
+  function placement(entry: DiagramCatalogEntry, point: CanonicalPoint, bypass: boolean) {
+    const source = entry === pending && draft ? draft : diagramDrawing(presetPreview(entry));
+    const items = diagramChildren(presetPreview(entry), null);
+    return snapped(
+      point,
+      bypass,
+      [],
+      source.boundsByRoot.get(items[0]!.id),
+      portsOf(items, source),
+    );
+  }
+  function reset(next: Tool = "select") {
+    setTool(next);
+    setPending(undefined);
+    setHover(undefined);
+    setPoints([]);
+    dragRef.current = undefined;
+    setPreview(undefined);
+    libraryDrag.current = undefined;
+  }
+  function enter(id: string | null) {
+    reset();
+    setGroup(id);
+    setSelection([]);
+    surfaceRef.current?.focus();
+  }
+  function exit() {
+    if (group) {
+      enter(group.parentId);
+      setSelection([group.id]);
+    }
+  }
   function choose(entry: DiagramCatalogEntry) {
-    setTool("select");
+    reset();
     setPending(entry);
     surfaceRef.current?.focus();
   }
-
-  function place(point: CanonicalPoint) {
-    if (disabled || !pending) return;
-    const fragment = instantiateDiagramPreset(pending, {
-      newId: () => randomId(),
-      palette: DIAGRAM_LIGHT_PALETTE,
-      transform: [1, 0, 0, 1, point[0], point[1]],
+  function place(point: CanonicalPoint, bypass = false, entry = pending) {
+    if (disabled || !entry) return;
+    const at = placement(entry, point, bypass).point;
+    const fragment = instantiateDiagramPreset(entry, {
+      newId: randomId,
+      parentId: scope,
+      transform: composeDiagramTransforms(inverse, diagramTranslation(...at)),
     });
     if (commit({ kind: "insert", items: fragment.items })) {
       setSelection([fragment.rootId]);
-      setPending(undefined);
+      reset();
+      surfaceRef.current?.focus();
     }
   }
-
+  function finishPath() {
+    if (disabled || points.length < minimum) return;
+    const id = randomId(),
+      closed = tool === "polygon";
+    const origin = points[0]!;
+    const local = points.map(([x, y]): CanonicalPoint => [x - origin[0], y - origin[1]]);
+    if (
+      commit({
+        kind: "insert",
+        items: [
+          {
+            kind: "node",
+            id,
+            parentId: scope,
+            transform: composeDiagramTransforms(inverse, diagramTranslation(...origin)),
+            ports: [],
+            labels: {},
+            geometry: polyGeometry(local, closed),
+            style: diagramShapeStyle(
+              DIAGRAM_LIGHT_PALETTE,
+              closed ? DIAGRAM_LIGHT_PALETTE.fill : null,
+            ),
+          },
+        ],
+      })
+    ) {
+      setSelection([id]);
+      reset();
+    }
+  }
   function select(id: string, extend: boolean) {
     setSelection((current) =>
       extend
@@ -198,47 +345,115 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   }
 
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
-    if (event.button !== 0 && event.button !== 1) return;
+    if (!event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
     event.preventDefault();
     event.currentTarget.focus();
+    const target = event.target as Element;
+    const id = target.closest<SVGGElement>("[data-diagram-item]")?.dataset.diagramItem;
+    const handle = target.getAttribute("data-handle");
+    const point = worldAt(event.clientX, event.clientY);
     if (
       tool === "pan" ||
       event.button === 1 ||
-      (event.pointerType === "touch" &&
-        !pending &&
-        !(event.target as Element).closest("[data-diagram-item]"))
+      (event.pointerType === "touch" && !pending && !drawingPath && !id && !handle)
     ) {
       panRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, camera };
       event.currentTarget.setPointerCapture(event.pointerId);
       setPanning(true);
       return;
     }
-    if (pending && !disabled) {
-      place(worldAt(event.clientX, event.clientY));
+    if (pending) {
+      place(point, event.altKey);
       return;
     }
-    const id = (event.target as Element).closest<SVGGElement>("[data-diagram-item]")?.dataset
-      .diagramItem;
-    if (id) select(id, event.shiftKey || event.ctrlKey || event.metaKey);
-    else setSelection([]);
+    if (drawingPath && !disabled) {
+      const next = snapped(point, event.altKey);
+      const last = points.at(-1);
+      if (last && Math.hypot(next.point[0] - last[0], next.point[1] - last[1]) * camera.zoom < 3) {
+        finishPath();
+        return;
+      }
+      if (
+        tool === "polygon" &&
+        points.length >= 3 &&
+        Math.hypot(next.point[0] - points[0]![0], next.point[1] - points[0]![1]) * camera.zoom < 7
+      ) {
+        finishPath();
+        return;
+      }
+      setPoints([...points, next.point]);
+      setHover(next);
+      return;
+    }
+    const extend = event.shiftKey || event.ctrlKey || event.metaKey;
+    if (id && extend) {
+      select(id, true);
+      return;
+    }
+    const ids = handle || (id && selectedIds.includes(id)) ? selectedIds : id ? [id] : [];
+    setSelection(ids);
+    if (disabled) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      start: point,
+      ids,
+      handle: handle ?? (id ? "move" : "marquee"),
+      box: union(ids.map((id) => drawing.boundsByRoot.get(id)!)),
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
   }
-
+  function motion(event: PointerEvent<SVGSVGElement>, drag: Drag) {
+    const point = worldAt(event.clientX, event.clientY);
+    if (Math.hypot(point[0] - drag.start[0], point[1] - drag.start[1]) * camera.zoom < 2) return;
+    return previewDrag(
+      drag,
+      point,
+      event.shiftKey,
+      (p, b) => snapped(p, event.altKey, drag.ids, b, b ? activePorts : []),
+      node,
+      node ? world.get(node.id) : undefined,
+    );
+  }
   function pointerMove(event: PointerEvent<SVGSVGElement>) {
     const pan = panRef.current;
-    if (pan?.pointerId !== event.pointerId) return;
-    setCamera({
-      ...pan.camera,
-      x: pan.camera.x - (event.clientX - pan.x) / pan.camera.zoom,
-      y: pan.camera.y - (event.clientY - pan.y) / pan.camera.zoom,
-    });
+    if (pan?.pointerId === event.pointerId) {
+      setCamera({
+        ...pan.camera,
+        x: pan.camera.x - (event.clientX - pan.x) / pan.camera.zoom,
+        y: pan.camera.y - (event.clientY - pan.y) / pan.camera.zoom,
+      });
+      return;
+    }
+    const drag = dragRef.current;
+    if (drag?.pointerId === event.pointerId) setPreview(motion(event, drag));
+    else if (pending || drawingPath) {
+      const point = worldAt(event.clientX, event.clientY);
+      setHover(pending ? placement(pending, point, event.altKey) : snapped(point, event.altKey));
+    }
   }
-
   function endPan(event: PointerEvent<SVGSVGElement>) {
-    if (panRef.current?.pointerId !== event.pointerId) return;
-    panRef.current = undefined;
-    setPanning(false);
+    if (panRef.current?.pointerId === event.pointerId) {
+      panRef.current = undefined;
+      setPanning(false);
+    }
+    const drag = dragRef.current;
+    if (drag?.pointerId !== event.pointerId) return;
+    dragRef.current = undefined;
+    setPreview(undefined);
+    if (event.type !== "pointerup" || disabled) return;
+    const result = motion(event, drag);
+    if (result?.command) commit(result.command);
+    const m = result?.marquee;
+    if (m)
+      setSelection(
+        roots
+          .filter((i) => {
+            const b = drawing.boundsByRoot.get(i.id)!;
+            return b.left >= m.left && b.right <= m.right && b.top >= m.top && b.bottom <= m.bottom;
+          })
+          .map((i) => i.id),
+      );
   }
-
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     const target = event.target as Element;
     if (
@@ -248,10 +463,28 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       return;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (key === "escape" && pending) {
+    if (event.defaultPrevented) return;
+    if (key === "escape" && (pending || drawingPath || dragRef.current || group)) {
       event.preventDefault();
       event.stopPropagation();
-      setPending(undefined);
+      if (pending || drawingPath || dragRef.current) reset();
+      else exit();
+      return;
+    }
+    if (drawingPath && key === "enter" && target === surfaceRef.current) {
+      event.preventDefault();
+      finishPath();
+      return;
+    }
+    if (drawingPath && (key === "backspace" || key === "delete" || (mod && key === "z"))) {
+      event.preventDefault();
+      setPoints(points.slice(0, -1));
+      return;
+    }
+    if (key === "enter" && target === surfaceRef.current && single?.kind === "group" && !pending) {
+      enter(single.id);
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
     if (mod && key === "z") {
@@ -263,19 +496,17 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       setLibraryOpen(true);
       requestAnimationFrame(() => searchRef.current?.focus());
     } else if (key === "v" && !mod) {
-      setTool("select");
-      setPending(undefined);
+      reset();
     } else if (key === "h" && !mod) {
-      setTool("pan");
-      setPending(undefined);
+      reset("pan");
     } else if (key === "+" || key === "=") zoomBy(1.2);
     else if (key === "-") zoomBy(1 / 1.2);
     else if (key === "0") fit();
     else if (key === "enter" && target === surfaceRef.current && pending)
-      place([
-        camera.x + size.width / (2 * camera.zoom),
-        camera.y + size.height / (2 * camera.zoom),
-      ]);
+      place(
+        [camera.x + size.width / (2 * camera.zoom), camera.y + size.height / (2 * camera.zoom)],
+        event.altKey,
+      );
     else if (key === "delete" || key === "backspace") remove();
     else if (
       target === surfaceRef.current &&
@@ -322,8 +553,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
             aria-pressed={tool === "select"}
             title="Select (V)"
             onClick={() => {
-              setTool("select");
-              setPending(undefined);
+              reset();
             }}
           >
             Select
@@ -333,12 +563,37 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
             aria-pressed={tool === "pan"}
             title="Pan (H)"
             onClick={() => {
-              setTool("pan");
-              setPending(undefined);
+              reset("pan");
             }}
           >
             Pan
           </button>
+          {(["polygon", "polyline"] as const).map((t) => (
+            <button
+              key={t}
+              disabled={disabled}
+              aria-pressed={tool === t}
+              onClick={() => {
+                reset(t);
+                surfaceRef.current?.focus();
+              }}
+            >
+              {t === "polygon" ? "Polygon" : "Polyline"}
+            </button>
+          ))}
+          <button
+            disabled={disabled}
+            aria-pressed={pending?.id === "text"}
+            onClick={() => choose(diagramCatalogEntry("text")!)}
+          >
+            Add text
+          </button>
+          {drawingPath && (
+            <button disabled={disabled || points.length < minimum} onClick={finishPath}>
+              Finish
+            </button>
+          )}
+          {group && <button onClick={exit}>Exit group</button>}
           <button type="button" disabled={disabled || !selectedIds.length} onClick={remove}>
             Delete
           </button>
@@ -360,6 +615,18 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
           >
             Redo
           </button>
+        </div>
+        <div className="diagram-tool-group">
+          {(["grid", "align", "ports"] as const).map((key) => (
+            <button
+              key={key}
+              aria-pressed={snapping[key]}
+              title="Hold Alt to bypass snapping"
+              onClick={() => setSnapping({ ...snapping, [key]: !snapping[key] })}
+            >
+              {key === "grid" ? "Snap grid" : key === "align" ? "Snap edges" : "Snap ports"}
+            </button>
+          ))}
         </div>
         <div className="diagram-tool-group diagram-zoom-tools">
           <button type="button" aria-pressed={grid} onClick={() => setGrid(!grid)}>
@@ -411,7 +678,62 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                             aria-pressed={pending?.id === entry.id}
                             aria-label={entry.name}
                             title={entry.description}
-                            onClick={() => choose(entry)}
+                            onClick={(event) => {
+                              // Pointer capture also sends the synthetic click after a drop to this button.
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              if (
+                                event.detail === 0 ||
+                                (event.clientX >= rect.left &&
+                                  event.clientX <= rect.right &&
+                                  event.clientY >= rect.top &&
+                                  event.clientY <= rect.bottom)
+                              )
+                                choose(entry);
+                            }}
+                            onPointerDown={(event) => {
+                              if (event.button === 0 && event.isPrimary) {
+                                libraryDrag.current = entry;
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                              }
+                            }}
+                            onPointerMove={(event) => {
+                              if (libraryDrag.current !== entry) return;
+                              const rect = surfaceRef.current!.getBoundingClientRect();
+                              if (
+                                event.clientX < rect.left ||
+                                event.clientX > rect.right ||
+                                event.clientY < rect.top ||
+                                event.clientY > rect.bottom
+                              ) {
+                                setHover(undefined);
+                                return;
+                              }
+                              setPending(entry);
+                              setTool("select");
+                              setPoints([]);
+                              setHover(
+                                placement(
+                                  entry,
+                                  worldAt(event.clientX, event.clientY),
+                                  event.altKey,
+                                ),
+                              );
+                            }}
+                            onPointerUp={(event) => {
+                              if (libraryDrag.current !== entry) return;
+                              libraryDrag.current = undefined;
+                              const rect = surfaceRef.current!.getBoundingClientRect();
+                              if (
+                                event.clientX >= rect.left &&
+                                event.clientX <= rect.right &&
+                                event.clientY >= rect.top &&
+                                event.clientY <= rect.bottom
+                              ) {
+                                event.currentTarget.releasePointerCapture(event.pointerId);
+                                place(worldAt(event.clientX, event.clientY), event.altKey, entry);
+                              } else if (pending === entry) reset();
+                            }}
+                            onPointerCancel={() => reset()}
                           >
                             <DiagramPreview document={presetPreview(entry)} />
                             <span>{entry.name}</span>
@@ -436,6 +758,18 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
             data-tool={pending ? "place" : tool}
             data-panning={panning}
             viewBox={`${camera.x} ${camera.y} ${size.width / camera.zoom} ${size.height / camera.zoom}`}
+            onPointerLeave={() => setHover(undefined)}
+            onDoubleClick={(event) => {
+              const id = event.currentTarget.ownerDocument
+                .elementFromPoint(event.clientX, event.clientY)
+                ?.closest<SVGGElement>("[data-diagram-item]")?.dataset.diagramItem;
+              if (
+                tool === "select" &&
+                !pending &&
+                roots.some((i) => i.id === id && i.kind === "group")
+              )
+                enter(id!);
+            }}
             onPointerDown={pointerDown}
             onPointerMove={pointerMove}
             onPointerUp={endPan}
@@ -461,29 +795,106 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                 fill="url(#diagram-editor-grid)"
               />
             )}
-            {drawing.parts}
-            {selectedIds.map((id) => {
-              const bounds = drawing.boundsByRoot.get(id);
-              return (
-                bounds && (
-                  <rect
-                    key={id}
-                    className="diagram-selection-outline"
-                    x={bounds.left - 4}
-                    y={bounds.top - 4}
-                    width={bounds.right - bounds.left + 8}
-                    height={bounds.bottom - bounds.top + 8}
-                    vectorEffect="non-scaling-stroke"
-                    pointerEvents="none"
-                  />
+            {preview?.delta
+              ? drawing.parts.map((part, index) =>
+                  selectedIds.includes(drawing.partRoots[index]!)
+                    ? cloneElement(part, { transform: `matrix(${preview.delta!.join(" ")})` })
+                    : part,
                 )
-              );
-            })}
+              : drawing.parts}
+            {hover && draft && (
+              <g
+                pointerEvents="none"
+                opacity="0.55"
+                transform={`translate(${hover.point.join(" ")})`}
+              >
+                {draft.parts}
+              </g>
+            )}
+            {drawingPath && (
+              <polyline
+                className="diagram-sketch"
+                points={[...points, ...(hover ? [hover.point] : [])]
+                  .map((p) => p.join(","))
+                  .join(" ")}
+              />
+            )}
+            {preview?.vertices && (
+              <polyline
+                className="diagram-sketch"
+                points={preview.vertices.map((p) => p.join(",")).join(" ")}
+              />
+            )}
+            {preview?.marquee && (
+              <rect
+                className="diagram-sketch"
+                x={preview.marquee.left}
+                y={preview.marquee.top}
+                width={preview.marquee.right - preview.marquee.left}
+                height={preview.marquee.bottom - preview.marquee.top}
+              />
+            )}
+            {guide?.x !== undefined && (
+              <line
+                className="diagram-guide"
+                x1={guide.x}
+                x2={guide.x}
+                y1={camera.y}
+                y2={camera.y + size.height / camera.zoom}
+              />
+            )}
+            {guide?.y !== undefined && (
+              <line
+                className="diagram-guide"
+                y1={guide.y}
+                y2={guide.y}
+                x1={camera.x}
+                x2={camera.x + size.width / camera.zoom}
+              />
+            )}
+            {tool === "select" && !pending && !disabled && box && !preview && (
+              <>
+                <Handles
+                  box={box}
+                  outline={selectionBox!}
+                  zoom={camera.zoom}
+                  points={
+                    node
+                      ? vertices(node).map((p) => transformDiagramPoint(world.get(node.id)!, p))
+                      : []
+                  }
+                />
+                {activePorts.map(([x, y], i) => (
+                  <circle key={i} cx={x} cy={y} r={3 / camera.zoom} className="diagram-port" />
+                ))}
+              </>
+            )}
+            <g transform={preview?.delta ? `matrix(${preview.delta.join(" ")})` : undefined}>
+              {selectedIds.map((id) => {
+                const bounds = drawing.selectionBounds.get(id) ?? drawing.boundsByRoot.get(id);
+                return (
+                  bounds && (
+                    <rect
+                      key={id}
+                      className="diagram-selection-outline"
+                      x={bounds.left - 4}
+                      y={bounds.top - 4}
+                      width={bounds.right - bounds.left + 8}
+                      height={bounds.bottom - bounds.top + 8}
+                      vectorEffect="non-scaling-stroke"
+                      pointerEvents="none"
+                    />
+                  )
+                );
+              })}
+            </g>
           </svg>
           <div className="diagram-stage-status" role="status">
-            {pending
-              ? `Place ${pending.name} — click the canvas or press Enter. Escape cancels.`
-              : `${selected.length ? `${selected.length} selected · ` : ""}${roots.length} ${roots.length === 1 ? "object" : "objects"} · ${tool === "pan" ? "Drag to pan" : "Select an object or choose a module"}`}
+            {drawingPath
+              ? "Click vertices · Enter or double-click to finish · Backspace removes a point · Escape cancels"
+              : pending
+                ? `Place ${pending.name} — click the canvas or press Enter. Escape cancels.`
+                : `${selected.length ? `${selected.length} selected · ` : ""}${roots.length} ${roots.length === 1 ? "object" : "objects"} · ${tool === "pan" ? "Drag to pan" : "Shift adds to selection or scales proportionally · Alt bypasses snaps"}`}
           </div>
         </div>
         {inspectorOpen && (
@@ -498,24 +909,17 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                     ? itemName(selected[0]!)
                     : `${selected.length} objects selected`}
                 </h4>
-                {selected.length === 1 &&
-                  (() => {
-                    const bounds = drawing.boundsByRoot.get(selected[0]!.id);
-                    return (
-                      bounds && (
-                        <dl>
-                          <dt>X</dt>
-                          <dd>{Math.round(bounds.left)}</dd>
-                          <dt>Y</dt>
-                          <dd>{Math.round(bounds.top)}</dd>
-                          <dt>Width</dt>
-                          <dd>{Math.round(bounds.right - bounds.left)}</dd>
-                          <dt>Height</dt>
-                          <dd>{Math.round(bounds.bottom - bounds.top)}</dd>
-                        </dl>
-                      )
-                    );
-                  })()}
+                <DiagramInspector
+                  key={selectedIds.join(",")}
+                  document={document}
+                  selected={selected}
+                  bounds={drawing.boundsByRoot}
+                  world={world}
+                  commit={commit}
+                  select={setSelection}
+                  enter={enter}
+                  disabled={disabled}
+                />
               </div>
             )}
             <h4>Objects</h4>

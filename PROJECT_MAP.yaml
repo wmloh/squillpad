@@ -113,7 +113,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Focused diagram editor, catalog previews, graph controls, local history and draft lifecycle
+      diagram/: Diagram workspace, catalog placement, snapping and layout gestures, module and matrix inspectors, local history and drafts
       SpatialCanvas.tsx: Canvas event adapters, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow

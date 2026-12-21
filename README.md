@@ -24,6 +24,25 @@ _Important note: SquillPad is a personal project. The code produced by this proj
 - Sections and pages with reordering, duplication, copy/paste, image handling, undo/redo, laser
   pointer, fullscreen and picture-in-picture views, and Markdown/SVG/PNG export.
 
+## Diagram drafts
+
+Open **Diagrams → New diagram** to work on a local draft. Drag a module from the library,
+or choose one and click the drawing surface. Enter places it at the center of the view.
+For polygons and polylines, click each vertex and press Enter to finish.
+
+Drag around objects or Shift-click to select several. Drag the square handle to stretch the
+selection, hold Shift to scale its text too, or use the circular handle to rotate. The arrow
+keys nudge a selection. Grid, edge and port snapping work independently. Hold Alt during
+placement or movement to bypass them.
+
+Use the inspector to align, distribute, group and style objects. Double-click a group to edit
+its contents and press Escape to leave it. Select a matrix to change its grid or apply a mask.
+Enter the group to edit individual cells. Moving cells out of the regular grid turns it into
+a free layout.
+
+Choose **Keep draft** when closing to resume in the same browser. Inserting drafts into
+notebook pages is currently unavailable.
+
 ## Install
 
 SquillPad is currently run from this repository; it does not include a separate desktop installer.
