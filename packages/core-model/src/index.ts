@@ -95,3 +95,4 @@ export type {
 
 export * from "./diagram-modules.js";
 export * from "./diagram-native.js";
+export * from "./diagram-fixtures.js";

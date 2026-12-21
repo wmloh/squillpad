@@ -1,6 +1,7 @@
 import type { CanonicalPoint } from "./canonical-format.js";
 import type {
   DiagramGeometry,
+  DiagramLabel,
   DiagramLabels,
   DiagramPathSegment,
   DiagramPort,
@@ -63,8 +64,14 @@ export function diagramEdgePorts(width: number, height: number, left = 0, top = 
   ];
 }
 
-function insideLabels(context: DiagramPresetContext, fontSize = context.fontSize): DiagramLabels {
-  return context.label ? { inside: diagramLabel(context.label, context.palette, fontSize) } : {};
+function insideLabels(
+  context: DiagramPresetContext,
+  fontSize = context.fontSize,
+  overrides: Partial<DiagramLabel> = {},
+): DiagramLabels {
+  return context.label
+    ? { inside: diagramLabel(context.label, context.palette, fontSize, overrides) }
+    : {};
 }
 
 interface ShapeDefinition {
@@ -83,6 +90,8 @@ interface ShapeDefinition {
   ) => DiagramGeometry;
   readonly parameters?: readonly DiagramPresetParameter[];
   readonly fontScale?: number;
+  /** Inset of the inside label region; defaults to a fraction of the font size. */
+  readonly labelPadding?: number;
   readonly dash?: readonly number[];
   readonly labelSlot?: "inside" | "above";
 }
@@ -107,7 +116,11 @@ function shape(definition: ShapeDefinition): DiagramCatalogEntry {
                 alignment: "left",
               }),
             }
-          : insideLabels(context, fontSize);
+          : insideLabels(
+              context,
+              fontSize,
+              definition.labelPadding === undefined ? {} : { padding: definition.labelPadding },
+            );
       return context.builder.node("shape", {
         geometry: definition.geometry(context.width, context.height, context.values),
         style: diagramShapeStyle(context.palette, definition.fill(context.palette), {
@@ -662,6 +675,8 @@ function operator(
     size: [32, 32],
     label: symbol,
     fontScale: 1.2,
+    // A single glyph needs no text inset to fit a small circle at its minimum size.
+    labelPadding: 1,
     fill: (palette) => palette.operator,
     geometry: (w, h) => ({ kind: "ellipse", width: w, height: h }),
   });

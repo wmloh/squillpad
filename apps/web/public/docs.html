@@ -611,6 +611,7 @@
           <li><a href="#kanban-boards">Kanban boards</a></li>
           <li><a href="#tags">Source and reference tags</a></li>
           <li><a href="#templates">Templates</a></li>
+          <li><a href="#diagrams">Diagrams</a></li>
           <li><a href="#focus-and-pip">Fullscreen and Picture in picture</a></li>
           <li><a href="#import-export">Bring things in and take things out</a></li>
           <li><a href="#saves-and-health">Saves and notebook health</a></li>
@@ -1772,6 +1773,97 @@
         <p class="note">
           Template previews leave images out. Older SquillPad versions cannot read GitHub snapshots
           that contain templates.
+        </p>
+      </section>
+
+      <section class="card" aria-labelledby="diagrams">
+        <h2 id="diagrams">Draw figures with the diagram editor</h2>
+        <p class="section-lead">
+          The diagram editor builds flowcharts and machine-learning architecture figures from
+          connected modules. A finished diagram sits on the page as one group of ordinary shapes
+          that still remembers its modules and connections, so you can reopen and change it later.
+        </p>
+        <ul>
+          <li>
+            <strong>Open the editor:</strong> choose <strong>Diagrams → New diagram…</strong> in the
+            canvas toolbar. To change a diagram already on the page, select it and choose
+            <strong>Diagrams → Edit diagram…</strong>.
+          </li>
+          <li>
+            <strong>Add modules:</strong> search the library on the left, then click a module and
+            click the drawing, press <kbd>Enter</kbd>, or drag it into place. Besides basic shapes
+            and flowchart symbols, the library has operators, ML blocks such as attention, encoder
+            and decoder layers, mixtures of experts and residual blocks, and data such as matrices,
+            attention masks and tensor stacks. Every part of a composite stays editable.
+          </li>
+          <li>
+            <strong>Arrange:</strong> <kbd>Shift</kbd> adds to the selection. The inspector on the
+            right sets position, size, angle and mirroring, and offers alignment, spacing, grouping
+            and stacking. Changing width or height reflows labels at their size, while
+            <strong>Scale by %</strong> scales labels too. Use <strong>Enter group</strong> to edit
+            inside a group. <strong>Snap grid</strong>, <strong>Snap edges</strong> and
+            <strong>Snap ports</strong> work independently; hold <kbd>Alt</kbd> to place freely.
+            Turning snapping on or off never moves what is already placed.
+          </li>
+          <li>
+            <strong>Connect:</strong> drag from a module's port, or use <strong>Connect</strong> and
+            click the start and end. An end can attach to a suggested port, anywhere on a module's
+            outline, or stay free. Select a connection to choose a straight, orthogonal or curved
+            route, drag its bends, set arrowheads and dashes, or add a label.
+            <strong>Suggest route</strong> proposes a path around modules that you can accept.
+          </li>
+          <li>
+            <strong>Split and branch:</strong> drop a module onto a connection to insert it there;
+            the path is highlighted first, and <kbd>Escape</kbd> cancels. Connecting to the middle
+            of a path makes a junction for fan-out or merging. Paths that only cross stay separate.
+          </li>
+          <li>
+            <strong>Text and math:</strong> select a module and type in <strong>Label text</strong>,
+            then press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. Labels can sit inside, above or below a
+            module, and use <code>$…$</code> or <code>$$…$$</code> for math. Text shrinks to fit;
+            if it still does not fit, the label is marked so you can enlarge the module or reduce
+            the text size.
+          </li>
+          <li>
+            <strong>Reuse a module:</strong> select a composition and choose
+            <strong>Save selection as module</strong>. Saved modules appear in the library for
+            everyone using the notebook. Each placed copy is independent, so changing or deleting the
+            saved module does not change diagrams that already use it.
+          </li>
+          <li>
+            <strong>Place it on the page:</strong> <strong>Insert</strong> shows a preview that you
+            place with a click or <kbd>Enter</kbd>; <kbd>Escape</kbd> cancels and keeps your work.
+            On a bounded page, an oversized diagram can be scaled to fit. When editing an existing
+            diagram, <strong>Apply</strong> updates it in place. Either is one undo step.
+          </li>
+          <li>
+            <strong>On the page:</strong> a diagram moves, copies, pastes, deletes and changes layer
+            as a single group, and copies keep everything needed to edit them, including on another
+            page. To change its contents, reopen the editor. <strong>Diagrams → Detach into
+            shapes</strong> turns it into ordinary, individually editable shapes.
+          </li>
+          <li>
+            <strong>Drafts:</strong> your work is saved as a private draft in this browser while you
+            edit. Closing with unsaved changes offers to keep or discard the draft, and reopening
+            the same diagram after a reload or crash recovers it.
+          </li>
+          <li>
+            <strong>Editing with others:</strong> while you edit a diagram, it is reserved for you.
+            Others can still view and copy it but cannot change it until you apply or close the
+            editor. If a tab closes or reloads with the editor open, its reservation ends by itself
+            within about 30 seconds; your draft is kept, and <em>Diagram reserved for editing</em>
+            appears when you can apply. If someone changed the diagram meanwhile, choose
+            <strong>Save as new draft</strong> to keep your version.
+          </li>
+          <li>
+            <strong>Export:</strong> the editor's <strong>Export</strong> menu downloads only the
+            diagram as SVG or PNG, with a white or transparent background and a choice of PNG
+            scale. Page exports include diagrams as drawn.
+          </li>
+        </ul>
+        <p class="note">
+          Diagram colors are fixed and do not follow the light or dark theme, so figures look the
+          same in exports.
         </p>
       </section>
 

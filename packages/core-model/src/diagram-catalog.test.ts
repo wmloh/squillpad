@@ -22,6 +22,9 @@ import {
   diagramPresetConnection,
   emptyDiagram,
   instantiateDiagramPreset,
+  labelLayoutBounds,
+  nativeDiagramAdapter,
+  projectDiagram,
   planDiagramProjection,
   resizeDiagramMatrix,
   resolveDiagramConnector,
@@ -95,6 +98,22 @@ describe("diagram catalog", () => {
           expect(root.kind).toBe("connector");
           expect(target.connector).toBeDefined();
         }
+      }
+    }
+  });
+
+  it("leaves room for at least one line of every default label at its minimum size", () => {
+    for (const entry of DIAGRAM_CATALOG.filter((entry) => entry.kind === "module")) {
+      const { items } = instantiateDiagramPreset(entry);
+      const document = { version: 1 as const, items };
+      for (const { native, partKey } of projectDiagram(
+        document,
+        [0, 0],
+        nativeDiagramAdapter(document),
+      )) {
+        if (native.geometry.kind !== "label") continue;
+        const { height } = labelLayoutBounds(native.geometry);
+        expect(height, partKey).toBeGreaterThanOrEqual(native.geometry.text.minimumFontSize * 1.25);
       }
     }
   });

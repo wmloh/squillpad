@@ -22,41 +22,8 @@ import {
   pageElements,
   reopenHost,
   test,
-  type Page,
 } from "./support";
-
-async function openEditor(page: Page) {
-  await page.getByLabel("Diagrams", { exact: true }).click();
-  await page.getByRole("button", { name: "New diagram…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Diagram editor" });
-  await expect(dialog).toHaveAttribute("data-dialog-phase", "open");
-  await expect(dialog.getByRole("searchbox", { name: "Search modules" })).toBeVisible();
-  return dialog;
-}
-
-async function addModule(page: Page, name: string) {
-  const dialog = page.getByRole("dialog", { name: "Diagram editor" });
-  await dialog.getByRole("searchbox").fill(name);
-  await dialog.getByRole("button", { name, exact: true }).click();
-  await expect(dialog.getByRole("region", { name: "Diagram drawing surface" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(dialog.getByRole("status").first()).toContainText("Saved locally", {
-    ignoreCase: true,
-  });
-}
-
-async function closeDirty(page: Page, action: "Keep draft" | "Discard draft") {
-  await page
-    .getByRole("dialog", { name: "Diagram editor" })
-    .getByRole("button", { name: "Cancel", exact: true })
-    .click();
-  await page
-    .getByRole("alertdialog", { name: "Close diagram?" })
-    .getByRole("button", { name: action })
-    .click();
-  await expect(page.getByRole("dialog", { name: "Diagram editor" })).toHaveCount(0);
-  await expect(page.getByLabel("Diagrams", { exact: true })).toBeFocused();
-}
+import { addModule, closeDirty, openEditor } from "./diagram-support";
 
 test("QHD: a live diagram reservation prevents racing Apply and recovers when released", async ({
   page,

@@ -41,8 +41,8 @@ apps/:
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
-    public/: Built-in guide with a locally saved theme, service worker, and browser assets
-    e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers
+    public/: Built-in guide, including diagram editor usage, with a locally saved theme, service worker, and browser assets
+    e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers, and diagram-support.ts seeds committed diagrams
   server/:
     scripts/:
       check-storage.mjs: Disposable host authentication, file watching and crash recovery checks
@@ -78,7 +78,7 @@ packages/:
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
       "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, complete native-group projection and reconstruction, and built-in and reusable module catalogs
+      "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, complete native-group projection and reconstruction, built-in and reusable module catalogs, and deterministic ML acceptance figures
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
