@@ -15,6 +15,7 @@ import {
 import {
   parseGeometryPreview,
   type CanvasElementsChange,
+  type DiagramEditTarget,
   type GeometryPreview,
   type LaserPointer,
 } from "@squillpad/ui";
@@ -25,6 +26,7 @@ import { errorMessage, requestJson, withRepositoryOperationRetry } from "./host-
 import { LatestValuePublisher } from "./latest-value-publisher";
 import { LivePageRetention, WARM_LIVE_PAGE_LIMIT } from "./live-page-retention";
 import { forgetPageImageAssets } from "./page-assets";
+import { openDiagramEditingReservation } from "./diagram-reservation-api";
 import {
   clearNotebookPageContent,
   PageContentCache,
@@ -546,6 +548,9 @@ export function useLivePages({
         const disposeSaveProgressObserver = client.subscribeSaveProgress((progress) =>
           setSaveProgressByPage((current) => ({ ...current, [pageId]: progress })),
         );
+        const disposeDiagramObserver = client.subscribeDiagramReservations((notice) => {
+          if (notice !== undefined) setError(notice);
+        });
         const livePage = {
           client,
           document,
@@ -555,6 +560,7 @@ export function useLivePages({
             disposePresenceObserver();
             disposeStatusObserver();
             disposeSaveProgressObserver();
+            disposeDiagramObserver();
           },
         };
         livePagesRef.current.set(pageId, livePage);
@@ -1033,6 +1039,17 @@ export function useLivePages({
     return receipts;
   };
 
+  const openPageDiagramReservation = useCallback(
+    (pageId: string, target: DiagramEditTarget, onStatus: (status: string) => void) =>
+      openDiagramEditingReservation(
+        target,
+        () => livePagesRef.current.get(pageId)?.client,
+        () => pagesRef.current[pageId]?.canvas ?? [],
+        onStatus,
+      ),
+    [],
+  );
+
   return {
     pages,
     readyPageIds,
@@ -1049,6 +1066,7 @@ export function useLivePages({
     updateLaserPointers,
     updateGeometryPreview,
     receiveLiveEdits,
+    openPageDiagramReservation,
   };
 }
 

@@ -62,5 +62,19 @@ export function diagramDraftStore(scope: string): DiagramDraftStore {
     async discard(targetId) {
       await transaction("readwrite", (store) => store.delete(key(targetId)));
     },
+    async saveAsNew(draft) {
+      assertDiagramDocument(draft.document);
+      try {
+        await transaction("readwrite", (store) =>
+          store.add({ document: draft.document, baseRevision: null }, key(null)),
+        );
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "ConstraintError")
+          throw new Error(
+            "A new diagram draft already exists. Finish or discard it before copying this draft.",
+          );
+        throw error;
+      }
+    },
   };
 }

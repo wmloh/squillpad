@@ -168,6 +168,14 @@ export class AuthenticationService {
     );
   }
 
+  /** Opaque session identity for host-side fences; never expose the credential to clients. */
+  synchronizationSessionIdentity(request: IncomingMessage): string | undefined {
+    const credential = requestSessionCredential(request) ?? requestCredential(request, true);
+    return credential !== undefined && this.acceptsRequest(request, true)
+      ? hashToken(credential)
+      : undefined;
+  }
+
   acceptsCredential(credential: string | undefined): boolean {
     return this.#isHostCredential(credential) || this.#sessionUsername(credential) !== undefined;
   }

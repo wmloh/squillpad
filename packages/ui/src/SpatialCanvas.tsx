@@ -67,6 +67,8 @@ import {
   insertElement,
   insertTextBoxGroupBlock,
   isLockedElement,
+  isNativeDiagramMember,
+  reconstructNativeDiagram,
   layoutContentBottom,
   scrollPageHeight,
   insertPage,
@@ -4174,6 +4176,26 @@ function SpatialCanvasImpl(
     };
   }, []);
   const selectedElements = elements.filter((element) => effectiveSelectedIds.has(element.id));
+  const selectedDiagram = useMemo(() => {
+    if (!diagrams || effectiveSelectedIds.size === 0) return undefined;
+    const selected = elements.filter((element) => effectiveSelectedIds.has(element.id));
+    const first = selected[0];
+    if (
+      !first ||
+      !isNativeDiagramMember(first) ||
+      selected.some((record) => record.groupId !== first.groupId)
+    )
+      return undefined;
+    try {
+      const diagram = reconstructNativeDiagram(
+        elements.filter((record) => record.groupId === first.groupId),
+      );
+      if (diagram.members.length !== selected.length) return undefined;
+      return { id: first.groupId, document: diagram.document, revision: diagram.revision };
+    } catch {
+      return undefined;
+    }
+  }, [diagrams, elements, effectiveSelectedIds]);
   const localMarkdownSearch = useMemo(
     () =>
       providedMarkdownSearchResult === undefined
@@ -5480,7 +5502,7 @@ function SpatialCanvasImpl(
       {!presentationOnly && (
         <CanvasToolbar
           fullscreen={fullscreen}
-          diagrams={diagrams}
+          diagrams={diagrams && selectedDiagram ? { ...diagrams, selectedDiagram } : diagrams}
           readOnly={readOnly}
           allowLaserPointer={allowLaserPointer}
           toolbarHeight={effectiveToolbarHeight}

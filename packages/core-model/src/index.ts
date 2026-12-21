@@ -94,3 +94,4 @@ export type {
 } from "./diagram-matrices.js";
 
 export * from "./diagram-modules.js";
+export * from "./diagram-native.js";

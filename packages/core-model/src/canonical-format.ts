@@ -21,7 +21,8 @@ import {
 } from "./page-tags.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 import type { DiagramLabel, DiagramMarker, DiagramPathSegment } from "./diagram-model.js";
-import { DIAGRAM_LIMITS } from "./diagram-validation.js";
+import { assertDiagramDocument, DIAGRAM_LIMITS } from "./diagram-validation.js";
+import type { DiagramMemberMetadata } from "./diagram-native.js";
 
 /** Current canonical project schema version. */
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
@@ -229,6 +230,7 @@ export interface ShapeCanvasRecord extends CanvasRecordBase {
   readonly kind: "shape";
   readonly geometry: ShapeGeometry;
   readonly style: ShapeStyle;
+  readonly diagram?: DiagramMemberMetadata;
 }
 
 /** One Kanban column; `order` is a fractional key sorted by code units, then by column ID. */
@@ -539,7 +541,43 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
       "layerId",
       "groupId",
       "locked",
+      "diagram",
     ]);
+    if (value.diagram !== undefined) {
+      if (value.groupId === undefined)
+        issues.push({ path: "$.groupId", message: "diagram members require a group" });
+      const metadata = value.diagram;
+      if (!isRecord(metadata)) {
+        issues.push({ path: "$.diagram", message: "expected diagram member metadata" });
+      } else {
+        exactKeys(metadata, ["partKey"], "$.diagram", issues, ["source", "revision"]);
+        if (
+          typeof metadata.partKey !== "string" ||
+          !metadata.partKey ||
+          metadata.partKey.length > 256
+        )
+          issues.push({ path: "$.diagram.partKey", message: "invalid diagram part key" });
+        if (metadata.source !== undefined) {
+          stableId(metadata.revision, "$.diagram.revision", issues);
+          try {
+            if (
+              !isRecord(metadata.source) ||
+              metadata.source.projectionVersion !== 1 ||
+              Object.keys(metadata.source).length !== 2
+            )
+              throw new Error("Invalid diagram source");
+            assertDiagramDocument(metadata.source.document);
+          } catch {
+            issues.push({ path: "$.diagram.source", message: "invalid diagram source graph" });
+          }
+        } else if (metadata.revision !== undefined) {
+          issues.push({
+            path: "$.diagram.revision",
+            message: "only the source member has a revision",
+          });
+        }
+      }
+    }
     shapeGeometry(value.geometry, "$.geometry", issues);
     const geometry = isRecord(value.geometry) ? value.geometry : undefined;
     shapeStyle(value.style, "$.style", issues, geometry?.kind);

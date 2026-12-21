@@ -16,6 +16,7 @@ import type {
   DiagramDraft,
   DiagramEditorServices,
   DiagramEditTarget,
+  DiagramEditingReservation,
 } from "./diagram-editor-services";
 
 interface Props {
@@ -56,6 +57,30 @@ export function DiagramEditor({
   const saveVersion = useRef(0);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const operationInProgress = useRef(false);
+  const reservation = useRef<DiagramEditingReservation | undefined>(undefined);
+  const [reservationStatus, setReservationStatus] = useState<string>();
+  const openReservation = services.openReservation;
+  const draftBlocked = readOnly && !services.allowOfflineDrafts;
+  const canApply =
+    services.commit !== undefined ||
+    (target !== undefined && services.openReservation !== undefined);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !loaded ||
+      target === undefined ||
+      openReservation === undefined ||
+      baseRevision.current !== target.revision
+    )
+      return;
+    const editing = openReservation(target, setReservationStatus);
+    reservation.current = editing;
+    return () => {
+      reservation.current = undefined;
+      editing.close();
+    };
+  }, [open, loaded, target, openReservation]);
 
   useEffect(() => {
     let active = true;
@@ -114,7 +139,7 @@ export function DiagramEditor({
   }
 
   function command(command: DiagramCommand | DiagramCommand[]): boolean {
-    if (!loaded || readOnly || operationInProgress.current || committed) return false;
+    if (!loaded || draftBlocked || operationInProgress.current || committed) return false;
     try {
       update(
         commitDiagramCommands(historyRef.current, Array.isArray(command) ? command : [command]),
@@ -127,7 +152,7 @@ export function DiagramEditor({
   }
 
   function travel(redo: boolean) {
-    if (!loaded || readOnly || operationInProgress.current || committed) return;
+    if (!loaded || draftBlocked || operationInProgress.current || committed) return;
     update(redo ? redoDiagram(historyRef.current) : undoDiagram(historyRef.current));
   }
 
@@ -135,7 +160,7 @@ export function DiagramEditor({
     if (operationInProgress.current) return;
     if (
       action === "commit" &&
-      (readOnly || !services.commit || !loaded || !historyRef.current.document.items.length)
+      (readOnly || !canApply || !loaded || !historyRef.current.document.items.length)
     )
       return;
     operationInProgress.current = true;
@@ -146,7 +171,9 @@ export function DiagramEditor({
       if (action === "keep" || action === "commit") await save();
       else await queue.current;
       if (action === "commit") {
-        await services.commit!(currentDraft(), targetId);
+        if (reservation.current !== undefined) await reservation.current.apply(currentDraft());
+        else if (services.commit !== undefined) await services.commit(currentDraft(), targetId);
+        else throw new Error("The diagram reservation is unavailable. Keep the draft and retry.");
         accepted = true;
         setCommitted(true);
       }
@@ -163,6 +190,24 @@ export function DiagramEditor({
             ? reason.message
             : "Could not complete the diagram operation. Your work remains open.",
       );
+    } finally {
+      setBusy(false);
+      operationInProgress.current = false;
+    }
+  }
+
+  async function saveAsNew() {
+    if (operationInProgress.current || services.drafts.saveAsNew === undefined) return;
+    operationInProgress.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await save();
+      await services.drafts.saveAsNew(currentDraft());
+      setDirty(false);
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not copy the diagram draft.");
     } finally {
       setBusy(false);
       operationInProgress.current = false;
@@ -189,11 +234,16 @@ export function DiagramEditor({
   useEffect(() => {
     if (!open && !modal.visible) onClosed();
   }, [open, modal.visible, onClosed]);
-  const blocked = !loaded || busy || readOnly || committed || !open;
+  const blocked = !loaded || busy || draftBlocked || committed || !open;
   if (!modal.visible) return null;
 
   const action = target === undefined ? "Insert" : "Apply";
-  const stale = target !== undefined && baseRevision.current !== target.revision;
+  const stale =
+    target !== undefined &&
+    (baseRevision.current !== target.revision ||
+      (openReservation !== undefined &&
+        (services.selectedDiagram?.id !== target.id ||
+          services.selectedDiagram.revision !== target.revision)));
   const status = committed
     ? "Diagram accepted"
     : saveState === "failed"
@@ -224,7 +274,7 @@ export function DiagramEditor({
           </span>
         </div>
         <div className="diagram-editor-actions">
-          {services.commit === undefined && (
+          {!canApply && (
             <span className="diagram-commit-note">
               Draft authoring · Notebook placement unavailable
             </span>
@@ -240,11 +290,17 @@ export function DiagramEditor({
             <button
               type="button"
               className="diagram-primary-action"
-              disabled={blocked || !services.commit || !history.document.items.length}
-              onClick={() => void finish("commit")}
-              title={
-                services.commit === undefined ? "Notebook placement is unavailable" : undefined
+              disabled={
+                blocked ||
+                readOnly ||
+                !canApply ||
+                !history.document.items.length ||
+                (target !== undefined &&
+                  openReservation !== undefined &&
+                  baseRevision.current !== target.revision)
               }
+              onClick={() => void finish("commit")}
+              title={!canApply ? "Notebook placement is unavailable" : undefined}
             >
               {busy ? "Working…" : action}
             </button>
@@ -253,12 +309,29 @@ export function DiagramEditor({
       </header>
       {stale && (
         <div className="diagram-editor-notice" role="status">
-          This draft was based on an earlier diagram revision. Apply requires a revision check.
+          This draft was based on an earlier diagram revision. To reload, cancel and discard the
+          draft before reopening the diagram.
+          {services.drafts.saveAsNew && (
+            <button
+              type="button"
+              disabled={!loaded || busy || !open}
+              onClick={() => void saveAsNew()}
+            >
+              Save as new draft
+            </button>
+          )}
+        </div>
+      )}
+      {reservationStatus && (
+        <div className="diagram-editor-notice" role="status">
+          {reservationStatus}
         </div>
       )}
       {readOnly && (
         <div className="diagram-editor-notice" role="status">
-          Read-only access. You can keep your local draft.
+          {services.allowOfflineDrafts
+            ? "Page offline. You can edit and keep your local draft."
+            : "Read-only access. You can keep your local draft."}
         </div>
       )}
       {error && (

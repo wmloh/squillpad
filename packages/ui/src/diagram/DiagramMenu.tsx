@@ -29,6 +29,7 @@ export function DiagramMenu({
     target: DiagramEditTarget | undefined;
   }>();
   const [open, setOpen] = useState(false);
+  const draftDisabled = readOnly && !services.allowOfflineDrafts;
 
   useEffect(() => {
     const dismiss = (event: Event) =>
@@ -55,7 +56,7 @@ export function DiagramMenu({
   }, [fullscreen, readOnly]);
 
   function start(target?: DiagramEditTarget) {
-    if (readOnly) return;
+    if (draftDisabled) return;
     if (detailsRef.current) closeAnimatedMenu(detailsRef.current);
     setSession((current) => ({ serial: (current?.serial ?? 0) + 1, target }));
     setOpen(true);
@@ -77,10 +78,10 @@ export function DiagramMenu({
         <summary
           ref={summaryRef}
           aria-label="Diagrams"
-          aria-disabled={readOnly}
+          aria-disabled={draftDisabled}
           title="Diagrams"
           onClick={(event) => {
-            if (readOnly) {
+            if (draftDisabled) {
               event.preventDefault();
               return;
             }
@@ -101,12 +102,12 @@ export function DiagramMenu({
           role="group"
           aria-label="Diagram commands"
         >
-          <button type="button" disabled={readOnly} onClick={() => start()}>
+          <button type="button" disabled={draftDisabled} onClick={() => start()}>
             New diagram…
           </button>
           <button
             type="button"
-            disabled={readOnly || services.selectedDiagram === undefined}
+            disabled={draftDisabled || services.selectedDiagram === undefined}
             onClick={() => start(services.selectedDiagram)}
           >
             Edit diagram…

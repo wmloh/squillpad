@@ -5,6 +5,15 @@ import type * as Y from "yjs";
 import { CLIENT_LIMIT_CLOSE_CODE, PAGE_SYNC_SUBPROTOCOL, pageRoomId } from "./index.js";
 import { browserReplicaName } from "./browser-replica.js";
 import {
+  DIAGRAM_RESERVATION_MESSAGE,
+  DiagramReservationRejectedError,
+  decodeDiagramReservationMessage,
+  encodeDiagramReservationMessage,
+  type DiagramReservationCommand,
+  type DiagramReservationResponse,
+  type DiagramReservationResult,
+} from "./diagram-reservations.js";
+import {
   decodePagePersistencePayload,
   encodePagePersistenceMessage,
   PAGE_PERSISTENCE_MESSAGE,
@@ -48,6 +57,8 @@ const RECONNECT_MAX_DELAY_MS = 5_000;
 const PAGE_PERSISTENCE_TIMEOUT_MS = 15_000;
 /** Quiet period after a local edit before confirming it reached IndexedDB and the host. */
 const SAVE_CONFIRMATION_DELAY_MS = 300;
+// A browser tab can unload and recreate a page's live client without changing its lease identity.
+const browserDiagramTabId = typeof window === "undefined" ? undefined : diagramRequestId();
 
 export interface PagePresence {
   readonly clientId: number;
@@ -74,6 +85,10 @@ export class PageSyncClient {
   readonly #offlineHandler: (() => void) | undefined;
   readonly #onlineHandler: (() => void) | undefined;
   readonly #persistenceRequests = new Map<number, (response: PagePersistenceResponse) => void>();
+  readonly #diagramRequests = new Map<string, (response: DiagramReservationResponse) => void>();
+  readonly #diagramListeners = new Set<(notice?: string) => void>();
+  readonly #completedDiagramRequests = new Set<string>();
+  readonly #diagramTabId = browserDiagramTabId ?? diagramRequestId();
   #nextPersistenceRequest = 0;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   #reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
@@ -99,20 +114,28 @@ export class PageSyncClient {
     if (options.accessToken !== undefined) protocols.push(`squillpad-token.${options.accessToken}`);
     this.provider = new WebsocketProvider(options.serverUrl, roomId, options.document, {
       connect: false,
-      disableBc: options.accessToken !== undefined,
+      // Every browser must receive diagram changes through host admission.
+      disableBc: true,
       protocols,
       ...(options.WebSocketPolyfill === undefined
         ? {}
         : { WebSocketPolyfill: options.WebSocketPolyfill }),
     });
-    // Keep same-browser synchronization scoped to the current protocol.
-    this.provider.bcChannel = `${this.provider.bcChannel}#${PAGE_SYNC_SUBPROTOCOL}`;
     this.provider.connect();
     this.provider.messageHandlers[PAGE_PERSISTENCE_MESSAGE] = (_encoder, decoder) => {
       const response = decodePagePersistencePayload(
         decoder.arr.subarray(decoder.pos),
       ) as PagePersistenceResponse;
       this.#persistenceRequests.get(response.id)?.(response);
+    };
+    this.provider.messageHandlers[DIAGRAM_RESERVATION_MESSAGE] = (_encoder, decoder) => {
+      const response = decodeDiagramReservationMessage(
+        decoder.arr.subarray(decoder.pos),
+      ) as DiagramReservationResponse;
+      if ("requestId" in response) this.#diagramRequests.get(response.requestId)?.(response);
+      else
+        for (const listener of this.#diagramListeners)
+          listener("notice" in response ? response.notice : undefined);
     };
     this.provider.on("status", ({ status }: { status: string }) => {
       if (this.#stopped) return;
@@ -264,6 +287,83 @@ export class PageSyncClient {
     return this.#requestPersistence("save");
   }
 
+  subscribeDiagramReservations(listener: (notice?: string) => void): () => void {
+    this.#diagramListeners.add(listener);
+    return () => this.#diagramListeners.delete(listener);
+  }
+
+  /** Supply the same request ID when retrying an interrupted guarded mutation. */
+  requestDiagram(
+    command: DiagramReservationCommand,
+    requestId = diagramRequestId(),
+  ): Promise<DiagramReservationResult> {
+    const socket = this.provider.ws;
+    if (
+      this.#stopped ||
+      this.#status !== "synchronized" ||
+      socket === null ||
+      socket.readyState !== socket.OPEN
+    ) {
+      return Promise.reject(
+        new Error("The page is offline. Keep your diagram draft and retry after reconnecting."),
+      );
+    }
+    if (this.#diagramRequests.has(requestId))
+      return Promise.reject(new Error("This diagram request is already in progress."));
+    const submittedVersion = this.#saveProgress.localVersion;
+    return new Promise((resolve, reject) => {
+      const finish = (response: DiagramReservationResponse) => {
+        clearTimeout(timeout);
+        this.#diagramRequests.delete(requestId);
+        if ("error" in response) reject(new DiagramReservationRejectedError(response.error));
+        else if (
+          !("result" in response) ||
+          socket !== this.provider.ws ||
+          socket.readyState !== socket.OPEN
+        )
+          reject(new Error("The page connection changed. Retry the diagram request."));
+        else {
+          if (
+            response.result.kind === "mutated" &&
+            !this.#completedDiagramRequests.has(requestId)
+          ) {
+            this.#completedDiagramRequests.add(requestId);
+            const progress = recordLocalEdit(this.#saveProgress);
+            const acknowledged =
+              progress.localVersion === submittedVersion + 1
+                ? progress.localVersion
+                : submittedVersion;
+            this.#updateSaveProgress(
+              recordHostSnapshot(progress, acknowledged, response.result.snapshot, Date.now()),
+            );
+            this.#scheduleBrowserConfirmation();
+            this.#scheduleHostConfirmation(0);
+          }
+          resolve(response.result);
+        }
+      };
+      const timeout = setTimeout(
+        () =>
+          finish({
+            requestId,
+            error: "The host did not confirm the diagram request. Retry to recover its result.",
+          }),
+        PAGE_PERSISTENCE_TIMEOUT_MS,
+      );
+      this.#diagramRequests.set(requestId, finish);
+      try {
+        socket.send(
+          encodeDiagramReservationMessage({ ...command, requestId, tabId: this.#diagramTabId }),
+        );
+      } catch {
+        finish({
+          requestId,
+          error: "The page connection was interrupted. Retry after reconnecting.",
+        });
+      }
+    });
+  }
+
   subscribe(listener: (status: SynchronizationStatus) => void): () => void {
     this.#listeners.add(listener);
     listener(this.#status);
@@ -299,6 +399,8 @@ export class PageSyncClient {
     clearTimeout(this.#hostConfirmationTimer);
     this.#saveProgressListeners.clear();
     this.#interruptPersistenceRequests();
+    this.#interruptDiagramRequests();
+    this.#diagramListeners.clear();
     this.#clearReconnectTimer();
     if (typeof window !== "undefined") {
       if (this.#offlineHandler !== undefined)
@@ -322,7 +424,10 @@ export class PageSyncClient {
   #setStatus(status: SynchronizationStatus): void {
     if (this.#status === status) return;
     this.#status = status;
-    if (status !== "synchronized") this.#interruptPersistenceRequests();
+    if (status !== "synchronized") {
+      this.#interruptPersistenceRequests();
+      this.#interruptDiagramRequests();
+    }
     for (const listener of this.#listeners) listener(status);
   }
 
@@ -440,6 +545,15 @@ export class PageSyncClient {
     }
   }
 
+  #interruptDiagramRequests(): void {
+    for (const [requestId, finish] of this.#diagramRequests) {
+      finish({
+        requestId,
+        error: "The page connection was interrupted. Retry the diagram request after reconnecting.",
+      });
+    }
+  }
+
   #scheduleReconnect(): void {
     if (this.#reconnectTimer !== undefined) return;
     const delay = this.#reconnectDelayMs;
@@ -456,4 +570,13 @@ export class PageSyncClient {
     clearTimeout(this.#reconnectTimer);
     this.#reconnectTimer = undefined;
   }
+}
+
+/** Random IDs also work on a trusted LAN's HTTP origin. */
+export function diagramRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

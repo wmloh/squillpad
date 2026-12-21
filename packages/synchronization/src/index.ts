@@ -43,8 +43,8 @@ export const DEFAULT_CLIENT_LIMIT = 5;
 export const MIN_CLIENT_LIMIT = 1;
 /** The largest client limit a host can configure. */
 export const MAX_CLIENT_LIMIT = 20;
-/** Version 3 adds ink replay takes and fragment ancestry. */
-export const PAGE_SYNC_SUBPROTOCOL = "squillpad.3";
+/** Version 4 adds guarded diagram commands and reservation messages. */
+export const PAGE_SYNC_SUBPROTOCOL = "squillpad.4";
 /** Close code used when no client slot is available. */
 export const CLIENT_LIMIT_CLOSE_CODE = 4429;
 export const CLIENT_LIMIT_CLOSE_REASON = "Client limit reached";
@@ -400,3 +400,5 @@ export * from "./page-persistence.js";
 export * from "./save-stages.js";
 
 export * from "./project-events.js";
+export * from "./diagram-reservations.js";
+export * from "./diagram-update-admission.js";

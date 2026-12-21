@@ -20,6 +20,8 @@ export interface DiagramDraftStore {
   load(targetId: string | null): Promise<DiagramDraft | undefined>;
   save(targetId: string | null, draft: DiagramDraft): Promise<void>;
   discard(targetId: string | null): Promise<void>;
+  /** Copies recovery work to an unused new-diagram draft slot. */
+  saveAsNew?(draft: DiagramDraft): Promise<void>;
 }
 
 export interface DiagramEditorServices {
@@ -28,8 +30,19 @@ export interface DiagramEditorServices {
   readonly drafts: DiagramDraftStore;
   readonly library?: DiagramModuleLibrary;
   readonly selectedDiagram?: DiagramEditTarget;
+  readonly allowOfflineDrafts?: boolean;
+  /** Opens an editing reservation; local draft editing remains possible while disconnected. */
+  readonly openReservation?: (
+    target: DiagramEditTarget,
+    onStatus: (status: string) => void,
+  ) => DiagramEditingReservation;
   /** Resolves only after insertion or application has been accepted. Rejection retains the draft. */
   readonly commit?: (draft: DiagramDraft, targetId: string | null) => Promise<void>;
+}
+
+export interface DiagramEditingReservation {
+  apply(draft: DiagramDraft): Promise<void>;
+  close(): void;
 }
 
 export interface DiagramModuleLibrary {

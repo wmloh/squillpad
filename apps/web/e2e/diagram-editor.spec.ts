@@ -1,4 +1,27 @@
-import { canvasOf, expect, openNewPage, pageElements, test, type Page } from "./support";
+import { randomUUID } from "node:crypto";
+import {
+  diagramCatalogEntry,
+  instantiateDiagramPreset,
+  nativeDiagramAdapter,
+  projectDiagram,
+  reconstructNativeDiagram,
+  type ShapeCanvasRecord,
+} from "@squillpad/core-model";
+import {
+  createPageDocument,
+  materializePageDocument,
+  PageSyncClient,
+} from "@squillpad/synchronization";
+import {
+  canvasOf,
+  expect,
+  expectSaved,
+  HOST,
+  openNewPage,
+  pageElements,
+  test,
+  type Page,
+} from "./support";
 
 async function openEditor(page: Page) {
   await page.getByLabel("Diagrams", { exact: true }).click();
@@ -32,6 +55,142 @@ async function closeDirty(page: Page, action: "Keep draft" | "Discard draft") {
   await expect(page.getByRole("dialog", { name: "Diagram editor" })).toHaveCount(0);
   await expect(page.getByLabel("Diagrams", { exact: true })).toBeFocused();
 }
+
+test("QHD: a live diagram reservation prevents racing Apply and recovers when released", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+  const route = new URL(page.url()).hash.split("/");
+  const { synchronizationGeneration } = await (
+    await page.request.get(`${HOST}/api/sync/status`)
+  ).json();
+  const seed = new PageSyncClient({
+    document: createPageDocument(),
+    pageId: route[6]!,
+    projectId: route[2]!,
+    synchronizationGeneration,
+    serverUrl: `${HOST.replace("http", "ws")}/sync`,
+    disableIndexedDb: true,
+  });
+  try {
+    await expect.poll(() => seed.status).toBe("synchronized");
+    const groupId = randomUUID();
+    const revision = randomUUID();
+    const graph = {
+      version: 1 as const,
+      items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+    };
+    const records: ShapeCanvasRecord[] = projectDiagram(
+      graph,
+      [200, 200],
+      nativeDiagramAdapter(graph),
+    ).map((member, z) => ({
+      kind: "shape",
+      ...member.native,
+      id: randomUUID(),
+      groupId,
+      z,
+      diagram: {
+        partKey: member.partKey,
+        ...(member.source ? { source: member.source, revision } : {}),
+      },
+    }));
+    const inserted = await seed.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: null, records }],
+    });
+    if (inserted.kind !== "mutated") throw new Error("Missing insertion result");
+    const committedRevision = inserted.revisions[groupId]!;
+    const lease = await seed.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: committedRevision,
+    });
+    if (lease.kind !== "lease") throw new Error("Missing lease");
+    await expect(pageElements(page)).toHaveCount(records.length);
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+    await page.locator(`[data-canvas-element-id="${records[0]!.id}"]`).click();
+    await page.getByLabel("Diagrams", { exact: true }).click();
+    await page.getByRole("button", { name: "Edit diagram…" }).click();
+    const editor = page.getByRole("dialog", { name: "Diagram editor" });
+    await expect(editor).toHaveAttribute("data-dialog-phase", "open");
+    await expect(editor.getByText(/reserved by Host/)).toBeVisible();
+    await addModule(page, "Rectangle");
+    await editor.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(editor.getByRole("alert")).toContainText("reserved by Host");
+    await seed.requestDiagram({ action: "release", groupId, token: lease.lease.token });
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await page.context().setOffline(true);
+    await expect(editor.getByText(/Page offline\. Continue editing/)).toBeVisible();
+    await addModule(page, "Rectangle");
+    await page.context().setOffline(false);
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expectSaved(page, (saved) => {
+      const diagram = reconstructNativeDiagram(
+        saved.canvas.filter((record) => record.groupId === groupId),
+      );
+      return (
+        diagram.revision !== committedRevision && diagram.document.items.length > graph.items.length
+      );
+    });
+
+    async function reopenDiagram() {
+      await page.getByRole("button", { name: "Select", exact: true }).click();
+      await page.locator(`[data-canvas-element-id="${records[0]!.id}"]`).click();
+      await page.getByLabel("Diagrams", { exact: true }).click();
+      await page.getByRole("button", { name: "Edit diagram…" }).click();
+      await expect(editor).toHaveAttribute("data-dialog-phase", "open");
+    }
+    await reopenDiagram();
+    await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+    await addModule(page, "Rectangle");
+    await closeDirty(page, "Keep draft");
+    const current = reconstructNativeDiagram(
+      materializePageDocument(seed.document).canvas.filter((record) => record.groupId === groupId),
+    );
+    await expect
+      .poll(async () => {
+        const status = await seed.requestDiagram({ action: "status", groupId });
+        return status.kind === "status" && status.reservation === undefined;
+      })
+      .toBe(true);
+    await seed.requestDiagram({
+      action: "mutate",
+      changes: [
+        {
+          groupId,
+          revision: current.revision,
+          records: current.members.map((member) => ({
+            ...member,
+            position: [member.position[0] + 10, member.position[1]],
+          })),
+        },
+      ],
+    });
+    await expectSaved(
+      page,
+      (saved) =>
+        reconstructNativeDiagram(saved.canvas.filter((record) => record.groupId === groupId))
+          .revision !== current.revision,
+    );
+    await reopenDiagram();
+    await expect(editor.getByText(/earlier diagram revision/)).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Apply", exact: true })).toBeDisabled();
+    await editor.getByRole("button", { name: "Save as new draft" }).click();
+    await expect(editor).toHaveCount(0);
+    await openEditor(page);
+    await expect(editor.getByRole("status").first()).toContainText("Recovered draft");
+    await closeDirty(page, "Discard draft");
+  } finally {
+    await page.context().setOffline(false);
+    seed.destroy();
+    seed.document.destroy();
+  }
+});
 
 test("FHD: light editor menu, keyboard selection, local undo and discard", async ({
   page,

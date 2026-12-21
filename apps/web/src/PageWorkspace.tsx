@@ -19,6 +19,8 @@ import {
   MarkdownSearchControl,
   SpatialCanvas,
   type CanvasElementsChange,
+  type DiagramEditTarget,
+  type DiagramEditingReservation,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
   type DrawingPreferences,
@@ -42,6 +44,11 @@ import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInP
 export interface PageWorkspaceProps {
   readonly diagramScope: string;
   readonly diagramLibraryRevision: number;
+  readonly openPageDiagramReservation: (
+    pageId: string,
+    target: DiagramEditTarget,
+    onStatus: (status: string) => void,
+  ) => DiagramEditingReservation;
   readonly selectedSection: NotebookSection | undefined;
   readonly selectedPage: PageManifest | undefined;
   readonly selectedPageData: PageData | undefined;
@@ -124,6 +131,7 @@ export interface PageWorkspaceProps {
 export function PageWorkspace({
   diagramScope,
   diagramLibraryRevision,
+  openPageDiagramReservation,
   selectedSection,
   selectedPage,
   selectedPageData,
@@ -190,9 +198,21 @@ export function PageWorkspace({
   onSavePageAsTemplate,
 }: PageWorkspaceProps) {
   const drafts = useMemo(() => diagramDraftStore(diagramScope), [diagramScope]);
+  const diagramPageId = selectedPage?.id;
   const diagrams = useMemo(
-    () => ({ scope: diagramScope, drafts, library: diagramModuleLibrary(diagramLibraryRevision) }),
-    [diagramScope, drafts, diagramLibraryRevision],
+    () => ({
+      scope: diagramScope,
+      drafts,
+      allowOfflineDrafts: true,
+      library: diagramModuleLibrary(diagramLibraryRevision),
+      ...(diagramPageId
+        ? {
+            openReservation: (target: DiagramEditTarget, onStatus: (status: string) => void) =>
+              openPageDiagramReservation(diagramPageId, target, onStatus),
+          }
+        : {}),
+    }),
+    [diagramScope, drafts, diagramLibraryRevision, diagramPageId, openPageDiagramReservation],
   );
   const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);

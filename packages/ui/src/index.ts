@@ -3,6 +3,7 @@ export type {
   DiagramDraftStore,
   DiagramEditorServices,
   DiagramEditTarget,
+  DiagramEditingReservation,
   DiagramModuleLibrary,
 } from "./diagram/diagram-editor-services";
 export { AppShell } from "./AppShell";

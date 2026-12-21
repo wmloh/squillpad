@@ -27,6 +27,7 @@ apps/:
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
       diagram-drafts.ts: Private IndexedDB diagram drafts scoped to notebook, page and profile
+      diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded Apply and retry recovery
       diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
@@ -62,7 +63,7 @@ apps/:
       tag-registry.ts: Incremental index of page IDs, source tags and reference counts from canonical pages and live rooms
       "{page-activity,notebook-tasks}.ts": Runtime page modification index and active contents of requested pinned boards
       notebook-health.ts: Cached health monitor with grace-period deadlines, storage maintenance and repair wiring
-      live/: Canonical file watching, save scheduling, runtime state, wire messages, and presence
+      live/: Canonical file watching, save scheduling, runtime state, wire messages, presence, and expiring diagram reservations
       "repository-{synchronization,merge}.ts": Snapshot policy, per-page snapshot comparison, and canonical merge
       "{git-repository,repository-snapshot-content}.ts": Git operations, local recycle bin exclusion, and snapshot, template and diagram-module validation
     e2e/: Browser test host with per-case notebook reset, reopen and save-gate endpoints
@@ -110,6 +111,7 @@ packages/:
       index.ts: Shared Yjs page documents, page slots, and synchronization types
       project-events.ts: Versioned project event protocol and resource domains
       "{page-sync-client,browser-replica}.ts": Client page synchronization, offline replicas, and persistence requests
+      "diagram-{reservations,update-admission}.ts": Guarded diagram command protocol and incremental admission of ordinary Yjs updates
       save-stages.ts: Per-page save stage tracking and derivation
       page-persistence.ts: Ordered persistence request and response messages
   ui/:

@@ -6,6 +6,9 @@ import {
   createCanvasRecordSerializer,
   DEFAULT_AUTOSAVE_INTERVAL_SECONDS,
   isAutosaveIntervalSeconds,
+  isNativeDiagramMember,
+  type CanvasLayer,
+  type CanvasRecord,
   type AutosaveIntervalSeconds,
   type NotebookHierarchy,
 } from "@squillpad/core-model";
@@ -13,10 +16,15 @@ import {
   applyPageMutation,
   createPageDocument,
   decodePagePersistencePayload,
+  decodeDiagramReservationMessage,
+  encodeDiagramReservationMessage,
+  DIAGRAM_RESERVATION_MESSAGE,
+  DiagramUpdateAdmission,
   encodePagePersistenceMessage,
   materializePageDocument,
   observePageProjection,
   parsePageRoomId,
+  pageRoomId,
   reconcilePageContentById,
   HOST_STOPPED_CLOSE_CODE,
   HOST_STOPPED_CLOSE_REASON,
@@ -104,6 +112,11 @@ import { consoleLogger, type StructuredLogger } from "./logging.js";
 import { PageActivityIndex } from "./page-activity.js";
 import { TagRegistry, hasSourceTags, type TagRegistryPageContent } from "./tag-registry.js";
 import { isLoopbackAddress } from "./security.js";
+import {
+  DiagramReservations,
+  fenceExternalDiagramChanges,
+  type DiagramMutationReceipt,
+} from "./live/diagram-reservations.js";
 
 export type { CanonicalMaterializationStatus } from "./live/page-room.js";
 export type { ProjectPresenceMember } from "./live/project-presence.js";
@@ -193,6 +206,9 @@ export class HostSynchronizationService {
   readonly #manualSaves = new WeakSet<WebSocket>();
   /** The signed-in profile of each client socket, or null for the host or an anonymous client. */
   readonly #clientEditors = new WeakMap<WebSocket, string | null>();
+  readonly #diagramSessions = new WeakMap<WebSocket, string>();
+  readonly #diagramReceipts = new Map<string, DiagramMutationReceipt>();
+  readonly #httpPageWrites = new Set<string>();
   #localClientCount = 0;
   #clientLimit: number;
   #sharingEnabled: boolean;
@@ -329,7 +345,11 @@ export class HostSynchronizationService {
         return;
       }
       this.#webSockets.handleUpgrade(request, socket, head, (client) => {
-        this.#clientEditors.set(client, authentication?.status(request).username ?? null);
+        this.#clientEditors.set(client, authentication?.sessionUsername(request, true) ?? null);
+        this.#diagramSessions.set(
+          client,
+          authentication?.synchronizationSessionIdentity(request) ?? "local",
+        );
         const authorized = () => authentication?.acceptsRequest(request, true) ?? true;
         const hostAuthorized = () =>
           localClient && (authentication?.isHostRequest(request, true) ?? true);
@@ -384,6 +404,37 @@ export class HostSynchronizationService {
     await this.#hierarchyDeletion;
     const rooms = await Promise.all(this.#rooms.values());
     await Promise.all(rooms.map((room) => this.#persistence.flush(room)));
+  }
+
+  /** The legacy whole-page HTTP writer cannot overwrite a committed or newly inserted diagram. */
+  saveOrdinaryPageContent(
+    sectionId: string,
+    pageId: string,
+    canvas: readonly CanvasRecord[],
+    markdown: Readonly<Record<string, string>>,
+    layers?: readonly CanvasLayer[],
+    pageSlots?: readonly string[],
+  ): Promise<StoredPageContent> {
+    return this.#serializeCanonicalOperation(async () => {
+      this.#httpPageWrites.add(pageId);
+      try {
+        const canonical = await this.#options.hierarchy.loadPage(sectionId, pageId);
+        const room = await this.#roomForPage(pageId);
+        const current = room ? capturePageRevision(room).content.canvas : canonical.canvas;
+        if ([...current, ...canonical.canvas, ...canvas].some(isNativeDiagramMember))
+          throw new Error("Pages with attached diagrams require live guarded editing.");
+        return await this.#options.hierarchy.savePageContent(
+          sectionId,
+          pageId,
+          canvas,
+          markdown,
+          layers,
+          pageSlots,
+        );
+      } finally {
+        this.#httpPageWrites.delete(pageId);
+      }
+    });
   }
 
   /** Enables or disables remote LAN clients while keeping the local host room alive. */
@@ -484,7 +535,12 @@ export class HostSynchronizationService {
         const retired = rooms.filter((room) => !remaining.has(room.identity.pageId));
         for (const room of retired) this.#retireDeletedRoom(room);
         for (const pageId of pageIds ?? []) {
-          if (!remaining.has(pageId)) this.#clearPageErrors(pageId);
+          if (!remaining.has(pageId)) {
+            this.#clearPageErrors(pageId);
+            this.#clearDiagramReceipts(
+              pageRoomId(this.#synchronizationGeneration, this.#projectId, pageId),
+            );
+          }
         }
         for (const room of retired) this.#clearPageErrors(room.identity.pageId);
         const directory = join(
@@ -816,6 +872,7 @@ export class HostSynchronizationService {
     const generation = randomUUID();
     await writeSynchronizationGeneration(this.#options.projectRoot, generation);
     this.#synchronizationGeneration = generation;
+    this.#diagramReceipts.clear();
   }
 
   async #startWatching(): Promise<void> {
@@ -851,11 +908,17 @@ export class HostSynchronizationService {
     this.#persistence.stopTimers(room);
     clearIdleTimer(room);
     this.#rooms.delete(room.roomId);
+    this.#clearDiagramReceipts(room.roomId);
     this.#pageStatuses.delete(`${room.identity.projectId}:${room.identity.pageId}`);
     for (const client of room.clients) {
       client.close(PAGE_DELETED_CLOSE_CODE, "Page deleted");
       this.#disconnect(room, client);
     }
+  }
+
+  #clearDiagramReceipts(roomId: string): void {
+    for (const key of this.#diagramReceipts.keys())
+      if (key.startsWith(`${roomId}:`)) this.#diagramReceipts.delete(key);
   }
 
   async #accept(
@@ -1018,7 +1081,8 @@ export class HostSynchronizationService {
     if (this.#releasedRooms.delete(roomId)) {
       const released = materializePageDocument(document);
       if (!samePageContent(released, content)) {
-        reconcilePageContentById(document, released, content, EXTERNAL_CANONICAL_ORIGIN);
+        const fenced = fenceExternalDiagramChanges(released, content);
+        reconcilePageContentById(document, released, fenced.content, EXTERNAL_CANONICAL_ORIGIN);
         reconciled = true;
       }
     }
@@ -1028,6 +1092,11 @@ export class HostSynchronizationService {
       ...runtimeFiles,
       roomId,
       document,
+      diagramAdmission: new DiagramUpdateAdmission(document),
+      diagramReservations: new DiagramReservations(() => {
+        const message = encodeDiagramReservationMessage({ reservationsChanged: true });
+        for (const client of this.#broadcastClients(room)) send(client, message);
+      }, this.#diagramReceipts),
       awareness: new Awareness(document),
       clients: new Set(),
       localClients: new Set(),
@@ -1117,7 +1186,29 @@ export class HostSynchronizationService {
           size !== undefined && decoding.peekVarUint(decoder) !== syncProtocol.messageYjsSyncStep1
             ? materializePageDocument(room.document)
             : undefined;
-        syncProtocol.readSyncMessage(decoder, encoder, room.document, client);
+        const syncType = decoding.peekVarUint(decoder);
+        if (syncType === syncProtocol.messageYjsSyncStep1) {
+          syncProtocol.readSyncMessage(decoder, encoder, room.document, client);
+        } else if (
+          syncType === syncProtocol.messageYjsSyncStep2 ||
+          syncType === syncProtocol.messageYjsUpdate
+        ) {
+          decoding.readVarUint(decoder);
+          const correction = room.diagramAdmission.apply(
+            decoding.readVarUint8Array(decoder),
+            client,
+          );
+          if (correction !== undefined) {
+            send(client, syncUpdateMessage(correction));
+            send(
+              client,
+              encodeDiagramReservationMessage({
+                notice:
+                  "Diagram changes require a guarded command. The committed diagram was restored; other page edits were retained.",
+              }),
+            );
+          }
+        } else throw new Error("Unknown synchronization message");
         if (before !== undefined && size !== undefined) {
           const merged = materializePageDocument(room.document);
           const fitted = reconcileBoundedPage(before, merged, size, room.canvasFlow);
@@ -1132,6 +1223,38 @@ export class HostSynchronizationService {
         applyAwarenessUpdate(room.awareness, update, client);
       } else if (messageType === MESSAGE_QUERY_AWARENESS) {
         sendAwareness(client, room.awareness, [...room.awareness.getStates().keys()]);
+      } else if (messageType === DIAGRAM_RESERVATION_MESSAGE) {
+        const request = decodeDiagramReservationMessage(bytes.subarray(decoder.pos));
+        if (
+          typeof request !== "object" ||
+          request === null ||
+          !("requestId" in request) ||
+          typeof request.requestId !== "string"
+        )
+          throw new Error("Invalid diagram request");
+        const { requestId } = request;
+        try {
+          if (
+            this.#repositoryOperationActive ||
+            room.deletionState !== undefined ||
+            room.released ||
+            room.canonicalBlocked ||
+            this.#httpPageWrites.has(room.identity.pageId)
+          )
+            throw new Error(
+              "The page is unavailable for diagram editing. Retry when it is available.",
+            );
+          const result = room.diagramReservations.handle(
+            room,
+            this.#diagramSessions.get(client)!,
+            this.#clientEditors.get(client) ?? null,
+            request,
+            true,
+          );
+          send(client, encodeDiagramReservationMessage({ requestId, result }));
+        } catch (reason) {
+          send(client, encodeDiagramReservationMessage({ requestId, error: errorMessage(reason) }));
+        }
       } else if (messageType === PAGE_PERSISTENCE_MESSAGE && bytes.length <= 128) {
         const request = decodePagePersistencePayload(bytes.subarray(decoder.pos));
         if (
@@ -1268,6 +1391,7 @@ export class HostSynchronizationService {
       !room.released &&
       room.deletionState === undefined &&
       room.clients.size === 0 &&
+      !room.diagramReservations.hasActiveLease() &&
       this.#rooms.has(room.roomId) &&
       !this.#repositoryOperationActive &&
       this.#hierarchyDeletion === undefined &&
@@ -1420,7 +1544,14 @@ export class HostSynchronizationService {
         };
         const previous = room.materializedContent;
         if (massChange || !samePageContent(previous, next)) {
-          reconcilePageContentById(room.document, previous, next, EXTERNAL_CANONICAL_ORIGIN);
+          const fenced = fenceExternalDiagramChanges(previous, next);
+          reconcilePageContentById(
+            room.document,
+            previous,
+            fenced.content,
+            EXTERNAL_CANONICAL_ORIGIN,
+          );
+          room.diagramReservations.invalidateGroups(fenced.changedGroups);
         }
         room.sectionId = section.manifest.id;
         room.canvasSize = canonical.manifest.canvasSize;
