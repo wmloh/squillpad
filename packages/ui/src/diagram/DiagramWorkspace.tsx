@@ -31,7 +31,9 @@ import { randomId } from "../random-id";
 import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
 
 import { DiagramInspector } from "./DiagramInspector";
-import { snap, union, type Commit, type Guide } from "./diagram-layout";
+import { useConnections, Trace } from "./DiagramConnections";
+import { insertion } from "./diagram-connections";
+import { center, snap, union, type Commit, type Guide } from "./diagram-layout";
 import {
   Handles,
   previewDrag,
@@ -108,7 +110,11 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   const drawing = useMemo(() => diagramDrawing(document, scope), [document, scope]);
   const [snapping, setSnapping] = useState({ grid: false, align: true, ports: true });
   const [points, setPoints] = useState<CanonicalPoint[]>([]);
-  const [hover, setHover] = useState<{ point: CanonicalPoint; guide: Guide }>();
+  const [hover, setHover] = useState<{
+    point: CanonicalPoint;
+    guide: Guide;
+    split?: ReturnType<typeof insertion>;
+  }>();
   const [preview, setPreview] = useState<Preview>();
   const dragRef = useRef<Drag | undefined>(undefined);
   const libraryDrag = useRef<DiagramCatalogEntry | undefined>(undefined);
@@ -220,6 +226,19 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   const node = single?.kind === "node" ? single : undefined;
   const world = drawing.resolver.transforms;
   const inverse = scope ? invertDiagramTransform(world.get(scope)!) : DIAGRAM_IDENTITY;
+  const connections = useConnections(
+    document,
+    roots,
+    drawing,
+    scope,
+    single,
+    camera.zoom,
+    snapping.ports,
+    disabled,
+    commit,
+    (id) => setSelection([id]),
+  );
+  const split = preview?.split ?? hover?.split;
   const guide = preview?.guide ?? hover?.guide;
   const portsOf = (items: readonly DiagramItem[], source = drawing) =>
     items.flatMap((i) =>
@@ -248,18 +267,35 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       ports,
     );
   }
+  function fragmentAt(entry: DiagramCatalogEntry, at: CanonicalPoint) {
+    return instantiateDiagramPreset(entry, {
+      newId: randomId,
+      parentId: scope,
+      transform: composeDiagramTransforms(inverse, diagramTranslation(...at)),
+    });
+  }
   function placement(entry: DiagramCatalogEntry, point: CanonicalPoint, bypass: boolean) {
     const source = entry === pending && draft ? draft : diagramDrawing(presetPreview(entry));
     const items = diagramChildren(presetPreview(entry), null);
-    return snapped(
-      point,
-      bypass,
-      [],
-      source.boundsByRoot.get(items[0]!.id),
-      portsOf(items, source),
-    );
+    const hit = !bypass && !entry.connector && connections.targets.hitPath(point, camera.zoom);
+    if (hit) {
+      const [x, y] = center(source.boundsByRoot.get(items[0]!.id)!);
+      const at: CanonicalPoint = [hit.point[0] - x, hit.point[1] - y];
+      const fragment = fragmentAt(entry, at);
+      const split = insertion(document, hit, fragment.rootId, {
+        kind: "insert",
+        items: fragment.items,
+      });
+      if (split) return { point: at, guide: {}, split, fragment };
+    }
+    return {
+      ...snapped(point, bypass, [], source.boundsByRoot.get(items[0]!.id), portsOf(items, source)),
+      split: undefined,
+      fragment: undefined,
+    };
   }
   function reset(next: Tool = "select") {
+    connections.cancel();
     setTool(next);
     setPending(undefined);
     setHover(undefined);
@@ -282,18 +318,15 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   }
   function choose(entry: DiagramCatalogEntry) {
     reset();
-    setPending(entry);
+    if (entry.connector) connections.setPreset(entry);
+    else setPending(entry);
     surfaceRef.current?.focus();
   }
   function place(point: CanonicalPoint, bypass = false, entry = pending) {
     if (disabled || !entry) return;
-    const at = placement(entry, point, bypass).point;
-    const fragment = instantiateDiagramPreset(entry, {
-      newId: randomId,
-      parentId: scope,
-      transform: composeDiagramTransforms(inverse, diagramTranslation(...at)),
-    });
-    if (commit({ kind: "insert", items: fragment.items })) {
+    const result = placement(entry, point, bypass);
+    const fragment = result.fragment ?? fragmentAt(entry, result.point);
+    if (commit(result.split?.commands ?? { kind: "insert", items: fragment.items })) {
       setSelection([fragment.rootId]);
       reset();
       surfaceRef.current?.focus();
@@ -355,7 +388,13 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
     if (
       tool === "pan" ||
       event.button === 1 ||
-      (event.pointerType === "touch" && !pending && !drawingPath && !id && !handle)
+      (event.pointerType === "touch" &&
+        !pending &&
+        !drawingPath &&
+        !connections.active &&
+        !target.matches("[data-port],[data-route]") &&
+        !id &&
+        !handle)
     ) {
       panRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, camera };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -385,6 +424,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       setHover(next);
       return;
     }
+    if (connections.down(event, point)) return;
     const extend = event.shiftKey || event.ctrlKey || event.metaKey;
     if (id && extend) {
       select(id, true);
@@ -405,7 +445,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
   function motion(event: PointerEvent<SVGSVGElement>, drag: Drag) {
     const point = worldAt(event.clientX, event.clientY);
     if (Math.hypot(point[0] - drag.start[0], point[1] - drag.start[1]) * camera.zoom < 2) return;
-    return previewDrag(
+    const result = previewDrag(
       drag,
       point,
       event.shiftKey,
@@ -413,6 +453,27 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       node,
       node ? world.get(node.id) : undefined,
     );
+    if (
+      !event.altKey &&
+      drag.handle === "move" &&
+      drag.ids.length === 1 &&
+      result.delta &&
+      result.command
+    ) {
+      const item = roots.find((i) => i.id === drag.ids[0]);
+      if (
+        item &&
+        item.kind !== "connector" &&
+        !(item.kind === "node" && item.geometry.kind === "junction")
+      ) {
+        const hit = connections.targets.hitPath(
+          transformDiagramPoint(result.delta, center(drag.box)),
+          camera.zoom,
+        );
+        if (hit) result.split = insertion(document, hit, item.id, result.command);
+      }
+    }
+    return result;
   }
   function pointerMove(event: PointerEvent<SVGSVGElement>) {
     const pan = panRef.current;
@@ -422,6 +483,10 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
         x: pan.camera.x - (event.clientX - pan.x) / pan.camera.zoom,
         y: pan.camera.y - (event.clientY - pan.y) / pan.camera.zoom,
       });
+      return;
+    }
+    if (connections.active) {
+      connections.move(event, worldAt(event.clientX, event.clientY));
       return;
     }
     const drag = dragRef.current;
@@ -436,13 +501,14 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       panRef.current = undefined;
       setPanning(false);
     }
+    connections.up(event, worldAt(event.clientX, event.clientY));
     const drag = dragRef.current;
     if (drag?.pointerId !== event.pointerId) return;
     dragRef.current = undefined;
     setPreview(undefined);
     if (event.type !== "pointerup" || disabled) return;
     const result = motion(event, drag);
-    if (result?.command) commit(result.command);
+    if (result?.command) commit(result.split?.commands ?? result.command);
     const m = result?.marquee;
     if (m)
       setSelection(
@@ -464,10 +530,19 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (event.defaultPrevented) return;
-    if (key === "escape" && (pending || drawingPath || dragRef.current || group)) {
+    if (
+      key === "escape" &&
+      (connections.active ||
+        connections.suggestion ||
+        pending ||
+        drawingPath ||
+        dragRef.current ||
+        group)
+    ) {
       event.preventDefault();
       event.stopPropagation();
-      if (pending || drawingPath || dragRef.current) reset();
+      if (connections.active || connections.suggestion || pending || drawingPath || dragRef.current)
+        reset();
       else exit();
       return;
     }
@@ -481,7 +556,13 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
       setPoints(points.slice(0, -1));
       return;
     }
-    if (key === "enter" && target === surfaceRef.current && single?.kind === "group" && !pending) {
+    if (
+      !connections.active &&
+      key === "enter" &&
+      target === surfaceRef.current &&
+      single?.kind === "group" &&
+      !pending
+    ) {
       enter(single.id);
       event.preventDefault();
       event.stopPropagation();
@@ -550,7 +631,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
         <div className="diagram-tool-group">
           <button
             type="button"
-            aria-pressed={tool === "select"}
+            aria-pressed={tool === "select" && !connections.active && !pending}
             title="Select (V)"
             onClick={() => {
               reset();
@@ -568,6 +649,22 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
           >
             Pan
           </button>
+          <button
+            disabled={disabled}
+            aria-pressed={connections.active}
+            onClick={() => choose(diagramCatalogEntry("connector-arrow")!)}
+          >
+            Connect
+          </button>
+          {connections.active && (
+            <button
+              disabled={disabled}
+              aria-pressed={connections.marked}
+              onClick={() => connections.setMarked(!connections.marked)}
+            >
+              Junction dot
+            </button>
+          )}
           {(["polygon", "polyline"] as const).map((t) => (
             <button
               key={t}
@@ -675,7 +772,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                             key={entry.id}
                             type="button"
                             disabled={disabled}
-                            aria-pressed={pending?.id === entry.id}
+                            aria-pressed={(pending ?? connections.preset)?.id === entry.id}
                             aria-label={entry.name}
                             title={entry.description}
                             onClick={(event) => {
@@ -692,6 +789,7 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                             }}
                             onPointerDown={(event) => {
                               if (event.button === 0 && event.isPrimary) {
+                                connections.cancel();
                                 libraryDrag.current = entry;
                                 event.currentTarget.setPointerCapture(event.pointerId);
                               }
@@ -755,16 +853,20 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
             tabIndex={0}
             role="region"
             aria-label="Diagram drawing surface"
-            data-tool={pending ? "place" : tool}
+            data-tool={connections.active ? "connect" : pending ? "place" : tool}
             data-panning={panning}
             viewBox={`${camera.x} ${camera.y} ${size.width / camera.zoom} ${size.height / camera.zoom}`}
-            onPointerLeave={() => setHover(undefined)}
+            onPointerLeave={() => {
+              setHover(undefined);
+              connections.leave();
+            }}
             onDoubleClick={(event) => {
               const id = event.currentTarget.ownerDocument
                 .elementFromPoint(event.clientX, event.clientY)
                 ?.closest<SVGGElement>("[data-diagram-item]")?.dataset.diagramItem;
               if (
                 tool === "select" &&
+                !connections.active &&
                 !pending &&
                 roots.some((i) => i.id === id && i.kind === "group")
               )
@@ -852,23 +954,38 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                 x2={camera.x + size.width / camera.zoom}
               />
             )}
-            {tool === "select" && !pending && !disabled && box && !preview && (
-              <>
-                <Handles
-                  box={box}
-                  outline={selectionBox!}
-                  zoom={camera.zoom}
-                  points={
-                    node
-                      ? vertices(node).map((p) => transformDiagramPoint(world.get(node.id)!, p))
-                      : []
-                  }
-                />
-                {activePorts.map(([x, y], i) => (
-                  <circle key={i} cx={x} cy={y} r={3 / camera.zoom} className="diagram-port" />
+            {split && (
+              <g data-split={split.id} pointerEvents="none">
+                {split.paths.map((path, i) => (
+                  <Trace key={i} path={path} />
                 ))}
-              </>
+              </g>
             )}
+            {!preview &&
+              !pending &&
+              !drawingPath &&
+              tool === "select" &&
+              connections.overlay(selectedIds)}
+            {tool === "select" &&
+              !connections.active &&
+              single?.kind !== "connector" &&
+              !pending &&
+              !disabled &&
+              box &&
+              !preview && (
+                <>
+                  <Handles
+                    box={box}
+                    outline={selectionBox!}
+                    zoom={camera.zoom}
+                    points={
+                      node
+                        ? vertices(node).map((p) => transformDiagramPoint(world.get(node.id)!, p))
+                        : []
+                    }
+                  />
+                </>
+              )}
             <g transform={preview?.delta ? `matrix(${preview.delta.join(" ")})` : undefined}>
               {selectedIds.map((id) => {
                 const bounds = drawing.selectionBounds.get(id) ?? drawing.boundsByRoot.get(id);
@@ -890,11 +1007,14 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
             </g>
           </svg>
           <div className="diagram-stage-status" role="status">
-            {drawingPath
-              ? "Click vertices · Enter or double-click to finish · Backspace removes a point · Escape cancels"
-              : pending
-                ? `Place ${pending.name} — click the canvas or press Enter. Escape cancels.`
-                : `${selected.length ? `${selected.length} selected · ` : ""}${roots.length} ${roots.length === 1 ? "object" : "objects"} · ${tool === "pan" ? "Drag to pan" : "Shift adds to selection or scales proportionally · Alt bypasses snaps"}`}
+            {split
+              ? "Drop to split connector · Alt keeps it separate · Escape cancels"
+              : (connections.status ??
+                (drawingPath
+                  ? "Click vertices · Enter or double-click to finish · Backspace removes a point · Escape cancels"
+                  : pending
+                    ? `Place ${pending.name} — click the canvas or press Enter. Escape cancels.`
+                    : `${selected.length ? `${selected.length} selected · ` : ""}${roots.length} ${roots.length === 1 ? "object" : "objects"} · ${tool === "pan" ? "Drag to pan" : "Shift adds to selection or scales proportionally · Alt bypasses snaps"}`))}
           </div>
         </div>
         {inspectorOpen && (
@@ -915,6 +1035,8 @@ export function DiagramWorkspace({ document, disabled, canUndo, canRedo, commit,
                   selected={selected}
                   bounds={drawing.boundsByRoot}
                   world={world}
+                  suggest={connections.suggest}
+                  suggestion={connections.suggestion}
                   commit={commit}
                   select={setSelection}
                   enter={enter}

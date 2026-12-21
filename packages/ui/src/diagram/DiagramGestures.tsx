@@ -1,3 +1,4 @@
+import type { insertion } from "./diagram-connections";
 import {
   diagramTranslation,
   diagramPointBounds,
@@ -19,6 +20,7 @@ export interface Drag {
   handle: string;
 }
 export interface Preview {
+  split?: ReturnType<typeof insertion>;
   command?: DiagramCommand;
   delta?: DiagramTransform;
   guide?: Guide;

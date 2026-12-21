@@ -392,3 +392,33 @@
   content: " · Label overflow — increase the space or reduce the font size";
   color: var(--app-text);
 }
+
+.diagram-editor-surface[data-tool="connect"],
+.diagram-editor-surface .diagram-port {
+  cursor: crosshair;
+}
+.diagram-editor-surface .diagram-port {
+  pointer-events: all;
+}
+.diagram-port:hover,
+.diagram-handles [data-attachment="port"],
+.diagram-handles [data-attachment="perimeter"] {
+  fill: #3161ac;
+}
+.diagram-trace,
+.diagram-target {
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke: #3161ac;
+  stroke-width: 3;
+}
+.diagram-trace {
+  stroke-dasharray: 7 3;
+}
+[data-target="free"] .diagram-target {
+  stroke-dasharray: 3 2;
+}
+[data-target="junction"][data-marked="true"] .diagram-target {
+  fill: #3161ac;
+}

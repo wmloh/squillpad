@@ -263,10 +263,18 @@ export function diagramDrawing(document: DiagramDocument, scope: string | null =
           ),
         ]);
         const paint = part.item.style;
+        const d = pointShapeSvgPath(marked, origin);
         drawing = (
           <g opacity={paint.opacity}>
             <path
-              d={pointShapeSvgPath(marked, origin)}
+              d={d}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={10}
+              vectorEffect="non-scaling-stroke"
+            />
+            <path
+              d={d}
               fill="none"
               stroke={paint.strokeColor}
               strokeWidth={paint.strokeWidth}

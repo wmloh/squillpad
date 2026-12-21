@@ -247,6 +247,14 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await button("Enter group").click();
   await editor.locator(".diagram-object-list button").first().click();
   await button("Enter group").click();
+  await button("Connect").click();
+  await surface.locator("[data-port]").first().click();
+  await surface.click({ position: { x: 810, y: 470 } });
+  await expect(surface.locator('[data-route="start"]')).toHaveAttribute("data-attachment", "port");
+  const end = (await surface.locator('[data-route="end"]').boundingBox())!;
+  expect(Math.abs(end.x + end.width / 2 - rect.x - 810)).toBeLessThan(1);
+  expect(Math.abs(end.y + end.height / 2 - rect.y - 470)).toBeLessThan(1);
+  await button("Undo").click();
   await editor.locator(".diagram-object-list button").first().click();
   await field("Width").fill("180");
   await field("Width").press("Enter");
@@ -333,5 +341,131 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await editor.getByLabel("Angle °").fill("45");
   await editor.getByLabel("Angle °").press("Enter");
   await expect(surface.locator('g[transform*="rotate(45"]')).toHaveCount(1);
+  await closeDirty(page, "Discard draft");
+});
+
+test("FHD: connect mirrored ports without snapping, edit handles and annotate", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const surface = editor.locator(".diagram-editor-surface");
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const at = (x: number, y: number) => surface.click({ position: { x, y } });
+  await button("Snap ports").click();
+  await button("Snap edges").click();
+  await button("Rectangle").click();
+  await at(700, 240);
+  await button("Rectangle").click();
+  await at(120, 140);
+  await button("Mirror X").click();
+  const rect = (await surface.boundingBox())!;
+  const move = (x: number, y: number) => page.mouse.move(rect.x + x, rect.y + y);
+  await move(240, 170);
+  await page.mouse.down();
+  await move(700, 270);
+  await expect(surface.locator('[data-target="port"]')).toHaveCount(2);
+  await page.mouse.up();
+  await expect(surface.locator('[data-attachment="port"]')).toHaveCount(2);
+  const choice = async (name: string, option: string) => {
+    await editor.getByRole("combobox", { name, exact: true }).click();
+    await editor.getByRole("option", { name: option }).click();
+  };
+  await choice("Route", "Orthogonal");
+  await move(470, 170);
+  await page.mouse.down();
+  await move(410, 200);
+  await page.mouse.up();
+  const bend = surface.locator('[data-route="0"]');
+  const x = await bend.getAttribute("cx");
+  expect(Math.abs(Number(x) - 310)).toBeLessThan(1);
+  await button("Suggest route").click();
+  await expect(surface.locator(".diagram-trace")).toHaveCount(1);
+  await button("Accept route").click();
+  await expect(surface.locator('[data-route][cx="' + x + '"]')).not.toHaveCount(0);
+  await choice("Start marker", "Diamond");
+  await button("Dashed").click();
+  await editor.getByLabel("Label text").fill("Residual $x$");
+  await editor.getByLabel("Label text").press("Control+Enter");
+  await expect(surface.getByText(/Residual/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("route.png") });
+  await choice("Route", "Curved");
+  await expect(surface.locator("[data-route]")).toHaveCount(4);
+  await move(700, 270);
+  await page.mouse.down();
+  await move(700, 250);
+  await page.mouse.up();
+  await expect(surface.locator('[data-route="end"]')).toHaveAttribute(
+    "data-attachment",
+    "perimeter",
+  );
+  await move(700, 250);
+  await page.mouse.down();
+  await move(610, 310);
+  await page.mouse.up();
+  await expect(surface.locator('[data-route="end"]')).toHaveAttribute("data-attachment", "free");
+  await closeDirty(page, "Discard draft");
+});
+
+test("UWQHD: preview, cancel and undo module splits and explicit branches", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await page.goto("/");
+  await openNewPage(page);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  const editor = await openEditor(page);
+  const surface = editor.locator(".diagram-editor-surface");
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const at = (x: number, y: number) => surface.click({ position: { x, y } });
+  const objects = editor.locator(".diagram-object-list button");
+  const rect = (await surface.boundingBox())!;
+  const move = (x: number, y: number) => page.mouse.move(rect.x + x, rect.y + y);
+  await button("Connect").click();
+  await at(100, 300);
+  await at(900, 300);
+  await expect(objects).toHaveCount(1);
+  await button("Rectangle").click();
+  await move(500, 300);
+  await expect(surface.locator("[data-split] path")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(objects).toHaveCount(1);
+  await button("Rectangle").dragTo(surface, { targetPosition: { x: 500, y: 300 } });
+  await expect(objects).toHaveCount(3);
+  await button("Undo").click();
+  await expect(objects).toHaveCount(1);
+  await button("Connect").click();
+  await at(500, 100);
+  await move(500, 300);
+  await expect(surface.locator('[data-target="junction"]')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath("junction.png") });
+  await at(500, 300);
+  await expect(objects).toHaveCount(4);
+  await button("Undo").click();
+  await expect(objects).toHaveCount(1);
+  await button("Connect").click();
+  await button("Junction dot").click();
+  await at(600, 300);
+  await at(600, 500);
+  await expect(objects).toHaveCount(4);
+  await expect(surface.locator('[data-diagram-item] circle[r="0"]')).toHaveCount(1);
+  await button("Undo").click();
+  await button("Connect").click();
+  await at(500, 100);
+  await at(500, 500);
+  await expect(objects).toHaveCount(2);
+  await button("Rectangle").click();
+  await move(500, 300);
+  await expect(surface.locator("[data-split]")).toHaveCount(0);
+  await at(440, 580);
+  await move(500, 610);
+  await page.mouse.down();
+  await move(700, 300);
+  await expect(surface.locator("[data-split]")).toHaveCount(1);
+  await page.mouse.up();
+  await expect(objects).toHaveCount(4);
+  await button("Undo").click();
+  await expect(objects).toHaveCount(3);
   await closeDirty(page, "Discard draft");
 });

@@ -40,6 +40,19 @@ its contents and press Escape to leave it. Select a matrix to change its grid or
 Enter the group to edit individual cells. Moving cells out of the regular grid turns it into
 a free layout.
 
+Drag from a selected module’s blue port, or choose **Connect** and click the two endpoints.
+Aim at a port or anywhere on an outline to attach. Click empty space or hold Alt for a
+free endpoint. Drag either end to reconnect. Select a connector to edit its route, markers,
+stroke and label in the inspector. Drag bends and curve handles on the drawing surface.
+**Suggest route** previews an orthogonal path through existing bends. Choose **Accept route**
+to apply it. Changing the route type directly resets the handles.
+
+To branch, start or finish a connection on a highlighted path. Toggle **Junction dot** to
+show or hide the join. To split a connector, drag a library module onto it or move an
+existing module’s center over it. Look for two highlighted segments before dropping.
+At a crossing, move along the intended path until only that path highlights. Alt keeps a
+module separate, Escape cancels the preview, and Undo reverses the entire split or branch.
+
 Choose **Keep draft** when closing to resume in the same browser. Inserting drafts into
 notebook pages is currently unavailable.
 

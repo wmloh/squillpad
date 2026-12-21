@@ -6,6 +6,11 @@ import {
   DIAGRAM_IDENTITY,
   diagramChildren,
   type DiagramDocument,
+  type DiagramRoute,
+  type DiagramConnector,
+  defaultDiagramRoute,
+  resolveDiagramConnector,
+  interpolateDiagramPoint,
   type DiagramItem,
   type DiagramLabelSlot,
   type DiagramLabel,
@@ -27,6 +32,7 @@ import {
   type Commit,
 } from "./diagram-layout";
 import { Choice, ColorField, NumberField, TextField } from "./DiagramFields";
+import { routeSuggestion } from "./diagram-connections";
 import { MatrixFields } from "./MatrixFields";
 
 function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModule) => void }) {
@@ -49,8 +55,32 @@ function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModul
     <>
       <h4>Labels</h4>
       <Choice name="Position" choices={["inside", "above", "below"]} value={slot} set={setSlot} />
+      <LabelFields
+        label={label}
+        present={!!item.labels[slot]}
+        patch={patch}
+        rotate={slot === "inside"}
+      />
+    </>
+  );
+}
+
+function LabelFields({
+  label,
+  present,
+  patch,
+  rotate = false,
+}: {
+  label: DiagramLabel;
+  present: boolean;
+  patch: (change: Partial<DiagramLabel>) => void;
+  rotate?: boolean;
+}) {
+  return (
+    <>
+      {" "}
       <TextField name="Label text" multi value={label.source} set={(source) => patch({ source })} />
-      {item.labels[slot] && (
+      {present && (
         <>
           <div className="diagram-fields">
             <NumberField
@@ -89,7 +119,7 @@ function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModul
             <button aria-pressed={label.fit} onClick={() => patch({ fit: !label.fit })}>
               Auto fit
             </button>
-            {slot === "inside" && (
+            {rotate && (
               <button
                 aria-pressed={label.rotateWithItem}
                 onClick={() => patch({ rotateWithItem: !label.rotateWithItem })}
@@ -250,6 +280,8 @@ interface Props {
   selected: readonly DiagramItem[];
   bounds: BoundsMap;
   world: ReadonlyMap<string, DiagramTransform>;
+  suggest: (route?: DiagramRoute) => void;
+  suggestion: DiagramRoute | undefined;
   commit: Commit;
   select: (ids: string[]) => void;
   enter: (id: string) => void;
@@ -261,6 +293,8 @@ export function DiagramInspector({
   bounds,
   world,
   commit,
+  suggest,
+  suggestion,
   select,
   enter,
   disabled,
@@ -283,8 +317,10 @@ export function DiagramInspector({
   function save(item: DiagramItem) {
     commit({ kind: "replace", items: [item] });
   }
-  const shapes = selected.filter((i) => i.kind === "node" && i.geometry.kind !== "text");
-  const style = shapes[0]?.kind === "node" ? shapes[0].style : undefined;
+  const shapes = selected.filter(
+    (i) => i.kind === "connector" || (i.kind === "node" && i.geometry.kind !== "text"),
+  );
+  const style = shapes[0]?.kind === "group" ? undefined : shapes[0]?.style;
   const canFill = shapes.some(
     (i) => i.kind === "node" && (i.geometry.kind !== "path" || i.geometry.closed),
   );
@@ -292,10 +328,14 @@ export function DiagramInspector({
     commit({
       kind: "replace",
       items: shapes.map((i) =>
-        i.kind === "node" &&
-        !(patch.fillColor !== undefined && i.geometry.kind === "path" && !i.geometry.closed)
-          ? { ...i, style: { ...i.style, ...patch } }
-          : i,
+        i.kind === "connector"
+          ? patch.fillColor === undefined
+            ? { ...i, style: { ...i.style, ...patch } }
+            : i
+          : i.kind === "node" &&
+              !(patch.fillColor !== undefined && i.geometry.kind === "path" && !i.geometry.closed)
+            ? { ...i, style: { ...i.style, ...patch } }
+            : i,
       ),
     });
   }
@@ -363,49 +403,79 @@ export function DiagramInspector({
         <button onClick={() => stack(false)}>To back</button>
         <button onClick={() => stack(true)}>To front</button>
       </div>
-      <div className="diagram-fields">
-        <NumberField
-          name="X"
-          value={box.left}
-          set={(x) => transform(diagramTranslation(x - box.left, 0))}
+      {single?.kind === "connector" ? (
+        <ConnectorFields
+          edge={single}
+          document={document}
+          bounds={bounds}
+          suggestion={suggestion}
+          suggest={suggest}
+          save={save}
         />
-        <NumberField
-          name="Y"
-          value={box.top}
-          set={(y) => transform(diagramTranslation(0, y - box.top))}
-        />
-        {width(box) > 0 && (
-          <NumberField
-            name="Width"
-            min={0.01}
-            value={width(box)}
-            set={(w) => transform(around([box.left, box.top], 0, w / width(box), 1))}
-          />
-        )}
-        {height(box) > 0 && (
-          <NumberField
-            name="Height"
-            min={0.01}
-            value={height(box)}
-            set={(h) => transform(around([box.left, box.top], 0, 1, h / height(box)))}
-          />
-        )}
-        <NumberField
-          name="Angle °"
-          value={angle}
-          set={(v) => transform(around(pivot, ((v - angle) * Math.PI) / 180))}
-        />
-        <NumberField
-          name="Scale by %"
-          min={0.01}
-          value={100}
-          set={(v) => transform(around(pivot, 0, v / 100, v / 100), v / 100)}
-        />
-      </div>
-      <div className="diagram-actions">
-        <button onClick={() => transform(around(pivot, 0, -1, 1))}>Mirror X</button>
-        <button onClick={() => transform(around(pivot, 0, 1, -1))}>Mirror Y</button>
-      </div>
+      ) : (
+        <>
+          {" "}
+          <div className="diagram-fields">
+            <NumberField
+              name="X"
+              value={box.left}
+              set={(x) => transform(diagramTranslation(x - box.left, 0))}
+            />
+            <NumberField
+              name="Y"
+              value={box.top}
+              set={(y) => transform(diagramTranslation(0, y - box.top))}
+            />
+            {width(box) > 0 && (
+              <NumberField
+                name="Width"
+                min={0.01}
+                value={width(box)}
+                set={(w) => transform(around([box.left, box.top], 0, w / width(box), 1))}
+              />
+            )}
+            {height(box) > 0 && (
+              <NumberField
+                name="Height"
+                min={0.01}
+                value={height(box)}
+                set={(h) => transform(around([box.left, box.top], 0, 1, h / height(box)))}
+              />
+            )}
+            <NumberField
+              name="Angle °"
+              value={angle}
+              set={(v) => transform(around(pivot, ((v - angle) * Math.PI) / 180))}
+            />
+            <NumberField
+              name="Scale by %"
+              min={0.01}
+              value={100}
+              set={(v) => transform(around(pivot, 0, v / 100, v / 100), v / 100)}
+            />
+          </div>
+          <div className="diagram-actions">
+            <button onClick={() => transform(around(pivot, 0, -1, 1))}>Mirror X</button>
+            <button onClick={() => transform(around(pivot, 0, 1, -1))}>Mirror Y</button>
+          </div>
+        </>
+      )}
+      {single?.kind === "node" && single.geometry.kind === "junction" && (
+        <button
+          aria-pressed={single.geometry.radius > 0}
+          onClick={() => {
+            if (single.geometry.kind !== "junction") return;
+            const radius = single.geometry.radius ? 0 : 4;
+            save({
+              ...single,
+              geometry: { kind: "junction", radius },
+              style: { ...single.style, fillColor: radius ? single.style.strokeColor : null },
+            });
+          }}
+        >
+          Junction dot
+        </button>
+      )}
       {ids.length > 1 && (
         <>
           <h4>Align and size</h4>
@@ -480,5 +550,139 @@ export function DiagramInspector({
         </>
       )}
     </fieldset>
+  );
+}
+
+const markers = ["none", "arrow", "triangle", "circle", "diamond", "bar"] as const;
+function ConnectorFields({
+  edge,
+  document,
+  bounds,
+  suggestion,
+  suggest,
+  save,
+}: Pick<Props, "document" | "bounds" | "suggestion" | "suggest"> & {
+  edge: DiagramConnector;
+  save: (e: DiagramConnector) => void;
+}) {
+  const [blocked, setBlocked] = useState<DiagramConnector>();
+  const path = resolveDiagramConnector(document, edge).localPath;
+  const end = path.segments.at(-1)!.to;
+  const { route, label, ...rest } = edge;
+  const annotation = label ?? {
+    t: 0.5,
+    offset: [0, -14] as const,
+    text: diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16),
+  };
+  function change(route: DiagramRoute) {
+    save({ ...edge, route });
+  }
+  return (
+    <>
+      <h4>Connection</h4>
+      <p>
+        Start · {edge.start.kind} / End · {edge.end.kind}
+      </p>
+      <Choice
+        name="Route"
+        value={route.kind}
+        choices={["straight", "orthogonal", "curved"]}
+        set={(kind) => {
+          if (kind !== route.kind) change(defaultDiagramRoute(kind, path.start, end));
+        }}
+      />
+      {route.kind !== "straight" && <p>Changing route type resets its handles.</p>}
+      <div className="diagram-actions">
+        {route.kind === "orthogonal" && (
+          <>
+            <button
+              onClick={() =>
+                change({
+                  ...route,
+                  bends: [
+                    ...route.bends,
+                    interpolateDiagramPoint(route.bends.at(-1) ?? path.start, end, 0.5),
+                  ],
+                })
+              }
+            >
+              Add bend
+            </button>
+            <button
+              disabled={!route.bends.length}
+              onClick={() => change({ ...route, bends: route.bends.slice(0, -1) })}
+            >
+              Remove last bend
+            </button>
+          </>
+        )}
+        {suggestion ? (
+          <>
+            <button onClick={() => change(suggestion)}>Accept route</button>
+            <button onClick={() => suggest()}>Dismiss</button>
+          </>
+        ) : (
+          <button
+            disabled={route.kind === "curved"}
+            title="Preview an orthogonal route through existing bends"
+            onClick={() => {
+              const next = routeSuggestion(document, edge, bounds);
+              setBlocked(next ? undefined : edge);
+              suggest(next);
+            }}
+          >
+            Suggest route
+          </button>
+        )}
+      </div>
+      {blocked === edge && <p>No clear route through these points.</p>}
+      <div className="diagram-fields">
+        <Choice
+          name="Start marker"
+          choices={markers}
+          value={edge.startMarker}
+          set={(startMarker) => save({ ...edge, startMarker })}
+        />
+        <Choice
+          name="End marker"
+          choices={markers}
+          value={edge.endMarker}
+          set={(endMarker) => save({ ...edge, endMarker })}
+        />
+      </div>
+      <h4>Annotation</h4>
+      <LabelFields
+        label={annotation.text}
+        present={!!label}
+        patch={(patch) =>
+          save(
+            patch.source === ""
+              ? { ...rest, route }
+              : { ...edge, label: { ...annotation, text: { ...annotation.text, ...patch } } },
+          )
+        }
+      />
+      {label && (
+        <div className="diagram-fields">
+          <NumberField
+            name="Position %"
+            min={0}
+            max={100}
+            value={100 * label.t}
+            set={(t) => save({ ...edge, label: { ...label, t: t / 100 } })}
+          />
+          <NumberField
+            name="Offset X"
+            value={label.offset[0]}
+            set={(x) => save({ ...edge, label: { ...label, offset: [x, label.offset[1]] } })}
+          />
+          <NumberField
+            name="Offset Y"
+            value={label.offset[1]}
+            set={(y) => save({ ...edge, label: { ...label, offset: [label.offset[0], y] } })}
+          />
+        </div>
+      )}
+    </>
   );
 }
