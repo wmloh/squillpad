@@ -26,6 +26,7 @@ apps/:
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
+      diagram-drafts.ts: Private IndexedDB diagram drafts scoped to notebook, page and profile
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
@@ -112,6 +113,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
+      diagram/: Focused diagram editor, catalog previews, graph controls, local history and draft lifecycle
       SpatialCanvas.tsx: Canvas event adapters, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow

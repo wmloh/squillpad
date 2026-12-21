@@ -244,6 +244,7 @@ import {
 import { canUseCanvasTool, toolForCommand, type CanvasTool as Tool } from "./canvas-tool-actions";
 import { useShortcutBindings } from "./keyboard-shortcut-context";
 import { CanvasToolbar } from "./CanvasToolbar";
+import type { DiagramEditorServices } from "./diagram/diagram-editor-services";
 import {
   copyLayerName,
   insertLayerAbove,
@@ -349,6 +350,7 @@ export interface SpatialCanvasProps {
   /** Shared template picker and saver; template commands are hidden when omitted. */
   readonly templates?: CanvasTemplateServices;
   readonly stamps?: CanvasStampServices;
+  readonly diagrams?: DiagramEditorServices | undefined;
   readonly onPictureInPictureCapture?: (capture: PictureInPictureCapture) => void;
   readonly onPerformanceMetrics?: (metrics: CanvasPerformanceSnapshot) => void;
   /**
@@ -548,6 +550,7 @@ function SpatialCanvasImpl(
     onSelectionChange,
     templates,
     stamps,
+    diagrams,
     onPictureInPictureCapture,
     toolbarHeight = DEFAULT_CANVAS_TOOLBAR_HEIGHT,
     pageId,
@@ -5477,6 +5480,7 @@ function SpatialCanvasImpl(
       {!presentationOnly && (
         <CanvasToolbar
           fullscreen={fullscreen}
+          diagrams={diagrams}
           readOnly={readOnly}
           allowLaserPointer={allowLaserPointer}
           toolbarHeight={effectiveToolbarHeight}

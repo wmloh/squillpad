@@ -1742,6 +1742,15 @@ export function App() {
                     />
                   ) : (
                     <PageWorkspace
+                      diagramScope={JSON.stringify([
+                        hierarchy.notebook.projectId,
+                        selectedPage?.id,
+                        authenticatedUsername !== undefined
+                          ? `profile:${authenticatedUsername}`
+                          : hostSession
+                            ? "host"
+                            : "guest",
+                      ])}
                       selectedSection={selectedSection}
                       selectedPage={selectedPage}
                       selectedPageData={selectedPageData}

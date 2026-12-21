@@ -65,8 +65,10 @@ export function useModalDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLElement | undefined>(undefined);
   const closingRef = useRef(false);
-  const [visible, setVisible] = useState(open);
-  const [phase, setPhase] = useState<ModalDialogPhase>(open ? "opening" : "closed");
+  // Start closed even when mounted open, so the opening effect owns the transition.
+  // Otherwise reduced motion can settle before that effect sets the phase back to opening.
+  const [visible, setVisible] = useState(false);
+  const [phase, setPhase] = useState<ModalDialogPhase>("closed");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const [origin, setOrigin] = useState({ x: "50%", y: "50%" });

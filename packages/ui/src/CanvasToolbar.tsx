@@ -28,6 +28,8 @@ import {
 } from "@squillpad/core-model";
 
 import { LockIcon, ToolIcon } from "./ToolIcon";
+import { DiagramMenu } from "./diagram/DiagramMenu";
+import type { DiagramEditorServices } from "./diagram/diagram-editor-services";
 import {
   BoardToolIcon,
   EraserToolIcon,
@@ -123,6 +125,7 @@ const MORE_TOOLS = [
 const TOOLBAR_DENSITIES = ["full", "compact", "minimal"] as const;
 
 export interface CanvasToolbarProps {
+  readonly diagrams?: DiagramEditorServices | undefined;
   readonly fullscreen: boolean;
   readonly readOnly: boolean;
   readonly allowLaserPointer: boolean;
@@ -236,6 +239,7 @@ export interface CanvasToolbarProps {
 }
 
 export function CanvasToolbar({
+  diagrams,
   fullscreen,
   readOnly,
   allowLaserPointer,
@@ -641,6 +645,15 @@ export function CanvasToolbar({
             )}
           </div>
         </details>
+        {diagrams && (
+          <DiagramMenu
+            key={diagrams.scope}
+            services={diagrams}
+            readOnly={readOnly}
+            fullscreen={fullscreen}
+            position={onPositionMiscellaneousMenu}
+          />
+        )}
         <details
           className="canvas-tool-menu canvas-edit-menu"
           ref={editMenuRef}
