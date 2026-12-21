@@ -210,3 +210,75 @@ test("refreshes same-profile tasks from events and stays quiet when unchanged", 
     await peer.close();
   }
 });
+
+test("summarizes personal tasks on Home and opens their group at QHD", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const base = "http://127.0.0.1:4274";
+  const token = "e".repeat(43);
+  const response = await page.request.post(`${base}/api/auth/register`, {
+    headers: { authorization: `Bearer ${token}` },
+    data: { username: "todo-home", password: "test-password" },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto(`${base}/#access_token=${token}`);
+  const summary = page.getByRole("region", { name: "To-Do summary" });
+  await expect(summary.getByText("Task groups you create in To-Do appear here.")).toBeVisible();
+
+  const ids = await page.evaluate(async () => {
+    const send = async (command: Record<string, unknown>) => {
+      const result = await fetch("/api/profile/todo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expectedUsername: "todo-home", command }),
+      });
+      if (!result.ok) throw new Error(await result.text());
+    };
+    const [home, work, draft, review, idle] = Array.from({ length: 5 }, () => crypto.randomUUID());
+    await send({ action: "create-group", id: home, name: "Home chores" });
+    await send({ action: "create-group", id: work, name: "Work" });
+    await send({
+      action: "create-task",
+      groupId: work,
+      id: draft,
+      title: "Draft",
+      description: "",
+    });
+    await send({
+      action: "create-task",
+      groupId: work,
+      id: review,
+      title: "Review",
+      description: "",
+    });
+    await send({ action: "create-task", groupId: work, id: idle, title: "Idle", description: "" });
+    await send({ action: "working", groupId: work, id: draft, working: true });
+    await send({ action: "attention", groupId: work, id: review, attention: true });
+    await send({ action: "status", groupId: work, id: idle, status: "done" });
+    return { work };
+  });
+  expect(ids.work).toBeTruthy();
+
+  // The To-Do event refreshes the open Home summary.
+  const groups = summary.getByRole("list", { name: "Task groups" }).getByRole("button");
+  await expect(groups).toHaveText(["Home chores0 pending · 0 done", "Work2 pending · 1 done"]);
+  await expect(summary.getByLabel("2 pending")).toBeVisible();
+  await expect(
+    summary.getByRole("list", { name: "Tasks in focus" }).getByRole("button"),
+  ).toHaveText(["DraftWorkingWork", "ReviewAttentionWork"]);
+  const changed = await page.getByRole("region", { name: "Recently changed" }).boundingBox();
+  const panel = await summary.boundingBox();
+  if (panel === null || changed === null) throw new Error("Missing panels");
+  expect(changed.y).toBeGreaterThan(panel.y + panel.height - 1);
+  await page.screenshot({ path: testInfo.outputPath("home-todo-qhd.png") });
+
+  await summary.getByRole("button", { name: "Review" }).click();
+  await expect(page).toHaveURL(/\/todo$/);
+  await expect(summary).toBeHidden();
+  await expect(page.getByRole("button", { name: "Work 2" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(page.getByRole("heading", { name: "Review", level: 4 })).toBeVisible();
+});

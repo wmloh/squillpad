@@ -85,6 +85,7 @@ import { isPageHidden, listedPages } from "./hierarchy-visibility";
 import { loadTemplate, loadTemplateAsset } from "./template-api";
 import { navigateToHome, navigateToPage, navigateToTodo } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
+import { useHomeTodo } from "./HomeTodoSummary";
 import { TodoWorkspace } from "./TodoWorkspace";
 import { useNotebookDashboard } from "./useNotebookDashboard";
 import { useHomeBoardPins } from "./useHomeBoardPins";
@@ -227,6 +228,8 @@ export function App() {
   const saveStagesRef = useRef<HTMLDetailsElement>(null);
   const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
   const [todoStatus, setTodoStatus] = useState<TodoWorkspaceStatus>();
+  /** The group To-Do shows first after it opens from Home; the sidebar entry clears it. */
+  const [todoGroupRequest, setTodoGroupRequest] = useState<string>();
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
   const navigationOverlay = useNavigationOverlay();
   // Docked and overlay navigation keep separate open states, so a phone session never inherits
@@ -603,6 +606,12 @@ export function App() {
     homeBoards.pins,
     eventRevisions.activity,
   );
+  const todoAvailable = authenticatedUsername !== undefined && !clientReadOnly;
+  const homeTodo = useHomeTodo(
+    authenticatedUsername,
+    todoAvailable && selectedPage === undefined && selection.todo !== true,
+    eventRevisions.todo,
+  );
   /** An element or board card to center once its page is ready. */
   const pendingElementRevealRef = useRef<{
     readonly pageId: string;
@@ -930,7 +939,7 @@ export function App() {
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
           domain === "health" ||
-          (domain === "todo" && selection.todo === true) ||
+          (domain === "todo" && selectedPage === undefined) ||
           domain === "tags",
       );
       if (affected.length === 0) return;
@@ -1358,6 +1367,11 @@ export function App() {
       navigateToHome(hierarchy.notebook.projectId);
     }
   };
+  const openDashboardTodo = (groupId?: string) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    setTodoGroupRequest(groupId);
+    navigateToTodo(hierarchy.notebook.projectId);
+  };
   const openDashboardPage = (sectionId: string, pageId: string) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
     pendingElementRevealRef.current = undefined;
@@ -1573,8 +1587,11 @@ export function App() {
         pageShortcuts={pageShortcuts}
         homeActive={selectedPage === undefined && selection.todo !== true}
         todoActive={selection.todo === true}
-        todoAvailable={authenticatedUsername !== undefined && !clientReadOnly}
-        onOpenTodo={() => navigateToTodo(hierarchy.notebook.projectId)}
+        todoAvailable={todoAvailable}
+        onOpenTodo={() => {
+          setTodoGroupRequest(undefined);
+          navigateToTodo(hierarchy.notebook.projectId);
+        }}
         onOpenHome={openHome}
         recycleBin={{
           detailsRef: recycleBinRef,
@@ -1700,6 +1717,7 @@ export function App() {
                         username={authenticatedUsername}
                         disabled={clientReadOnly}
                         refreshRevision={eventRevisions.todo}
+                        initialGroupId={todoGroupRequest}
                         onStatusChange={setTodoStatus}
                       />
                     </TagReferenceContext.Provider>
@@ -1713,12 +1731,14 @@ export function App() {
                       creationDisabled={mutationDisabled}
                       navigationDisabled={navigationDisabled}
                       homeBoards={homeBoards}
+                      todo={todoAvailable ? homeTodo : undefined}
                       onCreatePage={() => createPage()}
                       onCreateBoundedPage={openBoundedPageDialog}
                       onCreatePageFromTemplate={chooseTemplateForNewPage}
                       onCreateSection={() => createSection()}
                       onOpenPage={openDashboardPage}
                       onOpenCard={openDashboardCard}
+                      onOpenTodo={openDashboardTodo}
                     />
                   ) : (
                     <PageWorkspace

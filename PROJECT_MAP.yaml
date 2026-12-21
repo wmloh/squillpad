@@ -20,7 +20,7 @@ apps/:
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
       TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules, archive and tag references
-      "{NotebookHome,HomePinnedBoards}.tsx": Home dashboard with pinned board tabs and card filters, recent changes, shortcuts and create actions
+      "{NotebookHome,HomePinnedBoards,HomeTodoSummary}.tsx": Home dashboard with pinned board tabs and card filters, a personal To-Do summary, recent changes, shortcuts and create actions
       "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings

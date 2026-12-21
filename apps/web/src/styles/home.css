@@ -152,6 +152,7 @@
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
 .notebook-home__summary,
+.notebook-home__activity,
 .notebook-home__shortcuts {
   display: grid;
   align-items: start;
@@ -380,7 +381,54 @@
   color: var(--app-danger);
   background: color-mix(in srgb, var(--app-danger) 14%, transparent);
 }
+/* The To-Do heading opens the workspace while keeping the panel heading's look. */
+.notebook-home__todo-heading {
+  margin: calc(-1 * var(--ui-space-1)) calc(-1 * var(--ui-space-3));
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  background: transparent;
+}
+.notebook-home__todo-heading:hover:not(:disabled),
+.notebook-home__todo-heading:focus-visible {
+  border-color: var(--app-accent-border);
+  color: var(--app-text);
+  background: var(--floating-control-fill);
+}
+.notebook-home__todo-subheading {
+  margin: var(--ui-space-5) var(--ui-space-3) var(--ui-space-2);
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-caption-leading);
+}
+.notebook-home__todo-marks {
+  display: flex;
+  flex: none;
+  gap: var(--ui-space-2);
+}
+.notebook-home__todo-mark {
+  padding: 0 var(--ui-space-2);
+  border-radius: var(--ui-radius-pill);
+  font-size: var(--type-badge-size);
+  font-weight: var(--type-weight-strong);
+  line-height: var(--type-badge-leading);
+  white-space: nowrap;
+}
+.notebook-home__todo-mark.is-working {
+  color: var(--app-accent-strong);
+  background: var(--app-accent-soft);
+}
+.notebook-home__todo-mark.is-attention {
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-status-warning) 22%, transparent);
+}
 .notebook-home__page:disabled,
+.notebook-home__todo-heading:disabled,
 .notebook-home__card:disabled,
 .notebook-home__board-button:disabled {
   opacity: 0.6;

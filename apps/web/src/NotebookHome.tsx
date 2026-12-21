@@ -1,4 +1,5 @@
 import { HomePinnedBoards } from "./HomePinnedBoards";
+import { HomeTodoSummary, type HomeTodoData } from "./HomeTodoSummary";
 import type { useHomeBoardPins } from "./useHomeBoardPins";
 import type { ReactNode } from "react";
 import {
@@ -29,6 +30,8 @@ export interface NotebookHomeProps {
   readonly creationDisabled: boolean;
   readonly navigationDisabled: boolean;
   readonly homeBoards: ReturnType<typeof useHomeBoardPins>;
+  /** The profile's tasks, or undefined when To-Do is unavailable to this browser. */
+  readonly todo: HomeTodoData | undefined;
   readonly onCreatePage: () => void;
   readonly onCreateBoundedPage: () => void;
   /** Opens the template picker to create a page in the selected section. */
@@ -42,6 +45,8 @@ export interface NotebookHomeProps {
     boardId: string,
     cardId?: string,
   ) => void;
+  /** Opens the To-Do workspace, on `groupId` when given. */
+  readonly onOpenTodo: (groupId?: string) => void;
 }
 
 /** The notebook dashboard shown in place of a page canvas. */
@@ -54,12 +59,14 @@ export function NotebookHome({
   creationDisabled,
   navigationDisabled,
   homeBoards,
+  todo,
   onCreatePage,
   onCreateBoundedPage,
   onCreatePageFromTemplate,
   onCreateSection,
   onOpenPage,
   onOpenCard,
+  onOpenTodo,
 }: NotebookHomeProps) {
   const pages = pageLookup(hierarchy);
   const changed = recentlyChanged(dashboard.activity, pages);
@@ -143,34 +150,39 @@ export function NotebookHome({
           onOpenCard={onOpenCard}
         />
         <div className="notebook-home__summary">
-          <HomePanel className="notebook-home__changed" heading="Recently changed">
-            {dashboard.activity === undefined ? (
-              <p className="notebook-home__empty">Loading changes…</p>
-            ) : changed.length === 0 ? (
-              <p className="notebook-home__empty">Edited pages appear here.</p>
-            ) : (
-              <ul className="notebook-home__list">
-                {changed.map(({ entry, section, page }) => (
-                  <li key={page.id}>
-                    <PageEntry
-                      section={section}
-                      page={page}
-                      disabled={navigationDisabled}
-                      detail={
-                        <>
-                          <time dateTime={entry.modifiedAt} title={formatTime(entry.modifiedAt)}>
-                            {formatRelativeTime(entry.modifiedAt, now)}
-                          </time>
-                          {entry.editor !== null && ` · ${entry.editor}`}
-                        </>
-                      }
-                      onOpen={() => onOpenPage(section.manifest.id, page.id)}
-                    />
-                  </li>
-                ))}
-              </ul>
+          <div className="notebook-home__activity">
+            {todo !== undefined && (
+              <HomeTodoSummary data={todo} disabled={navigationDisabled} onOpenTodo={onOpenTodo} />
             )}
-          </HomePanel>
+            <HomePanel className="notebook-home__changed" heading="Recently changed">
+              {dashboard.activity === undefined ? (
+                <p className="notebook-home__empty">Loading changes…</p>
+              ) : changed.length === 0 ? (
+                <p className="notebook-home__empty">Edited pages appear here.</p>
+              ) : (
+                <ul className="notebook-home__list">
+                  {changed.map(({ entry, section, page }) => (
+                    <li key={page.id}>
+                      <PageEntry
+                        section={section}
+                        page={page}
+                        disabled={navigationDisabled}
+                        detail={
+                          <>
+                            <time dateTime={entry.modifiedAt} title={formatTime(entry.modifiedAt)}>
+                              {formatRelativeTime(entry.modifiedAt, now)}
+                            </time>
+                            {entry.editor !== null && ` · ${entry.editor}`}
+                          </>
+                        }
+                        onOpen={() => onOpenPage(section.manifest.id, page.id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </HomePanel>
+          </div>
           <div className="notebook-home__shortcuts">
             <ShortcutPanel
               className="notebook-home__favorites"

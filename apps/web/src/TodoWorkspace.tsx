@@ -75,11 +75,14 @@ export function TodoWorkspace({
   username,
   disabled,
   refreshRevision,
+  initialGroupId,
   onStatusChange,
 }: {
   readonly username: string | undefined;
   readonly disabled: boolean;
   readonly refreshRevision?: number | undefined;
+  /** The group to show first, such as one chosen on Home; the first group otherwise. */
+  readonly initialGroupId?: string | undefined;
   readonly onStatusChange: (status: TodoWorkspaceStatus | undefined) => void;
 }) {
   const [data, setData] = useState<TodoData>();
@@ -87,7 +90,7 @@ export function TodoWorkspace({
   const [refreshError, setRefreshError] = useState<string>();
   const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState<string | undefined>(initialGroupId);
   const [pane, setPane] = useState<Pane>("pending");
   const [newGroup, setNewGroup] = useState("");
   const newGroupId = useRef<string>(undefined);
