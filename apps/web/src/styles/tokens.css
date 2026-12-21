@@ -35,9 +35,13 @@
   --app-onboarding-glow: #dcebe1;
   --app-presence-avatar-text: #303136;
   --app-presence-avatar-background: #d8d9dd;
-  --canvas-background: #fafbfa;
+  --canvas-light-background: #fafbfa;
+  --canvas-dark-background: #000;
+  --canvas-background: var(--canvas-light-background);
   --canvas-border: #d2dbd5;
-  --canvas-grid: #d3dcd6;
+  --canvas-light-grid: #d3dcd6;
+  --canvas-dark-grid: #303330;
+  --canvas-grid: var(--canvas-light-grid);
   --canvas-rule: #d5e2d9;
   --canvas-placeholder-dot: #d8e1db;
 

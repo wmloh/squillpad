@@ -3,8 +3,6 @@ import {
   diagramLabel,
   DIAGRAM_LIGHT_PALETTE,
   diagramTranslation,
-  DIAGRAM_IDENTITY,
-  diagramChildren,
   expandDiagramSelection,
   type DiagramDocument,
   type DiagramRoute,
@@ -318,8 +316,11 @@ interface Props {
   suggest: (route?: DiagramRoute) => void;
   suggestion: DiagramRoute | undefined;
   commit: Commit;
-  select: (ids: string[]) => void;
   enter: (id: string) => void;
+  duplicate: () => void;
+  groupSelection: () => void;
+  ungroupSelection: () => void;
+  stackSelection: (front: boolean) => void;
   disabled: boolean;
 }
 export function DiagramInspector({
@@ -330,25 +331,22 @@ export function DiagramInspector({
   commit,
   suggest,
   suggestion,
-  select,
   enter,
+  duplicate,
+  groupSelection,
+  ungroupSelection,
+  stackSelection,
   disabled,
 }: Props) {
   const ids = selected.map((i) => i.id);
   const first = selected[0]!;
   const single = selected.length === 1 ? first : undefined;
-  const parentId = first.parentId;
-  const siblings = diagramChildren(document, parentId);
   const box = union(ids.map((id) => bounds.get(id)!));
   const pivot = center(box);
   const matrix = world.get(first.id)!;
   const angle = (Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI;
   const transform = (delta: DiagramTransform, labelScale = 1) =>
     commit({ kind: "transform", ids, delta, ...(labelScale === 1 ? {} : { labelScale }) });
-  function stack(front: boolean) {
-    const others = siblings.filter((i) => !ids.includes(i.id)).map((i) => i.id);
-    commit({ kind: "reorder", parentId, ids: front ? [...others, ...ids] : [...ids, ...others] });
-  }
   function save(item: DiagramItem) {
     commit({ kind: "replace", items: [item] });
   }
@@ -381,62 +379,25 @@ export function DiagramInspector({
           <>
             <button onClick={() => enter(single.id)}>Enter group</button>
             <button
-              title="Removes group labels and unbound ports"
-              onClick={() => {
-                if (commit({ kind: "ungroup", id: single.id }))
-                  select(diagramChildren(document, single.id).map((i) => i.id));
-              }}
+              title="Ungroup (Ctrl/Cmd+Shift+G), removing group labels and unbound ports"
+              onClick={ungroupSelection}
             >
               Ungroup
             </button>
           </>
         )}
         {ids.length > 1 && (
-          <button
-            onClick={() => {
-              const id = randomId();
-              if (
-                commit({
-                  kind: "group",
-                  ids,
-                  group: {
-                    kind: "group",
-                    id,
-                    parentId,
-                    transform: DIAGRAM_IDENTITY,
-                    ports: [],
-                    labels: {},
-                  },
-                })
-              )
-                select([id]);
-            }}
-          >
+          <button title="Group (Ctrl/Cmd+G)" onClick={groupSelection}>
             Group
           </button>
         )}
-        <button
-          onClick={() => {
-            const copies = new Map<string, string>();
-            if (
-              commit({
-                kind: "duplicate",
-                ids,
-                newId: (id) => {
-                  const copy = randomId();
-                  copies.set(id, copy);
-                  return copy;
-                },
-                delta: diagramTranslation(20, 20),
-              })
-            )
-              select(ids.flatMap((id) => copies.get(id) ?? []));
-          }}
-        >
-          Duplicate
+        <button onClick={duplicate}>Duplicate</button>
+        <button title="To back ([)" onClick={() => stackSelection(false)}>
+          To back
         </button>
-        <button onClick={() => stack(false)}>To back</button>
-        <button onClick={() => stack(true)}>To front</button>
+        <button title="To front (])" onClick={() => stackSelection(true)}>
+          To front
+        </button>
       </div>
       {single?.kind === "connector" ? (
         <ConnectorFields

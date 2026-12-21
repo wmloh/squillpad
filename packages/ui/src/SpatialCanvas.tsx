@@ -1619,6 +1619,7 @@ function SpatialCanvasImpl(
         setDiagramKeyboardPoint(undefined);
         setNotice(undefined);
       }
+      diagrams?.libraryPreferences?.promoteDraft(diagramPlacement.id);
       await diagrams?.drafts.discard(null);
     } catch (error) {
       setNotice(

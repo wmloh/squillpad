@@ -71,7 +71,7 @@ test("keeps a live, movable, proportional reference view across page navigation"
   await expect(pip).toContainText("PiP live reference updated");
 
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
-  await expect(pip).toHaveCSS("background-color", "rgb(8, 9, 9)");
+  await expect(pip).toHaveCSS("background-color", "rgb(0, 0, 0)");
   const windowSurface = await pip.evaluate((element) => {
     const style = getComputedStyle(element);
     return { borderWidth: style.borderWidth, boxShadow: style.boxShadow };

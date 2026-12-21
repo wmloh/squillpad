@@ -26,6 +26,7 @@ apps/:
       "App{Chrome,Navigation,Settings}.tsx": Application controls, hierarchy, and settings
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
+      diagram-library-preferences.ts: Profile-synced per-diagram module library preferences with browser draft and offline cache
       diagram-drafts.ts: Private IndexedDB diagram drafts scoped to notebook, page and profile
       diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded canvas and editor mutations, and retry recovery
       diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
@@ -79,7 +80,7 @@ packages/:
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
       "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, complete native-group projection and reconstruction, built-in and reusable module catalogs, and deterministic ML acceptance figures
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
-      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
+      "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages, diagram library views and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks
       markdown-interoperability.ts: Canvas Markdown and board ordering and export
@@ -116,7 +117,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Diagram workspace with light and dark previews, built-in and custom module catalog management and placement, layout and snapping, connector routing, splitting and branching, inspectors, local history, drafts, and diagram-only SVG and PNG export
+      diagram/: Diagram workspace with light and dark previews, collapsible module library, keyboard editing and clipboard, custom module management and placement, layout and snapping, connector routing, splitting and branching, inspectors, local history, drafts, and diagram-only SVG and PNG export
       SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow, shared by the canvas, diagram editor and export

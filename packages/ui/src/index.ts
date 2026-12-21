@@ -7,6 +7,7 @@ export type {
   DiagramEditTarget,
   DiagramEditingReservation,
   DiagramModuleLibrary,
+  DiagramLibraryPreferences,
 } from "./diagram/diagram-editor-services";
 export { AppShell } from "./AppShell";
 export { Dropdown, type DropdownOption, type DropdownProps } from "./Dropdown";

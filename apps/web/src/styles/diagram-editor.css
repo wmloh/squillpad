@@ -136,6 +136,7 @@
 .diagram-toolbar {
   justify-content: flex-start;
   padding-block: var(--ui-space-4);
+  background: var(--app-toolbar-surface);
 }
 .diagram-tool-group + .diagram-tool-group {
   border-inline-start: 1px solid var(--app-border);
@@ -254,8 +255,8 @@
 /* Preview colors are independent of the surrounding editor chrome. */
 .diagram-workspace {
   --diagram-preview-scheme: light;
-  --diagram-preview-background: #fff;
-  --diagram-preview-grid: #d6ded9;
+  --diagram-preview-background: var(--canvas-light-background);
+  --diagram-preview-grid: var(--canvas-light-grid);
   --diagram-preview-selection: #2f6b4f;
   --diagram-preview-guide: #ad4283;
   --diagram-preview-port: #3161ac;
@@ -263,8 +264,8 @@
 }
 .diagram-workspace[data-preview-theme="dark"] {
   --diagram-preview-scheme: dark;
-  --diagram-preview-background: #121619;
-  --diagram-preview-grid: #454d51;
+  --diagram-preview-background: var(--canvas-dark-background);
+  --diagram-preview-grid: var(--canvas-dark-grid);
   --diagram-preview-selection: #81d6ae;
   --diagram-preview-guide: #eb91c8;
   --diagram-preview-port: #8fbaff;
@@ -490,4 +491,56 @@
 }
 .diagram-preset-tile > button:first-child {
   flex: 1;
+}
+
+.diagram-toolbar .diagram-tool-group {
+  gap: 0.15rem;
+  flex-wrap: wrap;
+}
+.diagram-toolbar button {
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-control-height, 2.5rem);
+  height: var(--canvas-control-height, 2.5rem);
+  padding: 0;
+  color: var(--app-muted);
+}
+.diagram-toolbar button.diagram-text-action {
+  width: auto;
+  padding-inline: var(--ui-space-6);
+}
+.diagram-library-category {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  width: 100%;
+  text-align: left;
+  font-weight: 600;
+}
+.diagram-library h4 {
+  margin-block: var(--ui-space-4);
+}
+.diagram-library-category .tool-icon {
+  width: 1rem;
+  height: 1rem;
+  transition: transform var(--ui-motion-layout);
+}
+.diagram-editor-dialog .diagram-library-category:disabled {
+  color: var(--app-text);
+  opacity: 1;
+  cursor: default;
+}
+.diagram-library-category[aria-expanded="true"] .tool-icon {
+  transform: rotate(90deg);
+}
+.diagram-editor-surface[data-space-pan="true"] {
+  cursor: grab;
+}
+.diagram-editor-surface[data-panning="true"] {
+  cursor: grabbing;
+}
+.diagram-editor-surface[data-space-pan="true"] [data-diagram-item],
+.diagram-editor-surface[data-panning="true"] [data-diagram-item] {
+  cursor: inherit;
 }

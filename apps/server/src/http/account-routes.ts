@@ -145,6 +145,19 @@ async function handleProfileSettingsRequest(
     return;
   }
   try {
+    if (request.url === "/api/profile/diagram-library" && request.method === "POST") {
+      const body = await readJsonObject(request, 16 * 1024);
+      sendJson(response, 200, {
+        state: await authentication.diagramLibraryState(
+          request,
+          requiredString(body, "expectedUsername"),
+          requiredString(body, "diagramId"),
+          body.state,
+          optionalString(body, "expectedProjectId"),
+        ),
+      });
+      return;
+    }
     if (request.url === "/api/profile/todo" || request.url?.startsWith("/api/profile/todo?")) {
       if (request.method === "GET") {
         sendJson(response, 200, {

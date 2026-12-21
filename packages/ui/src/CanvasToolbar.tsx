@@ -39,6 +39,11 @@ import {
   TableToolIcon,
   TemplateIcon,
   TextToolIcon,
+  SelectToolIcon,
+  HandToolIcon,
+  UndoIcon,
+  RedoIcon,
+  DeleteIcon,
 } from "./canvas-tool-icons";
 import { DockIcon, FLOATING_PALETTE_TRIGGER_ATTRIBUTE, FloatIcon } from "./CanvasFloatingPalette";
 import { usePaletteInteractionGroup } from "./palette-interaction-group";
@@ -2131,23 +2136,6 @@ function PictureInPictureIcon() {
   );
 }
 
-function SelectToolIcon() {
-  return (
-    <ToolIcon>
-      {/* A tailless arrowhead: a cursor tail is too thin to read cleanly at toolbar size. */}
-      <path d="M4.5 4.5 19.8 10.7l-6.6 2.5-2.5 6.6Z" />
-    </ToolIcon>
-  );
-}
-
-function HandToolIcon() {
-  return (
-    <ToolIcon>
-      <path d="M7.2 11V6.3a1.3 1.3 0 1 1 2.6 0V11m0 0V4.8a1.3 1.3 0 1 1 2.6 0V11m0 0V6.1a1.3 1.3 0 1 1 2.6 0V12m0 0V8.2a1.3 1.3 0 1 1 2.6 0v6.4c0 3.5-2.8 6.3-6.3 6.3H10c-1.6 0-2.8-.7-3.7-1.9L4.4 16a1.5 1.5 0 0 1 2.3-1.9l.5.6V11Z" />
-    </ToolIcon>
-  );
-}
-
 function MoreToolsIcon() {
   return (
     <ToolIcon>
@@ -2185,24 +2173,6 @@ function ArrangeIcon({
   );
 }
 
-function UndoIcon() {
-  return (
-    <ToolIcon>
-      <path d="M9 7 4 12l5 5" />
-      <path d="M4.5 12H14a5.5 5.5 0 0 1 5.5 5.5" />
-    </ToolIcon>
-  );
-}
-
-function RedoIcon() {
-  return (
-    <ToolIcon>
-      <path d="m15 7 5 5-5 5" />
-      <path d="M19.5 12H10a5.5 5.5 0 0 0-5.5 5.5" />
-    </ToolIcon>
-  );
-}
-
 function ChainIcon() {
   return (
     <ToolIcon>
@@ -2235,14 +2205,6 @@ function PasteIcon() {
     <ToolIcon>
       <path d="M8 7h8v12H8z" />
       <path d="M10 7V5h4v2M10 12h4M10 15h4" />
-    </ToolIcon>
-  );
-}
-
-function DeleteIcon() {
-  return (
-    <ToolIcon>
-      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7" />
     </ToolIcon>
   );
 }

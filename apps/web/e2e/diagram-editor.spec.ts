@@ -23,7 +23,7 @@ import {
   reopenHost,
   test,
 } from "./support";
-import { addModule, closeDirty, openEditor } from "./diagram-support";
+import { addModule, closeDirty, editDiagram, openEditor } from "./diagram-support";
 
 test("QHD: a live diagram reservation prevents racing Apply and recovers when released", async ({
   page,
@@ -249,10 +249,10 @@ test("QHD: dark editor restores a composite draft after interruption", async ({
     "aria-pressed",
     "true",
   );
-  await expect(surface).toHaveCSS("background-color", "rgb(18, 22, 25)");
+  await expect(surface).toHaveCSS("background-color", "rgb(0, 0, 0)");
   const darkFill = await blueFill.evaluate((path) => getComputedStyle(path).fill);
   await editor.getByRole("button", { name: "Dark view" }).click();
-  await expect(surface).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(surface).toHaveCSS("background-color", "rgb(250, 251, 250)");
   const lightFill = await blueFill.evaluate((path) => getComputedStyle(path).fill);
   expect(darkFill).not.toBe(lightFill);
   await editor.getByRole("button", { name: "Dark view" }).click();
@@ -354,6 +354,7 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   const surface = editor.locator(".diagram-editor-surface");
   const button = (name: string) => editor.getByRole("button", { name, exact: true });
   const field = (name: string) => editor.getByRole("spinbutton", { name, exact: true });
+  await button("General shapes").click();
   await button("Snap grid").click();
   await button("Rectangle").dragTo(surface, { targetPosition: { x: 303, y: 244 } });
   await expect(field("X")).toHaveValue("200");
@@ -504,6 +505,7 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   const surface = editor.locator(".diagram-editor-surface");
   const button = (name: string) => editor.getByRole("button", { name, exact: true });
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
+  await button("General shapes").click();
   await button("Snap ports").click();
   await button("Snap edges").click();
   await button("Rectangle").click();
@@ -573,6 +575,7 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   const objects = editor.locator(".diagram-object-list button");
   const rect = (await surface.boundingBox())!;
   const move = (x: number, y: number) => page.mouse.move(rect.x + x, rect.y + y);
+  await button("General shapes").click();
   await button("Connect").click();
   await at(100, 300);
   await at(900, 300);
@@ -836,4 +839,191 @@ test("FHD: operator previews and placed symbols fit", async ({ page }, info) => 
   }
   await page.screenshot({ path: info.outputPath("operators.png") });
   await closeDirty(page, "Discard draft");
+});
+
+test("FHD: keyboard and mouse navigation, library categories and editable clipboard", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const library = editor.getByRole("complementary", { name: "Module library" });
+  const category = library.getByRole("button", { name: "General shapes" });
+  const flowchart = library.getByRole("button", { name: "Flowchart" });
+  const search = library.getByRole("searchbox");
+  const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
+  const objects = editor.locator(".diagram-object-list button");
+  await expect(category).toHaveAttribute("aria-expanded", "false");
+  await expect(library.getByRole("button", { name: "Rectangle", exact: true })).toHaveCount(0);
+  await category.click();
+  await expect(category).toHaveAttribute("aria-expanded", "true");
+  await search.fill("decision");
+  await expect(flowchart).toHaveAttribute("aria-expanded", "true");
+  await search.clear();
+  await expect(category).toHaveAttribute("aria-expanded", "true");
+  await expect(flowchart).toHaveAttribute("aria-expanded", "false");
+  await page.screenshot({ path: info.outputPath("collapsed-categories.png") });
+
+  await addModule(page, "Rectangle");
+  await page.keyboard.press("Control+d");
+  await expect(objects).toHaveCount(2);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+g");
+  await expect(objects).toHaveCount(1);
+  await page.keyboard.press("Control+Shift+g");
+  await expect(objects).toHaveCount(2);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Control+v");
+  await expect(objects).toHaveCount(4);
+  await page.keyboard.press("Control+x");
+  await expect(objects).toHaveCount(2);
+  await page.keyboard.press("Control+v");
+  await expect(objects).toHaveCount(4);
+  await page.keyboard.press("Control+z");
+  await expect(objects).toHaveCount(2);
+
+  const bounds = (await surface.boundingBox())!;
+  const zoom = editor.getByLabel("Zoom", { exact: true });
+  const before = await surface.getAttribute("viewBox");
+  await page.mouse.move(bounds.x + 350, bounds.y + 250);
+  await page.mouse.wheel(0, -120);
+  await expect(zoom).not.toHaveText("100%");
+  await expect(surface).not.toHaveAttribute("viewBox", before!);
+  const beforePan = await surface.getAttribute("viewBox");
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(bounds.x + 420, bounds.y + 300);
+  await page.mouse.up({ button: "middle" });
+  await expect(surface).not.toHaveAttribute("viewBox", beforePan!);
+  const beforeSpace = await surface.getAttribute("viewBox");
+  await page.keyboard.down("Space");
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 450, bounds.y + 340);
+  await page.mouse.up();
+  await page.keyboard.up("Space");
+  await expect(surface).not.toHaveAttribute("viewBox", beforeSpace!);
+  await expect(objects).toHaveCount(2);
+  await page.keyboard.press("1");
+  await expect(zoom).toHaveText("100%");
+  await page.keyboard.press("c");
+  await expect(surface).toHaveAttribute("data-tool", "connect");
+  await page.keyboard.press("s");
+  await expect(surface).toHaveAttribute("data-tool", "select");
+  await page.keyboard.press("Control+f");
+  await expect(search).toBeFocused();
+  await search.fill("Rectangle");
+  await search.press("Enter");
+  await expect(surface).toHaveAttribute("data-tool", "place");
+  await page.keyboard.press("Escape");
+  await search.clear();
+  await expect(category).toHaveAttribute("aria-expanded", "true");
+
+  await closeDirty(page, "Discard draft");
+  const next = await openEditor(page);
+  await expect(next.getByRole("button", { name: "General shapes" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await next.getByRole("region", { name: "Diagram drawing surface" }).focus();
+  await page.keyboard.press("Control+v");
+  await expect(next.locator(".diagram-object-list button")).toHaveCount(2);
+  await closeDirty(page, "Discard draft");
+});
+
+test("QHD: diagram library preferences follow the signed-in profile across browsers", async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const base = "http://127.0.0.1:4274";
+  const username = "diagram-editor-owner";
+  const password = "test-password";
+  const token = "e".repeat(43);
+  await expect(
+    await page.request.post(`${base}/api/auth/register`, {
+      headers: { authorization: `Bearer ${token}` },
+      data: { username, password },
+    }),
+  ).toBeOK();
+  const profile = await (await page.request.get(`${base}/api/profile/settings`)).json();
+  await expect(
+    await page.request.put(`${base}/api/profile/settings`, {
+      data: {
+        settings: {
+          ...profile.settings,
+          keyboardShortcuts: { "tool.select": ["Alt+S"], "edit.duplicate": ["Mod+Alt+D"] },
+        },
+      },
+    }),
+  ).toBeOK();
+  await page.goto(`${base}/#access_token=${token}`);
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
+  await surface.focus();
+  await page.keyboard.press("m");
+  await expect(surface).toHaveAttribute("data-tool", "pan");
+  await page.keyboard.press("Alt+s");
+  await expect(surface).toHaveAttribute("data-tool", "select");
+  await expect(editor.getByRole("button", { name: "Select", exact: true })).toHaveAttribute(
+    "title",
+    "Select (Alt+S)",
+  );
+  await editor.getByRole("button", { name: "General shapes" }).click();
+  await addModule(page, "Rectangle");
+  await page.keyboard.press("Control+Alt+d");
+  await expect(editor.locator(".diagram-object-list button")).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(editor.locator(".diagram-object-list button")).toHaveCount(1);
+  await editor.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(pageElements(page)).toHaveCount(1);
+  const memberId = (await pageElements(page).first().getAttribute("data-canvas-element-id"))!;
+  const reopened = await editDiagram(page, memberId);
+  await expect(reopened.getByRole("button", { name: "General shapes" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await reopened.getByRole("button", { name: "Library", exact: true }).click();
+  await expect(reopened.getByRole("complementary", { name: "Module library" })).toHaveCount(0);
+  await reopened.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(reopened).toHaveCount(0);
+
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`${base}/api/profile/settings`);
+      const data = await response.json();
+      return Object.values(data.settings?.diagramLibraryStates ?? {});
+    })
+    .toEqual([{ open: false, expandedCategories: ["general"] }]);
+
+  const otherContext = await browser.newContext({ viewport: { width: 2560, height: 1440 } });
+  try {
+    const other = await otherContext.newPage();
+    await expect(
+      await other.request.post(`${base}/api/auth/login`, {
+        data: { username, password },
+      }),
+    ).toBeOK();
+    await other.goto(page.url());
+    await expect(pageElements(other)).toHaveCount(1);
+    const remote = await editDiagram(other, memberId);
+    await expect(remote.getByRole("complementary", { name: "Module library" })).toHaveCount(0);
+    await remote.getByRole("button", { name: "Library", exact: true }).click();
+    await expect(remote.getByRole("button", { name: "General shapes" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await remote.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(remote).toHaveCount(0);
+    const fresh = await openEditor(other);
+    await expect(fresh.getByRole("button", { name: "General shapes" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await fresh.getByRole("button", { name: "Cancel", exact: true }).click();
+  } finally {
+    await otherContext.close();
+  }
 });

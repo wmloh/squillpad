@@ -34,6 +34,7 @@ import {
 } from "@squillpad/ui";
 
 import { diagramModuleLibrary } from "./diagram-module-api";
+import { diagramLibraryPreferences } from "./diagram-library-preferences";
 import { diagramDraftStore } from "./diagram-drafts";
 import { EditableTitle } from "./AppChrome";
 import { PageHeadingIconMenuContext } from "./AppNavigation";
@@ -44,6 +45,7 @@ import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInP
 
 export interface PageWorkspaceProps {
   readonly diagramScope: string;
+  readonly diagramProfileUsername: string | undefined;
   readonly mutatePageDiagrams: (
     pageId: string,
     before: DiagramCanvasState,
@@ -136,6 +138,7 @@ export interface PageWorkspaceProps {
 
 export function PageWorkspace({
   diagramScope,
+  diagramProfileUsername,
   mutatePageDiagrams,
   diagramLibraryRevision,
   openPageDiagramReservation,
@@ -206,10 +209,15 @@ export function PageWorkspace({
 }: PageWorkspaceProps) {
   const drafts = useMemo(() => diagramDraftStore(diagramScope), [diagramScope]);
   const diagramPageId = selectedPage?.id;
+  const libraryPreferences = useMemo(
+    () => diagramLibraryPreferences(diagramScope, diagramProfileUsername),
+    [diagramScope, diagramProfileUsername],
+  );
   const diagrams = useMemo(
     () => ({
       scope: diagramScope,
       drafts,
+      libraryPreferences,
       allowOfflineDrafts: true,
       library: diagramModuleLibrary(diagramLibraryRevision),
       ...(diagramPageId
@@ -224,6 +232,7 @@ export function PageWorkspace({
     [
       diagramScope,
       drafts,
+      libraryPreferences,
       diagramLibraryRevision,
       diagramPageId,
       openPageDiagramReservation,

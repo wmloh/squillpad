@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import {
   createDiagramMatrixSpec,
+  applyDiagramCommand,
+  createDiagramAnchorResolver,
+  DIAGRAM_IDENTITY,
+  invertDiagramTransform,
+  trainingFlowchartFixture,
+  type DiagramConnector,
   createDiagramMatrix,
   createDiagramHistory,
   commitDiagramCommands,
@@ -13,6 +19,7 @@ import {
   type DiagramDocument,
 } from "@squillpad/core-model";
 import { snap, arrange } from "./diagram-layout";
+import { copyDiagramSelection, pasteDiagramSelection } from "./diagram-clipboard";
 import { previewDrag } from "./DiagramGestures";
 import { matrixEdit, matrixGrid } from "./MatrixFields";
 
@@ -131,4 +138,54 @@ it("keeps surviving cell identities, text, fills and ports across atomic matrix 
     point: [29.6, 78],
   });
   expect(undoDiagram(next).document).toEqual(doc);
+});
+
+it("copies internal links from nested selections and preserves the position of detached endpoints", () => {
+  const { document, ids } = trainingFlowchartFixture();
+  const selected = [ids.start!, ids.load!];
+  const grouped = applyDiagramCommand(document, {
+    kind: "group",
+    ids: selected,
+    group: {
+      id: "group",
+      kind: "group",
+      parentId: null,
+      transform: DIAGRAM_IDENTITY,
+      labels: {},
+      ports: [],
+    },
+  });
+  const transformed = applyDiagramCommand(grouped, {
+    kind: "transform",
+    ids: ["group"],
+    delta: [-1, 0, 0, 1, 500, 50],
+  });
+  const fragment = copyDiagramSelection(transformed, selected);
+  const pasted = pasteDiagramSelection(
+    fragment,
+    [600, 600],
+    "group",
+    invertDiagramTransform(diagramWorldTransforms(transformed).get("group")!),
+  )!;
+  const inserted = applyDiagramCommand(transformed, { kind: "insert", items: pasted });
+  expect(pasted).toHaveLength(3);
+  const edge = pasted.find((item): item is DiagramConnector => item.kind === "connector")!;
+  const newIds = new Set(pasted.map((item) => item.id));
+  expect(edge.parentId).toBe("group");
+  expect(edge.start.kind === "port" && newIds.has(edge.start.itemId)).toBe(true);
+  expect(edge.end.kind === "port" && newIds.has(edge.end.itemId)).toBe(true);
+  expect(inserted.items).toHaveLength(transformed.items.length + 3);
+
+  const original = transformed.items.find(
+    (item): item is DiagramConnector => item.id === ids.evaluate && item.kind === "connector",
+  )!;
+  const connectorOnly = copyDiagramSelection(transformed, [original.id]);
+  const { document: copied } = JSON.parse(connectorOnly) as { document: DiagramDocument };
+  const copy = copied.items[0] as DiagramConnector;
+  expect(copy.start.kind).toBe("free");
+  expect(copy.end.kind).toBe("free");
+  expect(createDiagramAnchorResolver(copied).resolveEndpoint(copy, copy.start).point).toEqual(
+    createDiagramAnchorResolver(transformed).resolveEndpoint(original, original.start).point,
+  );
+  expect(pasteDiagramSelection("ordinary text", [0, 0], null, DIAGRAM_IDENTITY)).toBeUndefined();
 });

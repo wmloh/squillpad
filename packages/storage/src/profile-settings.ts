@@ -124,6 +124,9 @@ export class ProfileSettingsStore {
       const previous = this.#profiles.get(username);
       const { todo: _todo, ...preferences } = settings;
       const next = cloneProfileSettings({
+        ...(previous?.diagramLibraryStates === undefined
+          ? {}
+          : { diagramLibraryStates: previous.diagramLibraryStates }),
         ...preferences,
         ...(previous?.todo === undefined ? {} : { todo: previous.todo }),
       });
@@ -343,6 +346,7 @@ function mergeProfileSettings(
   const {
     favoritePageIds: _importedFavorites,
     homeBoardPins: _importedPins,
+    diagramLibraryStates: _importedDiagramLibraryStates,
     todo: _importedTodo,
     ...imported
   } = importedSettings;
@@ -394,6 +398,9 @@ function cloneProfileSettings(settings: ProfileSettings): ProfileSettings {
       shape: clonePalette(settings.drawingPalettes.shape),
     },
     ...optionalFavorites(settings.favoritePageIds),
+    ...(settings.diagramLibraryStates === undefined
+      ? {}
+      : { diagramLibraryStates: structuredClone(settings.diagramLibraryStates) }),
     ...(settings.todo === undefined ? {} : { todo: structuredClone(settings.todo) }),
     ...(settings.homeBoardPins === undefined
       ? {}

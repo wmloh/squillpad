@@ -185,7 +185,10 @@ export function DiagramEditor({
         accepted = true;
         setCommitted(true);
       }
-      if (action !== "keep") await services.drafts.discard(targetId);
+      if (action !== "keep") {
+        await services.drafts.discard(targetId);
+        if (targetId === null) services.libraryPreferences?.clearDraft();
+      }
       setConfirmClose(false);
       setDirty(false);
       onClose();
@@ -229,7 +232,10 @@ export function DiagramEditor({
       return;
     }
     if (dirty) setConfirmClose(true);
-    else onClose();
+    else {
+      if (targetId === null) services.libraryPreferences?.clearDraft();
+      onClose();
+    }
   }
 
   const modal = useModalDialog({
@@ -378,6 +384,8 @@ export function DiagramEditor({
         <DiagramWorkspace
           document={history.document}
           library={services.library}
+          libraryPreferences={services.libraryPreferences}
+          targetId={targetId}
           disabled={blocked}
           canUndo={history.past.length > 0}
           canRedo={history.future.length > 0}

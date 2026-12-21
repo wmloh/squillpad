@@ -1,5 +1,6 @@
 import type {
   DiagramDocument,
+  DiagramLibraryState,
   CanvasRecord,
   CanvasLayer,
   DiagramModuleSummary,
@@ -33,10 +34,19 @@ export interface DiagramCanvasState {
   readonly markdown: Readonly<Record<string, string>>;
 }
 
+export interface DiagramLibraryPreferences {
+  read(targetId: string | null): DiagramLibraryState;
+  load(targetId: string | null): Promise<DiagramLibraryState>;
+  save(targetId: string | null, state: DiagramLibraryState): void;
+  clearDraft(): void;
+  promoteDraft(targetId: string): void;
+}
+
 export interface DiagramEditorServices {
   /** Changes when the notebook, page or owning profile changes. */
   readonly scope: string;
   readonly drafts: DiagramDraftStore;
+  readonly libraryPreferences?: DiagramLibraryPreferences;
   readonly library?: DiagramModuleLibrary;
   readonly selectedDiagram?: DiagramEditTarget;
   readonly allowOfflineDrafts?: boolean;

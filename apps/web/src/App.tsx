@@ -1748,6 +1748,7 @@ export function App() {
                       diagramLibraryRevision={eventRevisions["diagram-modules"] ?? 0}
                       openPageDiagramReservation={openPageDiagramReservation}
                       mutatePageDiagrams={mutatePageDiagrams}
+                      diagramProfileUsername={authenticatedUsername}
                       diagramScope={JSON.stringify([
                         hierarchy.notebook.projectId,
                         selectedPage?.id,
