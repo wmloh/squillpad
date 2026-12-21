@@ -12,7 +12,15 @@ import {
 } from "./diagram-model.js";
 import { assertDiagramDocument, DIAGRAM_LIMITS } from "./diagram-validation.js";
 
-export const DIAGRAM_PROJECTION_VERSION = 1 as const;
+/** Version 2 adds interior outlines to inside labels of non-rectangular modules. */
+export const DIAGRAM_PROJECTION_VERSION = 2 as const;
+/** Stored groups of every listed version can be reopened; new projections use the latest. */
+export const DIAGRAM_PROJECTION_VERSIONS = [1, DIAGRAM_PROJECTION_VERSION] as const;
+export type DiagramProjectionVersion = (typeof DIAGRAM_PROJECTION_VERSIONS)[number];
+
+export function isDiagramProjectionVersion(value: unknown): value is DiagramProjectionVersion {
+  return DIAGRAM_PROJECTION_VERSIONS.includes(value as DiagramProjectionVersion);
+}
 
 interface DiagramPartBase {
   /** Stable across edits to this role; scoped to the diagram's canvas group. */
@@ -37,7 +45,7 @@ export type DiagramPartPlan =
     });
 
 export interface DiagramSource {
-  readonly projectionVersion: typeof DIAGRAM_PROJECTION_VERSION;
+  readonly projectionVersion: DiagramProjectionVersion;
   readonly document: DiagramDocument;
 }
 
@@ -124,16 +132,20 @@ function checkedPoint(point: CanonicalPoint): CanonicalPoint {
   return point;
 }
 
-/** Project with one source member and no canvas-specific IDs. Empty graphs remain valid drafts. */
+/**
+ * Project with one source member and no canvas-specific IDs. Empty graphs remain valid drafts.
+ * The adapter must materialize the given projection version.
+ */
 export function projectDiagram<Native>(
   document: DiagramDocument,
   origin: CanonicalPoint,
   adapter: DiagramProjectionAdapter<Native>,
+  projectionVersion: DiagramProjectionVersion = DIAGRAM_PROJECTION_VERSION,
 ): readonly DiagramProjectedMember<Native>[] {
   checkedPoint(origin);
   const parts = planDiagramProjection(document);
   if (parts.length === 0) throw new Error("Diagram has no native parts");
-  const source: DiagramSource = { projectionVersion: DIAGRAM_PROJECTION_VERSION, document };
+  const source: DiagramSource = { projectionVersion, document };
   return parts.map((part, index) => {
     const native = adapter.translate(adapter.materialize(part, document), origin);
     checkedPoint(adapter.position(native));
@@ -144,12 +156,14 @@ export function projectDiagram<Native>(
 export interface ReconstructedDiagram {
   readonly document: DiagramDocument;
   readonly origin: CanonicalPoint;
+  readonly projectionVersion: DiagramProjectionVersion;
 }
 
 /**
  * Reopen a complete native group in back-to-front order. The source is the authority for topology.
  * A single translated member determines the origin; every native member must match that projection.
  * Missing, extra, reordered, edited or differently translated members are rejected for explicit recovery.
+ * The adapter must materialize the projection version stored with the source.
  */
 export function reconstructDiagram<Native>(
   members: readonly DiagramProjectedMember<Native>[],
@@ -159,7 +173,7 @@ export function reconstructDiagram<Native>(
   if (sources.length !== 1) throw new Error("Diagram requires exactly one source member");
   const anchor = sources[0]!;
   const source = anchor.source!;
-  if (source.projectionVersion !== DIAGRAM_PROJECTION_VERSION)
+  if (!isDiagramProjectionVersion(source.projectionVersion))
     throw new Error("Unsupported diagram projection version");
   const document = source.document;
   const plans = planDiagramProjection(document);
@@ -183,5 +197,5 @@ export function reconstructDiagram<Native>(
     if (!adapter.matches(member.native, expected))
       throw new Error(`Diagram native member differs from source: ${member.partKey}`);
   }
-  return { document, origin };
+  return { document, origin, projectionVersion: source.projectionVersion };
 }

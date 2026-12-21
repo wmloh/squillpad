@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import katex from "katex";
 import {
   labelLayoutBounds,
@@ -12,6 +12,37 @@ import {
   type ShapeCanvasRecord,
 } from "@squillpad/core-model";
 
+/** Point coordinates are drawn relative to `origin`, the top-left of the containing frame. */
+export function NativePathGraphic({
+  element,
+  origin,
+}: {
+  readonly element: PointShapeRecord;
+  readonly origin: { readonly x: number; readonly y: number };
+}) {
+  const { style, geometry } = element;
+  return (
+    <g opacity={style.opacity}>
+      <path
+        d={pointShapeSvgPath(element, origin)}
+        fill={geometry.kind === "path" && !geometry.closed ? "none" : (style.fillColor ?? "none")}
+        stroke={style.strokeColor}
+        strokeWidth={style.strokeWidth}
+        strokeDasharray={style.dash?.join(" ")}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {pathMarkerOutlines(element).map((points, index) => (
+        <polygon
+          key={index}
+          fill={style.strokeColor}
+          points={points.map((p) => `${p.x - origin.x},${p.y - origin.y}`).join(" ")}
+        />
+      ))}
+    </g>
+  );
+}
+
 export function NativePointShape({
   element,
   bounds,
@@ -19,31 +50,13 @@ export function NativePointShape({
   readonly element: PointShapeRecord;
   readonly bounds: CanvasBounds;
 }) {
-  const { style, geometry } = element;
   return (
     <svg
       className="canvas-vector"
       viewBox={`0 0 ${bounds.width} ${bounds.height}`}
       preserveAspectRatio="none"
     >
-      <g opacity={style.opacity}>
-        <path
-          d={pointShapeSvgPath(element, bounds)}
-          fill={geometry.kind === "path" && !geometry.closed ? "none" : (style.fillColor ?? "none")}
-          stroke={style.strokeColor}
-          strokeWidth={style.strokeWidth}
-          strokeDasharray={style.dash?.join(" ")}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {pathMarkerOutlines(element).map((points, index) => (
-          <polygon
-            key={index}
-            fill={style.strokeColor}
-            points={points.map((p) => `${p.x - bounds.x},${p.y - bounds.y}`).join(" ")}
-          />
-        ))}
-      </g>
+      <NativePathGraphic element={element} origin={bounds} />
     </svg>
   );
 }
@@ -77,6 +90,32 @@ export function nativeLabelHtml(source: string): string {
     cursor = match.index + match[0].length;
   }
   return html + escapeText(source.slice(cursor));
+}
+
+/** Label typography shared by the canvas, the diagram editor and visual export. */
+export function nativeLabelContentStyle(text: LabelGeometry["text"]): CSSProperties {
+  return {
+    width: "100%",
+    flexShrink: 0,
+    fontFamily: "sans-serif",
+    fontSize: text.fontSize,
+    color: text.color,
+    textAlign: text.alignment,
+    lineHeight: 1.25,
+    whiteSpace: text.wrap ? "pre-wrap" : "pre",
+    overflowWrap: text.wrap ? "anywhere" : "normal",
+  };
+}
+
+/** Serializes React style properties for standalone markup, such as an exported SVG. */
+export function inlineCss(style: CSSProperties): string {
+  return Object.entries(style)
+    .map(([key, value]) => {
+      const property = key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+      const unit = typeof value === "number" && property === "font-size" ? "px" : "";
+      return `${property}:${String(value)}${unit}`;
+    })
+    .join(";");
 }
 
 export interface LabelFrame {
@@ -157,16 +196,22 @@ export function fitNativeLabel(
   return false;
 }
 
-export function NativeLabel({
+/**
+ * A fitted label drawn in a frame whose top-left is `origin.x`/`origin.y`; `origin.width` and
+ * `origin.height` are the label element's bounds, which page-readable rotation needs.
+ */
+export function NativeLabelGraphic({
   element,
-  bounds,
+  origin,
+  onOverflowChange,
 }: {
   readonly element: ShapeCanvasRecord & { readonly geometry: LabelGeometry };
-  readonly bounds: CanvasBounds;
+  readonly origin: CanvasBounds;
+  readonly onOverflowChange?: (overflow: boolean) => void;
 }) {
   const { geometry, position } = element;
   const { text } = geometry;
-  const { x, y, width, height } = bounds;
+  const { x, y, width, height } = origin;
   const frame = useMemo(
     () => nativeLabelFrame(geometry, position, { x, y, width, height }),
     [geometry, position, x, y, width, height],
@@ -187,65 +232,73 @@ export function NativeLabel({
       active = false;
     };
   }, [html, text, region.width, region.height]);
+  useLayoutEffect(() => onOverflowChange?.(overflow), [overflow, onOverflowChange]);
+  return (
+    <g
+      opacity={element.style.opacity}
+      transform={
+        frame.rotation ? `rotate(${frame.rotation} ${frame.center.x} ${frame.center.y})` : undefined
+      }
+    >
+      <foreignObject
+        x={region.x}
+        y={region.y}
+        width={region.width}
+        height={region.height}
+        data-label-overflow={overflow || undefined}
+      >
+        <div
+          style={{
+            width: "100%",
+            height: "100%",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: overflow ? "start" : "center",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            ref={content}
+            style={nativeLabelContentStyle(text)}
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        </div>
+      </foreignObject>
+      {overflow && (
+        <g>
+          <title>Label overflow. Enlarge the shape or adjust its label fitting.</title>
+          <text
+            x={region.x + region.width}
+            y={region.y + region.height}
+            textAnchor="end"
+            fontSize={Math.min(14, text.fontSize)}
+            fill={text.color}
+          >
+            …
+          </text>
+        </g>
+      )}
+    </g>
+  );
+}
+
+export function NativeLabel({
+  element,
+  bounds,
+}: {
+  readonly element: ShapeCanvasRecord & { readonly geometry: LabelGeometry };
+  readonly bounds: CanvasBounds;
+}) {
+  const [overflow, setOverflow] = useState(false);
   return (
     <svg
       className="canvas-vector"
       viewBox={`0 0 ${bounds.width} ${bounds.height}`}
       preserveAspectRatio="none"
-      aria-label={text.source}
+      aria-label={element.geometry.text.source}
       data-label-overflow={overflow || undefined}
     >
-      <g
-        opacity={element.style.opacity}
-        transform={
-          frame.rotation
-            ? `rotate(${frame.rotation} ${frame.center.x} ${frame.center.y})`
-            : undefined
-        }
-      >
-        <foreignObject x={region.x} y={region.y} width={region.width} height={region.height}>
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: overflow ? "start" : "center",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              ref={content}
-              style={{
-                width: "100%",
-                flexShrink: 0,
-                fontFamily: "sans-serif",
-                fontSize: text.fontSize,
-                color: text.color,
-                textAlign: text.alignment,
-                lineHeight: 1.25,
-                whiteSpace: text.wrap ? "pre-wrap" : "pre",
-                overflowWrap: text.wrap ? "anywhere" : "normal",
-              }}
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
-          </div>
-        </foreignObject>
-        {overflow && (
-          <g>
-            <title>Label overflow. Enlarge the shape or adjust its label fitting.</title>
-            <text
-              x={region.x + region.width}
-              y={region.y + region.height}
-              textAnchor="end"
-              fontSize={Math.min(14, text.fontSize)}
-              fill={text.color}
-            >
-              …
-            </text>
-          </g>
-        )}
-      </g>
+      <NativeLabelGraphic element={element} origin={bounds} onOverflowChange={setOverflow} />
     </svg>
   );
 }

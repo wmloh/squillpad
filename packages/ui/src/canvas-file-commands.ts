@@ -16,6 +16,7 @@ import { renderMarkdownPreviewHtml } from "./MarkdownPreview";
 import { exportRasterPdf } from "./pdf-export";
 import {
   downloadExport,
+  embedExportTypography,
   exportImageAssets,
   exportPageToSvg,
   exportSceneElements,
@@ -157,7 +158,7 @@ async function createVisualExport(context: FileCommandContext) {
     const html = renderMarkdownPreviewHtml(sources[element.id] ?? "");
     if (html !== undefined) markdownHtml[element.id] = html;
   }
-  return exportPageToSvg({
+  const exported = exportPageToSvg({
     elements,
     imageSources,
     markdownSources: sources,
@@ -169,4 +170,5 @@ async function createVisualExport(context: FileCommandContext) {
     ...(selectedIds === undefined ? {} : { selectedIds }),
     ...(region === undefined ? {} : { region }),
   });
+  return failAs("rendering", embedExportTypography(exported));
 }

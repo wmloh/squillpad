@@ -1,14 +1,26 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyDiagramCommand,
   buildTagRegistry,
   createTagLookup,
+  DIAGRAM_IDENTITY,
+  diagramCatalogEntry,
+  diagramFreeEndpoint,
+  diagramPresetConnection,
+  elementBounds,
+  instantiateDiagramPreset,
+  materializeNativeDiagram,
+  type DiagramDocument,
   SOURCE_TAG_COLORS,
   summarizePageTags,
   type CanvasElement,
 } from "@squillpad/core-model";
 
 import {
+  diagramExportElements,
+  embedExportTypography,
+  exportDiagramToSvg,
   exportImageAssets,
   exportPageToSvg,
   exportSceneElements,
@@ -365,5 +377,65 @@ describe("visual export", () => {
     await expect(
       readMarkdownFile({ name: "gone.md", text: () => Promise.reject(new Error("NotReadable")) }),
     ).rejects.toMatchObject({ kind: "storage" });
+  });
+
+  describe("diagrams", () => {
+    const matrix = instantiateDiagramPreset(diagramCatalogEntry("data-matrix")!, {
+      parameters: { rows: 3, columns: 2 },
+    });
+    const attention = instantiateDiagramPreset(diagramCatalogEntry("rectangle")!, {
+      label: "$\\mathrm{softmax}(QK^\\top)$",
+      transform: [1, 0, 0, 1, 260, 10],
+    });
+    const diagram: DiagramDocument = applyDiagramCommand(
+      { version: 1, items: [...matrix.items, ...attention.items] },
+      {
+        kind: "connect",
+        ...diagramPresetConnection(diagramCatalogEntry("connector-arrow")!, {
+          id: "flow",
+          parentId: null,
+          start: diagramFreeEndpoint(DIAGRAM_IDENTITY, [140, 40]),
+          end: diagramFreeEndpoint(DIAGRAM_IDENTITY, [255, 40]),
+        }),
+      },
+    );
+
+    it("exports only the diagram, cropped to its native parts, with a chosen background", () => {
+      const parts = diagramExportElements(diagram);
+      const cells = matrix.items.filter(
+        (item) => item.kind === "node" && item.geometry.kind === "rectangle",
+      );
+      expect(cells.length).toBeGreaterThanOrEqual(6);
+      const exported = exportDiagramToSvg(diagram, { padding: 4 });
+      const left = Math.min(...parts.map((part) => elementBounds(part).x));
+      expect(exported.bounds.x).toBeCloseTo(left - 4);
+      expect(exported.svg).toContain('<rect width="100%" height="100%" fill="#ffffff"/>');
+      // Every native path is drawn: each matrix cell, the shape outline and the connector.
+      const paths = parts.filter((part) => part.geometry.kind === "path");
+      expect(exported.svg.match(/<path d=/g)).toHaveLength(paths.length);
+      // The connector's end marker is a filled outline, not a renderer-specific SVG marker.
+      expect(exported.svg).toMatch(/<polygon points="[^"]+" fill="#[0-9a-f]{6}"\/>/i);
+      expect(exported.svg).not.toContain("<marker");
+      expect(exported.svg).toContain('class="katex"');
+
+      const transparent = exportDiagramToSvg(diagram, { background: null });
+      expect(transparent.svg).not.toContain('height="100%" fill=');
+    });
+
+    it("matches the export of the placed notebook group", () => {
+      const records = materializeNativeDiagram(diagram, [0, 0], {
+        groupId: "group",
+        revision: "revision",
+        z: 0,
+        createId: () => "member",
+      });
+      const placed = exportPageToSvg({ elements: records, padding: 8 });
+      expect(exportDiagramToSvg(diagram).svg).toBe(placed.svg);
+    });
+
+    it("leaves scenes unchanged where no math stylesheet is available", async () => {
+      const exported = exportDiagramToSvg(diagram);
+      await expect(embedExportTypography(exported)).resolves.toBe(exported);
+    });
   });
 });

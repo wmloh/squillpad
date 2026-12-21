@@ -192,7 +192,10 @@ export {
 } from "./geometry-preview";
 export {
   assertPngExportSize,
+  diagramExportElements,
   downloadExport,
+  embedExportTypography,
+  exportDiagramToSvg,
   exportImageAssets,
   exportPageToSvg,
   exportSceneElements,
@@ -200,6 +203,7 @@ export {
   MAX_PNG_EXPORT_PIXELS,
   readMarkdownFile,
   rasterizeSvgToPng,
+  type DiagramExportOptions,
   type MarkdownFileLike,
   type PngExportResult,
   type SvgExportOptions,

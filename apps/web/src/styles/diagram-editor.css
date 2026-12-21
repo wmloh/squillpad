@@ -87,6 +87,32 @@
 .diagram-editor-actions button {
   border-color: var(--app-control-border);
 }
+/* The export disclosure reuses the Page menu surface; its items have no border at rest. */
+.diagram-editor-actions .diagram-export-menu > summary {
+  border-color: var(--app-control-border);
+  color: var(--app-text);
+}
+.diagram-editor-actions .diagram-export-menu[aria-disabled="true"] > summary {
+  cursor: default;
+  opacity: 0.5;
+}
+.diagram-editor-actions .diagram-export-menu > summary:focus-visible {
+  outline: 2px solid var(--app-accent-strong);
+  outline-offset: 2px;
+}
+.diagram-editor-actions .diagram-export-menu__content {
+  z-index: 30;
+  width: 18rem;
+}
+.diagram-editor-actions .diagram-export-menu__content button {
+  border-color: transparent;
+}
+.diagram-export-error {
+  margin: 0;
+  color: var(--app-danger);
+  font-size: var(--type-label-size);
+  white-space: normal;
+}
 .diagram-editor-actions .diagram-primary-action {
   background: var(--app-accent);
   color: var(--app-accent-contrast);

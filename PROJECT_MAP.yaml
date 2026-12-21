@@ -117,10 +117,10 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Diagram workspace, built-in and custom module catalog management and placement, layout and snapping, connector routing, splitting and branching, inspectors, local history and drafts
+      diagram/: Diagram workspace, built-in and custom module catalog management and placement, layout and snapping, connector routing, splitting and branching, inspectors, local history, drafts, and diagram-only SVG and PNG export
       SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
-      native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow
+      native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow, shared by the canvas, diagram editor and export
       "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
       "{CanvasMinimap.tsx,canvas-minimap.ts}": Fullscreen minimap with click and drag navigation
       "{CanvasTagViews.tsx,canvas-tag-navigation.ts}": Colored source pills with adjustable width, reference pills, tag services and animated camera travel
@@ -144,7 +144,7 @@ packages/:
       tag-registry.ts: Tag registry context, resolution hook and reference target completions
       tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
       "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
-      "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Export, menu and motion timing, and shared UI helpers
+      "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Page and diagram export with embedded math typography, menu and motion timing, and shared UI helpers
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
       HoldToConfirmButton.tsx: Press-and-hold button with a filling ring for mouse, pen and touch
       escape-stack.ts: Shared Escape routing that closes the most recently opened menu, dialog, editor or fullscreen first

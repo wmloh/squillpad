@@ -16,12 +16,15 @@ import {
   type DiagramGeometry,
   type DiagramLabel,
   type DiagramPathSegment,
+  type DiagramTransform,
 } from "./diagram-model.js";
 import { transformDiagramPath, type DiagramBounds, type DiagramPath } from "./diagram-path.js";
 import {
+  DIAGRAM_PROJECTION_VERSION,
   reconstructDiagram,
   projectDiagram,
   type DiagramProjectionAdapter,
+  type DiagramProjectionVersion,
   type DiagramSource,
 } from "./diagram-projection.js";
 import { resolveDiagramConnector } from "./diagram-routing.js";
@@ -156,7 +159,46 @@ const transparent: ShapeStyle = {
   opacity: 1,
 };
 
-function nativeLabel(label: DiagramLabel, bounds: DiagramBounds, angle = 0): NativeDiagramPart {
+/**
+ * The outline of a non-rectangular module, normalized to its label frame, so an inside label fits
+ * within the visible shape. Axis-aligned rectangles and other outlines fill the whole frame.
+ */
+function interiorRegion(
+  geometry: DiagramGeometry,
+  transform: DiagramTransform,
+  bounds: DiagramBounds,
+): readonly CanonicalPoint[] | undefined {
+  const width = bounds.right - bounds.left;
+  const height = bounds.bottom - bounds.top;
+  if (!(width > 0 && height > 0)) return undefined;
+  let points: readonly CanonicalPoint[];
+  if (geometry.kind === "polygon") points = geometry.points;
+  else if (geometry.kind === "ellipse")
+    points = Array.from({ length: 32 }, (_, index) => [
+      ((1 + Math.cos((index * Math.PI) / 16)) * geometry.width) / 2,
+      ((1 + Math.sin((index * Math.PI) / 16)) * geometry.height) / 2,
+    ]);
+  else if (geometry.kind === "rectangle" && (transform[1] !== 0 || transform[2] !== 0))
+    points = [
+      [0, 0],
+      [geometry.width, 0],
+      [geometry.width, geometry.height],
+      [0, geometry.height],
+    ];
+  else return undefined;
+  const normalized = (value: number) => Math.min(1, Math.max(0, canonicalCoordinate(value)));
+  return points.map((point) => {
+    const [x, y] = transformDiagramPoint(transform, point);
+    return [normalized((x - bounds.left) / width), normalized((y - bounds.top) / height)];
+  });
+}
+
+function nativeLabel(
+  label: DiagramLabel,
+  bounds: DiagramBounds,
+  angle = 0,
+  region?: readonly CanonicalPoint[],
+): NativeDiagramPart {
   const width = Math.max(0.001, canonicalCoordinate(bounds.right - bounds.left));
   const height = Math.max(0.001, canonicalCoordinate(bounds.bottom - bounds.top));
   const [x, y] = [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
@@ -178,14 +220,19 @@ function nativeLabel(label: DiagramLabel, bounds: DiagramBounds, angle = 0): Nat
         minimumFontSize: canonicalCoordinate(label.minimumFontSize),
         padding: canonicalCoordinate(label.padding),
       },
+      ...(region === undefined ? {} : { region }),
       ...(rotation === undefined ? {} : { rotation }),
     },
   };
 }
 
-/** The host and canvas must use the same projection when admitting attached diagram records. */
+/**
+ * The host, canvas, editor and exports must use the same projection for attached diagram records.
+ * Reconstruct stored groups with the version recorded in their source.
+ */
 export function nativeDiagramAdapter(
   document: DiagramDocument,
+  version: DiagramProjectionVersion = DIAGRAM_PROJECTION_VERSION,
 ): DiagramProjectionAdapter<NativeDiagramPart> {
   const resolver = createDiagramAnchorResolver(document);
   return {
@@ -230,15 +277,24 @@ export function nativeDiagramAdapter(
       const angle = part.slot === "inside" && part.label.rotateWithItem ? Math.atan2(b, a) : 0;
       const cos = Math.cos(angle),
         sin = Math.sin(angle);
-      const bounds = resolver.bounds(part.item.id, [
+      const axes: DiagramTransform = [
         a * cos + b * sin,
         b * cos - a * sin,
         c * cos + d * sin,
         d * cos - c * sin,
         e * cos + f * sin,
         f * cos - e * sin,
-      ]);
-      if (part.slot === "inside") return nativeLabel(part.label, bounds, angle);
+      ];
+      const bounds = resolver.bounds(part.item.id, axes);
+      if (part.slot === "inside")
+        return nativeLabel(
+          part.label,
+          bounds,
+          angle,
+          version >= 2 && part.item.kind === "node"
+            ? interiorRegion(part.item.geometry, axes, bounds)
+            : undefined,
+        );
       const height = Math.max(
         part.label.fontSize * 1.5 * part.label.source.split("\n").length + 2 * part.label.padding,
         24,
@@ -283,15 +339,16 @@ export function reconstructNativeDiagram(records: readonly CanvasRecord[]) {
   ) {
     throw new Error("Diagram members must share a group, layer and lock state with one source.");
   }
-  const { document, origin } = reconstructDiagram(
+  const { document, origin, projectionVersion } = reconstructDiagram(
     members.map(({ diagram, geometry, position, style }) => ({
       ...diagram,
       native: { geometry, position, style },
     })),
-    nativeDiagramAdapter(anchor.diagram.source.document),
+    nativeDiagramAdapter(anchor.diagram.source.document, anchor.diagram.source.projectionVersion),
   );
   return {
     document,
+    projectionVersion,
     origin: coordinate(origin),
     revision: anchor.diagram.revision,
     layerId: layerIdOf(anchor),

@@ -449,14 +449,14 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await addModule(page, "Matrix");
   await editor.getByLabel("Rows", { exact: true }).fill("5");
   await editor.getByLabel("Rows", { exact: true }).press("Enter");
-  await expect(surface.locator("[data-diagram-item] rect")).toHaveCount(20);
+  const cells = surface.locator('[data-diagram-item] [data-diagram-geometry="rectangle"] path');
+  await expect(cells).toHaveCount(20);
   await editor.getByLabel("Row axis").fill("Query");
   await editor.getByLabel("Row axis").press("Enter");
   await expect(surface.getByText("Query")).toBeVisible();
   await editor.getByRole("combobox", { name: "Mask pattern" }).click();
   await editor.getByRole("option", { name: "Diagonal" }).click();
   await button("Fill mask").click();
-  const cells = surface.locator("[data-diagram-item] rect");
   expect(await cells.nth(0).getAttribute("fill")).not.toEqual(
     await cells.nth(1).getAttribute("fill"),
   );
@@ -475,8 +475,9 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await button("Dashed").click();
   await editor.getByLabel("Stroke width").fill("3");
   await editor.getByLabel("Stroke width").press("Enter");
-  await expect(surface.locator("polygon")).toHaveAttribute("stroke-width", "3");
-  await expect(surface.locator("polygon")).toHaveAttribute("stroke-dasharray", "6 4");
+  const polygon = surface.locator('[data-diagram-geometry="polygon"] path');
+  await expect(polygon).toHaveAttribute("stroke-width", "3");
+  await expect(polygon).toHaveAttribute("stroke-dasharray", "6 4");
   const text = editor.getByLabel("Label text");
   await text.fill("Q");
   await text.press("Control+Enter");
@@ -610,7 +611,9 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await at(600, 300);
   await at(600, 500);
   await expect(objects).toHaveCount(4);
-  await expect(surface.locator('[data-diagram-item] circle[r="0"]')).toHaveCount(1);
+  await expect(
+    surface.locator('[data-diagram-item] [data-diagram-geometry="junction"][data-marked="false"]'),
+  ).toHaveCount(1);
   await button("Undo").click();
   await button("Connect").click();
   await at(500, 100);

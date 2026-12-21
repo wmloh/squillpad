@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyDiagramCommand,
   materializeNativeDiagram,
+  nativeDiagramAdapter,
   reconstructNativeDiagram,
   validateCanvasRecords,
   validateCanvasLines,
@@ -34,6 +35,7 @@ import {
   transformDiagramPoint,
   undoDiagram,
   type CanonicalPoint,
+  type ShapeCanvasRecord,
   type DiagramConnector,
   type DiagramDocument,
   type DiagramGroup,
@@ -485,6 +487,7 @@ describe("diagram projection contract", () => {
     expect(reconstructDiagram(relocated, adapter)).toEqual({
       document: fixture,
       origin: [-40, 100],
+      projectionVersion: 2,
     });
     const edited = applyDiagramCommand(fixture, {
       kind: "replace",
@@ -578,4 +581,59 @@ it("preserves complete native diagram groups through canonical records, copies a
     copied[0]!.groupId,
     groupId,
   ]);
+});
+
+it("fits inside labels to non-rectangular outlines and still reopens version 1 groups", () => {
+  let sequence = 0;
+  const id = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
+  const graph: DiagramDocument = {
+    version: 1,
+    items: [
+      ...instantiateDiagramPreset(diagramCatalogEntry("ellipse")!, { label: "$\\sigma$" }).items,
+      ...instantiateDiagramPreset(diagramCatalogEntry("rectangle")!, {
+        label: "Box",
+        transform: [1, 0, 0, 1, 200, 0],
+      }).items,
+    ],
+  };
+  const labels = (records: readonly ShapeCanvasRecord[]) =>
+    records.flatMap((record) => (record.geometry.kind === "label" ? [record.geometry] : []));
+  const current = materializeNativeDiagram(graph, [10, 20], {
+    groupId: id(),
+    revision: id(),
+    z: 0,
+    createId: id,
+  });
+  const [ellipse, rectangle] = labels(current);
+  // The ellipse label fits within its sampled outline; an unrotated rectangle fills its frame.
+  expect(ellipse!.region).toHaveLength(32);
+  expect(ellipse!.region!.flat().every((value) => value >= 0 && value <= 1)).toBe(true);
+  expect(rectangle!.region).toBeUndefined();
+  expect(validateCanvasRecords(current).success).toBe(true);
+  expect(reconstructNativeDiagram(current).projectionVersion).toBe(2);
+
+  const groupId = id();
+  const legacy = projectDiagram(graph, [10, 20], nativeDiagramAdapter(graph, 1), 1).map(
+    (part, index) => ({
+      kind: "shape" as const,
+      ...part.native,
+      id: id(),
+      groupId,
+      z: index,
+      diagram: {
+        partKey: part.partKey,
+        ...(part.source ? { source: part.source, revision: id() } : {}),
+      },
+    }),
+  );
+  expect(labels(legacy).every((label) => label.region === undefined)).toBe(true);
+  expect(validateCanvasRecords(legacy).success).toBe(true);
+  expect(reconstructNativeDiagram(legacy)).toMatchObject({
+    document: graph,
+    origin: [10, 20],
+    projectionVersion: 1,
+  });
+  // A version 1 source cannot carry version 2 native parts.
+  const mixed = legacy.map((record, index) => ({ ...record, geometry: current[index]!.geometry }));
+  expect(() => reconstructNativeDiagram(mixed)).toThrow();
 });

@@ -27,6 +27,7 @@ import {
   reconstructNativeDiagram,
   type DiagramMemberMetadata,
 } from "./diagram-native.js";
+import { isDiagramProjectionVersion } from "./diagram-projection.js";
 
 /** Current canonical project schema version. */
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
@@ -566,7 +567,7 @@ export function validateCanvasRecord(value: unknown): ValidationResult<CanvasRec
           try {
             if (
               !isRecord(metadata.source) ||
-              metadata.source.projectionVersion !== 1 ||
+              !isDiagramProjectionVersion(metadata.source.projectionVersion) ||
               Object.keys(metadata.source).length !== 2
             )
               throw new Error("Invalid diagram source");

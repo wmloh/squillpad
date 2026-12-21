@@ -18,6 +18,7 @@ import type {
   DiagramEditTarget,
   DiagramEditingReservation,
 } from "./diagram-editor-services";
+import { DiagramExportMenu } from "./DiagramExportMenu";
 
 interface Props {
   readonly open: boolean;
@@ -286,6 +287,7 @@ export function DiagramEditor({
               Draft authoring · Notebook placement unavailable
             </span>
           )}
+          <DiagramExportMenu document={history.document} disabled={!loaded || !open} />
           <button ref={cancelRef} type="button" disabled={busy || !open} onClick={dismiss}>
             {committed ? "Close" : "Cancel"}
           </button>
