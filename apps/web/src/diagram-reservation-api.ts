@@ -1,20 +1,28 @@
 import {
-  nativeDiagramAdapter,
-  projectDiagram,
+  materializeNativeDiagram,
+  nativeDiagramGroups,
+  isNativeDiagramMember,
+  diagramHeaderChanged,
+  DEFAULT_LAYERS,
   reconstructNativeDiagram,
   serializeCanonicalJson,
   type CanvasRecord,
-  type ShapeCanvasRecord,
 } from "@squillpad/core-model";
 import {
   DIAGRAM_LEASE_RENEW_MS,
   DiagramReservationRejectedError,
   diagramRequestId,
   type DiagramLease,
+  type DiagramGroupChange,
   type DiagramReservationCommand,
   type PageSyncClient,
 } from "@squillpad/synchronization";
-import type { DiagramDraft, DiagramEditingReservation, DiagramEditTarget } from "@squillpad/ui";
+import type {
+  DiagramCanvasState,
+  DiagramDraft,
+  DiagramEditingReservation,
+  DiagramEditTarget,
+} from "@squillpad/ui";
 
 /** Keep the lease as transient browser state. The editor's existing draft store owns the graph. */
 export function openDiagramEditingReservation(
@@ -109,25 +117,14 @@ export function openDiagramEditingReservation(
           );
           if (original.revision !== target.revision)
             throw new Error("The diagram changed. Keep the draft and reopen the current diagram.");
-          const ids = new Map(
-            original.members.map((member) => [member.diagram.partKey, member.id]),
-          );
-          const records: ShapeCanvasRecord[] = projectDiagram(
-            draft.document,
-            original.origin,
-            nativeDiagramAdapter(draft.document),
-          ).map((member, index) => ({
-            kind: "shape",
-            ...member.native,
-            id: ids.get(member.partKey) ?? diagramRequestId(),
+          const records = materializeNativeDiagram(draft.document, original.origin, {
             groupId: target.id,
+            revision: target.revision,
             layerId: original.layerId,
-            z: original.members[0]!.z + index,
-            diagram: {
-              partKey: member.partKey,
-              ...(member.source ? { source: member.source, revision: target.revision } : {}),
-            },
-          }));
+            z: original.members[0]!.z,
+            createId: diagramRequestId,
+            previous: original.members,
+          });
           pending = {
             graph,
             requestId: diagramRequestId(),
@@ -142,8 +139,20 @@ export function openDiagramEditingReservation(
         const result = await request(pending.command, pending.requestId);
         if (result.kind !== "mutated")
           throw new Error("The host did not confirm the diagram change.");
+        const accepted =
+          pending.command.action === "mutate"
+            ? pending.command.changes[0]!.records.map((record) =>
+                record.diagram?.source
+                  ? {
+                      ...record,
+                      diagram: { ...record.diagram, revision: result.revisions[target.id]! },
+                    }
+                  : record,
+              )
+            : [];
         pending = undefined;
         lease = undefined;
+        return accepted;
       } catch (error) {
         if (error instanceof DiagramReservationRejectedError) {
           pending = undefined;
@@ -163,4 +172,109 @@ export function openDiagramEditingReservation(
       lease = undefined;
     },
   };
+}
+
+/** Canvas operations share the same atomic reservation gate as editor Apply. */
+export async function mutateDiagramCanvas(
+  client: PageSyncClient | undefined,
+  before: DiagramCanvasState,
+  after: DiagramCanvasState,
+): Promise<readonly CanvasRecord[]> {
+  if (!client) throw new Error("The page is offline. Reconnect to change the diagram.");
+  const oldGroups = nativeDiagramGroups(before.canvas);
+  const newGroups = nativeDiagramGroups(after.canvas);
+  const changes: DiagramGroupChange[] = [];
+  const leases: DiagramLease[] = [];
+  try {
+    for (const id of new Set([...oldGroups.keys(), ...newGroups.keys()])) {
+      const old = oldGroups.get(id);
+      const next = newGroups.get(id);
+      const headerChanged = diagramHeaderChanged((old?.[0] ?? next?.[0])!, before, after);
+      if (
+        !headerChanged &&
+        old &&
+        next &&
+        old.length === next.length &&
+        old.every((record, index) => record === next[index])
+      )
+        continue;
+      const a = old && reconstructNativeDiagram(old);
+      const b = next && reconstructNativeDiagram(next);
+      const detached =
+        !next && old
+          ? after.canvas.filter((record) => old.some((member) => member.id === record.id))
+          : [];
+      if (
+        !headerChanged &&
+        serializeCanonicalJson(a?.members ?? []) === serializeCanonicalJson(b?.members ?? [])
+      )
+        continue;
+      let token: string | undefined;
+      if (a && b && serializeCanonicalJson(a.document) !== serializeCanonicalJson(b.document)) {
+        const result = await client.requestDiagram({
+          action: "acquire",
+          groupId: id,
+          revision: a.revision,
+        });
+        if (result.kind !== "lease") throw new Error("Diagram reservation unavailable.");
+        leases.push(result.lease);
+        token = result.lease.token;
+      }
+      const records = b?.members ?? detached;
+      if (records.some((record) => record.kind !== "shape"))
+        throw new Error("Invalid diagram replacement.");
+      changes.push({
+        groupId: id,
+        revision: a?.revision ?? null,
+        ...(token === undefined ? {} : { token }),
+        records: records as DiagramGroupChange["records"],
+      });
+    }
+    // Pure group commands need only native replacements. Mixed transfers and layout edits
+    // additionally carry their ordinary canvas changes in the same host transaction.
+    const old = new Map(before.canvas.map((record) => [record.id, record]));
+    const next = new Map(after.canvas.map((record) => [record.id, record]));
+    const replaced = new Set(
+      changes.flatMap((change) => change.records.map((record) => record.id)),
+    );
+    const ordinaryChanged = [...new Set([...old.keys(), ...next.keys()])].some((id) => {
+      const a = old.get(id);
+      const b = next.get(id);
+      if (a === b || (a && isNativeDiagramMember(a))) return false;
+      if (!a && b && isNativeDiagramMember(b) && replaced.has(id)) return false;
+      return serializeCanonicalJson(a ?? null) !== serializeCanonicalJson(b ?? null);
+    });
+    const pageChanged =
+      ordinaryChanged ||
+      serializeCanonicalJson(before.layers ?? DEFAULT_LAYERS) !==
+        serializeCanonicalJson(after.layers ?? DEFAULT_LAYERS) ||
+      serializeCanonicalJson(before.pageSlots ?? []) !==
+        serializeCanonicalJson(after.pageSlots ?? []) ||
+      serializeCanonicalJson(before.markdown) !== serializeCanonicalJson(after.markdown);
+    const command: DiagramReservationCommand = {
+      action: "mutate",
+      changes,
+      ...(pageChanged ? { page: { before, after } } : {}),
+    };
+    const requestId = diagramRequestId();
+    let result;
+    try {
+      result = await client.requestDiagram(command, requestId);
+    } catch (error) {
+      if (error instanceof DiagramReservationRejectedError) throw error;
+      result = await client.requestDiagram(command, requestId);
+    }
+    if (result.kind !== "mutated")
+      throw new Error("The host did not confirm the canvas operation.");
+    return after.canvas.map((record) => {
+      const revision =
+        isNativeDiagramMember(record) && record.diagram.source && result.revisions[record.groupId];
+      return revision ? { ...record, diagram: { ...record.diagram, revision } } : record;
+    });
+  } finally {
+    for (const lease of leases)
+      void client
+        .requestDiagram({ action: "release", groupId: lease.groupId, token: lease.token })
+        .catch(() => undefined);
+  }
 }

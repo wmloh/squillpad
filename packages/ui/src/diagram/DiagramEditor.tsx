@@ -63,6 +63,7 @@ export function DiagramEditor({
   const draftBlocked = readOnly && !services.allowOfflineDrafts;
   const canApply =
     services.commit !== undefined ||
+    (target === undefined && services.stageInsert !== undefined) ||
     (target !== undefined && services.openReservation !== undefined);
 
   useEffect(() => {
@@ -171,6 +172,12 @@ export function DiagramEditor({
       if (action === "keep" || action === "commit") await save();
       else await queue.current;
       if (action === "commit") {
+        if (target === undefined && services.stageInsert) {
+          services.stageInsert(currentDraft());
+          setDirty(false);
+          onClose();
+          return;
+        }
         if (reservation.current !== undefined) await reservation.current.apply(currentDraft());
         else if (services.commit !== undefined) await services.commit(currentDraft(), targetId);
         else throw new Error("The diagram reservation is unavailable. Keep the draft and retry.");

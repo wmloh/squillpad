@@ -4,6 +4,7 @@ import {
   canonicalCoordinate,
   elementBounds,
   isLockedElement,
+  isNativeDiagramMember,
   isTableShape,
   pathMarkerOutlines,
   isPointShape,
@@ -317,7 +318,22 @@ export function eraseElements(
   if (path.length === 0) return elements;
   const pathBounds = paddedPointBounds(path, radius);
   const result: CanvasElement[] = [];
+  const diagrams = elements.filter(isNativeDiagramMember);
+  const erasedGroups = new Set(
+    diagrams
+      .filter(
+        (element) =>
+          !isLockedElement(element) &&
+          boundsOverlap(elementBounds(element), pathBounds) &&
+          shapeIntersectsPath(element, path, radius),
+      )
+      .map((element) => element.groupId),
+  );
   for (const element of elements) {
+    if (isNativeDiagramMember(element)) {
+      if (!erasedGroups.has(element.groupId)) result.push(element);
+      continue;
+    }
     if (isLockedElement(element)) {
       result.push(element);
       continue;
@@ -354,7 +370,7 @@ export function eraseElements(
         ...element,
         ...createInkRecord(
           index === 0 ? element.id : deterministicFragmentId(element.id, points),
-          result.length,
+          diagrams.length ? element.z : result.length,
           points,
           element.style,
         ),
@@ -362,7 +378,9 @@ export function eraseElements(
       });
     });
   }
-  return result.map((element, z) => (element.z === z ? element : { ...element, z }));
+  return diagrams.length
+    ? result
+    : result.map((element, z) => (element.z === z ? element : { ...element, z }));
 }
 
 /** Keeps the historical API name while applying the general drawing eraser. */
@@ -469,12 +487,22 @@ export function insertSpace(
   const normalX = vector.x / length;
   const normalY = vector.y / length;
   const cut = remove ? { x: origin.x + vector.x, y: origin.y + vector.y } : origin;
-  return elements.map((element) => {
+  const reachesCut = (element: CanvasElement) => {
     const bounds = elementBounds(element);
     // The bounds corner farthest along the drag decides whether any part reaches the drag side.
     const farX = normalX >= 0 ? bounds.x + bounds.width : bounds.x;
     const farY = normalY >= 0 ? bounds.y + bounds.height : bounds.y;
-    if ((farX - cut.x) * normalX + (farY - cut.y) * normalY < 0) return element;
+    return (farX - cut.x) * normalX + (farY - cut.y) * normalY >= 0;
+  };
+  const diagramGroups = new Set(
+    elements
+      .filter(isNativeDiagramMember)
+      .filter(reachesCut)
+      .map((element) => element.groupId),
+  );
+  return elements.map((element) => {
+    if (isNativeDiagramMember(element) ? !diagramGroups.has(element.groupId) : !reachesCut(element))
+      return element;
     return {
       ...element,
       position: [

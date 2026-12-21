@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   diagramCatalogEntry,
+  fitElementsInLayout,
   instantiateDiagramPreset,
   nativeDiagramAdapter,
   projectDiagram,
@@ -19,6 +20,7 @@ import {
   HOST,
   openNewPage,
   pageElements,
+  reopenHost,
   test,
   type Page,
 } from "./support";
@@ -685,4 +687,135 @@ test("UWQHD: project module management refreshes another open editor and preserv
   } finally {
     await peer.close();
   }
+});
+
+test("FHD: place native diagrams, reopen, undo and detach atomically", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  const canvas = await openNewPage(page);
+  const editor = await openEditor(page);
+  await addModule(page, "Rectangle");
+  await editor.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator(".canvas-stamp-placement-element")).toBeVisible();
+  await expect(pageElements(page)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(pageElements(page)).toHaveCount(1);
+  let groupId = "";
+  await expectSaved(page, (saved) => {
+    if (saved.canvas.length !== 1) return false;
+    const group = reconstructNativeDiagram(saved.canvas);
+    groupId = group.members[0]!.groupId;
+    return group.document.items.length === 1;
+  });
+  await page.keyboard.press("Control+z");
+  await expect(pageElements(page)).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(pageElements(page)).toHaveCount(1);
+  await pageElements(page)
+    .last()
+    .click({ position: { x: 4, y: 4 } });
+  await page.getByLabel("Diagrams", { exact: true }).click();
+  await page.getByRole("button", { name: "Edit diagram…" }).click();
+  await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeVisible();
+  await addModule(page, "Rectangle");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(pageElements(page)).toHaveCount(2);
+  await expectSaved(
+    page,
+    (saved) =>
+      saved.canvas.length === 2 &&
+      reconstructNativeDiagram(saved.canvas).document.items.length === 2,
+  );
+  await page.keyboard.press("Control+z");
+  await expect(pageElements(page)).toHaveCount(1);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(pageElements(page)).toHaveCount(2);
+  await pageElements(page)
+    .last()
+    .click({ position: { x: 4, y: 4 } });
+  await page.getByLabel("Diagrams", { exact: true }).click();
+  await page.getByRole("button", { name: "Detach into shapes" }).click();
+  await expectSaved(
+    page,
+    (saved) =>
+      saved.canvas.length === 2 && saved.canvas.every((record) => record.groupId === undefined),
+  );
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await expectSaved(
+    page,
+    (saved) =>
+      saved.canvas.length === 2 && saved.canvas.every((record) => record.groupId === groupId),
+  );
+  await pageElements(page)
+    .last()
+    .click({ position: { x: 4, y: 4 } });
+  await page.keyboard.press("Control+d");
+  await expect(pageElements(page)).toHaveCount(4);
+  await expectSaved(page, (saved) => {
+    const groups = new Set(saved.canvas.map((record) => record.groupId));
+    if (groups.size !== 2 || saved.canvas.length !== 4) return false;
+    return [...groups].every(
+      (id) =>
+        reconstructNativeDiagram(saved.canvas.filter((record) => record.groupId === id)).document
+          .items.length === 2,
+    );
+  });
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Control+v");
+  await expect(pageElements(page)).toHaveCount(6);
+  await expectSaved(
+    page,
+    (saved) => new Set(saved.canvas.map((record) => record.groupId)).size === 3,
+  );
+  await page.keyboard.press("Delete");
+  await expect(pageElements(page)).toHaveCount(4);
+  await expectSaved(
+    page,
+    (saved) => new Set(saved.canvas.map((record) => record.groupId)).size === 2,
+  );
+  await reopenHost(page.request);
+  await page.reload();
+  await expect(pageElements(page)).toHaveCount(4);
+});
+
+test("UWQHD: fit a diagram on a bounded page and recover cancelled placement", async ({ page }) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await page.goto("/");
+  await page.locator(".notebook-home").getByRole("button", { name: "New bounded page" }).click();
+  const picker = page.getByRole("dialog", { name: "New bounded page" });
+  await picker.getByRole("combobox", { name: "Page size" }).click();
+  await picker.getByRole("option", { name: /^A4 portrait /u }).click();
+  await picker.getByRole("button", { name: "Create page" }).click();
+  const canvas = page.getByLabel("Bounded page canvas", { exact: true });
+  const boundary = canvas.locator(".canvas-page-boundary");
+  await expect(boundary).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  const editor = await openEditor(page);
+  await addModule(page, "Rectangle");
+  const width = editor.getByRole("spinbutton", { name: "Width", exact: true });
+  await width.fill("1500");
+  await width.press("Enter");
+  await expect(width).toHaveValue("1500");
+  await editor.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator(".canvas-stamp-placement-element")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".canvas-stamp-placement-element")).toHaveCount(0);
+  await expect(pageElements(page)).toHaveCount(0);
+  await openEditor(page);
+  await expect(editor.getByRole("status").first()).toContainText("Recovered draft");
+  await editor.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  const frame = (await boundary.boundingBox())!;
+  await page.mouse.click(frame.x + frame.width - 20, frame.y + frame.height - 30);
+  await expect(pageElements(page)).toHaveCount(1);
+  await expectSaved(page, (saved) => {
+    const group = reconstructNativeDiagram(saved.canvas);
+    return (
+      fitElementsInLayout(group.members, { size: { width: 794, height: 1123 } }) === group.members
+    );
+  });
 });

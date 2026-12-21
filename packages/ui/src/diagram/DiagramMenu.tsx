@@ -29,7 +29,8 @@ export function DiagramMenu({
     target: DiagramEditTarget | undefined;
   }>();
   const [open, setOpen] = useState(false);
-  const draftDisabled = readOnly && !services.allowOfflineDrafts;
+  const draftDisabled =
+    (readOnly && !services.allowOfflineDrafts) || services.placementActive === true;
 
   useEffect(() => {
     const dismiss = (event: Event) =>
@@ -112,6 +113,18 @@ export function DiagramMenu({
           >
             Edit diagram…
           </button>
+          {services.detach && (
+            <button
+              type="button"
+              disabled={readOnly}
+              onClick={() => {
+                if (detailsRef.current) closeAnimatedMenu(detailsRef.current);
+                services.detach?.();
+              }}
+            >
+              Detach into shapes
+            </button>
+          )}
         </div>
       </details>
       {session && (

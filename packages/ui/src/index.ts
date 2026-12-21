@@ -2,6 +2,7 @@ export type {
   DiagramDraft,
   DiagramDraftStore,
   DiagramEditorServices,
+  DiagramCanvasState,
   DiagramEditTarget,
   DiagramEditingReservation,
   DiagramModuleLibrary,

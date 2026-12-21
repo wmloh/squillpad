@@ -755,12 +755,31 @@ export function CanvasToolbar({
               <span>Bring to front</span>
             </button>
             <button
-              disabled={readOnly || (editableSelectedCount < 2 && !hasGroupedSelection)}
-              title={hasGroupedSelection ? "Ungroup selection" : "Group selection"}
-              onClick={hasGroupedSelection ? onUngroupSelection : onGroupSelection}
+              disabled={
+                readOnly ||
+                (diagrams?.detach === undefined &&
+                  !hasGroupedSelection &&
+                  (editableSelectedCount < 2 || diagrams?.hasNativeDiagramSelection === true))
+              }
+              title={
+                diagrams?.detach
+                  ? "Detach diagram"
+                  : hasGroupedSelection
+                    ? "Ungroup selection"
+                    : "Group selection"
+              }
+              onClick={
+                diagrams?.detach ?? (hasGroupedSelection ? onUngroupSelection : onGroupSelection)
+              }
             >
-              {hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
-              <span>{hasGroupedSelection ? "Ungroup selection" : "Group selection"}</span>
+              {diagrams?.detach || hasGroupedSelection ? <BrokenChainIcon /> : <ChainIcon />}
+              <span>
+                {diagrams?.detach
+                  ? "Detach diagram"
+                  : hasGroupedSelection
+                    ? "Ungroup selection"
+                    : "Group selection"}
+              </span>
             </button>
             {onSaveSelectionAsTemplate !== undefined && (
               <button

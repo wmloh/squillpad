@@ -16,6 +16,7 @@ import {
   parseGeometryPreview,
   type CanvasElementsChange,
   type DiagramEditTarget,
+  type DiagramCanvasState,
   type GeometryPreview,
   type LaserPointer,
 } from "@squillpad/ui";
@@ -26,7 +27,7 @@ import { errorMessage, requestJson, withRepositoryOperationRetry } from "./host-
 import { LatestValuePublisher } from "./latest-value-publisher";
 import { LivePageRetention, WARM_LIVE_PAGE_LIMIT } from "./live-page-retention";
 import { forgetPageImageAssets } from "./page-assets";
-import { openDiagramEditingReservation } from "./diagram-reservation-api";
+import { mutateDiagramCanvas, openDiagramEditingReservation } from "./diagram-reservation-api";
 import {
   clearNotebookPageContent,
   PageContentCache,
@@ -1050,7 +1051,14 @@ export function useLivePages({
     [],
   );
 
+  const mutatePageDiagrams = useCallback(
+    (pageId: string, before: DiagramCanvasState, after: DiagramCanvasState) =>
+      mutateDiagramCanvas(livePagesRef.current.get(pageId)?.client, before, after),
+    [],
+  );
+
   return {
+    mutatePageDiagrams,
     pages,
     readyPageIds,
     unavailablePageIds,

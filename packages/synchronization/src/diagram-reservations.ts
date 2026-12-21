@@ -1,4 +1,5 @@
 import type { ShapeCanvasRecord } from "@squillpad/core-model";
+import type { SynchronizedPageContent } from "./index.js";
 import type { PagePersistenceSnapshot } from "./page-persistence.js";
 
 export const DIAGRAM_RESERVATION_MESSAGE = 5;
@@ -32,7 +33,15 @@ export type DiagramReservationCommand =
   | { readonly action: "acquire"; readonly groupId: string; readonly revision: string }
   | { readonly action: "renew"; readonly groupId: string; readonly token: string }
   | { readonly action: "release"; readonly groupId: string; readonly token: string }
-  | { readonly action: "mutate"; readonly changes: readonly DiagramGroupChange[] };
+  | {
+      readonly action: "mutate";
+      readonly changes: readonly DiagramGroupChange[];
+      /** A mixed canvas operation can include ordinary records and layer/page headers. */
+      readonly page?: {
+        readonly before: SynchronizedPageContent;
+        readonly after: SynchronizedPageContent;
+      };
+    };
 
 export type DiagramReservationRequest = DiagramReservationCommand & {
   readonly requestId: string;

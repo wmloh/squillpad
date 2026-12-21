@@ -1,3 +1,4 @@
+import { isNativeDiagramMember } from "./diagram-native.js";
 import {
   canonicalCoordinate,
   validateCanvasRecords,
@@ -73,14 +74,25 @@ export function captureCanvasStamp(
     elements: records.map((record, z): StampElement => {
       const { groupId: _group, layerId: _layer, locked: _locked, ...element } = record;
       const position = [
-        canonicalCoordinate(element.position[0] - center.x),
-        canonicalCoordinate(element.position[1] - center.y),
+        canonicalCoordinate(
+          element.position[0] -
+            (isNativeDiagramMember(record) ? canonicalCoordinate(center.x) : center.x),
+        ),
+        canonicalCoordinate(
+          element.position[1] -
+            (isNativeDiagramMember(record) ? canonicalCoordinate(center.y) : center.y),
+        ),
       ] as const;
       if (element.kind === "ink") {
         const { inkReplaySourceId: _replay, ...ink } = element;
         return { ...ink, position, z };
       }
-      return { ...element, position, z };
+      return {
+        ...element,
+        position,
+        z,
+        ...(isNativeDiagramMember(record) ? { groupId: record.groupId } : {}),
+      };
     }),
   });
 }
@@ -93,15 +105,34 @@ export function stampElementsAt(
   createId: () => string,
 ): readonly StampElement[] {
   const groupId = grouped && stamp.elements.length > 1 ? createId() : undefined;
+  const diagramGroups = new Map<string, string>();
   return elementsByZ(stamp.elements)
     .filter(isStampElement)
     .map((record): StampElement => {
       const { groupId: _group, layerId: _layer, locked: _locked, ...element } = record;
       const position = [
-        canonicalCoordinate(element.position[0] + point.x),
-        canonicalCoordinate(element.position[1] + point.y),
+        canonicalCoordinate(
+          element.position[0] +
+            (isNativeDiagramMember(record) ? canonicalCoordinate(point.x) : point.x),
+        ),
+        canonicalCoordinate(
+          element.position[1] +
+            (isNativeDiagramMember(record) ? canonicalCoordinate(point.y) : point.y),
+        ),
       ] as const;
-      const base = { id: createId(), position, ...(groupId === undefined ? {} : { groupId }) };
+      let nextGroup = groupId;
+      if (isNativeDiagramMember(record)) {
+        nextGroup = diagramGroups.get(record.groupId);
+        if (nextGroup === undefined) {
+          nextGroup = createId();
+          diagramGroups.set(record.groupId, nextGroup);
+        }
+      }
+      const base = {
+        id: createId(),
+        position,
+        ...(nextGroup === undefined ? {} : { groupId: nextGroup }),
+      };
       if (element.kind === "ink") {
         const { inkReplaySourceId: _replay, ...ink } = element;
         return { ...ink, ...base };

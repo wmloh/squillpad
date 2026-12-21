@@ -1,5 +1,7 @@
 import type {
   DiagramDocument,
+  CanvasRecord,
+  CanvasLayer,
   DiagramModuleSummary,
   DiagramModuleDefinition,
 } from "@squillpad/core-model";
@@ -24,6 +26,13 @@ export interface DiagramDraftStore {
   saveAsNew?(draft: DiagramDraft): Promise<void>;
 }
 
+export interface DiagramCanvasState {
+  readonly canvas: readonly CanvasRecord[];
+  readonly layers?: readonly CanvasLayer[];
+  readonly pageSlots?: readonly string[];
+  readonly markdown: Readonly<Record<string, string>>;
+}
+
 export interface DiagramEditorServices {
   /** Changes when the notebook, page or owning profile changes. */
   readonly scope: string;
@@ -37,11 +46,19 @@ export interface DiagramEditorServices {
     onStatus: (status: string) => void,
   ) => DiagramEditingReservation;
   /** Resolves only after insertion or application has been accepted. Rejection retains the draft. */
+  readonly placementActive?: boolean;
+  readonly hasNativeDiagramSelection?: boolean;
+  readonly stageInsert?: (draft: DiagramDraft) => void;
+  readonly mutateCanvas?: (
+    before: DiagramCanvasState,
+    after: DiagramCanvasState,
+  ) => Promise<readonly CanvasRecord[]>;
+  readonly detach?: () => void;
   readonly commit?: (draft: DiagramDraft, targetId: string | null) => Promise<void>;
 }
 
 export interface DiagramEditingReservation {
-  apply(draft: DiagramDraft): Promise<void>;
+  apply(draft: DiagramDraft): Promise<readonly CanvasRecord[] | void>;
   close(): void;
 }
 

@@ -20,6 +20,7 @@ import {
   SpatialCanvas,
   type CanvasElementsChange,
   type DiagramEditTarget,
+  type DiagramCanvasState,
   type DiagramEditingReservation,
   type CanvasExportRegionMode,
   type CanvasOperationFailure,
@@ -43,6 +44,11 @@ import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInP
 
 export interface PageWorkspaceProps {
   readonly diagramScope: string;
+  readonly mutatePageDiagrams: (
+    pageId: string,
+    before: DiagramCanvasState,
+    after: DiagramCanvasState,
+  ) => Promise<readonly CanvasElement[]>;
   readonly diagramLibraryRevision: number;
   readonly openPageDiagramReservation: (
     pageId: string,
@@ -130,6 +136,7 @@ export interface PageWorkspaceProps {
 
 export function PageWorkspace({
   diagramScope,
+  mutatePageDiagrams,
   diagramLibraryRevision,
   openPageDiagramReservation,
   selectedSection,
@@ -207,12 +214,21 @@ export function PageWorkspace({
       library: diagramModuleLibrary(diagramLibraryRevision),
       ...(diagramPageId
         ? {
+            mutateCanvas: (before: DiagramCanvasState, after: DiagramCanvasState) =>
+              mutatePageDiagrams(diagramPageId, before, after),
             openReservation: (target: DiagramEditTarget, onStatus: (status: string) => void) =>
               openPageDiagramReservation(diagramPageId, target, onStatus),
           }
         : {}),
     }),
-    [diagramScope, drafts, diagramLibraryRevision, diagramPageId, openPageDiagramReservation],
+    [
+      diagramScope,
+      drafts,
+      diagramLibraryRevision,
+      diagramPageId,
+      openPageDiagramReservation,
+      mutatePageDiagrams,
+    ],
   );
   const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);

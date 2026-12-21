@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LAYER,
+  instantiateDiagramPreset,
+  diagramCatalogEntry,
+  materializeNativeDiagram,
+  reconstructNativeDiagram,
   addBoardCard,
   boardColumnCards,
   createBoardRecord,
@@ -395,3 +399,30 @@ function exchange(left: Y.Doc, right: Y.Doc): void {
   Y.applyUpdate(left, rightUpdate);
   Y.applyUpdate(right, leftUpdate);
 }
+
+it("keeps the complete source graph and stable native identities in an encoded replica", () => {
+  let counter = 0;
+  const id = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`;
+  const document = {
+    version: 1 as const,
+    items: instantiateDiagramPreset(diagramCatalogEntry("data-matrix")!).items,
+  };
+  const records = materializeNativeDiagram(document, [123.456, 234.567], {
+    groupId: id(),
+    revision: id(),
+    z: 1,
+    createId: id,
+  });
+  const host = createPageDocument({ canvas: records, markdown: {} });
+  const replica = createPageDocument();
+  try {
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(host));
+    const restored = reconstructNativeDiagram(materializePageDocument(replica).canvas);
+    expect(restored.document).toEqual(document);
+    expect(restored.origin).toEqual([123.456, 234.567]);
+    expect(restored.members.map((member) => member.id)).toEqual(records.map((member) => member.id));
+  } finally {
+    host.destroy();
+    replica.destroy();
+  }
+});

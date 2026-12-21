@@ -22,7 +22,11 @@ import {
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 import type { DiagramLabel, DiagramMarker, DiagramPathSegment } from "./diagram-model.js";
 import { assertDiagramDocument, DIAGRAM_LIMITS } from "./diagram-validation.js";
-import type { DiagramMemberMetadata } from "./diagram-native.js";
+import {
+  nativeDiagramGroups,
+  reconstructNativeDiagram,
+  type DiagramMemberMetadata,
+} from "./diagram-native.js";
 
 /** Current canonical project schema version. */
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
@@ -708,6 +712,18 @@ export function validateCanvasRecords(value: unknown): ValidationResult<readonly
       seen.add(cardId);
     }
   });
+  if (issues.length === 0) {
+    for (const [group, members] of nativeDiagramGroups(records as CanvasRecord[])) {
+      try {
+        reconstructNativeDiagram(members);
+      } catch (error) {
+        issues.push({
+          path: "$",
+          message: `Invalid diagram group ${group}: ${(error as Error).message}`,
+        });
+      }
+    }
+  }
   return result<readonly CanvasRecord[]>(records, issues);
 }
 

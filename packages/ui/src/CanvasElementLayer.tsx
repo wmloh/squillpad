@@ -1,3 +1,4 @@
+import { isNativeDiagramMember } from "@squillpad/core-model";
 import {
   memo,
   useEffect,
@@ -422,6 +423,7 @@ export function CanvasElementLayer({
                 !locked &&
                 element.kind === "shape" &&
                 element.geometry.kind === "label" &&
+                !isNativeDiagramMember(element) &&
                 tool === "select"
               ) {
                 event.stopPropagation();
@@ -532,6 +534,7 @@ export function CanvasElementLayer({
               !editing &&
               selectedElements.length === 1 &&
               !locked &&
+              !isNativeDiagramMember(element) &&
               isResizableElement(element) &&
               (() => {
                 const worldPoint = (event: ReactPointerEvent) =>

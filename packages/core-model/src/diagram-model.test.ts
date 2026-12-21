@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   applyDiagramCommand,
+  materializeNativeDiagram,
+  reconstructNativeDiagram,
+  validateCanvasRecords,
+  validateCanvasLines,
+  serializeCanvasJsonLines,
+  captureCanvasStamp,
+  stampElementsAt,
+  duplicateElements,
+  ungroupElements,
+  detachNativeDiagramMember,
+  diagramCatalogEntry,
+  instantiateDiagramPreset,
+  bringForward,
+  canvasStackBlocks,
   assertDiagramDocument,
   commitDiagramCommands,
   composeDiagramTransforms,
@@ -502,4 +516,66 @@ describe("diagram projection contract", () => {
     ).toThrow();
     expect(() => projectDiagram(emptyDiagram(), [0, 0], adapter)).toThrow();
   });
+});
+
+it("preserves complete native diagram groups through canonical records, copies and stamps", () => {
+  let sequence = 0;
+  const id = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
+  const graph: DiagramDocument = {
+    version: 1,
+    items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+  };
+  const doubled = applyDiagramCommand(graph, {
+    kind: "duplicate",
+    ids: graph.items.map((item) => item.id),
+    newId: (key) => key + "-copy",
+    delta: [1, 0, 0, 1, 100, 55],
+  });
+  const groupId = id();
+  const records = materializeNativeDiagram(doubled, [100.123, 20.456], {
+    groupId,
+    revision: id(),
+    z: 0,
+    createId: id,
+  });
+  expect(records.length).toBeGreaterThan(1);
+  const decoded = validateCanvasLines(
+    serializeCanvasJsonLines(records)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown),
+  );
+  expect(decoded.success).toBe(true);
+  if (!decoded.success) throw new Error("Invalid canonical group");
+  expect(reconstructNativeDiagram(decoded.data.canvas)).toMatchObject({
+    document: doubled,
+    origin: [100.123, 20.456],
+  });
+  expect(validateCanvasRecords(records.slice(0, -1)).success).toBe(false);
+  expect(
+    validateCanvasRecords(
+      records.map((record, index) => (index ? record : { ...record, z: records[1]!.z })),
+    ).success,
+  ).toBe(false);
+  const selection = new Set([records[0]!.id]);
+  const copy = duplicateElements(records, selection, id);
+  const copied = copy.elements.filter((record) => copy.duplicatedIds.has(record.id));
+  expect(reconstructNativeDiagram(copied).document).toEqual(doubled);
+  expect(copied[0]!.groupId).not.toBe(groupId);
+  const stamp = captureCanvasStamp(records, selection, id())!;
+  const placement = stampElementsAt(stamp, { x: 500, y: 400 }, false, id);
+  expect(reconstructNativeDiagram(placement).document).toEqual(doubled);
+  expect(placement[0]!.groupId).not.toBe(groupId);
+  expect(validateCanvasRecords(placement).success).toBe(true);
+  expect(
+    records
+      .map(detachNativeDiagramMember)
+      .every((record) => record.groupId === undefined && !("diagram" in record)),
+  ).toBe(true);
+  expect(ungroupElements(records, selection)).toEqual(records);
+  const ordered = bringForward(copy.elements, selection);
+  expect(canvasStackBlocks(ordered).map((block) => block[0]!.groupId)).toEqual([
+    copied[0]!.groupId,
+    groupId,
+  ]);
 });

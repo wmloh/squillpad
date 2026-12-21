@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_LAYER,
+  diagramCatalogEntry,
+  instantiateDiagramPreset,
+  materializeNativeDiagram,
+  reconstructNativeDiagram,
+  validateCanvasLines,
   CANONICAL_SCHEMA_VERSION,
   addBoardCard,
   createBoardRecord,
@@ -14,7 +19,8 @@ import {
 } from "@squillpad/core-model";
 
 import { mergeCanonicalFiles, mergeCanonicalFilesWithGitHubBase } from "./repository-merge.js";
-import { applyMergePageOverride } from "./repository-snapshot-content.js";
+import { applyMergePageOverride, loadSnapshotPage } from "./repository-snapshot-content.js";
+import { GitRepository } from "./git-repository.js";
 
 const LINE_ID = "323e4567-e89b-42d3-a456-426614174002";
 const MARKDOWN_ID = "423e4567-e89b-42d3-a456-426614174003";
@@ -37,6 +43,75 @@ describe("canonical repository merge", () => {
     expect(mergeCanonicalFiles(base, local, conflicting).conflicts).toMatchObject([
       { kind: "canonical-file", path: a, editable: false },
     ]);
+  });
+
+  it("round-trips whole attached diagrams and fences conflicting snapshot edits", async () => {
+    let nextId = 0;
+    const id = () => `00000000-0000-4000-8000-${String(++nextId).padStart(12, "0")}`;
+    const document = {
+      version: 1 as const,
+      items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+    };
+    const records = materializeNativeDiagram(document, [100, 100], {
+      groupId: id(),
+      revision: id(),
+      z: 0,
+      createId: id,
+    });
+    const move = (x: number) =>
+      records.map((record) => ({
+        ...record,
+        position: [record.position[0] + x, record.position[1]] as const,
+      }));
+    const files = (canvas: readonly CanvasRecord[]) =>
+      new Map([[CANVAS_PATH, Buffer.from(serializeCanvasJsonLines(canvas))]]);
+    const merged = mergeCanonicalFiles(files(records), files(move(40)), files(records));
+    expect(merged.conflicts).toEqual([]);
+    const parsed = validateCanvasLines(
+      merged.files
+        .get(CANVAS_PATH)!
+        .toString("utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as unknown),
+    );
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) throw new Error("Invalid merged diagram");
+    expect(reconstructNativeDiagram(parsed.data.canvas)).toMatchObject({
+      document,
+      origin: [140, 100],
+    });
+    expect(
+      mergeCanonicalFiles(files(records), files(move(40)), files(move(50))).conflicts,
+    ).toMatchObject([{ kind: "canonical-file", path: CANVAS_PATH, editable: false }]);
+    const sectionId = "123e4567-e89b-42d3-a456-426614174001";
+    const pageId = "223e4567-e89b-42d3-a456-426614174004";
+    const snapshotFiles = new Map(merged.files);
+    applyMergePageOverride(snapshotFiles, {
+      sectionId,
+      pageId,
+      page: {
+        manifest: {
+          id: pageId,
+          schemaVersion: CANONICAL_SCHEMA_VERSION,
+          title: "Diagram",
+          metadata: {},
+        },
+        canvas: parsed.data.canvas,
+        markdown: {},
+      },
+    });
+    const repository = new GitRepository(".");
+    vi.spyOn(repository, "showText").mockImplementation(async (_commit, path) => {
+      const file = snapshotFiles.get(path);
+      if (!file) throw new Error("Missing snapshot file");
+      return file.toString("utf8");
+    });
+    const restored = await loadSnapshotPage(repository, "snapshot", sectionId, pageId);
+    expect(reconstructNativeDiagram(restored.canvas)).toMatchObject({
+      document,
+      origin: [140, 100],
+    });
   });
 
   it("keeps ordered page slots when merging independent canvas changes", () => {

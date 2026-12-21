@@ -3,6 +3,7 @@ import {
   serializeCanvasJsonLines,
   validateCanvasLines,
   validateCanvasRecord,
+  nativeDiagramGroups,
   DEFAULT_LAYERS,
   layerIdOf,
   type CanvasLayer,
@@ -142,6 +143,16 @@ function mergeCanvas(
   const localRecords = localPage.records;
   const remotePage = canvasRecords(remote, path);
   const remoteRecords = remotePage.records;
+  if (conflictingNativeDiagrams(baseRecords, localRecords, remoteRecords)) {
+    conflicts.push({
+      kind: "canonical-file",
+      path,
+      message:
+        "Both snapshots changed the same attached diagram. Choose a complete canvas version.",
+      editable: false,
+    });
+    return Buffer.from(local);
+  }
   const ids = new Set([...baseRecords.keys(), ...localRecords.keys(), ...remoteRecords.keys()]);
   const records: CanvasRecord[] = [];
 
@@ -164,6 +175,34 @@ function mergeCanvas(
     conflicts,
     mergePageSlots(path, basePage.pageSlots, localPage.pageSlots, remotePage.pageSlots, conflicts),
   );
+}
+
+/** A native diagram, including members detached on one side, is one snapshot merge unit. */
+function conflictingNativeDiagrams(
+  base: ReadonlyMap<string, CanvasRecord>,
+  local: ReadonlyMap<string, CanvasRecord>,
+  remote: ReadonlyMap<string, CanvasRecord>,
+): boolean {
+  const members = new Map<string, Set<string>>();
+  for (const records of [base, local, remote]) {
+    for (const [group, native] of nativeDiagramGroups([...records.values()])) {
+      const ids = members.get(group) ?? new Set<string>();
+      for (const record of native) ids.add(record.id);
+      members.set(group, ids);
+    }
+  }
+  for (const ids of members.values()) {
+    const version = (records: ReadonlyMap<string, CanvasRecord>) =>
+      [...ids].sort().flatMap((id) => {
+        const record = records.get(id);
+        return record === undefined ? [] : [record];
+      });
+    const a = version(base),
+      b = version(local),
+      c = version(remote);
+    if (!sameJson(a, b) && !sameJson(a, c) && !sameJson(b, c)) return true;
+  }
+  return false;
 }
 
 function mergeCanvasRecord(
@@ -289,6 +328,16 @@ function mergeGitHubBaseCanvas(
   const localRecords = localPage.records;
   const remotePage = canvasRecords(remote, path);
   const remoteRecords = remotePage.records;
+  if (conflictingNativeDiagrams(new Map(), localRecords, remoteRecords)) {
+    conflicts.push({
+      kind: "canonical-file",
+      path,
+      message:
+        "Both snapshots contain different versions of the same attached diagram. Choose a complete canvas version.",
+      editable: false,
+    });
+    return Buffer.from(remote);
+  }
   const ids = new Set([...localRecords.keys(), ...remoteRecords.keys()]);
   const records: CanvasRecord[] = [];
 

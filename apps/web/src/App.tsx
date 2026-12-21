@@ -538,6 +538,7 @@ export function App() {
     updateGeometryPreview,
     receiveLiveEdits,
     openPageDiagramReservation,
+    mutatePageDiagrams,
     laserPointersByPage,
     geometryPreviewsByPage,
   } = useLivePages({
@@ -1746,6 +1747,7 @@ export function App() {
                     <PageWorkspace
                       diagramLibraryRevision={eventRevisions["diagram-modules"] ?? 0}
                       openPageDiagramReservation={openPageDiagramReservation}
+                      mutatePageDiagrams={mutatePageDiagrams}
                       diagramScope={JSON.stringify([
                         hierarchy.notebook.projectId,
                         selectedPage?.id,

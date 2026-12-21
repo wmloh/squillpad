@@ -27,6 +27,8 @@ import {
   DEFAULT_LAYER,
   instantiateDiagramPreset,
   nativeDiagramAdapter,
+  materializeNativeDiagram,
+  detachNativeDiagramMember,
   projectDiagram,
   reconstructNativeDiagram,
   type ShapeCanvasRecord,
@@ -88,6 +90,133 @@ afterEach(async () => {
 });
 
 describe("host synchronization", () => {
+  it("admits mixed canvas commands atomically and protects the original diagram during a lease", async () => {
+    const fixture = await startHost();
+    const first = client(fixture.url, fixture.projectId, fixture.pageId);
+    const second = client(fixture.url, fixture.projectId, fixture.pageId);
+    await Promise.all([synced(first), synced(second)]);
+    const document = {
+      version: 1 as const,
+      items: instantiateDiagramPreset(diagramCatalogEntry("rectangle")!).items,
+    };
+    const groupId = randomUUID();
+    const records = materializeNativeDiagram(document, [100, 100], {
+      groupId,
+      revision: randomUUID(),
+      z: 0,
+      createId: randomUUID,
+    });
+    const before = materializePageDocument(first.document);
+    const note = markdownRecord();
+    const after = {
+      ...before,
+      canvas: [...records, note],
+      markdown: { [note.id]: "from clipboard" },
+    };
+    const inserted = await first.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: null, records }],
+      page: { before, after },
+    });
+    expect(inserted.kind).toBe("mutated");
+    await eventually(
+      () => materializePageDocument(second.document).canvas.length === records.length + 1,
+    );
+    const committed = materializePageDocument(second.document);
+    const original = reconstructNativeDiagram(
+      committed.canvas.filter((record) => record.groupId === groupId),
+    );
+    const lease = await first.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: original.revision,
+    });
+    expect(lease.kind).toBe("lease");
+    const detached = original.members.map(detachNativeDiagramMember);
+    const next = { ...committed, canvas: [...detached, note] };
+    const change = { groupId, revision: original.revision, records: detached };
+    const request = {
+      action: "mutate" as const,
+      changes: [change],
+      page: { before: committed, after: next },
+    };
+    await expect(second.requestDiagram(request)).rejects.toThrow(/reserved/);
+    expect(materializePageDocument(second.document).markdown[note.id]).toBe("from clipboard");
+    if (lease.kind !== "lease") throw new Error("Missing lease");
+    await first.requestDiagram({ action: "release", groupId, token: lease.lease.token });
+    await second.requestDiagram(request);
+    await eventually(() =>
+      materializePageDocument(first.document).canvas.every(
+        (record) => record.groupId === undefined,
+      ),
+    );
+    const detachedPage = materializePageDocument(first.document);
+    await first.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: null, records: original.members }],
+      page: {
+        before: detachedPage,
+        after: { ...detachedPage, canvas: [...original.members, note] },
+      },
+    });
+    await eventually(() =>
+      materializePageDocument(second.document).canvas.some((record) => record.groupId === groupId),
+    );
+    expect(
+      reconstructNativeDiagram(
+        materializePageDocument(second.document).canvas.filter(
+          (record) => record.groupId === groupId,
+        ),
+      ).document,
+    ).toEqual(document);
+    const restored = materializePageDocument(second.document);
+    const current = reconstructNativeDiagram(
+      restored.canvas.filter((record) => record.groupId === groupId),
+    );
+    const layerId = randomUUID();
+    const moved = current.members.map((record) => ({
+      ...record,
+      layerId,
+      position: [record.position[0] + 45, record.position[1]] as const,
+    }));
+    const layers = [DEFAULT_LAYER, { ...DEFAULT_LAYER, id: layerId, name: "Diagrams", order: 1 }];
+    await second.requestDiagram({
+      action: "mutate",
+      changes: [{ groupId, revision: current.revision, records: moved }],
+      page: { before: restored, after: { ...restored, layers, canvas: [...moved, note] } },
+    });
+    await eventually(() =>
+      materializePageDocument(first.document).canvas.some((record) => record.layerId === layerId),
+    );
+    const relocated = materializePageDocument(first.document);
+    const newGroup = reconstructNativeDiagram(
+      relocated.canvas.filter((record) => record.groupId === groupId),
+    );
+    expect(newGroup.origin).toEqual([145, 100]);
+    const secondLease = await second.requestDiagram({
+      action: "acquire",
+      groupId,
+      revision: newGroup.revision,
+    });
+    const lockCommand = {
+      action: "mutate" as const,
+      changes: [{ groupId, revision: newGroup.revision, records: newGroup.members }],
+      page: {
+        before: relocated,
+        after: { ...relocated, layers: [DEFAULT_LAYER, { ...layers[1]!, locked: true }] },
+      },
+    };
+    await expect(first.requestDiagram(lockCommand)).rejects.toThrow(/reserved/);
+    if (secondLease.kind !== "lease") throw new Error("Missing lease");
+    await second.requestDiagram({ action: "release", groupId, token: secondLease.lease.token });
+    await first.requestDiagram(lockCommand);
+    await eventually(
+      () =>
+        materializePageDocument(second.document).layers?.find((layer) => layer.id === layerId)
+          ?.locked === true,
+    );
+  });
+
   it("fences diagram reservations and repairs raw mixed updates without losing unrelated edits", async () => {
     const realNow = Date.now;
     let clockOffset = 0;

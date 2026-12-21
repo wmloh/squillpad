@@ -1,5 +1,7 @@
 import {
   canonicalCoordinate,
+  DEFAULT_LAYERS,
+  type CanvasLayer,
   layerIdOf,
   serializeCanonicalJson,
   type CanvasRecord,
@@ -18,6 +20,7 @@ import {
 import { transformDiagramPath, type DiagramBounds, type DiagramPath } from "./diagram-path.js";
 import {
   reconstructDiagram,
+  projectDiagram,
   type DiagramProjectionAdapter,
   type DiagramSource,
 } from "./diagram-projection.js";
@@ -250,7 +253,10 @@ export function nativeDiagramAdapter(
     position: (part) => part.position,
     translate: (part, [x, y]) => ({
       ...part,
-      position: coordinate([part.position[0] + x, part.position[1] + y]),
+      position: coordinate([
+        part.position[0] + canonicalCoordinate(x),
+        part.position[1] + canonicalCoordinate(y),
+      ]),
     }),
     matches: (actual, expected) =>
       serializeCanonicalJson(actual) === serializeCanonicalJson(expected),
@@ -266,9 +272,11 @@ export function reconstructNativeDiagram(records: readonly CanvasRecord[]) {
     !anchor.diagram.revision ||
     members.length !== records.length ||
     new Set(members.map((member) => member.z)).size !== members.length ||
+    new Set(members.map((member) => member.id)).size !== members.length ||
     members.some(
       (member) =>
         member.groupId !== anchor.groupId ||
+        (member !== anchor && member.diagram.revision !== undefined) ||
         layerIdOf(member) !== layerIdOf(anchor) ||
         Boolean(member.locked) !== Boolean(anchor.locked),
     )
@@ -284,10 +292,74 @@ export function reconstructNativeDiagram(records: readonly CanvasRecord[]) {
   );
   return {
     document,
-    origin,
+    origin: coordinate(origin),
     revision: anchor.diagram.revision,
     layerId: layerIdOf(anchor),
     locked: Boolean(anchor.locked),
     members,
   };
+}
+
+/** Create a complete native group, reusing the identities of surviving semantic parts. */
+export function materializeNativeDiagram(
+  document: DiagramDocument,
+  origin: CanonicalPoint,
+  options: {
+    readonly groupId: string;
+    readonly revision: string;
+    readonly layerId?: string;
+    readonly z: number;
+    readonly createId: () => string;
+    readonly previous?: readonly NativeDiagramMember[];
+  },
+): readonly NativeDiagramMember[] {
+  const ids = new Map(options.previous?.map((member) => [member.diagram.partKey, member.id]));
+  return projectDiagram(document, origin, nativeDiagramAdapter(document)).map((part, index) => ({
+    kind: "shape",
+    ...part.native,
+    id: ids.get(part.partKey) ?? options.createId(),
+    groupId: options.groupId,
+    ...(options.layerId === undefined ? {} : { layerId: options.layerId }),
+    z: options.z + index,
+    diagram: {
+      partKey: part.partKey,
+      ...(part.source ? { source: part.source, revision: options.revision } : {}),
+    },
+  }));
+}
+
+export function nativeDiagramGroups(
+  records: readonly CanvasRecord[],
+): Map<string, readonly CanvasRecord[]> {
+  const groups = new Map<string, CanvasRecord[]>();
+  for (const record of records) {
+    if (record.groupId === undefined) continue;
+    const group = groups.get(record.groupId) ?? [];
+    group.push(record);
+    groups.set(record.groupId, group);
+  }
+  for (const [id, group] of groups) {
+    if (!group.some(isNativeDiagramMember)) groups.delete(id);
+  }
+  return groups;
+}
+
+export function detachNativeDiagramMember(record: NativeDiagramMember): ShapeCanvasRecord {
+  const { groupId: _groupId, diagram: _diagram, ...shape } = record;
+  return shape;
+}
+
+/** A header edit affects a group if its own layer or the discrete page layout changes. */
+export function diagramHeaderChanged(
+  member: CanvasRecord,
+  before: { readonly layers?: readonly CanvasLayer[]; readonly pageSlots?: readonly string[] },
+  after: { readonly layers?: readonly CanvasLayer[]; readonly pageSlots?: readonly string[] },
+): boolean {
+  const id = layerIdOf(member);
+  const previous = (before.layers ?? DEFAULT_LAYERS).find((layer) => layer.id === id);
+  const next = (after.layers ?? DEFAULT_LAYERS).find((layer) => layer.id === id);
+  return (
+    serializeCanonicalJson(previous ?? null) !== serializeCanonicalJson(next ?? null) ||
+    serializeCanonicalJson(before.pageSlots ?? []) !== serializeCanonicalJson(after.pageSlots ?? [])
+  );
 }

@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   DEFAULT_LAYERS,
   fitElementsInLayout,
+  elementFitsLayout,
   isNativeDiagramMember,
+  nativeDiagramGroups,
+  diagramHeaderChanged,
+  markdownSourceIds,
+  validateCanvasContent,
   pageCountForSlots,
   reconstructNativeDiagram,
   serializeCanonicalJson,
@@ -132,7 +137,12 @@ export class DiagramReservations {
   ): DiagramReservationResult {
     const key = `${room.roomId}:${identity}:${request.requestId}`;
     const command = createHash("sha256")
-      .update(serializeCanonicalJson(request.changes))
+      .update(
+        serializeCanonicalJson({
+          changes: request.changes,
+          ...(request.page ? { page: request.page } : {}),
+        }),
+      )
       .digest("hex");
     const previous = this.receipts.get(key);
     if (previous) {
@@ -143,6 +153,8 @@ export class DiagramReservations {
         : previous.result;
     }
     const before = capturePageRevision(room).content;
+    const patch = request.page;
+    const candidate = patch ? mergeCanvasPatch(before, patch.before, patch.after) : before;
     const replacements: ShapeCanvasRecord[] = [];
     const removed = new Set<string>();
     const revisions: Record<string, string | null> = {};
@@ -179,7 +191,7 @@ export class DiagramReservations {
         const layout = {
           size: room.canvasSize,
           flow: room.canvasFlow,
-          pageCount: pageCountForSlots(before.pageSlots),
+          pageCount: pageCountForSlots(candidate.pageSlots),
         };
         if (fitElementsInLayout(records, layout) !== records)
           throw new Error("The diagram does not fit within one page. Adjust the draft and retry.");
@@ -190,9 +202,16 @@ export class DiagramReservations {
       if (next && next.members[0]!.groupId !== change.groupId)
         throw new Error("Diagram group identity cannot change.");
       if (!old && !next) throw new Error("A new diagram requires a complete native projection.");
-      if (old && this.#layerLocked(room, old.layerId))
+      const unchanged = old && next && fingerprintOf(old.members) === fingerprintOf(next.members);
+      if (old && !unchanged && this.#layerLocked(room, old.layerId))
         throw new Error("The diagram layer is locked.");
-      if (next && this.#layerLocked(room, next.layerId))
+      if (
+        next &&
+        !unchanged &&
+        !(candidate.layers ?? DEFAULT_LAYERS).some(
+          (layer) => layer.id === next.layerId && !layer.locked,
+        )
+      )
         throw new Error("The destination diagram layer is locked or missing.");
       if (
         old &&
@@ -212,7 +231,11 @@ export class DiagramReservations {
         )
           throw new Error("Existing diagram parts must retain their native identities.");
       }
-      if (old?.locked && (!next || next.locked || !sameExceptUnlock(old.members, next.members)))
+      if (
+        old?.locked &&
+        !unchanged &&
+        (!next || next.locked || !sameExceptUnlock(old.members, next.members))
+      )
         throw new Error("Unlock the diagram before making changes.");
       if (old && !next && records.length && !isDetachment(old.members, records))
         throw new Error("Detachment must preserve every diagram shape.");
@@ -227,11 +250,58 @@ export class DiagramReservations {
         );
       }
     }
-    const canvas = [...before.canvas.filter((record) => !removed.has(record.id)), ...replacements];
+    // Every affected group must have passed reservation and revision checks, including header-only edits.
+    if (patch) {
+      const oldGroups = nativeDiagramGroups(before.canvas);
+      const nextGroups = nativeDiagramGroups(candidate.canvas);
+      for (const group of new Set([...oldGroups.keys(), ...nextGroups.keys()])) {
+        const a = oldGroups.get(group) ?? [];
+        const b = nextGroups.get(group) ?? [];
+        if (
+          (diagramHeaderChanged((a[0] ?? b[0])!, before, candidate) ||
+            fingerprintOf(a) !== fingerprintOf(b)) &&
+          !claimedGroups.has(group)
+        )
+          throw new Error("A diagram affected by the canvas operation was omitted.");
+      }
+      for (const change of request.changes) {
+        const expected =
+          nextGroups.get(change.groupId) ??
+          candidate.canvas.filter((record) =>
+            oldGroups.get(change.groupId)?.some((member) => member.id === record.id),
+          );
+        if (fingerprintOf(expected) !== fingerprintOf(change.records))
+          throw new Error("The diagram replacement does not match the canvas operation.");
+      }
+    }
+    const replacementIds = new Set(replacements.map((record) => record.id));
+    const canvas = [
+      ...candidate.canvas.filter(
+        (record) => !removed.has(record.id) && (!patch || !replacementIds.has(record.id)),
+      ),
+      ...replacements,
+    ];
     const ids = new Set<string>();
     for (const record of canvas) {
       if (ids.has(record.id)) throw new Error("A diagram record ID is already in use.");
       ids.add(record.id);
+    }
+    if (patch && room.canvasSize) {
+      const layout = {
+        size: room.canvasSize,
+        flow: room.canvasFlow,
+        pageCount: pageCountForSlots(candidate.pageSlots),
+      };
+      const priorRecords = new Map(before.canvas.map((record) => [record.id, record]));
+      const slotsChanged = !same(before.pageSlots ?? [], candidate.pageSlots ?? []);
+      if (
+        canvas.some(
+          (record) =>
+            (slotsChanged || !same(priorRecords.get(record.id), record)) &&
+            !elementFitsLayout(record, layout),
+        )
+      )
+        throw new Error("The canvas operation would extend beyond the page edge.");
     }
     // The authoritative page remains unchanged if validation fails. Unrelated records and
     // Markdown sources retain their existing CRDT identities through this reconciliation.
@@ -241,7 +311,13 @@ export class DiagramReservations {
       reconcilePageContentById(
         room.document,
         before,
-        { ...before, canvas },
+        {
+          ...candidate,
+          canvas,
+          markdown: Object.fromEntries(
+            markdownSourceIds(canvas).map((id) => [id, candidate.markdown[id] ?? ""]),
+          ),
+        },
         "guarded-diagram-mutation",
       );
     } catch (error) {
@@ -461,4 +537,65 @@ function isDetachment(
     serializeCanonicalJson(before.map(native)) ===
       serializeCanonicalJson([...after].sort((a, b) => a.z - b.z).map(native))
   );
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return (
+    a === b ||
+    (a !== undefined && b !== undefined && serializeCanonicalJson(a) === serializeCanonicalJson(b))
+  );
+}
+
+function mergeCanvasPatch(
+  current: SynchronizedPageContent,
+  before: SynchronizedPageContent,
+  after: SynchronizedPageContent,
+): SynchronizedPageContent {
+  for (const page of [before, after]) {
+    if (
+      !page ||
+      !validateCanvasContent(page.canvas, page.layers, page.pageSlots).success ||
+      !page.markdown ||
+      typeof page.markdown !== "object" ||
+      Object.values(page.markdown).some((source) => typeof source !== "string")
+    )
+      throw new Error("Invalid canvas operation.");
+  }
+  const records = new Map(current.canvas.map((record) => [record.id, record]));
+  const prior = new Map(before.canvas.map((record) => [record.id, record]));
+  const next = new Map(after.canvas.map((record) => [record.id, record]));
+  for (const id of new Set([...prior.keys(), ...next.keys()])) {
+    const a = prior.get(id);
+    const b = next.get(id);
+    if (same(a, b)) continue;
+    if (!same(records.get(id), a)) throw new Error("The canvas changed. Retry the operation.");
+    if (b) records.set(id, b);
+    else records.delete(id);
+  }
+  const headers = { layers: current.layers ?? DEFAULT_LAYERS, pageSlots: current.pageSlots ?? [] };
+  for (const key of ["layers", "pageSlots"] as const) {
+    const a = before[key] ?? (key === "layers" ? DEFAULT_LAYERS : []);
+    const b = after[key] ?? (key === "layers" ? DEFAULT_LAYERS : []);
+    if (same(a, b)) continue;
+    if (!same(headers[key], a)) throw new Error("The canvas layout changed. Retry the operation.");
+  }
+  const markdown = { ...current.markdown };
+  for (const id of new Set([...Object.keys(before.markdown), ...Object.keys(after.markdown)])) {
+    if (before.markdown[id] === after.markdown[id]) continue;
+    if (markdown[id] !== before.markdown[id])
+      throw new Error("Markdown changed. Retry the operation.");
+    const source = after.markdown[id];
+    if (source === undefined) delete markdown[id];
+    else markdown[id] = source;
+  }
+  return {
+    canvas: [...records.values()],
+    markdown,
+    layers: same(before.layers ?? DEFAULT_LAYERS, after.layers ?? DEFAULT_LAYERS)
+      ? headers.layers
+      : (after.layers ?? DEFAULT_LAYERS),
+    pageSlots: same(before.pageSlots ?? [], after.pageSlots ?? [])
+      ? headers.pageSlots
+      : (after.pageSlots ?? []),
+  };
 }

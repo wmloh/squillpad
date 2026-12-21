@@ -1,3 +1,4 @@
+import { isNativeDiagramMember, nativeDiagramGroups } from "./diagram-native.js";
 import { isPointShape, pointShapeHandles, rebuildPointShape } from "./path-geometry.js";
 import { countCanvasWork } from "./canvas-measurement.js";
 import {
@@ -339,7 +340,17 @@ export function deleteElements(
   elements: readonly CanvasElement[],
   ids: ReadonlySet<string>,
 ): readonly CanvasElement[] {
-  return normalizeZ(elementsByZ(elements).filter((element) => !ids.has(element.id)));
+  const diagrams = new Set(
+    elements
+      .filter(isNativeDiagramMember)
+      .filter((member) => ids.has(member.id))
+      .map((member) => member.groupId),
+  );
+  const retained = elementsByZ(elements).filter(
+    (element) =>
+      !ids.has(element.id) && (element.groupId === undefined || !diagrams.has(element.groupId)),
+  );
+  return retained.some(isNativeDiagramMember) ? retained : normalizeZ(retained);
 }
 
 /** Moves all selected elements by one world-coordinate displacement. */
@@ -354,8 +365,14 @@ export function moveElements(
       ? {
           ...element,
           position: [
-            canonicalCoordinate(element.position[0] + delta.x),
-            canonicalCoordinate(element.position[1] + delta.y),
+            canonicalCoordinate(
+              element.position[0] +
+                (isNativeDiagramMember(element) ? canonicalCoordinate(delta.x) : delta.x),
+            ),
+            canonicalCoordinate(
+              element.position[1] +
+                (isNativeDiagramMember(element) ? canonicalCoordinate(delta.y) : delta.y),
+            ),
           ],
         }
       : element,
@@ -389,6 +406,8 @@ export function groupElements(
   groupId: string,
 ): readonly CanvasElement[] {
   const groupedIds = expandGroupedSelection(elements, ids);
+  if (elements.some((element) => groupedIds.has(element.id) && isNativeDiagramMember(element)))
+    return elements;
   return elements.map((element) =>
     groupedIds.has(element.id) ? { ...element, groupId } : element,
   );
@@ -402,6 +421,7 @@ export function ungroupElements(
   const groupedIds = expandGroupedSelection(elements, ids);
   return elements.map((element) => {
     if (!groupedIds.has(element.id) || element.groupId === undefined) return element;
+    if (isNativeDiagramMember(element)) return element;
     const { groupId: _groupId, ...ungrouped } = element;
     return ungrouped;
   });
@@ -855,11 +875,62 @@ export function detachTextBoxGroupBlock(
   });
 }
 
+/** Native diagrams share one stacking position, with their own stable internal paint order. */
+export function canvasStackBlocks(
+  elements: readonly CanvasElement[],
+): readonly (readonly CanvasElement[])[] {
+  const ordered = elementsByZ(elements);
+  const groups = nativeDiagramGroups(ordered);
+  const shown = new Set<string>();
+  const blocks: CanvasElement[][] = [];
+  for (const record of ordered) {
+    const group = record.groupId;
+    if (group === undefined || !groups.has(group)) {
+      blocks.push([record]);
+      continue;
+    }
+    if (!shown.has(group)) {
+      blocks.push([...groups.get(group)!]);
+      shown.add(group);
+    }
+  }
+  return blocks;
+}
+
+function reorderDiagramBlocks(
+  elements: readonly CanvasElement[],
+  ids: ReadonlySet<string>,
+  direction: "forward" | "backward" | "front" | "back",
+): readonly CanvasElement[] {
+  const blocks = [...canvasStackBlocks(elements)];
+  const selected = (block: readonly CanvasElement[]) => block.some((record) => ids.has(record.id));
+  if (direction === "front" || direction === "back") {
+    const a = blocks.filter(selected);
+    const b = blocks.filter((block) => !selected(block));
+    return normalizeZ((direction === "front" ? [...b, ...a] : [...a, ...b]).flat());
+  }
+  const step = direction === "forward" ? 1 : -1;
+  for (
+    let index = step === 1 ? blocks.length - 2 : 1;
+    index >= 0 && index < blocks.length;
+    index -= step
+  ) {
+    const current = blocks[index];
+    const adjacent = blocks[index + step];
+    if (current && adjacent && selected(current) && !selected(adjacent)) {
+      blocks[index] = adjacent;
+      blocks[index + step] = current;
+    }
+  }
+  return normalizeZ(blocks.flat());
+}
+
 /** Moves selected elements one layer toward the front. */
 export function bringForward(
   elements: readonly CanvasElement[],
   ids: ReadonlySet<string>,
 ): readonly CanvasElement[] {
+  if (elements.some(isNativeDiagramMember)) return reorderDiagramBlocks(elements, ids, "forward");
   const ordered = [...elementsByZ(elements)];
   for (let index = ordered.length - 2; index >= 0; index -= 1) {
     const current = ordered[index];
@@ -877,6 +948,7 @@ export function sendBackward(
   elements: readonly CanvasElement[],
   ids: ReadonlySet<string>,
 ): readonly CanvasElement[] {
+  if (elements.some(isNativeDiagramMember)) return reorderDiagramBlocks(elements, ids, "backward");
   const ordered = [...elementsByZ(elements)];
   for (let index = 1; index < ordered.length; index += 1) {
     const current = ordered[index];
@@ -899,7 +971,9 @@ export function bringToFront(
   elements: readonly CanvasElement[],
   ids: ReadonlySet<string>,
 ): readonly CanvasElement[] {
-  return partitionLayers(elements, ids, false);
+  return elements.some(isNativeDiagramMember)
+    ? reorderDiagramBlocks(elements, ids, "front")
+    : partitionLayers(elements, ids, false);
 }
 
 /** Moves selected elements below every unselected element. */
@@ -907,7 +981,9 @@ export function sendToBack(
   elements: readonly CanvasElement[],
   ids: ReadonlySet<string>,
 ): readonly CanvasElement[] {
-  return partitionLayers(elements, ids, true);
+  return elements.some(isNativeDiagramMember)
+    ? reorderDiagramBlocks(elements, ids, "back")
+    : partitionLayers(elements, ids, true);
 }
 
 /** Duplicates selected objects with stable new IDs and a visible world-space offset. */
@@ -923,8 +999,18 @@ export function duplicateElements(
   const duplicatedGroupIds = new Map<string, string>();
   const duplicatedTextGroupIds = new Map<string, string>();
   const sourceIds = new Map<string, string>();
+  const selectedDiagramGroups = new Set(
+    elements
+      .filter(isNativeDiagramMember)
+      .filter((element) => ids.has(element.id))
+      .map((element) => element.groupId),
+  );
   for (const element of elementsByZ(elements)) {
-    if (!ids.has(element.id)) continue;
+    if (
+      !ids.has(element.id) &&
+      (element.groupId === undefined || !selectedDiagramGroups.has(element.groupId))
+    )
+      continue;
     const id = createId();
     if (result.some((candidate) => candidate.id === id)) {
       throw new Error(`Canvas element ID already exists: ${id}`);
@@ -1010,8 +1096,14 @@ function duplicateWithId(
   // Copies start unlocked so they can be placed after pasting or duplicating.
   const { locked: _locked, ...element } = original;
   const position = [
-    canonicalCoordinate(element.position[0] + offset.x),
-    canonicalCoordinate(element.position[1] + offset.y),
+    canonicalCoordinate(
+      element.position[0] +
+        (isNativeDiagramMember(original) ? canonicalCoordinate(offset.x) : offset.x),
+    ),
+    canonicalCoordinate(
+      element.position[1] +
+        (isNativeDiagramMember(original) ? canonicalCoordinate(offset.y) : offset.y),
+    ),
   ] as const;
   const group = groupId === undefined ? {} : { groupId };
   if (element.kind === "markdown") {

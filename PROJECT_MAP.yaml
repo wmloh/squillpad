@@ -27,7 +27,7 @@ apps/:
       SaveStages.tsx: Save chip popover with browser, host, disk and snapshot stages
       NotebookHealth.tsx: Health chip and tabbed report of per-page storage and issues, with confirmed host-only fixes
       diagram-drafts.ts: Private IndexedDB diagram drafts scoped to notebook, page and profile
-      diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded Apply and retry recovery
+      diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded canvas and editor mutations, and retry recovery
       diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
@@ -78,7 +78,7 @@ packages/:
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
       "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      "diagram-*.ts": Versioned diagram graphs, affine transforms, ports and connector routing, junction and module insertion commands, history, projection and reconstruction, and the searchable module catalog of shapes, ML composites, matrices, tensors and reusable project compositions
+      "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, complete native-group projection and reconstruction, and built-in and reusable module catalogs
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
@@ -111,14 +111,14 @@ packages/:
       index.ts: Shared Yjs page documents, page slots, and synchronization types
       project-events.ts: Versioned project event protocol and resource domains
       "{page-sync-client,browser-replica}.ts": Client page synchronization, offline replicas, and persistence requests
-      "diagram-{reservations,update-admission}.ts": Guarded diagram command protocol and incremental admission of ordinary Yjs updates
+      "diagram-{reservations,update-admission}.ts": Guarded diagram and mixed canvas command protocol and incremental admission of ordinary Yjs updates
       save-stages.ts: Per-page save stage tracking and derivation
       page-persistence.ts: Ordered persistence request and response messages
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
       diagram/: Diagram workspace, built-in and custom module catalog management and placement, layout and snapping, connector routing, splitting and branching, inspectors, local history and drafts
-      SpatialCanvas.tsx: Canvas event adapters, history integration, discrete page controls, and composition
+      SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow
       "{LayersPanel.tsx,canvas-layers.ts,ink-replay.ts}": Named layers, visibility, locking, stacking, and recording and replaying ink takes
