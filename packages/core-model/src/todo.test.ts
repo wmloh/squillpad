@@ -5,6 +5,7 @@ import {
   nextScheduledTodoClear,
   EMPTY_TODO,
   isTodoData,
+  todoReminders,
   orderedTodoGroups,
   orderedTodoTasks,
   todoArchiveBatches,
@@ -370,5 +371,57 @@ describe("personal group labels and icons", () => {
         start,
       ).groups[groupId],
     ).toEqual(before);
+  });
+});
+
+describe("due reminders", () => {
+  const due = "2026-01-02T09:00:00.000Z";
+  const snoozed = "2026-01-02T09:05:00.000Z";
+  const withDue = applyTodoCommand(created, { action: "due", groupId, id, dueAt: due }, start);
+  const remind = (remindAt: string | null, expected: string) => ({
+    action: "remind",
+    groupId,
+    id,
+    remindAt,
+    expected,
+  });
+
+  it("snoozes and dismisses without moving the due time, and rejects stale choices", () => {
+    expect(todoReminders(withDue)).toMatchObject([{ id, groupName: "Personal", remindAt: due }]);
+    const later = applyTodoCommand(withDue, remind(snoozed, due), due);
+    expect(todoReminders(later)).toMatchObject([{ dueAt: due, remindAt: snoozed }]);
+    expect(applyTodoCommand(later, remind(snoozed, due), due)).toBe(later);
+    expect(() => applyTodoCommand(later, remind(null, due), due)).toThrow(/changed elsewhere/);
+    const dismissed = applyTodoCommand(later, remind(null, snoozed), snoozed);
+    expect(todoReminders(dismissed)).toEqual([]);
+    expect(dismissed.groups[groupId]!.tasks[id]!.dueAt).toBe(due);
+    expect(isTodoData(later)).toBe(true);
+    expect(() =>
+      applyTodoCommand(withDue, { action: "due", groupId, id, dueAt: "tomorrow" }, start),
+    ).toThrow();
+  });
+
+  it("survives undo snapshots, and stays quiet for done tasks and passed times", () => {
+    const status = (value: "pending" | "done") => ({
+      action: "status",
+      groupId,
+      id,
+      status: value,
+    });
+    const done = applyTodoCommand(withDue, status("done"), start);
+    expect(todoReminders(done)).toEqual([]);
+    expect(todoReminders(applyTodoCommand(done, status("pending"), start))).toHaveLength(1);
+    expect(todoReminders(applyTodoCommand(done, status("pending"), snoozed))).toEqual([]);
+    const restored = applyTodoCommand(
+      done,
+      {
+        action: "restore-group",
+        groupId,
+        group: withDue.groups[groupId],
+        expected: done.groups[groupId],
+      },
+      start,
+    );
+    expect(restored).toEqual(withDue);
   });
 });

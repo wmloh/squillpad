@@ -18,6 +18,16 @@ import { diagramThemeColor } from "../native-shape-rendering";
 import { Dropdown } from "../Dropdown";
 import { DiagramToolIcon, type DiagramToolIconName } from "./diagram-tool-icons";
 
+/** Whether a key pressed here belongs to a field or list instead of the diagram's shortcuts. */
+export function isFieldTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      "input, textarea, select, [contenteditable], [role='combobox'], [role='listbox']",
+    ) !== null
+  );
+}
+
 /** Every inspector field takes a `hint`, shown as its tooltip. */
 export function NumberField({
   name,

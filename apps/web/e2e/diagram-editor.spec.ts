@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  DEFAULT_PROFILE_SETTINGS,
   diagramCatalogEntry,
   elementBounds,
   fitElementsInLayout,
@@ -27,7 +28,14 @@ import {
   reopenHost,
   test,
 } from "./support";
-import { addModule, closeDirty, editDiagram, openEditor, selectMember } from "./diagram-support";
+import {
+  addModule,
+  closeDirty,
+  editDiagram,
+  editorButton,
+  openEditor,
+  selectMember,
+} from "./diagram-support";
 
 test("QHD: a live diagram reservation prevents racing Apply and recovers when released", async ({
   page,
@@ -370,7 +378,7 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const field = (name: string) => editor.getByRole("spinbutton", { name, exact: true });
   await button("General shapes").click();
   await button("Snap grid").click();
@@ -456,7 +464,7 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   await addModule(page, "Matrix");
   await editor.getByLabel("Rows", { exact: true }).fill("5");
   await editor.getByLabel("Rows", { exact: true }).press("Enter");
@@ -617,7 +625,7 @@ test("FHD: color variables recolor a mask, follow diagram colors and survive reo
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   await addModule(page, "Attention mask");
   const cells = surface.locator('[data-diagram-geometry="rectangle"] path');
   const upper = cells.nth(5);
@@ -709,7 +717,7 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
   await button("General shapes").click();
   await button("Snap ports").click();
@@ -779,7 +787,7 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
   const objects = editor.locator(".diagram-object-list button");
   const rect = (await surface.boundingBox())!;
@@ -843,7 +851,7 @@ test("FHD: cycle live connector routes, avoid obstacles, and cancel sticky drawi
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
   const right = (x: number, y: number) => surface.click({ button: "right", position: { x, y } });
   const objects = editor.locator(".diagram-object-list button");
@@ -946,7 +954,7 @@ test("FHD: insert and remove free-angle connector bends and tidy small offsets",
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   const editor = await openEditor(page);
   const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   await editor.getByRole("combobox", { name: "Connector types" }).click();
   await expect(editor.getByRole("option", { name: "Elbow arrow" })).toBeVisible();
   await page.screenshot({
@@ -1565,4 +1573,89 @@ test("QHD: diagram library preferences follow the signed-in profile across brows
   } finally {
     await otherContext.close();
   }
+});
+
+test("FHD: the library lists recent modules and the save chord stores the draft", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const recent = editor.locator("#diagram-category-recent");
+  await expect(recent).toHaveCount(0);
+  await addModule(page, "Rectangle");
+  await addModule(page, "Ellipse");
+  await editor.getByRole("searchbox").fill("");
+  await expect(recent.getByRole("button")).toHaveText(["Ellipse", "Rectangle"]);
+
+  // A later window listener sees whether the editor claimed the key from the browser.
+  await page.evaluate(() =>
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "s") document.body.dataset.saveClaimed = String(event.defaultPrevented);
+    }),
+  );
+  const label = editor.getByRole("textbox", { name: "Label text" });
+  await label.fill("Typed before saving");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("body")).toHaveAttribute("data-save-claimed", "true");
+  await expect(label).toBeFocused();
+  await expect(editor.locator(".diagram-editor-surface")).toContainText("Typed before saving");
+  await expect(editor.getByRole("status").first()).toContainText("Draft saved locally");
+  await page.screenshot({ path: testInfo.outputPath("recent-light.png") });
+
+  // Renaming a color replaces its whole row; the caret stays with the renamed field.
+  await editor.getByLabel("Diagram colors", { exact: true }).click();
+  await editor.getByRole("textbox", { name: "New diagram color" }).fill("#accent");
+  await page.keyboard.press("Enter");
+  await editor.getByRole("textbox", { name: "Name of #accent" }).fill("#brand");
+  await page.keyboard.press("Control+s");
+  await expect(editor.getByRole("textbox", { name: "Name of #brand" })).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  // Connectors count as used once drawn, with the type they were drawn with.
+  const connect = editor.getByRole("button", { name: "Connect", exact: true });
+  await connect.click();
+  await expect(recent.getByRole("button")).toHaveCount(2);
+  await connect.click();
+  const surface = editor.locator(".diagram-editor-surface");
+  await surface.click({ position: { x: 60, y: 60 } });
+  await surface.click({ position: { x: 200, y: 60 } });
+  await expect(recent.getByRole("button")).toHaveText(["Elbow arrow", "Ellipse", "Rectangle"]);
+
+  await closeDirty(page, "Keep draft");
+  const reopened = await openEditor(page);
+  await expect(reopened.locator(".diagram-editor-surface")).toContainText("Typed before saving");
+  await expect(reopened.locator("#diagram-category-recent").getByRole("button")).toHaveCount(3);
+  await reopened.getByRole("button", { name: "Recently used" }).click();
+  await expect(reopened.locator("#diagram-category-recent")).toBeHidden();
+});
+
+test("FHD: a save chord without Ctrl still types into diagram fields", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/api/auth/status", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      status: 200,
+      json: {
+        ...((await response.json()) as Record<string, unknown>),
+        authenticated: true,
+        username: "reader",
+        profileSettingsAvailable: true,
+        profileSettings: {
+          ...DEFAULT_PROFILE_SETTINGS,
+          keyboardShortcuts: { "page.save": ["Shift+S"] },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  await addModule(page, "Rectangle");
+  const label = editor.getByRole("textbox", { name: "Label text" });
+  await label.fill("");
+  await page.keyboard.press("Shift+S");
+  await expect(label).toHaveValue("S");
 });

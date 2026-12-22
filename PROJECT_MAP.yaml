@@ -20,6 +20,9 @@ apps/:
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
       "{TodoWorkspace,TodoGroupMenu,TodoTaskMenu,todo-icons}.tsx": Reorderable personal task groups with icons and labels, task lists edited in place, group and task context menus with labels and history, sliding panes, clearing schedules, archive and tag references
+      "{TodoReminders.tsx,TodoDueForm.tsx,todo-due.ts}": Due reminder popup with snoozing, due date form, and snooze and due time helpers
+      deadline.ts: Single-timer wait for a clock time that rechecks on focus instead of polling
+      top-layer-host.ts: Portal container kept above dialogs, menus and fullscreen
       useTodoMenu.ts: Placement, motion, dismissal and focus shared by the To-Do context menus
       "{NotebookHome,HomePinnedBoards,HomeTodoSummary}.tsx": Home dashboard with pinned board tabs and card filters, a personal To-Do summary, recent changes, shortcuts and create actions
       "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
@@ -72,7 +75,7 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer and page-slot headers, and hierarchy
-      todo.ts: Personal task records, group icons and label sets, list ordering, lifecycle commands and calendar clearing
+      todo.ts: Personal task records with due reminders, group icons and label sets, list ordering, lifecycle commands and calendar clearing
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
@@ -118,7 +121,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Diagram workspace with light and dark previews, collapsible module library, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, sectioned inspectors with live label previews, color variables and popup color palettes, local history, drafts, and diagram-only SVG and PNG export
+      diagram/: Diagram workspace with light and dark previews, collapsible module library with recently used modules, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, sectioned inspectors with live label previews, color variables and popup color palettes, local history, drafts, and diagram-only SVG and PNG export
       SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow, shared by the canvas, diagram editor and export

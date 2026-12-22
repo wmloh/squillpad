@@ -31,13 +31,15 @@ import {
   finishAnimatedMenu,
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
+  prefersReducedMotion,
   randomId,
   TagTokenText,
   TagTokenTextarea,
   useEscapeLayer,
 } from "@squillpad/ui";
 import { errorMessage, requestJson } from "./host-api";
-import type { TodoWorkspaceStatus } from "./app-types";
+import type { TodoFocusRequest, TodoWorkspaceStatus } from "./app-types";
+import { onDeadline } from "./deadline";
 import {
   TodoGroupMenu,
   TodoLabelChip,
@@ -45,10 +47,13 @@ import {
   type TodoGroupMenuTarget,
 } from "./TodoGroupMenu";
 import { NotebookIconGlyph } from "./notebook-icons";
+import { formatDue, fromLocalInput } from "./todo-due";
+import { DueInput } from "./TodoDueForm";
 import {
   ARCHIVE,
   BACK,
   CHECK,
+  CLOCK,
   FLAG,
   GEAR,
   GRIP,
@@ -217,6 +222,8 @@ export function TodoWorkspace({
   disabled,
   refreshRevision,
   initialGroupId,
+  focusRequest,
+  onFocusRequestHandled,
   onStatusChange,
 }: {
   readonly username: string | undefined;
@@ -224,6 +231,8 @@ export function TodoWorkspace({
   readonly refreshRevision?: number | undefined;
   /** The group to show first, such as one chosen on Home; the first group otherwise. */
   readonly initialGroupId?: string | undefined;
+  readonly focusRequest?: TodoFocusRequest | undefined;
+  readonly onFocusRequestHandled: () => void;
   readonly onStatusChange: (status: TodoWorkspaceStatus | undefined) => void;
 }) {
   const [data, setData] = useState<TodoData>();
@@ -234,6 +243,11 @@ export function TodoWorkspace({
   const [selectedId, setSelectedId] = useState<string | undefined>(initialGroupId);
   const [pane, setPane] = useState<Pane>("pending");
   const [newGroup, setNewGroup] = useState("");
+  useEffect(() => {
+    if (focusRequest === undefined) return;
+    setSelectedId(focusRequest.groupId);
+    setPane("pending");
+  }, [focusRequest]);
   const [groupMenu, setGroupMenu] = useState<TodoGroupMenuTarget>();
   const [taskMenu, setTaskMenu] = useState<TodoTaskMenuTarget>();
   const menuRequest = useRef(0);
@@ -562,6 +576,8 @@ export function TodoWorkspace({
               enqueue={enqueue}
               openLabels={(trigger) => openGroupMenu(group, trigger, "labels")}
               openTaskMenu={(target) => setTaskMenu({ ...target, request: ++menuRequest.current })}
+              focusTaskId={focusRequest?.groupId === group.id ? focusRequest.taskId : undefined}
+              onTaskFocused={onFocusRequestHandled}
             />
           ) : (
             <div className="todo-empty">
@@ -603,6 +619,8 @@ function TodoGroupView({
   enqueue,
   openLabels,
   openTaskMenu,
+  focusTaskId,
+  onTaskFocused,
 }: {
   readonly group: TodoGroup;
   readonly pane: Pane;
@@ -612,6 +630,8 @@ function TodoGroupView({
   readonly enqueue: Command;
   readonly openLabels: (trigger: HTMLElement) => void;
   readonly openTaskMenu: OpenTaskMenu;
+  readonly focusTaskId: string | undefined;
+  readonly onTaskFocused: () => void;
 }) {
   const pending = orderedTodoTasks(group, "pending");
   const done = orderedTodoTasks(group, "done");
@@ -758,7 +778,7 @@ function TodoGroupView({
               disabled={disabled}
               labels={group.labels ?? []}
               submitLabel="Add task"
-              onSubmit={async (title, description, labelIds) => {
+              onSubmit={async (title, description, labelIds, dueAt) => {
                 const id = (newTaskId.current ??= randomId());
                 const saved = await run({
                   action: "create-task",
@@ -767,6 +787,7 @@ function TodoGroupView({
                   title,
                   description,
                   labelIds,
+                  ...(dueAt !== undefined && { dueAt }),
                 });
                 if (saved) newTaskId.current = undefined;
                 return saved;
@@ -784,6 +805,7 @@ function TodoGroupView({
                   enqueue={enqueue}
                   openMenu={openTaskMenu}
                   reorder={pendingReorder}
+                  onFocused={task.id === focusTaskId ? onTaskFocused : undefined}
                 />
               ))}
             </div>
@@ -964,6 +986,7 @@ function TaskComposer({
     title: string,
     description: string,
     labelIds: readonly string[],
+    dueAt: string | undefined,
   ) => Promise<boolean>;
 }) {
   const [title, setTitle] = useState("");
@@ -971,6 +994,8 @@ function TaskComposer({
   const [showDescription, setShowDescription] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
   const [labelIds, setLabelIds] = useState<readonly string[]>([]);
+  const [showDue, setShowDue] = useState(false);
+  const [due, setDue] = useState("");
   const titleInput = useRef<HTMLInputElement>(null);
   const focusAfterSubmit = useRef(false);
   useEffect(() => {
@@ -989,6 +1014,7 @@ function TaskComposer({
         title,
         description,
         labelIds.filter((id) => labels.some((label) => label.id === id)),
+        showDue ? fromLocalInput(due) : undefined,
       ))
     )
       return;
@@ -998,6 +1024,8 @@ function TaskComposer({
     setShowDescription(false);
     setLabelIds([]);
     setShowLabels(false);
+    setDue("");
+    setShowDue(false);
   };
   return (
     <form className="todo-task-form todo-composer" onSubmit={(event) => void submit(event)}>
@@ -1023,6 +1051,15 @@ function TaskComposer({
           {todoIcon(NOTES)}
           <span>Description</span>
         </button>
+        <button
+          type="button"
+          className="todo-button todo-button--quiet"
+          aria-expanded={showDue}
+          onClick={() => setShowDue(!showDue)}
+        >
+          {todoIcon(CLOCK)}
+          <span>Due date</span>
+        </button>
         {labels.length > 0 && (
           <button
             type="button"
@@ -1043,6 +1080,11 @@ function TaskComposer({
           <span>{submitLabel}</span>
         </button>
       </div>
+      {showDue && (
+        <div className="todo-composer-due">
+          <DueInput disabled={disabled} value={due} onValueChange={setDue} />
+        </div>
+      )}
       {showLabels && labels.length > 0 && (
         <div className="todo-composer-labels" role="group" aria-label="Task labels">
           <TodoLabelToggles labels={labels} selected={labelIds} onChange={setLabelIds} />
@@ -1065,6 +1107,39 @@ function TaskComposer({
   );
 }
 
+/** A pending task's due time, marked once it passes; opens the form that changes it. */
+function DueChip({
+  task,
+  disabled,
+  onClick,
+}: {
+  readonly task: TodoTask & { readonly dueAt: string };
+  readonly disabled: boolean;
+  readonly onClick: (chip: HTMLElement) => void;
+}) {
+  const { dueAt, remindAt } = task;
+  const [now, setNow] = useState(() => Date.now());
+  const overdue = Date.parse(dueAt) <= now;
+  useEffect(() => {
+    if (overdue) return;
+    return onDeadline(Date.parse(dueAt), () => setNow(Date.now()));
+  }, [dueAt, overdue]);
+  const snoozed = remindAt !== undefined && remindAt !== dueAt;
+  return (
+    <button
+      type="button"
+      className={`todo-due-chip${overdue ? " is-overdue" : ""}`}
+      disabled={disabled}
+      aria-label={`${overdue ? "Overdue" : "Due"} ${formatDue(dueAt)}: ${task.title}`}
+      title={snoozed ? `Reminder snoozed until ${formatDue(remindAt)}` : "Change due date"}
+      onClick={(event) => onClick(event.currentTarget)}
+    >
+      {todoIcon(CLOCK)}
+      <span>{formatDue(dueAt)}</span>
+    </button>
+  );
+}
+
 function TaskRow({
   task,
   groupId,
@@ -1076,6 +1151,7 @@ function TaskRow({
   selected,
   toggleSelection,
   reorder,
+  onFocused,
 }: {
   readonly task: TodoTask;
   readonly groupId: string;
@@ -1087,12 +1163,29 @@ function TaskRow({
   readonly selected?: boolean;
   readonly toggleSelection?: () => void;
   readonly reorder?: TodoReorder;
+  /** Set to bring this task into view and focus it; called once that is done. */
+  readonly onFocused?: (() => void) | undefined;
 }) {
   const row = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (onFocused === undefined) return;
+    // The next frame runs after a pane switch has moved focus to its heading.
+    const frame = requestAnimationFrame(() => {
+      row.current?.scrollIntoView({ block: "center" });
+      row.current?.focus({ preventScroll: true });
+      if (!prefersReducedMotion())
+        row.current?.animate(
+          [{ boxShadow: "0 0 0 4px var(--app-accent)" }, { boxShadow: "0 0 0 4px transparent" }],
+          { duration: 1600, easing: "ease-out" },
+        );
+      onFocused();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [onFocused]);
   const [editing, setEditing] = useState<EditField>();
   const taskLabels = labels.filter((label) => task.labelIds?.includes(label.id));
   const status = todoStatus(task);
-  const showMenu = (point?: { x: number; y: number }) => {
+  const showMenu = (point?: { x: number; y: number }, view?: TodoTaskMenuTarget["view"]) => {
     const trigger = row.current;
     if (!trigger) return;
     const active = document.activeElement;
@@ -1104,6 +1197,7 @@ function TaskRow({
       y: point?.y ?? 40,
       focus: active instanceof HTMLElement && trigger.contains(active) ? active : trigger,
       onEdit: () => setEditing("title"),
+      ...(view && { view }),
     });
   };
   return (
@@ -1207,6 +1301,17 @@ function TaskRow({
               <TodoLabelChip key={label.id} label={label} />
             ))}
           </div>
+        )}
+        {status === "pending" && task.dueAt !== undefined && (
+          <DueChip
+            task={{ ...task, dueAt: task.dueAt }}
+            disabled={disabled}
+            onClick={(chip) => {
+              const from = row.current!.getBoundingClientRect();
+              const at = chip.getBoundingClientRect();
+              showMenu({ x: at.left - from.left, y: at.bottom - from.top + 4 }, "due");
+            }}
+          />
         )}
         {status === "pending" && (
           <button

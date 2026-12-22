@@ -25,6 +25,9 @@ export interface TodoTask {
   readonly attention: boolean;
   /** Marks a pending task as in progress. Absent in tasks saved before the flag existed. */
   readonly working?: boolean;
+  readonly dueAt?: string;
+  /** When the due reminder next appears: the due time, or a snoozed one. Absent once dismissed. */
+  readonly remindAt?: string;
   readonly createdAt: string;
   readonly history: readonly TodoEvent[];
 }
@@ -166,6 +169,22 @@ export type TodoCommand =
       readonly title: string;
       readonly description: string;
       readonly labelIds?: readonly string[];
+      readonly dueAt?: string;
+    }
+  /** Sets or removes the due time; a new due time starts a new reminder. */
+  | {
+      readonly action: "due";
+      readonly groupId: string;
+      readonly id: string;
+      readonly dueAt: string | null;
+    }
+  /** Snoozes (a new time) or dismisses (null) the reminder that was set for `expected`. */
+  | {
+      readonly action: "remind";
+      readonly groupId: string;
+      readonly id: string;
+      readonly remindAt: string | null;
+      readonly expected: string;
     }
   | {
       readonly action: "edit-task";
@@ -242,6 +261,16 @@ function withTaskLabels(task: TodoTask, labelIds: readonly string[]): TodoTask {
   return labelIds.length ? { ...rest, labelIds: [...labelIds] } : rest;
 }
 
+function withoutReminder(task: TodoTask): TodoTask {
+  const { remindAt: _remindAt, ...rest } = task;
+  return rest;
+}
+
+function withDue(task: TodoTask, dueAt: string | null): TodoTask {
+  const { dueAt: _dueAt, ...rest } = withoutReminder(task);
+  return dueAt === null ? rest : { ...rest, dueAt, remindAt: dueAt };
+}
+
 function withGroupLabels(group: TodoGroup, labels: readonly TodoLabel[]): TodoGroup {
   const allowed = new Set(labels.map((label) => label.id));
   const tasks = Object.fromEntries(
@@ -299,6 +328,8 @@ function isTodoTask(value: unknown): value is TodoTask {
     (value.labelIds !== undefined && !idList(value.labelIds)) ||
     typeof value.attention !== "boolean" ||
     (value.working !== undefined && typeof value.working !== "boolean") ||
+    (value.dueAt !== undefined && !timestamp(value.dueAt)) ||
+    (value.remindAt !== undefined && (value.dueAt === undefined || !timestamp(value.remindAt))) ||
     !timestamp(value.createdAt) ||
     !Array.isArray(value.history)
   )
@@ -399,6 +430,8 @@ function cleanGroup(group: TodoGroup): TodoGroup {
           ...(task.labelIds && { labelIds: [...task.labelIds] }),
           attention: task.attention,
           ...(task.working && { working: true }),
+          ...(task.dueAt && { dueAt: task.dueAt }),
+          ...(task.remindAt && { remindAt: task.remindAt }),
           createdAt: task.createdAt,
           history: task.history.map((event) => ({
             kind: event.kind,
@@ -673,6 +706,8 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
       if (task) return data;
       if (command.labelIds !== undefined && !validTaskLabels(group, command.labelIds))
         throw new Error("Invalid task labels");
+      if (command.dueAt !== undefined && !timestamp(command.dueAt))
+        throw new Error("Invalid due date");
       updated = {
         id: command.id,
         title: command.title.trim(),
@@ -682,6 +717,7 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
         history: [],
       };
       if (command.labelIds !== undefined) updated = withTaskLabels(updated, command.labelIds);
+      if (command.dueAt !== undefined) updated = withDue(updated, command.dueAt);
     } else {
       if (!task) throw new Error("Task no longer exists");
       if (
@@ -692,16 +728,32 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
         updated = { ...task, title: command.title.trim(), description: command.description };
       else if (command.action === "task-labels" && validTaskLabels(group, command.labelIds))
         updated = withTaskLabels(task, command.labelIds);
-      else if (command.action === "attention" && typeof command.attention === "boolean")
+      else if (command.action === "due" && (command.dueAt === null || timestamp(command.dueAt)))
+        updated = withDue(task, command.dueAt);
+      else if (
+        command.action === "remind" &&
+        (command.remindAt === null || timestamp(command.remindAt))
+      ) {
+        if ((task.remindAt ?? null) === command.remindAt) return data;
+        if (task.remindAt === undefined || task.remindAt !== command.expected)
+          throw new Error("This reminder changed elsewhere");
+        updated =
+          command.remindAt === null
+            ? withoutReminder(task)
+            : { ...task, remindAt: command.remindAt };
+      } else if (command.action === "attention" && typeof command.attention === "boolean")
         updated = { ...task, attention: command.attention };
       else if (command.action === "working" && typeof command.working === "boolean") {
         if (command.working && todoStatus(task) !== "pending")
           throw new Error("Only pending tasks can be in progress");
         const { working: _working, ...rest } = task;
         updated = command.working ? { ...task, working: true } : rest;
-      } else if (command.action === "status" && command.status === "pending")
+      } else if (command.action === "status" && command.status === "pending") {
         updated = todoStatus(task) === "pending" ? task : withEvent(task, { kind: "reopened", at });
-      else if (command.action === "status" && command.status === "done") {
+        // Reopening a task must not bring back a reminder that passed while it was done.
+        if (updated !== task && updated.remindAt !== undefined && updated.remindAt <= at)
+          updated = withoutReminder(updated);
+      } else if (command.action === "status" && command.status === "done") {
         if (todoStatus(task) === "archived") throw new Error("Reopen this archived task first");
         if (todoStatus(task) === "done") updated = task;
         else {
@@ -834,6 +886,29 @@ export function clearScheduledTodo(data: TodoData, at: string): TodoData {
     }
   }
   return changed ? { ...data, groups } : data;
+}
+
+/** A pending task's waiting reminder, without the rest of the task. */
+export interface TodoReminder {
+  readonly groupId: string;
+  readonly groupName: string;
+  readonly id: string;
+  readonly title: string;
+  readonly dueAt: string;
+  readonly remindAt: string;
+}
+
+/** Waiting reminders of pending tasks, soonest first. */
+export function todoReminders(data: TodoData): TodoReminder[] {
+  const reminders: TodoReminder[] = [];
+  for (const group of Object.values(data.groups)) {
+    for (const task of Object.values(group.tasks)) {
+      const { id, title, dueAt, remindAt } = task;
+      if (dueAt === undefined || remindAt === undefined || todoStatus(task) !== "pending") continue;
+      reminders.push({ groupId: group.id, groupName: group.name, id, title, dueAt, remindAt });
+    }
+  }
+  return reminders.sort((a, b) => a.remindAt.localeCompare(b.remindAt) || a.id.localeCompare(b.id));
 }
 
 export interface TodoArchiveBatch {

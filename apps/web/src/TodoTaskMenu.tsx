@@ -1,13 +1,22 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import type { TodoCommand, TodoEvent, TodoGroup, TodoLabel, TodoTask } from "@squillpad/core-model";
+import {
+  todoStatus,
+  type TodoCommand,
+  type TodoEvent,
+  type TodoGroup,
+  type TodoLabel,
+  type TodoTask,
+} from "@squillpad/core-model";
 import { BOARD_COLOR_PALETTE, randomId } from "@squillpad/ui";
 import { formatRelativeTime } from "./snapshot-labels";
+import { TodoDueForm } from "./TodoDueForm";
 import {
   ARCHIVE,
   BACK,
   CHECK,
   CLOCK,
   CLOSE,
+  HISTORY,
   PENCIL,
   PLUS,
   REOPEN,
@@ -21,6 +30,8 @@ export interface TodoTaskMenuTarget extends TodoMenuAnchor {
   readonly groupId: string;
   readonly task: TodoTask;
   readonly onEdit: () => void;
+  /** The view shown first; the actions otherwise. */
+  readonly view?: "due";
 }
 
 /** Label chips that switch on and off, as menu items or as standalone buttons. */
@@ -73,7 +84,9 @@ export function TodoTaskMenu({
   const current = group?.tasks[target.task.id];
   const task = current ?? target.task;
   const labels = group?.labels ?? [];
-  const [view, setView] = useState<"actions" | "new-label" | "history">("actions");
+  const [view, setView] = useState<"actions" | "new-label" | "due" | "history">(
+    target.view ?? "actions",
+  );
   const { close, restoreFocus, surface } = useTodoMenu(target, view, view === "actions", onClose);
   const missing = current === undefined;
   useEffect(() => {
@@ -141,8 +154,14 @@ export function TodoTaskMenu({
             {todoIcon(PENCIL)}
             Edit task
           </button>
+          {todoStatus(task) === "pending" && (
+            <button role="menuitem" onClick={() => setView("due")}>
+              {todoIcon(CLOCK)}
+              {task.dueAt === undefined ? "Set due date" : "Change due date"}
+            </button>
+          )}
           <button role="menuitem" onClick={() => setView("history")}>
-            {todoIcon(CLOCK)}
+            {todoIcon(HISTORY)}
             History
           </button>
         </>
@@ -167,6 +186,22 @@ export function TodoTaskMenu({
               assign([...latest.current, label.id]);
               setView("actions");
               return true;
+            }}
+          />
+        </>
+      )}
+      {view === "due" && (
+        <>
+          <header className="todo-menu-heading">
+            {back}
+            <strong>Due date</strong>
+            {dismiss}
+          </header>
+          <TodoDueForm
+            dueAt={task.dueAt}
+            save={async (dueAt) => {
+              if (await run({ action: "due", groupId: target.groupId, id: task.id, dueAt }))
+                restoreFocus();
             }}
           />
         </>

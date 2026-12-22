@@ -6,11 +6,14 @@ import {
   emptyDiagram,
   redoDiagram,
   undoDiagram,
+  chordFromKeyEvent,
   type DiagramCommand,
   type DiagramHistory,
 } from "@squillpad/core-model";
 import { ConfirmationDialog } from "../ConfirmationDialog";
 import { useModalDialog } from "../useModalDialog";
+import { useShortcutBindings } from "../keyboard-shortcut-context";
+import { isFieldTarget } from "./DiagramFields";
 import { DiagramWorkspace } from "./DiagramWorkspace";
 import type {
   DiagramDraft,
@@ -28,6 +31,26 @@ interface Props {
   readonly trigger: () => HTMLElement | null;
   readonly onClose: () => void;
   readonly onClosed: () => void;
+}
+
+/** Blurs a field to commit it, then returns focus and the caret to it. */
+function commitField(field: HTMLInputElement | HTMLTextAreaElement) {
+  const fieldsIn = (scope: Element) => [...scope.querySelectorAll<typeof field>("input, textarea")];
+  const places: { scope: Element; index: number }[] = [];
+  for (let scope = field.parentElement; scope; scope = scope.parentElement)
+    places.push({ scope, index: fieldsIn(scope).indexOf(field) });
+  const { selectionStart, selectionEnd } = field;
+  field.blur();
+  field.focus();
+  // A committed value can replace the field or its whole row, so focus the field that took its
+  // place in the nearest surviving ancestor after React has rendered.
+  requestAnimationFrame(() => {
+    if (field.isConnected) return;
+    const place = places.find(({ scope }) => scope.isConnected);
+    const next = place && fieldsIn(place.scope)[place.index];
+    next?.focus();
+    if (selectionStart !== null) next?.setSelectionRange(selectionStart, selectionEnd);
+  });
 }
 
 export function DiagramEditor({
@@ -249,6 +272,33 @@ export function DiagramEditor({
     if (!open && !modal.visible) onClosed();
   }, [open, modal.visible, onClosed]);
   const blocked = !loaded || busy || draftBlocked || committed || !open;
+
+  // App shortcuts skip modal dialogs, so the save chord would open the browser's Save page dialog.
+  const bindings = useShortcutBindings();
+  const saveDraftRef = useRef<() => void>(() => undefined);
+  saveDraftRef.current = () => {
+    if (!loaded || busy || committed) return;
+    // Inspector fields commit on blur; include text that is still being typed.
+    const field = globalThis.document.activeElement;
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      commitField(field);
+    }
+    if (dirty) void save().catch(() => undefined);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const chord = chordFromKeyEvent(event);
+      if (chord === undefined || !bindings["page.save"].includes(chord)) return;
+      // A save chord rebound without Ctrl/Cmd still types into fields.
+      if (!chord.startsWith("Mod+") && isFieldTarget(event.target)) return;
+      event.preventDefault();
+      if (!event.repeat) saveDraftRef.current();
+    };
+    window.addEventListener("keydown", keyDown);
+    return () => window.removeEventListener("keydown", keyDown);
+  }, [open, bindings]);
   if (!modal.visible) return null;
 
   const action = target === undefined ? "Insert" : "Apply";

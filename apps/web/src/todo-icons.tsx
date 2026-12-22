@@ -19,4 +19,5 @@ export const GEAR =
 export const REOPEN = "M3.5 8a4.5 4.5 0 104.5-4.5H4.5M6.75 1.25L4.5 3.5l2.25 2.25";
 export const PENCIL = "M3 13l.75-3L10.5 3.25l2.25 2.25L6 12.25zM9.25 4.5l2.25 2.25";
 export const CLOCK = "M8 2.25a5.75 5.75 0 100 11.5 5.75 5.75 0 000-11.5zM8 5v3.25l2 1.25";
+export const HISTORY = "M2.75 5.5A5.75 5.75 0 112.25 8M2.5 2.5v3h3M8 5v3.25l2 1.25";
 export const CLOSE = "M4.5 4.5l7 7M11.5 4.5l-7 7";

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   isProfileSettings,
   isProfileSettingsExport,
+  todoReminders,
   type ProfileSettings,
   type ProfileSettingsExport,
 } from "@squillpad/core-model";
@@ -156,6 +157,13 @@ async function handleProfileSettingsRequest(
           optionalString(body, "expectedProjectId"),
         ),
       });
+      return;
+    }
+    // Only the waiting reminders, so browsers on any page can schedule them without every task.
+    if (request.method === "GET" && request.url?.startsWith("/api/profile/todo/reminders?")) {
+      const username = new URL(request.url, "http://localhost").searchParams.get("username");
+      const todo = await authentication.updateTodo(request, username ?? undefined);
+      sendJson(response, 200, { reminders: todoReminders(todo) });
       return;
     }
     if (request.url === "/api/profile/todo" || request.url?.startsWith("/api/profile/todo?")) {

@@ -101,7 +101,8 @@ export function useConnections(
   disabled: boolean,
   preferred: DiagramCatalogEntry,
   commit: Commit,
-  finish: (id: string) => void,
+  /** `created` is the library connector a new connection was drawn with. */
+  finish: (id: string, created?: DiagramCatalogEntry) => void,
 ) {
   const [preset, setPreset] = useState<DiagramCatalogEntry>();
   const [gesture, setGesture] = useState<Gesture>();
@@ -332,7 +333,7 @@ export function useConnections(
       const route = movedRoute(to);
       if (route) commands.push({ kind: "route", id: edge.id, route });
     }
-    if (id && commands.length && commit(commands)) finish(id);
+    if (id && commands.length && commit(commands)) finish(id, source && (preset ?? preferred));
     cancelGesture();
   }
 

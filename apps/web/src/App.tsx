@@ -86,6 +86,7 @@ import { loadTemplate, loadTemplateAsset } from "./template-api";
 import { navigateToHome, navigateToPage, navigateToTodo } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
 import { useHomeTodo } from "./HomeTodoSummary";
+import { TodoReminders } from "./TodoReminders";
 import { TodoWorkspace } from "./TodoWorkspace";
 import { useNotebookDashboard } from "./useNotebookDashboard";
 import { useHomeBoardPins } from "./useHomeBoardPins";
@@ -108,6 +109,7 @@ import type {
   SaveStatus,
   SynchronizationStatusResponse,
   TagRewriteFailures,
+  TodoFocusRequest,
   TodoWorkspaceStatus,
 } from "./app-types";
 
@@ -230,6 +232,9 @@ export function App() {
   const [todoStatus, setTodoStatus] = useState<TodoWorkspaceStatus>();
   /** The group To-Do shows first after it opens from Home; the sidebar entry clears it. */
   const [todoGroupRequest, setTodoGroupRequest] = useState<string>();
+  /** The task a due reminder asked To-Do to show. */
+  const [todoFocusRequest, setTodoFocusRequest] = useState<TodoFocusRequest>();
+  const clearTodoFocusRequest = useCallback(() => setTodoFocusRequest(undefined), []);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
   const navigationOverlay = useNavigationOverlay();
   // Docked and overlay navigation keep separate open states, so a phone session never inherits
@@ -944,7 +949,7 @@ export function App() {
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
           domain === "health" ||
-          (domain === "todo" && selectedPage === undefined) ||
+          domain === "todo" ||
           domain === "tags",
       );
       if (affected.length === 0) return;
@@ -1377,6 +1382,12 @@ export function App() {
     setTodoGroupRequest(groupId);
     navigateToTodo(hierarchy.notebook.projectId);
   };
+  const openReminderTask = (groupId: string, taskId: string) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    if (canvasFullscreen) toggleCanvasFullscreen(false);
+    setTodoFocusRequest({ groupId, taskId });
+    navigateToTodo(hierarchy.notebook.projectId);
+  };
   const openDashboardPage = (sectionId: string, pageId: string) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
     pendingElementRevealRef.current = undefined;
@@ -1723,6 +1734,8 @@ export function App() {
                         disabled={clientReadOnly}
                         refreshRevision={eventRevisions.todo}
                         initialGroupId={todoGroupRequest}
+                        focusRequest={todoFocusRequest}
+                        onFocusRequestHandled={clearTodoFocusRequest}
                         onStatusChange={setTodoStatus}
                       />
                     </TagReferenceContext.Provider>
@@ -2041,6 +2054,14 @@ export function App() {
   return (
     <KeyboardShortcutsContext.Provider value={keyboardShortcuts}>
       {notebookApp}
+      {/* Outside the app element, so using a reminder does not dismiss the menus open below it. */}
+      <TodoReminders
+        username={authenticatedUsername}
+        enabled={todoAvailable}
+        refreshRevision={eventRevisions.todo}
+        navigationDisabled={navigationDisabled}
+        onSeeTask={openReminderTask}
+      />
     </KeyboardShortcutsContext.Provider>
   );
 }
