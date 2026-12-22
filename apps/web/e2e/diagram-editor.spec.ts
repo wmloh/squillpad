@@ -181,6 +181,22 @@ test("FHD: light editor menu, keyboard selection, local undo and discard", async
   await expect(editor.getByRole("button", { name: "Insert", exact: true })).toBeDisabled();
   await addModule(page, "Rectangle");
   await expect(editor.locator(".diagram-selection-outline")).toHaveCount(1);
+  const fill = editor.getByLabel("Fill", { exact: true });
+  const palette = editor.getByRole("group", { name: "Fill palette" });
+  await fill.focus();
+  await page.keyboard.press("Enter");
+  await expect(fill.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  await expect(
+    palette.getByRole("button", { name: "Select palette color #ffffff" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await testInfo.attach("light-palette", {
+    body: await page.screenshot({ path: testInfo.outputPath("light-palette.png") }),
+    contentType: "image/png",
+  });
+  await page.keyboard.press("Escape");
+  await expect(palette).not.toBeVisible();
+  await expect(fill).toBeFocused();
+  await editor.locator(".diagram-editor-surface").focus();
   const frame = editor.locator(".diagram-inspector-frame");
   await expect(frame).toHaveAttribute("data-scrollable", "");
   await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
@@ -288,6 +304,12 @@ test("UWQHD: reduced motion, pointer placement, panning and zoom", async ({ page
   await editor.getByRole("button", { name: "Matrix", exact: true }).click();
   await surface.click({ position: { x: 300, y: 240 } });
   await expect(editor.locator(".diagram-selection-outline")).toHaveCount(1);
+  const fill = editor.getByLabel("Cell fill", { exact: true });
+  await fill.click();
+  const palette = editor.getByRole("group", { name: "Cell fill palette" });
+  await expect(fill.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  await palette.getByRole("button", { name: "Done" }).click();
+  await expect(palette).not.toBeVisible();
   const initial = await surface.getAttribute("viewBox");
   await editor.getByRole("button", { name: "Pan", exact: true }).click();
   const box = (await surface.boundingBox())!;
@@ -448,11 +470,47 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   const cells = surface.locator('[data-diagram-item] [data-diagram-geometry="rectangle"] path');
   await expect(cells).toHaveCount(20);
   await editor.getByLabel("Row axis").fill("Query");
+  await expect(surface.getByText("Query")).toBeVisible();
+  await expect(editor.getByLabel("Row axis")).toBeFocused();
   await editor.getByLabel("Row axis").press("Enter");
   await expect(surface.getByText("Query")).toBeVisible();
   await editor.getByRole("combobox", { name: "Mask pattern" }).click();
   await editor.getByRole("option", { name: "Diagonal" }).click();
+  const fill = editor.getByLabel("Cell fill", { exact: true });
+  const palette = editor.getByRole("group", { name: "Cell fill palette" });
+  const sample = fill.locator(".diagram-color-sample");
+  await fill.click();
+  await palette.getByRole("button", { name: "Select palette color #fb923c" }).click();
+  await expect(
+    palette.getByRole("button", { name: "Select palette color #fb923c" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(palette.getByRole("textbox", { name: "Cell fill light hex color" })).toHaveValue(
+    "#fb923c",
+  );
+  await page.screenshot({ path: testInfo.outputPath("dark-palette.png") });
   await button("Fill mask").click();
+  await expect(palette).not.toBeVisible();
+  const matchesFill = async () =>
+    expect(await sample.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+      await cells.first().evaluate((element) => getComputedStyle(element).fill),
+    );
+  await matchesFill();
+  await button("Dark view").click();
+  await matchesFill();
+  await expect(cells.first()).toHaveCSS("fill", "rgb(251, 146, 60)");
+  await fill.click();
+  await expect(fill.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  await palette.getByRole("textbox", { name: "Cell fill light hex color" }).fill("#123456");
+  await palette.getByRole("textbox", { name: "Cell fill light hex color" }).press("Enter");
+  await page.screenshot({ path: testInfo.outputPath("light-preview-palette.png") });
+  await page.keyboard.press("Escape");
+  await expect(palette).not.toBeVisible();
+  await expect(fill).toBeFocused();
+  await button("Fill cell").click();
+  await expect(cells.first()).toHaveCSS("fill", "rgb(18, 52, 86)");
+  await matchesFill();
+  await button("Dark view").click();
+  await matchesFill();
   expect(await cells.nth(0).getAttribute("fill")).not.toEqual(
     await cells.nth(1).getAttribute("fill"),
   );
@@ -475,14 +533,68 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   const polygon = surface.locator('[data-diagram-geometry="polygon"] path');
   await expect(polygon).toHaveAttribute("stroke-width", "3");
   await expect(polygon).toHaveAttribute("stroke-dasharray", "6 4");
+  const stroke = editor.getByLabel("Stroke", { exact: true });
+  await stroke.click();
+  const strokePalette = editor.getByRole("group", { name: "Stroke palette" });
+  await strokePalette.getByLabel("Stroke custom light color picker").fill("#2468ac");
+  await strokePalette.getByRole("button", { name: "Done" }).click();
+  await expect(strokePalette).not.toBeVisible();
+  const strokeSample = stroke.locator(".diagram-color-sample");
+  expect(await strokeSample.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+    await polygon.evaluate((element) => getComputedStyle(element).stroke),
+  );
+  await button("No fill").click();
+  await expect(polygon).toHaveAttribute("fill", "none");
+  const shapeFill = editor.getByLabel("Fill", { exact: true });
+  await shapeFill.click();
+  const shapePalette = editor.getByRole("group", { name: "Fill palette" });
+  await shapePalette.getByRole("textbox", { name: "Fill light hex color" }).press("Enter");
+  await shapePalette.getByRole("button", { name: "Done" }).click();
+  await expect(shapePalette).not.toBeVisible();
+  expect(
+    await shapeFill
+      .locator(".diagram-color-sample")
+      .evaluate((element) => getComputedStyle(element).backgroundColor),
+  ).toBe(await polygon.evaluate((element) => getComputedStyle(element).fill));
   const text = editor.getByLabel("Label text");
+  await text.fill("Temporary");
+  await expect(surface.getByText("Temporary", { exact: true })).toBeVisible();
+  await text.press("Escape");
+  await expect(surface.getByText("Temporary", { exact: true })).toHaveCount(0);
   await text.fill("Q");
+  await expect(surface.getByText("Q", { exact: true })).toBeVisible();
+  await expect(text).toBeFocused();
   await text.press("Control+Enter");
-  const inside = (await surface.getByText("Q", { exact: true }).boundingBox())!;
+  const renderedLabel = surface.getByText("Q", { exact: true });
+  await button("Undo").click();
+  await expect(renderedLabel).toHaveCount(0);
+  await button("Redo").click();
+  await expect(renderedLabel).toBeVisible();
+  const inside = (await renderedLabel.boundingBox())!;
   expect(inside.width).toBeLessThan(150);
+  const textColor = editor.getByLabel("Text color", { exact: true });
+  await textColor.click();
+  const textPalette = editor.getByRole("group", { name: "Text color palette" });
+  await textPalette.getByRole("button", { name: "Select palette color #1e3a8a" }).click();
+  await textPalette.getByRole("button", { name: "Done" }).click();
+  await expect(textPalette).not.toBeVisible();
+  const checkTextColor = async () =>
+    expect(
+      await textColor
+        .locator(".diagram-color-sample")
+        .evaluate((element) => getComputedStyle(element).backgroundColor),
+    ).toBe(await renderedLabel.evaluate((element) => getComputedStyle(element).color));
+  await checkTextColor();
+  await button("Dark view").click();
+  await checkTextColor();
+  await expect(renderedLabel).toHaveCSS("color", "rgb(30, 58, 138)");
+  await button("Dark view").click();
+  await checkTextColor();
   await editor.getByRole("combobox", { name: "Position" }).click();
   await editor.getByRole("option", { name: "Above" }).click();
   await text.fill("Query projection");
+  await expect(surface.getByText("Query projection")).toBeVisible();
+  await expect(text).toBeFocused();
   await text.press("Control+Enter");
   const above = (await surface.getByText("Query projection").boundingBox())!;
   const rotate = (await surface.locator('[data-handle="rotate"]').boundingBox())!;
@@ -548,6 +660,8 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await choice("Start marker", "Diamond");
   await button("Dashed").click();
   await editor.getByLabel("Label text").fill("Residual $x$");
+  await expect(surface.getByText(/Residual/)).toBeVisible();
+  await expect(editor.getByLabel("Label text")).toBeFocused();
   await editor.getByLabel("Label text").press("Control+Enter");
   await expect(surface.getByText(/Residual/)).toBeVisible();
   await page.screenshot({ path: info.outputPath("route.png") });

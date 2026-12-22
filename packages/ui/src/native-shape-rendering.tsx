@@ -13,7 +13,7 @@ import {
 } from "@squillpad/core-model";
 
 /** In dark mode, reverse perceptual lightness while preserving hue and chroma. */
-function diagramThemeColor(color: string): string {
+export function diagramThemeColor(color: string): string {
   return `light-dark(${color}, oklch(from ${color} clamp(0.24, calc(1.12 - l * 0.88), 0.94) c h))`;
 }
 

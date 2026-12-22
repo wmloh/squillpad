@@ -14,7 +14,7 @@ import {
 } from "@squillpad/core-model";
 import { randomId } from "../random-id";
 import { Choice, NumberField, TextField, ColorField } from "./DiagramFields";
-import type { Commit } from "./diagram-layout";
+import type { Commit, PreviewEdit } from "./diagram-layout";
 
 // Recover the regular grid from its editable nodes, including after duplication or draft reload.
 // Once a cell has been freely repositioned, leave the custom composition alone.
@@ -138,10 +138,14 @@ export function MatrixFields({
   document,
   group,
   commit,
+  previewEdit,
+  disabled,
 }: {
   document: DiagramDocument;
   group: DiagramGroup;
   commit: Commit;
+  previewEdit: PreviewEdit;
+  disabled: boolean;
 }) {
   const [error, warn] = useState("");
   const [pattern, choose] = useState<DiagramMaskPattern>("causal");
@@ -157,6 +161,13 @@ export function MatrixFields({
       commit(matrixEdit(group, grid!, patch));
     } catch (e) {
       warn(e instanceof Error ? e.message : "Invalid matrix");
+    }
+  }
+  function previewAxis(patch?: Partial<DiagramMatrixSpec>) {
+    try {
+      previewEdit(patch ? matrixEdit(group, grid!, patch) : undefined);
+    } catch {
+      previewEdit();
     }
   }
   const r = Math.min(grid.rows, row),
@@ -223,18 +234,24 @@ export function MatrixFields({
           name="Row axis"
           value={grid.rowAxisLabel}
           set={(rowAxisLabel) => change({ rowAxisLabel })}
+          preview={(rowAxisLabel) =>
+            previewAxis(rowAxisLabel === undefined ? undefined : { rowAxisLabel })
+          }
         />
         <TextField
           name="Column axis"
           value={grid.columnAxisLabel}
           set={(columnAxisLabel) => change({ columnAxisLabel })}
+          preview={(columnAxisLabel) =>
+            previewAxis(columnAxisLabel === undefined ? undefined : { columnAxisLabel })
+          }
         />
       </div>
       {error && <p role="alert">{error}</p>}
       <div className="diagram-fields">
         <NumberField name="Row" integer min={1} max={grid.rows} value={r} set={setRow} />
         <NumberField name="Column" integer min={1} max={grid.columns} value={c} set={setCol} />
-        <ColorField name="Cell fill" value={fill} set={setFill} />
+        <ColorField name="Cell fill" disabled={disabled} value={fill} set={setFill} />
         <NumberField name="Mask size" integer min={0} max={64} value={size} set={setSize} />
       </div>
       <Choice

@@ -10,6 +10,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  applyDiagramCommand,
   DIAGRAM_CATALOG,
   DEFAULT_DIAGRAM_LIBRARY_STATE,
   DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
@@ -42,6 +43,7 @@ import {
   type DiagramBounds,
   type DiagramItem,
   type DiagramDocument,
+  type DiagramCommand,
 } from "@squillpad/core-model";
 import { DiagramModuleManager, useDiagramModuleLibrary } from "./DiagramModuleLibrary";
 import type { DiagramModuleLibrary, DiagramLibraryPreferences } from "./diagram-editor-services";
@@ -258,7 +260,37 @@ export function DiagramWorkspace({
   const [groupId, setGroup] = useState<string | null>(null);
   const group = document.items.find((i) => i.id === groupId && i.kind === "group");
   const scope = group?.id ?? null;
-  const drawing = useMemo(() => diagramDrawing(document, scope), [document, scope]);
+  const [labelPreview, setLabelPreview] = useState<{
+    base: DiagramDocument;
+    selection: readonly string[];
+    document: DiagramDocument;
+  }>();
+  const renderedDocument =
+    !disabled &&
+    inspectorOpen &&
+    labelPreview?.base === document &&
+    labelPreview.selection === selection
+      ? labelPreview.document
+      : document;
+  const drawing = useMemo(() => diagramDrawing(renderedDocument, scope), [renderedDocument, scope]);
+
+  function previewEdit(edit?: DiagramCommand | DiagramCommand[]) {
+    if (edit === undefined || disabled) {
+      setLabelPreview(undefined);
+      return;
+    }
+    try {
+      const next = (Array.isArray(edit) ? edit : [edit]).reduce(applyDiagramCommand, document);
+      setLabelPreview({ base: document, selection, document: next });
+    } catch {
+      // Invalid intermediate text is still editable. The committed change is validated on blur.
+      setLabelPreview(undefined);
+    }
+  }
+  useLayoutEffect(
+    () => setLabelPreview(undefined),
+    [document, selection, scope, inspectorOpen, disabled],
+  );
   const [snapping, setSnapping] = useState({ grid: false, align: true, ports: true });
   const [points, setPoints] = useState<CanonicalPoint[]>([]);
   const [hover, setHover] = useState<{
@@ -1546,6 +1578,7 @@ export function DiagramWorkspace({
                     suggest={connections.suggest}
                     suggestion={connections.suggestion}
                     commit={commit}
+                    previewEdit={previewEdit}
                     enter={enter}
                     duplicate={duplicate}
                     groupSelection={groupSelection}

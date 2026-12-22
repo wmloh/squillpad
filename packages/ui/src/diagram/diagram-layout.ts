@@ -10,6 +10,7 @@ import {
   type DiagramCommand,
 } from "@squillpad/core-model";
 
+export type PreviewEdit = (edit?: DiagramCommand | DiagramCommand[]) => void;
 export type Commit = (edit: DiagramCommand | DiagramCommand[]) => boolean;
 export type BoundsMap = ReadonlyMap<string, DiagramBounds>;
 export const width = (b: DiagramBounds) => b.right - b.left;

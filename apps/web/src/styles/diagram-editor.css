@@ -573,3 +573,121 @@
 .diagram-editor-surface[data-panning="true"] [data-diagram-item] {
   cursor: inherit;
 }
+
+.diagram-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-5);
+  min-width: 0;
+}
+.diagram-choice .dropdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.diagram-color-field {
+  min-width: 0;
+}
+.diagram-fields > .diagram-color-field[open] {
+  grid-column: 1 / -1;
+}
+.diagram-color-field > summary {
+  display: grid;
+  gap: 0.15rem;
+  list-style: none;
+  cursor: pointer;
+}
+.diagram-color-field > summary::-webkit-details-marker {
+  display: none;
+}
+.diagram-color-trigger {
+  display: flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-surface);
+}
+.diagram-color-field > summary:is(:hover, :focus-visible) .diagram-color-trigger,
+.diagram-color-field[open] > summary .diagram-color-trigger {
+  border-color: var(--app-accent-border);
+}
+.diagram-color-field > summary:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.diagram-color-field > summary[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.5;
+}
+.diagram-color-sample {
+  color-scheme: var(--diagram-preview-scheme);
+}
+.diagram-color-trigger > .diagram-color-sample {
+  flex: 1;
+  height: 0.8rem;
+  border: 1px solid var(--app-control-border);
+  border-radius: 2px;
+}
+.diagram-color-sample[data-no-fill] {
+  background: repeating-conic-gradient(
+      var(--app-surface-muted) 0% 25%,
+      var(--app-control-border) 0% 50%
+    )
+    50% / 0.6rem 0.6rem;
+}
+.diagram-color-palette.palette-editor {
+  position: static;
+  width: 100%;
+  margin-top: var(--ui-space-4);
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-6);
+}
+.diagram-color-palette .palette-editor__color-grid {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.diagram-editor-dialog .diagram-color-palette .palette-color-swatch {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--app-text) 18%, transparent);
+  border-radius: var(--ui-radius-small);
+}
+.diagram-editor-dialog .diagram-color-palette .palette-color-swatch:hover {
+  border-color: var(--app-accent-strong);
+}
+.diagram-color-palette .palette-editor__exact-color label span {
+  min-width: 0;
+}
+.diagram-color-palette .palette-editor__exact-color input {
+  margin-top: 0;
+}
+.diagram-custom-color {
+  position: relative;
+  flex: 0 0 2.25rem;
+  height: var(--ui-control-height-inline);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-small);
+  background: var(--app-surface);
+}
+.diagram-custom-color > .diagram-color-sample {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--app-control-border);
+}
+.diagram-custom-color input[type="color"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.diagram-custom-color:focus-within {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}

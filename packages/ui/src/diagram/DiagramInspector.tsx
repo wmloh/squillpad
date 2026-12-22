@@ -32,12 +32,23 @@ import {
   union,
   type BoundsMap,
   type Commit,
+  type PreviewEdit,
 } from "./diagram-layout";
 import { Choice, ColorField, NumberField, TextField } from "./DiagramFields";
 import { routeSuggestion, tidyConnector } from "./diagram-connections";
 import { MatrixFields } from "./MatrixFields";
 
-function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModule) => void }) {
+function Labels({
+  item,
+  save,
+  preview,
+  disabled,
+}: {
+  item: DiagramModule;
+  save: (item: DiagramModule) => void;
+  preview: (item?: DiagramModule) => void;
+  disabled: boolean;
+}) {
   const [slot, setSlot] = useState<DiagramLabelSlot>(
     item.labels.inside
       ? "inside"
@@ -48,10 +59,10 @@ function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModul
           : "inside",
   );
   const label = item.labels[slot] ?? diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16);
-  function patch(change: Partial<DiagramLabel>) {
+  function patched(change: Partial<DiagramLabel>) {
     const labels = { ...item.labels, [slot]: { ...label, ...change } };
     if (change.source === "") delete labels[slot];
-    save({ ...item, labels });
+    return { ...item, labels };
   }
   return (
     <>
@@ -60,7 +71,10 @@ function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModul
       <LabelFields
         label={label}
         present={!!item.labels[slot]}
-        patch={patch}
+        key={slot}
+        patch={(change) => save(patched(change))}
+        preview={(source) => preview(source === undefined ? undefined : patched({ source }))}
+        disabled={disabled}
         rotate={slot === "inside"}
       />
     </>
@@ -71,17 +85,27 @@ function LabelFields({
   label,
   present,
   patch,
+  preview,
+  disabled,
   rotate = false,
 }: {
   label: DiagramLabel;
   present: boolean;
   patch: (change: Partial<DiagramLabel>) => void;
+  preview: (source?: string) => void;
+  disabled: boolean;
   rotate?: boolean;
 }) {
   return (
     <>
       {" "}
-      <TextField name="Label text" multi value={label.source} set={(source) => patch({ source })} />
+      <TextField
+        name="Label text"
+        multi
+        value={label.source}
+        set={(source) => patch({ source })}
+        preview={preview}
+      />
       {present && (
         <>
           <div className="diagram-fields">
@@ -100,7 +124,12 @@ function LabelFields({
               value={label.minimumFontSize}
               set={(minimumFontSize) => patch({ minimumFontSize })}
             />
-            <ColorField name="Text color" value={label.color} set={(color) => patch({ color })} />
+            <ColorField
+              name="Text color"
+              disabled={disabled}
+              value={label.color}
+              set={(color) => patch({ color })}
+            />
             <NumberField
               name="Padding"
               min={0}
@@ -319,6 +348,7 @@ interface Props {
   suggest: (route?: DiagramRoute) => void;
   suggestion: DiagramRoute | undefined;
   commit: Commit;
+  previewEdit: PreviewEdit;
   enter: (id: string) => void;
   duplicate: () => void;
   groupSelection: () => void;
@@ -333,6 +363,7 @@ export function DiagramInspector({
   zoom,
   world,
   commit,
+  previewEdit,
   suggest,
   suggestion,
   enter,
@@ -353,6 +384,9 @@ export function DiagramInspector({
     commit({ kind: "transform", ids, delta, ...(labelScale === 1 ? {} : { labelScale }) });
   function save(item: DiagramItem) {
     commit({ kind: "replace", items: [item] });
+  }
+  function previewItem(item?: DiagramItem) {
+    previewEdit(item ? { kind: "replace", items: [item] } : undefined);
   }
   const shapes = selected.filter(
     (i) => i.kind === "connector" || (i.kind === "node" && i.geometry.kind !== "text"),
@@ -412,6 +446,8 @@ export function DiagramInspector({
           suggestion={suggestion}
           suggest={suggest}
           save={save}
+          preview={previewItem}
+          disabled={disabled}
         />
       ) : (
         <>
@@ -494,7 +530,13 @@ export function DiagramInspector({
         </>
       )}
       {single?.kind === "group" && (
-        <MatrixFields document={document} group={single} commit={commit} />
+        <MatrixFields
+          document={document}
+          group={single}
+          commit={commit}
+          previewEdit={previewEdit}
+          disabled={disabled}
+        />
       )}
       {style && (
         <>
@@ -502,6 +544,7 @@ export function DiagramInspector({
           <div className="diagram-fields">
             <ColorField
               name="Stroke"
+              disabled={disabled}
               value={style.strokeColor}
               set={(strokeColor) => paint({ strokeColor })}
             />
@@ -514,7 +557,8 @@ export function DiagramInspector({
             {canFill && (
               <ColorField
                 name="Fill"
-                value={style.fillColor ?? "#ffffff"}
+                disabled={disabled}
+                value={style.fillColor}
                 set={(fillColor) => paint({ fillColor })}
               />
             )}
@@ -546,7 +590,7 @@ export function DiagramInspector({
       )}
       {single && single.kind !== "connector" && (
         <>
-          <Labels item={single} save={save} />
+          <Labels item={single} save={save} preview={previewItem} disabled={disabled} />
           <Ports item={single} document={document} save={save} />
         </>
       )}
@@ -563,9 +607,13 @@ function ConnectorFields({
   suggestion,
   suggest,
   save,
+  preview,
+  disabled,
 }: Pick<Props, "document" | "bounds" | "zoom" | "suggestion" | "suggest"> & {
   edge: DiagramConnector;
   save: (e: DiagramConnector) => void;
+  preview: (e?: DiagramConnector) => void;
+  disabled: boolean;
 }) {
   const [blocked, setBlocked] = useState<DiagramConnector>();
   const path = resolveDiagramConnector(document, edge).localPath;
@@ -576,6 +624,11 @@ function ConnectorFields({
     offset: [0, -14] as const,
     text: diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16),
   };
+  function patched(change: Partial<DiagramLabel>): DiagramConnector {
+    return change.source === ""
+      ? { ...rest, route }
+      : { ...edge, label: { ...annotation, text: { ...annotation.text, ...change } } };
+  }
   function change(route: DiagramRoute) {
     save({ ...edge, route });
   }
@@ -675,13 +728,9 @@ function ConnectorFields({
       <LabelFields
         label={annotation.text}
         present={!!label}
-        patch={(patch) =>
-          save(
-            patch.source === ""
-              ? { ...rest, route }
-              : { ...edge, label: { ...annotation, text: { ...annotation.text, ...patch } } },
-          )
-        }
+        patch={(change) => save(patched(change))}
+        preview={(source) => preview(source === undefined ? undefined : patched({ source }))}
+        disabled={disabled}
       />
       {label && (
         <div className="diagram-fields">
