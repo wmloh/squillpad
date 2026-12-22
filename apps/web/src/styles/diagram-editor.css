@@ -16,14 +16,21 @@
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-card);
   color: var(--app-text);
-  /* Solid, with no blur here or on the backdrop: blurring behind this near-fullscreen window
-     repaints on every pointer move and makes dragging lag. */
+  /* Solid, with no backdrop-filter here or on the backdrop: that repaints on every pointer move
+     behind this near-fullscreen window and makes dragging lag. The page itself is blurred. */
   background: var(--app-frosted-surface) var(--app-surface);
   box-shadow: var(--app-shadow-confirmation);
   transform-origin: var(--dialog-origin-x) var(--dialog-origin-y);
 }
 .diagram-editor-dialog::backdrop {
   background: var(--app-overlay);
+}
+body:has(> .diagram-editor-dialog) > #root {
+  transition: filter var(--ui-motion-layout) var(--ui-motion-snappy);
+}
+body:has(> .diagram-editor-dialog:is([data-dialog-phase="opening"], [data-dialog-phase="open"]))
+  > #root {
+  filter: var(--app-overlay-backdrop);
 }
 .diagram-editor-dialog[data-dialog-phase="opening"] {
   animation: confirmation-dialog-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
@@ -78,7 +85,7 @@
   color: var(--app-accent-foreground);
   background: var(--app-accent-soft);
 }
-.diagram-editor-dialog :is(button, input, svg[tabindex]):focus-visible,
+.diagram-editor-dialog :is(button, input):focus-visible,
 .diagram-editor-dialog:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: -2px;
@@ -224,6 +231,16 @@
   min-height: 0;
   padding: 0 0.15rem 0.35rem;
 }
+.diagram-library-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.75rem;
+  margin-bottom: var(--ui-space-4);
+}
+.diagram-library-heading h3 {
+  margin: 0;
+}
 .diagram-preset-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -303,6 +320,13 @@
   color-scheme: var(--diagram-preview-scheme);
   touch-action: none;
   user-select: none;
+}
+/* Focus rests here while drawing, so it brightens the status line instead of framing the canvas. */
+.diagram-editor-surface:focus {
+  outline: none;
+}
+.diagram-editor-surface:focus-visible + .diagram-stage-status {
+  color: var(--app-text);
 }
 .diagram-editor-surface[data-tool="pan"] {
   cursor: grab;
@@ -384,14 +408,31 @@
   display: grid;
   font-size: var(--type-secondary-size);
 }
+/* Rows share these key and value columns, so values line up whatever the length of their keys. */
 .diagram-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--ui-space-4) var(--ui-space-6);
+  grid-template-columns: repeat(2, minmax(0, auto) minmax(3.25rem, 1fr));
+  align-items: center;
+  gap: var(--ui-space-4);
+}
+.diagram-fields--single {
+  grid-template-columns: minmax(0, auto) minmax(3.25rem, 1fr);
+}
+.diagram-fields > * {
+  grid-column: span 2;
+}
+.diagram-properties .diagram-fields > :is(label, .diagram-choice) {
+  grid-template-columns: subgrid;
+}
+/* Names and colors need more room than numbers. */
+.diagram-fields > .diagram-choice {
+  grid-column: 1 / -1;
+}
+.diagram-fields > .diagram-choice > :last-child {
+  grid-column: 2 / -1;
 }
 .diagram-properties label,
-.diagram-choice,
-.diagram-color-field > summary {
+.diagram-choice {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(3.25rem, 1fr);
   align-items: center;
@@ -550,7 +591,7 @@
   gap: 0.15rem;
   flex-wrap: wrap;
 }
-.diagram-toolbar button {
+.diagram-toolbar button:where(:not(.diagram-colors-menu *)) {
   display: inline-grid;
   place-items: center;
   width: var(--canvas-control-height, 2.5rem);
@@ -718,6 +759,53 @@
 }
 
 /* Color variables */
+.diagram-colors-menu {
+  position: relative;
+}
+.diagram-colors-menu > summary {
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-control-height, 2.5rem);
+  height: var(--canvas-control-height, 2.5rem);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-muted);
+  list-style: none;
+  cursor: pointer;
+}
+.diagram-colors-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.diagram-colors-menu > summary:hover,
+.diagram-colors-menu[open] > summary {
+  border-color: var(--app-accent-border);
+  color: var(--app-accent-foreground);
+  background: var(--app-accent-soft);
+}
+.diagram-colors-menu > summary:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: -2px;
+}
+.diagram-colors-menu__content {
+  position: absolute;
+  top: calc(100% + var(--ui-space-4));
+  left: 0;
+  z-index: 30;
+  width: 19rem;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-7);
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--ui-radius-popover);
+  background: var(--app-frosted-surface);
+  box-shadow: var(--app-shadow-floating);
+  -webkit-backdrop-filter: var(--app-frosted-backdrop);
+  backdrop-filter: var(--app-frosted-backdrop);
+}
+.diagram-colors-menu__content > p {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+}
 .diagram-variables {
   display: grid;
   gap: var(--ui-space-3);
@@ -738,9 +826,6 @@
 .diagram-color-field > summary {
   list-style: none;
   cursor: pointer;
-}
-.diagram-color-field > summary > .diagram-color-trigger:only-child {
-  grid-column: 1 / -1;
 }
 .diagram-color-field > summary::-webkit-details-marker {
   display: none;

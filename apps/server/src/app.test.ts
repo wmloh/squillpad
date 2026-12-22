@@ -706,9 +706,9 @@ describe("host server", () => {
     ).toEqual({
       [diagramId]: state,
     });
-    const exported = await (
+    const exported = (await (
       await fetch(`${base}/api/profile/settings/export`, { headers: profile })
-    ).json();
+    ).json()) as { settings: unknown };
     expect(exported.settings).not.toHaveProperty("diagramLibraryStates");
     expect(
       (await postJson(`${base}/api/profile/settings/import`, { export: exported }, profile)).status,

@@ -18,8 +18,10 @@ import { diagramThemeColor } from "../native-shape-rendering";
 import { Dropdown } from "../Dropdown";
 import { DiagramToolIcon, type DiagramToolIconName } from "./diagram-tool-icons";
 
+/** Every inspector field takes a `hint`, shown as its tooltip. */
 export function NumberField({
   name,
+  hint,
   value,
   set,
   min,
@@ -27,6 +29,7 @@ export function NumberField({
   integer = false,
 }: {
   name: string;
+  hint: string;
   value: number;
   set: (n: number) => void;
   min?: number;
@@ -35,8 +38,8 @@ export function NumberField({
 }) {
   const shown = Number(value.toFixed(5));
   return (
-    <label>
-      {name}
+    <label title={hint}>
+      <span>{name}</span>
       <input
         type="number"
         key={shown}
@@ -69,6 +72,7 @@ export function NumberField({
 
 export function TextField({
   name,
+  hint,
   value,
   set,
   multi = false,
@@ -76,6 +80,7 @@ export function TextField({
   preview,
 }: {
   name: string;
+  hint: string;
   value: string;
   set: (v: string) => void;
   multi?: boolean;
@@ -101,10 +106,10 @@ export function TextField({
       if (e.key === "Enter" && (!multi || e.ctrlKey || e.metaKey)) e.currentTarget.blur();
     },
   };
-  if (hideName) return <input key={value} aria-label={name} {...props} />;
+  if (hideName) return <input key={value} aria-label={name} title={hint} {...props} />;
   return (
-    <label className={multi ? "diagram-field--stacked" : undefined}>
-      {name}
+    <label className={multi ? "diagram-field--stacked" : undefined} title={hint}>
+      <span>{name}</span>
       {multi ? <textarea key={value} {...props} /> : <input key={value} {...props} />}
     </label>
   );
@@ -130,6 +135,7 @@ function placePopup(popup: HTMLElement, trigger: HTMLElement) {
 /** A color swatch that opens a floating palette, optionally offering the color variables in scope. */
 export function ColorField({
   name,
+  hint,
   value,
   variable,
   options = [],
@@ -139,6 +145,7 @@ export function ColorField({
   disabled = false,
 }: {
   name: string;
+  hint: string;
   value: string | null;
   /** Reference of the variable the color follows. */
   variable?: string | undefined;
@@ -220,7 +227,7 @@ export function ColorField({
   ].filter((group) => group.options.length > 0);
   const shown = variable ? diagramColorLabel(variable) : (value ?? "None");
 
-  return (
+  const field = (
     <details
       className="diagram-color-field"
       ref={detailsRef}
@@ -233,14 +240,13 @@ export function ColorField({
       <summary
         aria-label={name}
         aria-disabled={disabled}
-        title={`${name}: ${shown}`}
+        title={`${name}: ${shown}. ${hint}`}
         tabIndex={disabled ? -1 : undefined}
         onClick={(event) => {
           if (disabled) event.preventDefault();
           else prepareAnimatedMenuFromSummary(event.currentTarget, event);
         }}
       >
-        {!hideName && <span>{name}</span>}
         <span className="diagram-color-trigger">
           <span
             className="diagram-color-sample"
@@ -342,6 +348,13 @@ export function ColorField({
       </div>
     </details>
   );
+  if (hideName) return field;
+  return (
+    <div className="diagram-choice">
+      <span title={hint}>{name}</span>
+      {field}
+    </div>
+  );
 }
 
 const sectionStates = new Map<string, boolean>();
@@ -349,10 +362,12 @@ const sectionStates = new Map<string, boolean>();
 /** A collapsible inspector section. It stays open or closed as the selection changes. */
 export function InspectorSection({
   title,
+  hint,
   defaultOpen = true,
   children,
 }: {
   title: string;
+  hint: string;
   defaultOpen?: boolean;
   children: ReactNode;
 }) {
@@ -368,7 +383,7 @@ export function InspectorSection({
         setOpen(event.currentTarget.open);
       }}
     >
-      <summary>
+      <summary title={hint}>
         <DiagramToolIcon name="chevron" />
         {title}
       </summary>
@@ -404,20 +419,23 @@ export function IconButton({
 
 export function Choice<T extends string>({
   name,
+  hint,
   choices,
   value,
   set,
 }: {
   name: string;
+  hint: string;
   choices: readonly T[];
   value: T;
   set: (v: T) => void;
 }) {
   return (
     <div className="diagram-choice">
-      <span>{name}</span>
+      <span title={hint}>{name}</span>
       <Dropdown
         ariaLabel={name}
+        title={hint}
         value={value}
         options={choices.map((value) => ({
           value,

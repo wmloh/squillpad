@@ -650,6 +650,8 @@ test("FHD: color variables recolor a mask, follow diagram colors and survive reo
   await page.keyboard.press("Escape");
   await expect(palette).not.toBeVisible();
 
+  const diagramColors = editor.locator(".diagram-colors-menu > summary");
+  await diagramColors.click();
   await editor.getByLabel("New diagram color").fill("#accent");
   await editor.getByLabel("New diagram color").press("Enter");
   await triu.click();
@@ -659,13 +661,30 @@ test("FHD: color variables recolor a mask, follow diagram colors and survive reo
   await page.screenshot({ path: testInfo.outputPath("color-variables.png") });
   await page.keyboard.press("Escape");
   const accent = editor.getByLabel("#accent color", { exact: true });
+  await expect(accent).not.toBeVisible();
+  await diagramColors.click();
   await accent.click();
   await editor
     .getByRole("group", { name: "#accent color palette" })
     .getByRole("button", { name: "Select palette color #7f1d1d" })
     .click();
   await expect(upper).toHaveCSS("fill", "rgb(127, 29, 29)");
+  // Escape closes the palette, then the menu holding it, and leaves the editor open.
   await page.keyboard.press("Escape");
+  await expect(editor.getByRole("group", { name: "#accent color palette" })).not.toBeVisible();
+  await expect(accent).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(accent).not.toBeVisible();
+
+  // Values in each column share their edges although their keys differ in length.
+  const edges = async (names: string[]) => {
+    const boxes = await Promise.all(
+      names.map((name) => editor.getByLabel(name, { exact: true }).boundingBox()),
+    );
+    return new Set(boxes.map((box) => `${Math.round(box!.x)}-${Math.round(box!.x + box!.width)}`));
+  };
+  expect((await edges(["Rows", "Cell width", "Gap", "Row axis"])).size).toBe(1);
+  expect((await edges(["Columns", "Cell height", "Radius", "Column axis"])).size).toBe(1);
 
   // Added rows continue the mask.
   await editor.getByLabel("Rows", { exact: true }).fill("7");
@@ -677,6 +696,7 @@ test("FHD: color variables recolor a mask, follow diagram colors and survive reo
   await openEditor(page);
   await editor.locator(".diagram-object-list button").first().click();
   await expect(editor.getByLabel("#triu color", { exact: true })).toContainText("#accent");
+  await diagramColors.click();
   await button("Remove #accent").click();
   await expect(upper).toHaveCSS("fill", "rgb(127, 29, 29)");
   await closeDirty(page, "Discard draft");

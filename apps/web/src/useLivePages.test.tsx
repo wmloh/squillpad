@@ -16,6 +16,7 @@ const { clients, TestClient } = vi.hoisted(() => {
   class TestClient {
     readonly statuses = new Set<(status: SynchronizationStatus) => void>();
     readonly presence = new Set<(entries: []) => void>();
+    readonly reservations = new Set<(notice?: string) => void>();
     readonly snapshot = {
       status: "saved",
       dirty: false,
@@ -47,6 +48,11 @@ const { clients, TestClient } = vi.hoisted(() => {
 
     subscribeSaveProgress() {
       return () => undefined;
+    }
+
+    subscribeDiagramReservations(listener: (notice?: string) => void) {
+      this.reservations.add(listener);
+      return () => this.reservations.delete(listener);
     }
 
     transition(status: SynchronizationStatus) {
@@ -246,6 +252,7 @@ it("keeps the selected page subscription unique and a newer edit dirty across de
     expect(client?.destroy).toHaveBeenCalledTimes(1);
     expect(client?.statuses.size).toBe(0);
     expect(client?.presence.size).toBe(0);
+    expect(client?.reservations.size).toBe(0);
   }
 });
 

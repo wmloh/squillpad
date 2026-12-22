@@ -185,6 +185,19 @@ export function matrixEdit(
   ];
 }
 
+const fillHints = {
+  cell: "Color the cell at the chosen row and column",
+  row: "Color every cell in the chosen row",
+  column: "Color every cell in the chosen column",
+};
+const maskHint =
+  "Which cells the mask highlights. Causal: on and below the diagonal. Upper: on and above it. Diagonal: only the diagonal. Band: near the diagonal. Block: square blocks along it. Prefix: the first columns plus causal";
+const maskSizeHints: Partial<Record<DiagramMaskPattern, string>> = {
+  band: "How many cells the band reaches on each side of the diagonal",
+  block: "Rows and columns in each block",
+  prefix: "How many leading columns are always highlighted",
+};
+
 export function MatrixFields({
   document,
   group,
@@ -273,10 +286,11 @@ export function MatrixFields({
     }
   }
   return (
-    <InspectorSection title="Matrix">
+    <InspectorSection title="Matrix" hint="Grid size, axis labels and cell colors of this matrix">
       <div className="diagram-fields">
         <NumberField
           name="Rows"
+          hint="Number of rows, from 1 to 64"
           integer
           min={1}
           max={64}
@@ -285,6 +299,7 @@ export function MatrixFields({
         />
         <NumberField
           name="Columns"
+          hint="Number of columns, from 1 to 64"
           integer
           min={1}
           max={64}
@@ -293,25 +308,35 @@ export function MatrixFields({
         />
         <NumberField
           name="Cell width"
+          hint="Width of each cell, in diagram units"
           min={0.5}
           value={grid.cellWidth}
           set={(cellWidth) => change({ cellWidth })}
         />
         <NumberField
           name="Cell height"
+          hint="Height of each cell, in diagram units"
           min={0.5}
           value={grid.cellHeight}
           set={(cellHeight) => change({ cellHeight })}
         />
-        <NumberField name="Gap" min={0} value={grid.gap} set={(gap) => change({ gap })} />
+        <NumberField
+          name="Gap"
+          hint="Space between neighboring cells, in diagram units"
+          min={0}
+          value={grid.gap}
+          set={(gap) => change({ gap })}
+        />
         <NumberField
           name="Radius"
+          hint="How rounded the cell corners are. 0 is square"
           min={0}
           value={grid.cornerRadius}
           set={(cornerRadius) => change({ cornerRadius })}
         />
         <TextField
           name="Row axis"
+          hint="Label written along the left side, such as Query"
           value={grid.rowAxisLabel}
           set={(rowAxisLabel) => change({ rowAxisLabel })}
           preview={(rowAxisLabel) =>
@@ -320,6 +345,7 @@ export function MatrixFields({
         />
         <TextField
           name="Column axis"
+          hint="Label written along the top, such as Key"
           value={grid.columnAxisLabel}
           set={(columnAxisLabel) => change({ columnAxisLabel })}
           preview={(columnAxisLabel) =>
@@ -329,10 +355,26 @@ export function MatrixFields({
       </div>
       {error && <p role="alert">{error}</p>}
       <div className="diagram-subsection">
-        <Choice name="Mask pattern" choices={maskPatterns} value={pattern} set={choosePattern} />
-        {sizedPattern(pattern) && (
-          <NumberField name="Mask size" integer min={0} max={64} value={size} set={chooseSize} />
-        )}
+        <div className="diagram-fields diagram-fields--single">
+          <Choice
+            name="Mask pattern"
+            hint={maskHint}
+            choices={maskPatterns}
+            value={pattern}
+            set={choosePattern}
+          />
+          {sizedPattern(pattern) && (
+            <NumberField
+              name="Mask size"
+              hint={maskSizeHints[pattern]!}
+              integer
+              min={0}
+              max={64}
+              value={size}
+              set={chooseSize}
+            />
+          )}
+        </div>
         <div className="diagram-actions">
           <button
             title="Color the cells with two module color variables, one for each side of the mask"
@@ -344,20 +386,38 @@ export function MatrixFields({
       </div>
       <div className="diagram-subsection">
         <div className="diagram-fields">
-          <NumberField name="Row" integer min={1} max={grid.rows} value={r} set={setRow} />
-          <NumberField name="Column" integer min={1} max={grid.columns} value={c} set={setCol} />
+          <NumberField
+            name="Row"
+            hint="Row to color with the buttons below, counted from the top"
+            integer
+            min={1}
+            max={grid.rows}
+            value={r}
+            set={setRow}
+          />
+          <NumberField
+            name="Column"
+            hint="Column to color with the buttons below, counted from the left"
+            integer
+            min={1}
+            max={grid.columns}
+            value={c}
+            set={setCol}
+          />
+
+          <ColorField
+            name="Cell fill"
+            hint="Color the fill buttons below apply"
+            disabled={disabled}
+            value={fill.color}
+            variable={fill.variable}
+            options={availableDiagramColors(document, group.id)}
+            set={(choice) => choice && setFill(choice)}
+          />
         </div>
-        <ColorField
-          name="Cell fill"
-          disabled={disabled}
-          value={fill.color}
-          variable={fill.variable}
-          options={availableDiagramColors(document, group.id)}
-          set={(choice) => choice && setFill(choice)}
-        />
         <div className="diagram-actions">
           {(["cell", "row", "column"] as const).map((mode) => (
-            <button key={mode} onClick={() => paint(mode)}>
+            <button key={mode} title={fillHints[mode]} onClick={() => paint(mode)}>
               Fill {mode}
             </button>
           ))}

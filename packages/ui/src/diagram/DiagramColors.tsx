@@ -1,10 +1,17 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   availableDiagramColors,
   globalDiagramColor,
   type DiagramColorVariable,
   type DiagramDocument,
 } from "@squillpad/core-model";
+import {
+  closeAnimatedMenuOnEscape,
+  dismissAnimatedMenuFromInteraction,
+  finishAnimatedMenu,
+  prepareAnimatedMenu,
+  prepareAnimatedMenuFromSummary,
+} from "../animated-menu";
 import { ColorField, TextField } from "./DiagramFields";
 import { DiagramToolIcon } from "./diagram-tool-icons";
 import type { Commit } from "./diagram-layout";
@@ -49,6 +56,7 @@ export function ColorVariables({
         <div className="diagram-variable" key={variable.name}>
           <TextField
             name={`Name of #${variable.name}`}
+            hint="Rename this color. Everything that uses it follows the new name"
             hideName
             value={`#${variable.name}`}
             set={(value) =>
@@ -57,6 +65,7 @@ export function ColorVariables({
           />
           <ColorField
             name={`#${variable.name} color`}
+            hint="Everything that uses this name changes with it"
             hideName
             disabled={disabled}
             value={variable.color}
@@ -97,6 +106,7 @@ export function ColorVariables({
         <input
           aria-label={owner === null ? "New diagram color" : "New module color"}
           placeholder="#new-color"
+          title="Name for a new color. Press Enter to add it"
           value={draft}
           maxLength={33}
           spellCheck={false}
@@ -119,5 +129,70 @@ export function ColorVariables({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Toolbar disclosure for the color variables shared by the whole diagram. */
+export function DiagramColorsMenu({
+  document,
+  commit,
+  disabled,
+}: {
+  document: DiagramDocument;
+  commit: Commit;
+  disabled: boolean;
+}) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const dismiss = (event: Event) =>
+      dismissAnimatedMenuFromInteraction(detailsRef.current, event.target);
+    window.addEventListener("pointerdown", dismiss);
+    window.addEventListener("focusin", dismiss);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("focusin", dismiss);
+    };
+  }, []);
+  return (
+    <details
+      ref={detailsRef}
+      className="diagram-colors-menu"
+      onToggle={(event) => {
+        // The color popups inside report their own toggles through React.
+        if (event.target !== event.currentTarget) return;
+        if (event.currentTarget.dataset.menuPhase !== "closing")
+          prepareAnimatedMenu(event.currentTarget);
+      }}
+      onAnimationEnd={(event) =>
+        finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
+      }
+      onKeyDown={(event) => closeAnimatedMenuOnEscape(detailsRef.current, event)}
+    >
+      <summary
+        aria-label="Diagram colors"
+        title="Diagram colors: named colors shared by the whole diagram"
+        onClick={(event) => prepareAnimatedMenuFromSummary(event.currentTarget, event)}
+      >
+        <DiagramToolIcon name="colors" />
+      </summary>
+      <div
+        className="diagram-colors-menu__content diagram-properties"
+        data-animated-menu
+        role="group"
+        aria-label="Diagram color variables"
+      >
+        <strong>Diagram colors</strong>
+        <p>Name a color here, then pick it in any color field to change every use together.</p>
+        <fieldset disabled={disabled}>
+          <ColorVariables
+            document={document}
+            owner={null}
+            variables={document.colors ?? []}
+            commit={commit}
+            disabled={disabled}
+          />
+        </fieldset>
+      </div>
+    </details>
   );
 }

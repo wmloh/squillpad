@@ -7,6 +7,7 @@ import {
 } from "@squillpad/core-model";
 import { randomId } from "../random-id";
 import type { DiagramModuleLibrary } from "./diagram-editor-services";
+import { IconButton } from "./DiagramFields";
 
 export function useDiagramModuleLibrary(service: DiagramModuleLibrary | undefined, open: boolean) {
   const cached = useRef(new Map<string, DiagramModuleDefinition>());
@@ -52,6 +53,46 @@ export function useDiagramModuleLibrary(service: DiagramModuleLibrary | undefine
   return { definitions, entries, loading, error, refresh: () => setRefresh((value) => value + 1) };
 }
 
+const canSaveAsModule = (document: DiagramDocument, selection: readonly string[]) =>
+  selection.some((id) =>
+    document.items.some((item) => item.id === id && item.kind !== "connector"),
+  );
+
+/** Library heading actions: capture the selection as a custom module, or reload the catalog. */
+export function DiagramModuleActions({
+  disabled,
+  document,
+  selection,
+  loading,
+  refresh,
+  manageNew,
+}: {
+  disabled: boolean;
+  document: DiagramDocument;
+  selection: readonly string[];
+  loading: boolean;
+  refresh: () => void;
+  manageNew: () => void;
+}) {
+  const canCapture = canSaveAsModule(document, selection);
+  return (
+    <div className="diagram-icon-row">
+      <IconButton
+        icon="save-module"
+        name="Save selection as module"
+        title={
+          canCapture
+            ? "Save selection as module"
+            : "Save selection as module. Select at least one shape or group first"
+        }
+        disabled={disabled || !canCapture}
+        onClick={manageNew}
+      />
+      <IconButton icon="refresh" name="Refresh library" disabled={loading} onClick={refresh} />
+    </div>
+  );
+}
+
 export function DiagramModuleManager({
   service,
   disabled,
@@ -79,9 +120,7 @@ export function DiagramModuleManager({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const canCapture = selection.some((id) =>
-    document.items.some((item) => item.id === id && item.kind !== "connector"),
-  );
+  const canCapture = canSaveAsModule(document, selection);
   useEffect(() => {
     setName(managing && managing !== "new" ? managing.name : "");
     setConfirmDelete(false);
@@ -111,20 +150,7 @@ export function DiagramModuleManager({
   }
   return (
     <div className="diagram-module-manager">
-      {!managing ? (
-        <div className="diagram-actions">
-          <button
-            type="button"
-            disabled={disabled || !canCapture}
-            onClick={() => setManaging("new")}
-          >
-            Save selection as module
-          </button>
-          <button type="button" disabled={loading} onClick={refresh}>
-            Refresh library
-          </button>
-        </div>
-      ) : (
+      {managing && (
         <section aria-label="Manage custom module">
           <label>
             Module name

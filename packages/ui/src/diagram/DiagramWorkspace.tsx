@@ -45,7 +45,11 @@ import {
   type DiagramDocument,
   type DiagramCommand,
 } from "@squillpad/core-model";
-import { DiagramModuleManager, useDiagramModuleLibrary } from "./DiagramModuleLibrary";
+import {
+  DiagramModuleActions,
+  DiagramModuleManager,
+  useDiagramModuleLibrary,
+} from "./DiagramModuleLibrary";
 import type { DiagramModuleLibrary, DiagramLibraryPreferences } from "./diagram-editor-services";
 import { randomId } from "../random-id";
 import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
@@ -69,7 +73,7 @@ import {
 } from "../keyboard-shortcut-context";
 import { copyDiagramSelection, pasteDiagramSelection } from "./diagram-clipboard";
 import { DiagramInspector } from "./DiagramInspector";
-import { ColorVariables } from "./DiagramColors";
+import { DiagramColorsMenu } from "./DiagramColors";
 import { InspectorSection } from "./DiagramFields";
 import { useConnections, Trace } from "./DiagramConnections";
 import { insertion } from "./diagram-connections";
@@ -1154,6 +1158,9 @@ export function DiagramWorkspace({
             </button>
           ))}
         </div>
+        <div className="tool-group diagram-tool-group">
+          <DiagramColorsMenu document={document} commit={commit} disabled={disabled} />
+        </div>
         <div className="tool-group diagram-tool-group diagram-zoom-tools">
           <button
             type="button"
@@ -1208,7 +1215,19 @@ export function DiagramWorkspace({
         {libraryOpen && (
           <aside className="diagram-library" aria-label="Module library">
             <header>
-              <h3>Module library</h3>
+              <div className="diagram-library-heading">
+                <h3>Module library</h3>
+                {library && !managing && (
+                  <DiagramModuleActions
+                    disabled={disabled}
+                    document={document}
+                    selection={selectedIds}
+                    loading={custom.loading}
+                    refresh={custom.refresh}
+                    manageNew={() => setManaging("new")}
+                  />
+                )}
+              </div>
               <input
                 ref={searchRef}
                 type="search"
@@ -1601,20 +1620,10 @@ export function DiagramWorkspace({
                   />
                 </div>
               )}
-              <div className="diagram-properties">
-                <InspectorSection title="Diagram colors">
-                  <fieldset disabled={disabled}>
-                    <ColorVariables
-                      document={document}
-                      owner={null}
-                      variables={document.colors ?? []}
-                      commit={commit}
-                      disabled={disabled}
-                    />
-                  </fieldset>
-                </InspectorSection>
-              </div>
-              <InspectorSection title="Objects">
+              <InspectorSection
+                title="Objects"
+                hint="Everything at this level of the diagram. Click to select, or Shift-click for several"
+              >
                 <div className="diagram-object-list">
                   {roots.map((item, index) => (
                     <button
