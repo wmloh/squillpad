@@ -64,6 +64,7 @@ export type {
 export * from "./diagram-history.js";
 export * from "./diagram-projection.js";
 export * from "./diagram-preset-builder.js";
+export { DIAGRAM_AUTHORING_SCALE, authoredDiagramStyle } from "./diagram-scale.js";
 export * from "./diagram-catalog.js";
 export {
   diagramEdgePorts,

@@ -11,6 +11,7 @@ import {
 } from "react";
 import {
   applyDiagramCommand,
+  DIAGRAM_AUTHORING_SCALE,
   DIAGRAM_CATALOG,
   DEFAULT_DIAGRAM_LIBRARY_STATE,
   DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
@@ -35,6 +36,7 @@ import {
   diagramCatalogEntry,
   diagramTranslation,
   diagramShapeStyle,
+  authoredDiagramStyle,
   DIAGRAM_IDENTITY,
   invertDiagramTransform,
   composeDiagramTransforms,
@@ -77,7 +79,7 @@ import { DiagramColorsMenu } from "./DiagramColors";
 import { InspectorSection } from "./DiagramFields";
 import { useConnections, Trace } from "./DiagramConnections";
 import { insertion } from "./diagram-connections";
-import { center, snap, union, type Commit, type Guide } from "./diagram-layout";
+import { center, DIAGRAM_GRID_SIZE, snap, union, type Commit, type Guide } from "./diagram-layout";
 import {
   Handles,
   previewDrag,
@@ -119,7 +121,8 @@ const previewCache = new WeakMap<DiagramCatalogEntry, DiagramDocument>();
 function presetPreview(entry: DiagramCatalogEntry): DiagramDocument {
   let preview = previewCache.get(entry);
   if (preview === undefined) {
-    preview = { ...emptyDiagram(), items: instantiateDiagramPreset(entry).items };
+    const { items } = instantiateDiagramPreset(entry, { scale: DIAGRAM_AUTHORING_SCALE });
+    preview = { ...emptyDiagram(), items };
     previewCache.set(entry, preview);
   }
   return preview;
@@ -458,7 +461,10 @@ export function DiagramWorkspace({
     bounds?: DiagramBounds,
     ports: CanonicalPoint[] = [],
   ) {
-    if (bypass) return { point, guide: {} };
+    if (bypass) {
+      const free = { grid: false, align: false, ports: false };
+      return snap(point, free, camera.zoom, [], [], bounds);
+    }
     const excluded = new Set(exclude);
     const targets = roots.filter((i) => !excluded.has(i.id));
     return snap(
@@ -474,6 +480,7 @@ export function DiagramWorkspace({
   function fragmentAt(entry: DiagramCatalogEntry, at: CanonicalPoint) {
     return instantiateDiagramPreset(entry, {
       newId: randomId,
+      scale: DIAGRAM_AUTHORING_SCALE,
       parentId: scope,
       transform: composeDiagramTransforms(inverse, diagramTranslation(...at)),
     });
@@ -484,7 +491,11 @@ export function DiagramWorkspace({
     const hit = !bypass && !entry.connector && connections.targets.hitPath(point, camera.zoom);
     if (hit) {
       const [x, y] = center(source.boundsByRoot.get(items[0]!.id)!);
-      const at: CanonicalPoint = [hit.point[0] - x, hit.point[1] - y];
+      // Half units keep an odd-sized module centered on the path.
+      const at: CanonicalPoint = [
+        Math.round((hit.point[0] - x) * 2) / 2,
+        Math.round((hit.point[1] - y) * 2) / 2,
+      ];
       const fragment = fragmentAt(entry, at);
       const split = insertion(document, hit, fragment.rootId, {
         kind: "insert",
@@ -584,9 +595,9 @@ export function DiagramWorkspace({
             ports: [],
             labels: {},
             geometry: polyGeometry(local, closed),
-            style: diagramShapeStyle(
-              DIAGRAM_LIGHT_PALETTE,
-              closed ? DIAGRAM_LIGHT_PALETTE.fill : null,
+            style: authoredDiagramStyle(
+              diagramShapeStyle(DIAGRAM_LIGHT_PALETTE, closed ? DIAGRAM_LIGHT_PALETTE.fill : null),
+              DIAGRAM_AUTHORING_SCALE,
             ),
           },
         ],
@@ -1447,8 +1458,8 @@ export function DiagramWorkspace({
             <defs>
               <pattern
                 id="diagram-editor-grid"
-                width="20"
-                height="20"
+                width={DIAGRAM_GRID_SIZE}
+                height={DIAGRAM_GRID_SIZE}
                 patternUnits="userSpaceOnUse"
               >
                 <circle r="0.9" cx="0" cy="0" className="diagram-grid-dot" />

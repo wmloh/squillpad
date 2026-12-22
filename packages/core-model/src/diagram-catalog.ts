@@ -17,6 +17,7 @@ import {
   type DiagramCatalogEntry,
   type DiagramPalette,
 } from "./diagram-preset-builder.js";
+import { authoredDiagramStyle } from "./diagram-scale.js";
 
 /** Built-in entries in library order. Project modules are supplied separately at search time. */
 export const DIAGRAM_CATALOG: readonly DiagramCatalogEntry[] = [
@@ -94,6 +95,8 @@ export function diagramPresetConnection(
     readonly start: DiagramEndpoint;
     readonly end: DiagramEndpoint;
     readonly palette?: Partial<DiagramPalette>;
+    /** Enlarges the stroke and dashes. */
+    readonly scale?: number;
   },
 ): DiagramConnection {
   if (!entry.connector) throw new Error(`Not a connector preset: ${entry.id}`);
@@ -104,7 +107,10 @@ export function diagramPresetConnection(
     start: connection.start,
     end: connection.end,
     routeKind: entry.connector.routeKind,
-    style: diagramShapeStyle(palette, null, { dash: entry.connector.dash }),
+    style: authoredDiagramStyle(
+      diagramShapeStyle(palette, null, { dash: entry.connector.dash }),
+      connection.scale ?? 1,
+    ),
     startMarker: entry.connector.startMarker,
     endMarker: entry.connector.endMarker,
   };

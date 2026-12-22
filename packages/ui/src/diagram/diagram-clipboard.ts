@@ -15,7 +15,7 @@ import {
 } from "@squillpad/core-model";
 import { randomId } from "../random-id";
 import { diagramDrawing } from "./DiagramDrawing";
-import { center } from "./diagram-layout";
+import { center, wholePoint } from "./diagram-layout";
 
 const FORMAT = "squillpad-diagram-selection";
 
@@ -71,8 +71,10 @@ export function pasteDiagramSelection(
     assertDiagramDocument(value.document);
     if (value.document.items.length === 0) return undefined;
     const document = remapDiagramIds(value.document, randomId);
+    // Shift by whole units so pasted items keep the fractional part of their coordinates.
     const [x, y] = center(diagramDrawing(document).bounds);
-    const delta = composeDiagramTransforms(inverseParent, diagramTranslation(at[0] - x, at[1] - y));
+    const shift = wholePoint([at[0] - x, at[1] - y]);
+    const delta = composeDiagramTransforms(inverseParent, diagramTranslation(...shift));
     return document.items.map((item) =>
       item.parentId === null
         ? { ...item, parentId, transform: composeDiagramTransforms(delta, item.transform) }

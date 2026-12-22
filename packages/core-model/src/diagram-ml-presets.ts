@@ -78,7 +78,7 @@ function text(
   source: string,
   width = 40,
 ): string {
-  const height = context.fontSize * 1.6;
+  const height = Math.max(1, Math.round(context.fontSize * 0.8)) * 2;
   return context.builder.node(key, {
     parent,
     at: [cx - width / 2, cy - height / 2],
@@ -432,6 +432,7 @@ function multiHeadAttention(
     ],
   });
   const step = height + GAP + 10;
+  const attentionHeight = Math.max(1, Math.round(height * 0.7)) * 2;
   const linearWidth = (width - 2 * 12) / 3;
   block(context, `${prefix}output`, root, [0, 0], [width, height], "Linear", "feedForward");
   block(context, `${prefix}concat`, root, [0, step], [width, height], "Concat", "normalization");
@@ -440,7 +441,7 @@ function multiHeadAttention(
     `${prefix}sdpa`,
     root,
     [0, 2 * step],
-    [width, height * 1.4],
+    [width, attentionHeight],
     "Scaled Dot-Product Attention",
     "attention",
     copies,
@@ -449,11 +450,11 @@ function multiHeadAttention(
     context,
     `${prefix}heads`,
     root,
-    [width + 44, 2 * step + height * 0.7],
+    [width + 44, 2 * step + attentionHeight / 2],
     `$h = ${heads}$`,
     56,
   );
-  const linearY = 3 * step + height * 0.4;
+  const linearY = 3 * step + attentionHeight - height;
   const inputY = linearY + height + GAP + context.fontSize;
   ["v", "k", "q"].forEach((name, index) => {
     const x = index * (linearWidth + 12);

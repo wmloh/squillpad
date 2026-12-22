@@ -8,7 +8,6 @@ import {
   type DiagramEndpoint,
   type DiagramGroup,
   type DiagramItem,
-  type DiagramLabel,
   type DiagramModule,
   type DiagramTransform,
 } from "./diagram-model.js";
@@ -22,6 +21,7 @@ import {
   resolveDiagramColors,
   type DiagramColorCommand,
 } from "./diagram-colors.js";
+import { scaleDiagramLabel, scaleDiagramStyle } from "./diagram-scale.js";
 import { assertDiagramDocument } from "./diagram-validation.js";
 
 export type DiagramCommand =
@@ -100,16 +100,6 @@ export function expandDiagramSelection(
   });
 }
 
-function scaleLabel(label: DiagramLabel, scale: number): DiagramLabel {
-  return {
-    ...label,
-    fontSize: label.fontSize * scale,
-    minimumFontSize: label.minimumFontSize * scale,
-    padding: label.padding * scale,
-    frameScale: (label.frameScale ?? 1) * scale,
-  };
-}
-
 /** Uniformly scale the diagram's geometry, typography, stroke widths and dash lengths. */
 export function scaleDiagramDocument(document: DiagramDocument, scale: number): DiagramDocument {
   if (scale === 1) return document;
@@ -124,11 +114,7 @@ export function scaleDiagramDocument(document: DiagramDocument, scale: number): 
         ? item
         : {
             ...item,
-            style: {
-              ...item.style,
-              strokeWidth: item.style.strokeWidth * scale,
-              dash: item.style.dash.map((length) => length * scale),
-            },
+            style: scaleDiagramStyle(item.style, scale),
           },
   );
   const result = { ...document, items };
@@ -139,13 +125,13 @@ export function scaleDiagramDocument(document: DiagramDocument, scale: number): 
 function scaleItemLabels(item: DiagramItem, scale: number): DiagramItem {
   if (item.kind === "connector") {
     return item.label
-      ? { ...item, label: { ...item.label, text: scaleLabel(item.label.text, scale) } }
+      ? { ...item, label: { ...item.label, text: scaleDiagramLabel(item.label.text, scale) } }
       : item;
   }
   return {
     ...item,
     labels: Object.fromEntries(
-      Object.entries(item.labels).map(([slot, label]) => [slot, scaleLabel(label, scale)]),
+      Object.entries(item.labels).map(([slot, label]) => [slot, scaleDiagramLabel(label, scale)]),
     ),
   };
 }

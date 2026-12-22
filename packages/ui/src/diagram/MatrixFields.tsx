@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import {
+  DIAGRAM_AUTHORING_SCALE,
   createDiagramMatrix,
   createDiagramMatrixSpec,
   diagramChildren,
@@ -91,7 +92,8 @@ export function matrixGrid(document: DiagramDocument, group: DiagramGroup) {
     rowAxisLabel,
     columnAxisLabel,
     style: first.style,
-    fontSize: fontSize?.kind === "node" ? fontSize.labels.inside!.fontSize : 11,
+    fontSize:
+      fontSize?.kind === "node" ? fontSize.labels.inside!.fontSize : 11 * DIAGRAM_AUTHORING_SCALE,
   };
 }
 

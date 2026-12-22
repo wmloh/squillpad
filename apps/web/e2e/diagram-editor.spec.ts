@@ -375,21 +375,21 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await button("General shapes").click();
   await button("Snap grid").click();
   await button("Rectangle").dragTo(surface, { targetPosition: { x: 303, y: 244 } });
-  await expect(field("X")).toHaveValue("200");
+  await expect(field("X")).toHaveValue("210");
   await expect(surface).toHaveAttribute("data-tool", "place");
   await button("Rectangle").click();
   await surface.click({ position: { x: 513, y: 245 }, modifiers: ["Alt"] });
-  expect(Math.abs(Number(await field("X").inputValue()) - 413)).toBeLessThan(1);
+  await expect(field("X")).toHaveValue(/^41[234]$/);
   await button("Snap grid").click();
   await button("Select").click();
-  expect(Math.abs(Number(await field("Y").inputValue()) - 145)).toBeLessThan(1);
+  await expect(field("Y")).toHaveValue(/^14[456]$/);
   const rect = (await surface.boundingBox())!;
   await page.mouse.move(rect.x + 530, rect.y + 260);
   await page.mouse.down();
   await page.mouse.move(rect.x + 580, rect.y + 260);
   await expect(surface.locator(".diagram-guide")).toHaveCount(1);
   await page.mouse.up();
-  await expect(field("Y")).toHaveValue("140");
+  await expect(field("Y")).toHaveValue("150");
   const resize = (await surface.locator('[data-handle="resize"]').boundingBox())!;
   await page.mouse.move(resize.x + 6, resize.y + 6);
   await page.mouse.down();
@@ -397,9 +397,9 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await page.mouse.move(resize.x + 66, resize.y + 6, { steps: 3 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await expect(field("Height")).toHaveValue("90");
+  await expect(field("Height")).toHaveValue("120");
   await page.keyboard.press("Control+z");
-  await expect(field("Height")).toHaveValue("60");
+  await expect(field("Height")).toHaveValue("90");
   await button("To back").click();
   await expect(editor.locator(".diagram-object-list button").first()).toHaveAttribute(
     "aria-pressed",
@@ -427,12 +427,12 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   expect(Math.abs(end.y + end.height / 2 - rect.y - 470)).toBeLessThan(1);
   await button("Undo").click();
   await editor.locator(".diagram-object-list button").first().click();
-  await field("Width").fill("180");
+  await field("Width").fill("240");
   await field("Width").press("Enter");
-  await expect(field("Width")).toHaveValue("180");
+  await expect(field("Width")).toHaveValue("240");
   await field("Scale by %").fill("150");
   await field("Scale by %").press("Enter");
-  await expect(field("Width")).toHaveValue("270");
+  await expect(field("Width")).toHaveValue("360");
   await editor.locator(".diagram-section > summary", { hasText: "Ports" }).click();
   await button("Add port").click();
   await editor.getByLabel("Port name").fill("Residual");
@@ -722,9 +722,9 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await button("Mirror X").click();
   const rect = (await surface.boundingBox())!;
   const move = (x: number, y: number) => page.mouse.move(rect.x + x, rect.y + y);
-  await move(240, 170);
+  await move(300, 185);
   await page.mouse.down();
-  await move(700, 270);
+  await move(700, 285);
   await expect(surface.locator('[data-target="port"]')).toHaveCount(2);
   await page.mouse.up();
   await expect(surface.locator('[data-attachment="port"]')).toHaveCount(2);
@@ -733,7 +733,7 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
     await editor.getByRole("option", { name: option }).click();
   };
   await choice("Route", "Orthogonal");
-  await move(470, 170);
+  await move(500, 185);
   await page.mouse.down();
   await move(410, 200);
   await page.mouse.up();
@@ -754,15 +754,15 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await page.screenshot({ path: info.outputPath("route.png") });
   await choice("Route", "Curved");
   await expect(surface.locator("[data-route]")).toHaveCount(4);
-  await move(700, 270);
+  await move(700, 285);
   await page.mouse.down();
-  await move(700, 250);
+  await move(700, 265);
   await page.mouse.up();
   await expect(surface.locator('[data-route="end"]')).toHaveAttribute(
     "data-attachment",
     "perimeter",
   );
-  await move(700, 250);
+  await move(700, 265);
   await page.mouse.down();
   await move(610, 310);
   await page.mouse.up();
@@ -825,7 +825,7 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await expect(surface.locator("[data-split]")).toHaveCount(0);
   await at(440, 580);
   await button("Select").click();
-  await move(500, 610);
+  await move(530, 625);
   await page.mouse.down();
   await move(700, 300);
   await expect(surface.locator("[data-split]")).toHaveCount(1);

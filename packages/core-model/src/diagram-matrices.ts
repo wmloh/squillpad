@@ -366,7 +366,7 @@ function textNode(
 /** Approximate one-line label extent, used only to reserve axis-label space. */
 function textExtent(labels: readonly string[], fontSize: number): number {
   const longest = Math.max(0, ...labels.map((label) => label.replace(/\$/gu, "").length));
-  return longest === 0 ? 0 : Math.max(fontSize * 1.4, longest * fontSize * 0.62 + 4);
+  return longest === 0 ? 0 : Math.ceil(Math.max(fontSize * 1.4, longest * fontSize * 0.62 + 4));
 }
 
 interface MatrixPlan {
@@ -377,7 +377,7 @@ interface MatrixPlan {
 }
 
 function matrixPlan(spec: DiagramMatrixSpec): MatrixPlan {
-  const line = spec.fontSize * 1.6;
+  const line = Math.ceil(spec.fontSize * 1.6);
   const rowLabelWidth = textExtent(spec.rowLabels, spec.fontSize);
   const columnLabelHeight = spec.columnLabels.length ? line : 0;
   return {
@@ -471,7 +471,7 @@ export function buildDiagramMatrix(
       });
     }
   }
-  const line = spec.fontSize * 1.6;
+  const line = Math.ceil(spec.fontSize * 1.6);
   const rowLabelWidth = textExtent(spec.rowLabels, spec.fontSize);
   spec.rowLabels.forEach((source, row) => {
     if (source)
@@ -761,7 +761,8 @@ export const DATA_PRESETS: readonly DiagramCatalogEntry[] = [
     (context) => {
       const tokens = (context.values.tokens as string).split(/\s+/u).filter(Boolean);
       const columns = context.values.columns as number;
-      const cellWidth = Math.max(0.5, (context.width - 4 * (columns - 1)) / columns);
+      const available = (context.width - 4 * (columns - 1)) / columns;
+      const cellWidth = available >= 2 ? Math.floor(available / 2) * 2 : Math.max(0.5, available);
       const cellHeight = Math.max(0.5, context.height);
       let spec = contextSpec(context, {
         rows: 1,

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   availableDiagramColors,
+  DIAGRAM_AUTHORING_SCALE,
   diagramLabel,
   diagramStrokeChoice,
   setDiagramFill,
@@ -52,6 +53,8 @@ import { ColorVariables } from "./DiagramColors";
 import { routeSuggestion, tidyConnector } from "./diagram-connections";
 import { MatrixFields } from "./MatrixFields";
 
+const NEW_LABEL_SIZE = 16 * DIAGRAM_AUTHORING_SCALE;
+
 /** A new color replaces the previous variable instead of inheriting it. */
 function mergeLabel(label: DiagramLabel, change: Partial<DiagramLabel>): DiagramLabel {
   if (change.color === undefined) return { ...label, ...change };
@@ -81,7 +84,7 @@ function Labels({
           ? "below"
           : "inside",
   );
-  const label = item.labels[slot] ?? diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16);
+  const label = item.labels[slot] ?? diagramLabel("", DIAGRAM_LIGHT_PALETTE, NEW_LABEL_SIZE);
   function patched(change: Partial<DiagramLabel>) {
     const labels = { ...item.labels, [slot]: mergeLabel(label, change) };
     if (change.source === "") delete labels[slot];
@@ -779,8 +782,8 @@ function ConnectorFields({
   const { route, label, ...rest } = edge;
   const annotation = label ?? {
     t: 0.5,
-    offset: [0, -14] as const,
-    text: diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16),
+    offset: [0, -14 * DIAGRAM_AUTHORING_SCALE] as const,
+    text: diagramLabel("", DIAGRAM_LIGHT_PALETTE, NEW_LABEL_SIZE),
   };
   function patched(change: Partial<DiagramLabel>): DiagramConnector {
     return change.source === ""

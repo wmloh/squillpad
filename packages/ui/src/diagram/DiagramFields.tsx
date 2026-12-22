@@ -36,7 +36,7 @@ export function NumberField({
   max?: number;
   integer?: boolean;
 }) {
-  const shown = Number(value.toFixed(5));
+  const shown = Number(value.toFixed(2));
   return (
     <label title={hint}>
       <span>{name}</span>

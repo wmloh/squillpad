@@ -10,7 +10,7 @@ import {
   type DiagramNode,
   type DiagramTransform,
 } from "@squillpad/core-model";
-import { around, center, width, height, type Guide } from "./diagram-layout";
+import { around, center, width, height, wholePoint, type Guide } from "./diagram-layout";
 
 export interface Drag {
   pointerId: number;
@@ -68,13 +68,19 @@ export function previewDrag(
     const angle = Math.atan2(point[1] - y, point[0] - x) - Math.atan2(start[1] - y, start[0] - x);
     delta = around(
       [x, y],
-      proportional ? (Math.round((angle * 12) / Math.PI) * Math.PI) / 12 : angle,
+      proportional
+        ? (Math.round((angle * 12) / Math.PI) * Math.PI) / 12
+        : (Math.round((angle * 180) / Math.PI) * Math.PI) / 180,
     );
   } else if (handle === "resize") {
     const result = snap([box.right + dx, box.bottom + dy]);
     guide = result.guide;
-    let sx = width(box) ? Math.max(0.01, (result.point[0] - box.left) / width(box)) : 1;
-    let sy = height(box) ? Math.max(0.01, (result.point[1] - box.top) / height(box)) : 1;
+    // Without a guide to meet, keep the size itself whole even if the fixed edge is fractional.
+    const size = wholePoint([result.point[0] - box.left, result.point[1] - box.top]);
+    const w = guide.x === undefined ? Math.max(1, size[0]) : result.point[0] - box.left;
+    const h = guide.y === undefined ? Math.max(1, size[1]) : result.point[1] - box.top;
+    let sx = width(box) ? Math.max(0.01, w / width(box)) : 1;
+    let sy = height(box) ? Math.max(0.01, h / height(box)) : 1;
     if (proportional) {
       labelScale = Math.abs(sx - 1) > Math.abs(sy - 1) ? sx : sy;
       sx = sy = labelScale;

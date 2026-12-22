@@ -23,6 +23,7 @@ import {
   type DiagramTransform,
 } from "./diagram-model.js";
 import { diagramPointBounds } from "./diagram-path.js";
+import { authoredDiagramItem } from "./diagram-scale.js";
 import { assertDiagramDocument, DIAGRAM_LIMITS } from "./diagram-validation.js";
 import { isHexColor } from "./value-normalization.js";
 
@@ -156,6 +157,8 @@ export interface DiagramPresetOptions {
   readonly style?: Partial<DiagramStyle>;
   readonly palette?: Partial<DiagramPalette>;
   readonly fontSize?: number;
+  /** Enlarges the finished built-in preset, including text and strokes; saved modules ignore it. */
+  readonly scale?: number;
   readonly parameters?: DiagramPresetValues;
   /** Set to false to leave colors unbound, for fragments merged into an existing module. */
   readonly colorVariables?: boolean;
@@ -523,12 +526,14 @@ export function instantiateDiagramPreset(
   const rootId = builder.id(rootKey);
   const rootIndex = builder.items.findIndex((item) => item.id === rootId);
   // Saved modules already carry the variables they were captured with.
-  const contents =
+  const bound =
     builder.items[rootIndex]?.kind === "group" &&
     entry.category !== "custom" &&
     options.colorVariables !== false
       ? bindPresetColors(builder.items, rootId, context.palette)
       : builder.items;
+  const scale = entry.category === "custom" ? 1 : (options.scale ?? 1);
+  const contents = scale === 1 ? bound : bound.map((item) => authoredDiagramItem(item, scale));
   const root = contents[rootIndex];
   if (!root || root.parentId !== null) throw new Error("Preset root must be a top-level item");
   if (builder.items.some((item) => item.parentId === null && item.id !== rootId))
