@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   diagramCatalogEntry,
   instantiateDiagramPreset,
@@ -91,3 +91,51 @@ it.each([
     }
   },
 );
+
+it("releases the lease when the page unloads and reacquires it only if the page is restored", async () => {
+  const groupId = randomUUID();
+  const revision = randomUUID();
+  const actions: string[] = [];
+  let notifyChanged: () => void = () => undefined;
+  const connection = {
+    subscribe: () => () => undefined,
+    subscribeDiagramReservations: (listener: () => void) => {
+      notifyChanged = listener;
+      return () => undefined;
+    },
+    async requestDiagram(command: DiagramReservationCommand): Promise<DiagramReservationResult> {
+      actions.push(command.action);
+      if (command.action === "release") return { kind: "released" };
+      return {
+        kind: "lease",
+        lease: {
+          groupId,
+          revision,
+          owner: "Profile",
+          token: randomUUID(),
+          expiresAt: Date.now() + 30_000,
+        },
+      };
+    },
+  } as unknown as PageSyncClient;
+  const statuses: string[] = [];
+  const reservation = openDiagramEditingReservation(
+    { id: groupId, revision, document: { version: 1, items: [] } },
+    () => connection,
+    () => [],
+    (status) => statuses.push(status),
+  );
+  try {
+    await vi.waitFor(() => expect(statuses).toHaveLength(1));
+    window.dispatchEvent(new Event("pagehide"));
+    notifyChanged();
+    expect(actions).toEqual(["acquire", "release"]);
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.waitFor(() => expect(statuses).toHaveLength(2));
+    expect(actions).toEqual(["acquire", "release", "acquire"]);
+  } finally {
+    reservation.close();
+  }
+  window.dispatchEvent(new Event("pagehide"));
+  expect(actions).toEqual(["acquire", "release", "acquire", "release"]);
+});

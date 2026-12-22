@@ -463,11 +463,9 @@ test("FHD: flowchart arrangement survives reload as a draft, then moves and deta
     editor = await editDiagram(page, records[0]!.id);
     surface = editor.getByRole("region", { name: "Diagram drawing surface" });
     await expect(editor.getByRole("status").first()).toContainText("Recovered draft");
-    // The reloaded tab is a new owner, so the old tab's lease must expire before Apply; the
-    // recovered draft stays editable meanwhile and the editor reacquires the reservation.
-    await expect(editor.getByText(/reserved by Host\. Retry/).first()).toBeVisible();
+    // The old tab releases its lease while unloading, well before the 30-second expiry.
     await expect(editor.getByText("Diagram reserved for editing", { exact: true })).toBeAttached({
-      timeout: 45_000,
+      timeout: 5_000,
     });
     const saved = await applyAndSave(
       page,
@@ -706,8 +704,7 @@ test("QHD: dense figure keeps ink work budgets and drag previews local", async (
     expect(groupOf(await canonicalPage(page), groupId).document).toEqual(fixture.document);
     const lag = await page.evaluate(() => (window as unknown as { dragLag: number[] }).dragLag);
     await closeDirty(page, "Discard draft");
-    // Timings are recorded for comparison only; headless software compositing inflates the
-    // editor's backdrop blur cost, so they are not asserted.
+    // Timings depend on the machine, so they are recorded for comparison only.
     const result = { ...timing, dragPaintMedianMs: median(lag), dragPaintSamples: lag.length };
     await info.attach("diagram-responsiveness", {
       body: JSON.stringify(result, null, 2),

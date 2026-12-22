@@ -16,15 +16,14 @@
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-card);
   color: var(--app-text);
-  background: var(--app-surface);
-  background: var(--app-frosted-surface);
+  /* Solid, with no blur here or on the backdrop: blurring behind this near-fullscreen window
+     repaints on every pointer move and makes dragging lag. */
+  background: var(--app-frosted-surface) var(--app-surface);
   box-shadow: var(--app-shadow-confirmation);
-  backdrop-filter: var(--app-frosted-backdrop);
   transform-origin: var(--dialog-origin-x) var(--dialog-origin-y);
 }
 .diagram-editor-dialog::backdrop {
   background: var(--app-overlay);
-  backdrop-filter: var(--app-overlay-backdrop);
 }
 .diagram-editor-dialog[data-dialog-phase="opening"] {
   animation: confirmation-dialog-open var(--ui-motion-layout) var(--ui-motion-snappy) both;
