@@ -8,7 +8,7 @@ apps/:
       useLivePages.ts: On-demand page loading, live page connections, edits, awareness, and save acknowledgements
       "{live-page-retention,page-assets,page-content-cache}.ts": Live page retention, image asset access, and stored page copies for offline viewing
       "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, event-driven ordered refreshes, and routing
-      "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
+      "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and shared notebook icons and icon picker
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
@@ -19,7 +19,7 @@ apps/:
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
-      TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules, archive and tag references
+      "{TodoWorkspace,TodoGroupMenu}.tsx": Reorderable personal task groups with icons and labels, task lists, group context actions, sliding panes, clearing schedules, archive and tag references
       "{NotebookHome,HomePinnedBoards,HomeTodoSummary}.tsx": Home dashboard with pinned board tabs and card filters, a personal To-Do summary, recent changes, shortcuts and create actions
       "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
@@ -71,7 +71,7 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer and page-slot headers, and hierarchy
-      todo.ts: Personal task records, lifecycle commands and calendar clearing
+      todo.ts: Personal task records, group icons and label sets, list ordering, lifecycle commands and calendar clearing
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates

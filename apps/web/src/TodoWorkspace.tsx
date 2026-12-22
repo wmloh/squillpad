@@ -1,13 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type MouseEvent as ReactMouseEvent,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import {
+  EMPTY_TODO,
+  orderedTodoGroups,
+  orderedTodoTasks,
   todoStatus,
   todoArchiveBatches,
-  todoCompletedAt,
   todoUndoGroup,
   type TodoArchiveNaming,
   type TodoCommand,
   type TodoData,
   type TodoGroup,
+  type TodoLabel,
   type TodoSchedule,
   type TodoTask,
 } from "@squillpad/core-model";
@@ -26,15 +37,25 @@ import {
 } from "@squillpad/ui";
 import { errorMessage, requestJson } from "./host-api";
 import type { TodoWorkspaceStatus } from "./app-types";
+import {
+  TodoGroupMenu,
+  TodoLabelChip,
+  todoGroupIcon,
+  type TodoGroupMenuTarget,
+} from "./TodoGroupMenu";
+import { NotebookIconGlyph } from "./notebook-icons";
 
 type Command = (command: TodoCommand) => Promise<boolean>;
 type Pane = "pending" | "done" | "archive";
 /** Group states on either side of one recorded command; undefined means the group is absent. */
-interface HistoryEntry {
+interface GroupHistoryEntry {
   readonly groupId: string;
   readonly undo: TodoGroup | undefined;
   readonly redo: TodoGroup | undefined;
 }
+type HistoryEntry =
+  | GroupHistoryEntry
+  | { readonly order: true; readonly undo: readonly string[]; readonly redo: readonly string[] };
 
 const HISTORY_LIMIT = 100;
 const sameGroup = (a: TodoGroup | undefined, b: TodoGroup | undefined) =>
@@ -64,12 +85,122 @@ const SPARKLE =
 const ARCHIVE = "M2.5 3h11v3h-11zM3.5 6v6.5h9V6M6.5 8.5h3";
 const UNARCHIVE = "M2.5 3h11v3h-11zM3.5 6v6.5h9V6M8 11.5V8M6.5 9.25L8 7.75l1.5 1.5";
 const BACK = "M9.5 4L5.5 8l4 4";
+const GRIP = "M6 3h.1M10 3h.1M6 8h.1M10 8h.1M6 13h.1M10 13h.1";
 const GEAR =
   "M8 5.75a2.25 2.25 0 100 4.5 2.25 2.25 0 000-4.5zM8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05";
 
 const dateTime = (at: string) => new Date(at).toLocaleString();
-const taskOrder = (a: TodoTask, b: TodoTask) =>
-  a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+
+/** Reorder by pointer capture and an insertion slot between rows, like the layers panel. */
+function useTodoReorder(
+  ids: readonly string[],
+  disabled: boolean,
+  save: (order: readonly string[], expected: readonly string[]) => void,
+) {
+  const list = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: string; pointerId: number; x: number; y: number }>(undefined);
+  const dragged = useRef(false);
+  const [preview, setPreview] = useState<{ id: string; slot: number }>();
+  const available = !disabled && ids.length > 1;
+  const end = () => {
+    drag.current = undefined;
+    setPreview(undefined);
+  };
+  const move = (id: string, slot: number) => {
+    if (!available) return;
+    const from = ids.indexOf(id);
+    if (from === -1 || slot === from || slot === from + 1) return;
+    const order = ids.filter((key) => key !== id);
+    order.splice(slot > from ? slot - 1 : slot, 0, id);
+    save(order, ids);
+  };
+  const slotAt = (y: number) =>
+    [...(list.current?.querySelectorAll<HTMLElement>("[data-todo-reorder-row]") ?? [])].filter(
+      (row) => {
+        const rect = row.getBoundingClientRect();
+        return y > rect.top + rect.height / 2;
+      },
+    ).length;
+  const dropSlot =
+    preview &&
+    ids.indexOf(preview.id) !== preview.slot &&
+    ids.indexOf(preview.id) + 1 !== preview.slot
+      ? preview.slot
+      : undefined;
+  return {
+    list,
+    available,
+    handle: (id: string) => ({
+      "data-reorderable": available || undefined,
+      "aria-keyshortcuts": available ? "Alt+ArrowUp Alt+ArrowDown" : undefined,
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        dragged.current = false;
+        if (!available) return;
+        drag.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+        const current = drag.current;
+        if (!current || current.pointerId !== event.pointerId || !available) return;
+        if (
+          !dragged.current &&
+          Math.hypot(event.clientX - current.x, event.clientY - current.y) < 5
+        )
+          return;
+        dragged.current = true;
+        event.preventDefault();
+        setPreview({ id, slot: slotAt(event.clientY) });
+      },
+      onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+        if (drag.current?.pointerId !== event.pointerId) return;
+        if (dragged.current) {
+          const bounds = list.current?.getBoundingClientRect();
+          if (bounds && event.clientX >= bounds.left && event.clientX <= bounds.right)
+            move(id, slotAt(event.clientY));
+        }
+        end();
+      },
+      onPointerCancel: end,
+      onLostPointerCapture: end,
+      onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
+        if (dragged.current && event.detail !== 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          dragged.current = false;
+        }
+      },
+      onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
+        if (!available || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault();
+        const index = ids.indexOf(id);
+        const slot = event.key === "ArrowDown" ? index + 2 : index - 1;
+        if (slot >= 0 && slot <= ids.length) move(id, slot);
+      },
+    }),
+    row: (id: string) => ({
+      "data-todo-reorder-row": "",
+      "data-reordering": preview?.id === id || undefined,
+      "data-drop-position":
+        dropSlot === ids.indexOf(id)
+          ? "before"
+          : dropSlot === ids.length && ids.at(-1) === id
+            ? "after"
+            : undefined,
+    }),
+  };
+}
+
+type TodoReorder = ReturnType<typeof useTodoReorder>;
+
+function WorkingBorder() {
+  return (
+    <svg className="todo-working-border" aria-hidden="true">
+      <rect className="todo-working-trail" pathLength="100" />
+      <rect className="todo-working-highlight" pathLength="100" />
+    </svg>
+  );
+}
 
 export function TodoWorkspace({
   username,
@@ -93,6 +224,8 @@ export function TodoWorkspace({
   const [selectedId, setSelectedId] = useState<string | undefined>(initialGroupId);
   const [pane, setPane] = useState<Pane>("pending");
   const [newGroup, setNewGroup] = useState("");
+  const [groupMenu, setGroupMenu] = useState<TodoGroupMenuTarget>();
+  const groupMenuRequest = useRef(0);
   const newGroupId = useRef<string>(undefined);
   const active = useRef(false);
   const mutating = useRef(false);
@@ -169,6 +302,17 @@ export function TodoWorkspace({
   };
 
   const run: Command = async (command) => {
+    if (command.action === "reorder-groups") {
+      const result = await send(command);
+      if (!result) return false;
+      if (command.ids.some((id, index) => id !== command.expected[index])) {
+        const { undo } = history.current;
+        undo.push({ order: true, undo: command.expected, redo: command.ids });
+        if (undo.length > HISTORY_LIMIT) undo.shift();
+        history.current.redo = [];
+      }
+      return true;
+    }
     const groupId = command.action === "create-group" ? command.id : command.groupId;
     const before = data?.groups[groupId];
     const result = await send(command);
@@ -187,6 +331,20 @@ export function TodoWorkspace({
     const stacks = history.current;
     const entry = stacks[direction].at(-1);
     if (!entry || mutating.current) return;
+    if ("order" in entry) {
+      const result = await send({
+        action: "reorder-groups",
+        ids: entry[direction],
+        expected: entry[direction === "undo" ? "redo" : "undo"],
+      });
+      if (!result) {
+        history.current = { undo: [], redo: [] };
+        return;
+      }
+      stacks[direction].pop();
+      stacks[direction === "undo" ? "redo" : "undo"].push(entry);
+      return;
+    }
     const [target, expected] =
       direction === "undo" ? [entry.undo, entry.redo] : [entry.redo, entry.undo];
     const result = await send({
@@ -230,11 +388,34 @@ export function TodoWorkspace({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [username, disabled]);
 
-  const groups = Object.values(data?.groups ?? {}).sort(
-    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-  );
+  const groups = orderedTodoGroups(data ?? EMPTY_TODO);
   const group = groups.find((item) => item.id === selectedId) ?? groups[0];
   const unavailable = disabled || saving || data === undefined;
+  const openGroupMenu = (
+    item: TodoGroup,
+    trigger: HTMLElement,
+    view: TodoGroupMenuTarget["view"],
+    point?: { x: number; y: number },
+  ) => {
+    if (unavailable) return;
+    const rect = trigger.getBoundingClientRect();
+    setGroupMenu({
+      request: ++groupMenuRequest.current,
+      group: item,
+      trigger,
+      view,
+      x: point ? point.x - rect.left : 0,
+      y: point ? point.y - rect.top : rect.height,
+    });
+  };
+  const groupReorder = useTodoReorder(
+    groups.map((item) => item.id),
+    unavailable,
+    (ids, expected) => {
+      setSelectedId(group?.id);
+      void run({ action: "reorder-groups", ids, expected });
+    },
+  );
   const createGroup = async (event: FormEvent) => {
     event.preventDefault();
     const id = (newGroupId.current ??= randomId());
@@ -268,17 +449,51 @@ export function TodoWorkspace({
           {heading}
           <aside className="todo-groups" aria-label="Task groups">
             <h2>Groups</h2>
-            <div className="todo-group-list">
+            <div className="todo-group-list" ref={groupReorder.list}>
               {groups.map((item) => (
                 <button
                   key={item.id}
                   className={`todo-group${group?.id === item.id ? " is-active" : ""}`}
+                  {...groupReorder.row(item.id)}
+                  {...groupReorder.handle(item.id)}
+                  title={
+                    groupReorder.available
+                      ? "Drag to reorder or press Alt+Up/Down. Right-click for group actions."
+                      : "Right-click for group actions."
+                  }
                   aria-current={group?.id === item.id ? "true" : undefined}
+                  aria-haspopup="true"
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    openGroupMenu(
+                      item,
+                      event.currentTarget,
+                      "actions",
+                      event.clientX || event.clientY
+                        ? { x: event.clientX, y: event.clientY }
+                        : undefined,
+                    );
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      event.preventDefault();
+                      openGroupMenu(item, event.currentTarget, "actions");
+                    } else groupReorder.handle(item.id).onKeyDown(event);
+                  }}
                   onClick={() => {
                     setSelectedId(item.id);
                     setPane("pending");
                   }}
                 >
+                  <span className="todo-group-grip" aria-hidden="true">
+                    {icon(GRIP)}
+                  </span>
+                  {todoGroupIcon(item.icon) && (
+                    <NotebookIconGlyph
+                      className="todo-group-icon"
+                      icon={todoGroupIcon(item.icon)!}
+                    />
+                  )}
                   <span className="todo-group-name">{item.name}</span>
                   <span className="todo-count todo-badge">
                     {
@@ -317,11 +532,22 @@ export function TodoWorkspace({
               setPane={setPane}
               disabled={unavailable}
               run={run}
+              openLabels={(trigger) => openGroupMenu(group, trigger, "labels")}
             />
           ) : (
             <div className="todo-empty">
               {data === undefined ? "Loading tasks…" : "Create a group to get started."}
             </div>
+          )}
+          {groupMenu && (
+            <TodoGroupMenu
+              key={groupMenu.request}
+              target={groupMenu}
+              groups={groups}
+              disabled={unavailable}
+              run={run}
+              onClose={() => setGroupMenu(undefined)}
+            />
           )}
         </div>
       )}
@@ -335,19 +561,30 @@ function TodoGroupView({
   setPane,
   disabled,
   run,
+  openLabels,
 }: {
   readonly group: TodoGroup;
   readonly pane: Pane;
   readonly setPane: (pane: Pane) => void;
   readonly disabled: boolean;
   readonly run: Command;
+  readonly openLabels: (trigger: HTMLElement) => void;
 }) {
-  const tasks = Object.values(group.tasks).sort(taskOrder);
-  const pending = tasks.filter((task) => todoStatus(task) === "pending");
-  const done = tasks
-    .filter((task) => todoStatus(task) === "done")
-    .sort((a, b) => todoCompletedAt(b)!.localeCompare(todoCompletedAt(a)!));
-  const archived = tasks.filter((task) => todoStatus(task) === "archived");
+  const pending = orderedTodoTasks(group, "pending");
+  const done = orderedTodoTasks(group, "done");
+  const archived = Object.values(group.tasks).filter((task) => todoStatus(task) === "archived");
+  const pendingReorder = useTodoReorder(
+    pending.map((task) => task.id),
+    disabled || pane !== "pending",
+    (ids, expected) =>
+      void run({ action: "reorder-tasks", groupId: group.id, status: "pending", ids, expected }),
+  );
+  const doneReorder = useTodoReorder(
+    done.map((task) => task.id),
+    disabled || pane !== "done",
+    (ids, expected) =>
+      void run({ action: "reorder-tasks", groupId: group.id, status: "done", ids, expected }),
+  );
   const [settings, setSettings] = useState(false);
   /** Remounts the settings form on each opening so it shows the group's current values. */
   const [settingsKey, setSettingsKey] = useState(0);
@@ -404,6 +641,15 @@ function TodoGroupView({
   return (
     <div className="todo-group-view">
       <div className="todo-group-heading">
+        <button
+          className="todo-button todo-button--quiet"
+          disabled={disabled}
+          onClick={(event) => openLabels(event.currentTarget)}
+          aria-haspopup="true"
+        >
+          {icon("M2.5 7.5v-5h5l6 6-5 5zM5.5 5.5h.1")}
+          <span>Manage labels</span>
+        </button>
         <details
           ref={settingsMenu}
           className="todo-settings-menu"
@@ -468,8 +714,9 @@ function TodoGroupView({
             <TaskForm
               key="new"
               disabled={disabled}
+              labels={group.labels ?? []}
               submitLabel="Add task"
-              onSubmit={async (title, description) => {
+              onSubmit={async (title, description, labelIds) => {
                 const id = (newTaskId.current ??= randomId());
                 const saved = await run({
                   action: "create-task",
@@ -477,19 +724,22 @@ function TodoGroupView({
                   id,
                   title,
                   description,
+                  labelIds,
                 });
                 if (saved) newTaskId.current = undefined;
                 return saved;
               }}
             />
-            <div className="todo-task-list">
+            <div className="todo-task-list" ref={pendingReorder.list}>
               {pending.map((task) => (
                 <TaskRow
                   key={task.id}
                   task={task}
                   groupId={group.id}
+                  labels={group.labels ?? []}
                   disabled={disabled}
                   run={run}
+                  reorder={pendingReorder}
                 />
               ))}
             </div>
@@ -590,6 +840,7 @@ function TodoGroupView({
                         key={task.id}
                         task={task}
                         groupId={group.id}
+                        labels={group.labels ?? []}
                         disabled={disabled}
                         run={run}
                       />
@@ -627,15 +878,17 @@ function TodoGroupView({
                     </span>
                   )}
                 </div>
-                <div className="todo-task-list">
+                <div className="todo-task-list" ref={doneReorder.list}>
                   {done.map((task) => (
                     <TaskRow
                       key={task.id}
                       task={task}
                       groupId={group.id}
+                      labels={group.labels ?? []}
                       disabled={disabled}
                       run={run}
                       selected={selected.has(task.id)}
+                      reorder={doneReorder}
                       toggleSelection={() => toggleSelection(task.id)}
                     />
                   ))}
@@ -652,20 +905,28 @@ function TodoGroupView({
 
 function TaskForm({
   task,
+  labels = [],
   disabled,
   submitLabel,
   onSubmit,
   onCancel,
 }: {
   readonly task?: TodoTask;
+  readonly labels?: readonly TodoLabel[];
   readonly disabled: boolean;
   readonly submitLabel: string;
-  readonly onSubmit: (title: string, description: string) => Promise<boolean>;
+  readonly onSubmit: (
+    title: string,
+    description: string,
+    labelIds: readonly string[],
+  ) => Promise<boolean>;
   readonly onCancel?: () => void;
 }) {
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
   const [showDescription, setShowDescription] = useState(!!task?.description);
+  const [showLabels, setShowLabels] = useState(false);
+  const [labelIds, setLabelIds] = useState<readonly string[]>([]);
   const titleInput = useRef<HTMLInputElement>(null);
   const focusAfterSubmit = useRef(false);
   useEffect(() => {
@@ -678,12 +939,22 @@ function TaskForm({
   }, [disabled, title]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim() || !(await onSubmit(title, description))) return;
+    if (
+      !title.trim() ||
+      !(await onSubmit(
+        title,
+        description,
+        labelIds.filter((id) => labels.some((label) => label.id === id)),
+      ))
+    )
+      return;
     if (!task) {
       focusAfterSubmit.current = true;
       setTitle("");
       setDescription("");
       setShowDescription(false);
+      setLabelIds([]);
+      setShowLabels(false);
     }
   };
   return (
@@ -713,6 +984,17 @@ function TaskForm({
           {icon(NOTES)}
           <span>Description</span>
         </button>
+        {!task && labels.length > 0 && (
+          <button
+            type="button"
+            className="todo-button todo-button--quiet"
+            disabled={disabled}
+            aria-expanded={showLabels}
+            onClick={() => setShowLabels(!showLabels)}
+          >
+            Labels{labelIds.length ? ` (${labelIds.length})` : ""}
+          </button>
+        )}
         <button
           className="todo-button todo-button--primary"
           type="submit"
@@ -727,6 +1009,14 @@ function TaskForm({
           </button>
         )}
       </div>
+      {showLabels && labels.length > 0 && (
+        <LabelChoices
+          labels={labels}
+          selected={labelIds}
+          disabled={disabled}
+          onChange={setLabelIds}
+        />
+      )}
       {showDescription && (
         <TagTokenTextarea
           className="todo-description-input"
@@ -744,31 +1034,86 @@ function TaskForm({
   );
 }
 
+function LabelChoices({
+  labels,
+  selected,
+  disabled,
+  onChange,
+}: {
+  readonly labels: readonly TodoLabel[];
+  readonly selected: readonly string[];
+  readonly disabled: boolean;
+  readonly onChange: (ids: readonly string[]) => void;
+}) {
+  return (
+    <div className="todo-label-choices" role="group" aria-label="Task labels">
+      {labels.map((label) => (
+        <label key={label.id}>
+          <input
+            type="checkbox"
+            aria-label={`${label.name} ${label.color}`}
+            disabled={disabled}
+            checked={selected.includes(label.id)}
+            onChange={(event) =>
+              onChange(
+                event.target.checked
+                  ? [...selected, label.id]
+                  : selected.filter((id) => id !== label.id),
+              )
+            }
+          />
+          <TodoLabelChip label={label} />
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function TaskRow({
   task,
   groupId,
+  labels,
   disabled,
   run,
   selected,
   toggleSelection,
+  reorder,
 }: {
   readonly task: TodoTask;
   readonly groupId: string;
+  readonly labels: readonly TodoLabel[];
   readonly disabled: boolean;
   readonly run: Command;
   readonly selected?: boolean;
   readonly toggleSelection?: () => void;
+  readonly reorder?: TodoReorder;
 }) {
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [showLabels, setShowLabels] = useState(false);
+  const taskLabels = labels.filter((label) => task.labelIds?.includes(label.id));
   const status = todoStatus(task);
   return (
     <article
+      {...reorder?.row(task.id)}
       className={`todo-task todo-task--${status}${task.attention ? " needs-attention" : ""}${
         task.working && status === "pending" ? " is-working" : ""
       }${selected ? " is-selected" : ""}`}
     >
+      {task.working && status === "pending" && <WorkingBorder />}
       <div className="todo-task-line">
+        {reorder && (
+          <button
+            type="button"
+            className="todo-icon-button todo-task-grip"
+            aria-label={`Reorder ${task.title}`}
+            title="Drag to reorder or press Alt+Up/Down"
+            disabled={!reorder.available}
+            {...reorder.handle(task.id)}
+          >
+            {icon(GRIP)}
+          </button>
+        )}
         {toggleSelection && (
           <input
             type="checkbox"
@@ -795,13 +1140,29 @@ function TaskRow({
           <span className="todo-check">{status !== "pending" && icon(CHECK)}</span>
         </button>
         <div className="todo-task-copy">
-          <h4>{task.title}</h4>
+          <div className="todo-task-title">
+            <h4>{task.title}</h4>
+            {taskLabels.map((label) => (
+              <TodoLabelChip key={label.id} label={label} />
+            ))}
+          </div>
           {task.description && (
             <p>
               <TagTokenText text={task.description} />
             </p>
           )}
         </div>
+        {labels.length > 0 && (
+          <button
+            className="todo-button todo-button--quiet"
+            aria-label={`Labels: ${task.title}`}
+            aria-expanded={showLabels}
+            disabled={disabled}
+            onClick={() => setShowLabels(!showLabels)}
+          >
+            Labels
+          </button>
+        )}
         {status === "pending" && (
           <button
             className="todo-working"
@@ -844,6 +1205,16 @@ function TaskRow({
           History
         </button>
       </div>
+      {showLabels && labels.length > 0 && (
+        <LabelChoices
+          labels={labels}
+          selected={task.labelIds ?? []}
+          disabled={disabled}
+          onChange={(labelIds) =>
+            void run({ action: "task-labels", groupId, id: task.id, labelIds })
+          }
+        />
+      )}
       {editing && (
         <TaskForm
           task={task}
@@ -1050,16 +1421,6 @@ function GroupSettings({
         <button type="button" className="todo-button" onClick={close}>
           Cancel
         </button>
-        {!Object.keys(group.tasks).length && (
-          <button
-            type="button"
-            className="todo-button todo-button--danger"
-            disabled={disabled}
-            onClick={() => void run({ action: "remove-group", groupId: group.id })}
-          >
-            Remove empty group
-          </button>
-        )}
       </div>
     </form>
   );

@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { findTagTokens, todoStatus, type TodoData, type TodoTask } from "@squillpad/core-model";
+import {
+  findTagTokens,
+  orderedTodoGroups,
+  todoStatus,
+  type TodoData,
+  type TodoTask,
+} from "@squillpad/core-model";
 
 import { errorMessage, requestJson } from "./host-api";
 
@@ -39,7 +45,7 @@ const byCreation = (
 export function summarizeTodo(data: TodoData): TodoSummary {
   const groups: TodoGroupSummary[] = [];
   const focus: (TodoFocusTask & { readonly task: TodoTask })[] = [];
-  for (const group of Object.values(data.groups).sort(byCreation)) {
+  for (const group of orderedTodoGroups(data)) {
     let pending = 0;
     let done = 0;
     for (const task of Object.values(group.tasks)) {

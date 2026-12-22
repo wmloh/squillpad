@@ -1,5 +1,98 @@
 import { test, expect, openNavigation, chooseOption } from "./support";
 
+test("reorders groups and tasks, persists the order and animates the working border", async ({
+  page,
+}, testInfo) => {
+  const base = "http://127.0.0.1:4274";
+  const token = "e".repeat(43);
+  const response = await page.request.post(`${base}/api/auth/register`, {
+    headers: { authorization: `Bearer ${token}` },
+    data: { username: "todo-order", password: "test-password" },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto(`${base}/#access_token=${token}`);
+  await openNavigation(page);
+  await page.getByRole("button", { name: "To-Do", exact: true }).click();
+  const lightTheme = page.getByRole("button", { name: "Switch to light mode" });
+  if (await lightTheme.isVisible()) await lightTheme.click();
+  const saved = page.getByRole("button", { name: "Save status: Saved" });
+  await expect(saved).toBeVisible();
+  for (const name of ["First group", "Second group"]) {
+    await page.getByRole("textbox", { name: "New group name" }).fill(name);
+    await page.getByRole("button", { name: "Add group" }).click();
+    await expect(page.getByRole("button", { name })).toHaveAttribute("aria-current", "true");
+    await expect(saved).toBeVisible();
+  }
+  const groups = page.locator(".todo-group-name");
+  const first = page.getByRole("button", { name: "First group" });
+  const second = page.getByRole("button", { name: "Second group" });
+  await second.dragTo(first, { targetPosition: { x: 30, y: 4 } });
+  await expect(groups).toHaveText(["Second group", "First group"]);
+  await expect(second).toHaveAttribute("aria-current", "true");
+  await expect(saved).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(groups).toHaveText(["First group", "Second group"]);
+  await expect(saved).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(groups).toHaveText(["Second group", "First group"]);
+  await expect(saved).toBeVisible();
+
+  for (const title of ["First task", "Second task"]) {
+    await page.getByRole("textbox", { name: "New task title" }).fill(title);
+    await page.getByRole("button", { name: "Add task" }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(saved).toBeVisible();
+  }
+  const tasks = page.locator(".todo-task--pending h4");
+  const firstTask = page.locator(".todo-task--pending").filter({ hasText: "First task" });
+  await page.getByRole("button", { name: "Reorder Second task" }).dragTo(firstTask, {
+    targetPosition: { x: 60, y: 4 },
+  });
+  await expect(tasks).toHaveText(["Second task", "First task"]);
+  await expect(saved).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(tasks).toHaveText(["First task", "Second task"]);
+  await expect(saved).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(tasks).toHaveText(["Second task", "First task"]);
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(groups).toHaveText(["Second group", "First group"]);
+  await expect(tasks).toHaveText(["Second task", "First task"]);
+  await page.getByRole("button", { name: "Working on: Second task" }).click();
+  const border = page.locator(".todo-working-border");
+  await expect(border).toBeVisible();
+  await expect(border).toHaveCSS("animation-name", "todo-border-travel");
+  await page.screenshot({ path: testInfo.outputPath("reordered-light.png") });
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.screenshot({ path: testInfo.outputPath("reordered-dark.png") });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(border).toHaveCSS("animation-name", "none");
+  for (const title of ["Second task", "First task"]) {
+    await page.getByRole("button", { name: `Mark done: ${title}` }).click();
+    await expect(saved).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Show done (2)" }).click();
+  const done = page.locator(".todo-task--done h4");
+  await expect(done).toHaveText(["First task", "Second task"]);
+  const secondDone = page.locator(".todo-task--done").filter({ hasText: "Second task" });
+  const bounds = (await secondDone.boundingBox())!;
+  await page.getByRole("button", { name: "Reorder First task" }).dragTo(secondDone, {
+    targetPosition: { x: 60, y: bounds.height - 4 },
+  });
+  await expect(done).toHaveText(["Second task", "First task"]);
+  await expect(saved).toBeVisible();
+  await page.getByRole("button", { name: "Reorder First task" }).press("Alt+ArrowUp");
+  await expect(done).toHaveText(["First task", "Second task"]);
+  await expect(saved).toBeVisible();
+  await page.getByRole("button", { name: "Reorder First task" }).press("Alt+ArrowDown");
+  await expect(done).toHaveText(["Second task", "First task"]);
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Show done (2)" }).click();
+  await expect(done).toHaveText(["Second task", "First task"]);
+});
+
 test("personal To-Do switches panes, archives, reopens and persists task history", async ({
   page,
   browser,
@@ -281,4 +374,118 @@ test("summarizes personal tasks on Home and opens their group at QHD", async ({
     "true",
   );
   await expect(page.getByRole("heading", { name: "Review", level: 4 })).toBeVisible();
+});
+
+test("manages group icons, label sets, assignments, union imports and deletion", async ({
+  page,
+}, testInfo) => {
+  const base = "http://127.0.0.1:4274";
+  const token = "e".repeat(43);
+  const response = await page.request.post(`${base}/api/auth/register`, {
+    headers: { authorization: `Bearer ${token}` },
+    data: { username: "todo-labels", password: "test-password" },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto(`${base}/#access_token=${token}`);
+  await openNavigation(page);
+  await page.getByRole("button", { name: "To-Do", exact: true }).click();
+  const light = page.getByRole("button", { name: "Switch to light mode" });
+  if (await light.isVisible()) await light.click();
+  const saved = page.getByRole("button", { name: "Save status: Saved" });
+  const menu = page.locator(".todo-group-menu");
+  const openGroup = async (name: string) => {
+    await page.getByRole("button", { name }).click({ button: "right" });
+    await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
+  };
+  const addLabel = async (name: string, color: string) => {
+    await menu.getByLabel("Label name").fill(name);
+    await menu.getByLabel("Label color").fill(color);
+    await menu.getByRole("button", { name: "Add label" }).click();
+    await expect(saved).toBeVisible();
+    await expect(menu.getByLabel("Label name")).toHaveValue("");
+  };
+  for (const name of ["Destination", "Source"]) {
+    await page.getByRole("textbox", { name: "New group name" }).fill(name);
+    await page.getByRole("button", { name: "Add group" }).click();
+    await expect(saved).toBeVisible();
+    await expect(page.getByRole("button", { name })).toHaveAttribute("aria-current", "true");
+    await page.getByRole("button", { name: "Manage labels" }).click();
+    await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
+    await addLabel("Work", "#3478bb");
+    if (name === "Source") await addLabel("Work", "#dd4444");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Manage labels" })).toBeFocused();
+  }
+  await openGroup("Destination");
+  await page.screenshot({ path: testInfo.outputPath("group-actions-light.png") });
+  await menu.getByRole("menuitem", { name: "Edit group name" }).click();
+  await menu.getByLabel("Group name").fill("Projects");
+  await menu.getByRole("button", { name: "Save name" }).click();
+  await expect(menu).toHaveCount(0);
+  await openGroup("Projects");
+  await menu.getByRole("menuitem", { name: "Assign icon" }).click();
+  await menu.getByRole("menuitemradio", { name: "Work", exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  const projects = page.getByRole("button", { name: "Projects" });
+  await expect(projects.locator('[data-notebook-icon="briefcase"]')).toBeVisible();
+  await openGroup("Projects");
+  await menu.getByRole("menuitem", { name: "Import label set" }).click();
+  await menu.getByRole("button", { name: "Source (2)" }).click();
+  await expect(menu).toHaveCount(0);
+  await projects.click();
+  await page.getByRole("textbox", { name: "New task title" }).fill("Prepare report");
+  await page.getByRole("button", { name: "Labels", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Work #3478bb" }).check();
+  await page.getByRole("button", { name: "Add task" }).click();
+  await expect(saved).toBeVisible();
+  const row = page.locator(".todo-task--pending");
+  const bounds = await row.boundingBox();
+  expect(bounds!.height).toBeGreaterThanOrEqual(46);
+  expect(bounds!.height).toBeLessThanOrEqual(49);
+  await row.getByRole("button", { name: "Labels: Prepare report" }).click();
+  await expect(row.getByRole("checkbox", { name: "Work #3478bb" })).toBeChecked();
+  const red = row.getByRole("checkbox", { name: "Work #dd4444" });
+  await red.click();
+  await expect(red).toBeChecked();
+  await expect(saved).toBeVisible();
+  await row.getByRole("button", { name: "Labels: Prepare report" }).click();
+  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveCount(2);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.getByRole("button", { name: "Manage labels" }).click();
+  await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
+  await expect(menu.locator(".todo-label-set-row")).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath("labels-dark.png") });
+  await menu.getByRole("button", { name: "Edit label Work #3478bb" }).click();
+  await menu.getByLabel("Label name").fill("Review");
+  await menu.getByRole("button", { name: "Save label" }).click();
+  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveText(["Review", "Work"]);
+  await menu.getByRole("button", { name: "Remove label Work #dd4444" }).click();
+  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveText(["Review"]);
+  await page.getByRole("heading", { name: "To-Do", exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveText(["Review", "Work"]);
+  await row.getByRole("button", { name: "Mark done: Prepare report" }).click();
+  await page.getByRole("button", { name: "Show done (1)" }).click();
+  await expect(page.locator(".todo-task--done .todo-label-chip")).toHaveText(["Review", "Work"]);
+  await page.getByRole("button", { name: "Reopen: Prepare report" }).click();
+  await page.getByRole("button", { name: "Show pending (1)" }).click();
+  await page.reload();
+  await projects.click();
+  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveCount(2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await projects.press("Shift+F10");
+  await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
+  await menu.getByRole("menuitem", { name: "Delete group" }).click();
+  await expect(menu.getByText(/including their history/)).toBeVisible();
+  await menu.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(projects).toHaveCount(0);
+  await expect(menu).toHaveCount(0);
+  await expect(saved).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(projects).toBeVisible();
+  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveCount(2);
+  await row.getByRole("button", { name: "History" }).click();
+  await expect(row.getByText(/Reopened/)).toBeVisible();
 });

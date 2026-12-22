@@ -1,3 +1,6 @@
+import { isNotebookIconValue } from "./notebook-organization.js";
+import { isHexColor } from "./value-normalization.js";
+
 /** Personal notebook tasks and their completion/clearing history. */
 export interface TodoSchedule {
   readonly frequency: "daily" | "weekly" | "monthly";
@@ -18,6 +21,7 @@ export interface TodoTask {
   readonly id: string;
   readonly title: string;
   readonly description: string;
+  readonly labelIds?: readonly string[];
   readonly attention: boolean;
   /** Marks a pending task as in progress. Absent in tasks saved before the flag existed. */
   readonly working?: boolean;
@@ -25,13 +29,23 @@ export interface TodoTask {
   readonly history: readonly TodoEvent[];
 }
 
+export interface TodoLabel {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+}
+
 export interface TodoGroup {
   readonly id: string;
   readonly name: string;
+  readonly icon?: string;
+  readonly labels?: readonly TodoLabel[];
   readonly createdAt: string;
   readonly schedule?: TodoSchedule & { readonly configuredAt: string };
   /** How archive batches are titled; absent means "date". */
   readonly archiveNaming?: TodoArchiveNaming;
+  readonly pendingOrder?: readonly string[];
+  readonly doneOrder?: readonly string[];
   readonly tasks: Readonly<Record<string, TodoTask>>;
 }
 
@@ -42,6 +56,7 @@ const isArchiveNaming = (value: unknown): value is TodoArchiveNaming =>
 
 export interface TodoData {
   readonly groups: Readonly<Record<string, TodoGroup>>;
+  readonly groupOrder?: readonly string[];
 }
 
 export const EMPTY_TODO: TodoData = { groups: {} };
@@ -64,10 +79,76 @@ export function todoCompletedAt(task: TodoTask): string | undefined {
   return undefined;
 }
 
+function byCreation(a: { createdAt: string; id: string }, b: { createdAt: string; id: string }) {
+  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+}
+
+function inSavedOrder<T extends { readonly id: string }>(
+  items: T[],
+  order: readonly string[] | undefined,
+  newFirst = false,
+): T[] {
+  if (!order) return items;
+  const positions = new Map(order.map((key, index) => [key, index]));
+  const fallback = newFirst ? -1 : order.length;
+  return items.sort(
+    (a, b) => (positions.get(a.id) ?? fallback) - (positions.get(b.id) ?? fallback),
+  );
+}
+
+export function orderedTodoGroups(data: TodoData): TodoGroup[] {
+  return inSavedOrder(Object.values(data.groups).sort(byCreation), data.groupOrder);
+}
+
+export function orderedTodoTasks(group: TodoGroup, status: "pending" | "done"): TodoTask[] {
+  const tasks = Object.values(group.tasks).filter((task) => todoStatus(task) === status);
+  tasks.sort(
+    status === "done"
+      ? (a, b) => todoCompletedAt(b)!.localeCompare(todoCompletedAt(a)!) || byCreation(a, b)
+      : byCreation,
+  );
+  return inSavedOrder(
+    tasks,
+    status === "pending" ? group.pendingOrder : group.doneOrder,
+    status === "done",
+  );
+}
+
 export type TodoCommand =
+  | {
+      readonly action: "reorder-groups";
+      readonly ids: readonly string[];
+      readonly expected: readonly string[];
+    }
+  | {
+      readonly action: "reorder-tasks";
+      readonly groupId: string;
+      readonly status: "pending" | "done";
+      readonly ids: readonly string[];
+      readonly expected: readonly string[];
+    }
   | { readonly action: "create-group"; readonly id: string; readonly name: string }
   | { readonly action: "rename-group"; readonly groupId: string; readonly name: string }
-  | { readonly action: "remove-group"; readonly groupId: string }
+  | { readonly action: "remove-group"; readonly groupId: string; readonly expected?: TodoGroup }
+  | { readonly action: "group-icon"; readonly groupId: string; readonly icon: string | null }
+  | {
+      readonly action: "set-labels";
+      readonly groupId: string;
+      readonly labels: readonly TodoLabel[];
+      readonly expected: readonly TodoLabel[];
+    }
+  | {
+      readonly action: "import-labels";
+      readonly groupId: string;
+      readonly sourceGroupId: string;
+      readonly ids: readonly string[];
+    }
+  | {
+      readonly action: "task-labels";
+      readonly groupId: string;
+      readonly id: string;
+      readonly labelIds: readonly string[];
+    }
   | {
       readonly action: "archive-naming";
       readonly groupId: string;
@@ -84,6 +165,7 @@ export type TodoCommand =
       readonly id: string;
       readonly title: string;
       readonly description: string;
+      readonly labelIds?: readonly string[];
     }
   | {
       readonly action: "edit-task";
@@ -123,6 +205,8 @@ export type TodoCommand =
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const id = (value: unknown): value is string => typeof value === "string" && idPattern.test(value);
+const idList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(id) && new Set(value).size === value.length;
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const timestamp = (value: unknown): value is string =>
@@ -131,6 +215,53 @@ const timestamp = (value: unknown): value is string =>
   new Date(value).toISOString() === value;
 const text = (value: unknown, max: number, required = true): value is string =>
   typeof value === "string" && value.length <= max && (!required || value.trim().length > 0);
+
+function labelKey(label: TodoLabel): string {
+  return JSON.stringify([label.name.trim().toLowerCase(), label.color.toLowerCase()]);
+}
+
+function isTodoLabel(value: unknown): value is TodoLabel {
+  return record(value) && id(value.id) && text(value.name, 120) && isHexColor(value.color);
+}
+
+function isLabelSet(value: unknown): value is TodoLabel[] {
+  return (
+    Array.isArray(value) &&
+    value.every(isTodoLabel) &&
+    new Set(value.map((label) => label.id)).size === value.length &&
+    new Set(value.map(labelKey)).size === value.length
+  );
+}
+
+function cleanLabel(label: TodoLabel): TodoLabel {
+  return { id: label.id, name: label.name.trim(), color: label.color.toLowerCase() };
+}
+
+function withTaskLabels(task: TodoTask, labelIds: readonly string[]): TodoTask {
+  const { labelIds: _labels, ...rest } = task;
+  return labelIds.length ? { ...rest, labelIds: [...labelIds] } : rest;
+}
+
+function withGroupLabels(group: TodoGroup, labels: readonly TodoLabel[]): TodoGroup {
+  const allowed = new Set(labels.map((label) => label.id));
+  const tasks = Object.fromEntries(
+    Object.values(group.tasks).map((task) => [
+      task.id,
+      task.labelIds?.some((key) => !allowed.has(key))
+        ? withTaskLabels(
+            task,
+            task.labelIds.filter((key) => allowed.has(key)),
+          )
+        : task,
+    ]),
+  );
+  const { labels: _labels, ...rest } = group;
+  return { ...rest, ...(labels.length && { labels }), tasks };
+}
+
+function validTaskLabels(group: TodoGroup, value: unknown): value is string[] {
+  return idList(value) && value.every((key) => group.labels?.some((label) => label.id === key));
+}
 
 export function isTodoSchedule(value: unknown): value is TodoSchedule {
   if (
@@ -165,6 +296,7 @@ function isTodoTask(value: unknown): value is TodoTask {
     !id(value.id) ||
     !text(value.title, 500) ||
     !text(value.description, 20_000, false) ||
+    (value.labelIds !== undefined && !idList(value.labelIds)) ||
     typeof value.attention !== "boolean" ||
     (value.working !== undefined && typeof value.working !== "boolean") ||
     !timestamp(value.createdAt) ||
@@ -190,20 +322,33 @@ function isTodoTask(value: unknown): value is TodoTask {
 
 export function isTodoData(value: unknown): value is TodoData {
   if (!record(value) || !record(value.groups)) return false;
+  if (value.groupOrder !== undefined && !idList(value.groupOrder)) return false;
   return Object.entries(value.groups).every(
     ([key, group]) =>
       record(group) &&
       id(key) &&
       group.id === key &&
       text(group.name, 120) &&
+      (group.icon === undefined || isNotebookIconValue(group.icon)) &&
+      (group.labels === undefined || isLabelSet(group.labels)) &&
       timestamp(group.createdAt) &&
       (group.schedule === undefined ||
         (record(group.schedule) &&
           isTodoSchedule(group.schedule) &&
           timestamp(group.schedule.configuredAt))) &&
       (group.archiveNaming === undefined || isArchiveNaming(group.archiveNaming)) &&
+      (group.pendingOrder === undefined || idList(group.pendingOrder)) &&
+      (group.doneOrder === undefined || idList(group.doneOrder)) &&
       record(group.tasks) &&
-      Object.entries(group.tasks).every(([taskId, task]) => isTodoTask(task) && task.id === taskId),
+      Object.entries(group.tasks).every(
+        ([taskId, task]) =>
+          isTodoTask(task) &&
+          task.id === taskId &&
+          (task.labelIds === undefined ||
+            task.labelIds.every((key) =>
+              (group.labels as TodoLabel[] | undefined)?.some((label) => label.id === key),
+            )),
+      ),
   );
 }
 
@@ -229,8 +374,12 @@ function cleanGroup(group: TodoGroup): TodoGroup {
   return {
     id: group.id,
     name: group.name,
+    ...(group.icon && { icon: group.icon }),
+    ...(group.labels && { labels: group.labels.map(cleanLabel) }),
     createdAt: group.createdAt,
     ...(group.archiveNaming && { archiveNaming: group.archiveNaming }),
+    ...(group.pendingOrder && { pendingOrder: [...group.pendingOrder] }),
+    ...(group.doneOrder && { doneOrder: [...group.doneOrder] }),
     ...(schedule && {
       schedule: {
         frequency: schedule.frequency,
@@ -247,6 +396,7 @@ function cleanGroup(group: TodoGroup): TodoGroup {
           id: task.id,
           title: task.title,
           description: task.description,
+          ...(task.labelIds && { labelIds: [...task.labelIds] }),
           attention: task.attention,
           ...(task.working && { working: true }),
           createdAt: task.createdAt,
@@ -275,7 +425,7 @@ function restoreGroup(data: TodoData, command: Record<string, unknown>): TodoDat
   const groups = { ...data.groups };
   if (group === null) delete groups[groupId];
   else groups[groupId] = cleanGroup(group as TodoGroup);
-  return { groups };
+  return { ...data, groups };
 }
 
 /**
@@ -288,9 +438,58 @@ export function todoUndoGroup(
   after: TodoGroup | undefined,
 ): TodoGroup | undefined {
   if (command.action === "create-group") return undefined;
+  if (command.action === "reorder-groups") return before;
   if (!before || !after || command.action === "remove-group" || command.action === "restore-group")
     return before;
   if (command.action === "rename-group") return { ...after, name: before.name };
+  if (command.action === "group-icon") {
+    const { icon: _icon, ...rest } = after;
+    return before.icon ? { ...rest, icon: before.icon } : rest;
+  }
+  if (command.action === "import-labels") {
+    const imported = new Set(
+      command.ids.filter((key) => !before.labels?.some((label) => label.id === key)),
+    );
+    return withGroupLabels(
+      after,
+      (after.labels ?? []).filter((label) => !imported.has(label.id)),
+    );
+  }
+  if (command.action === "set-labels") {
+    const restored = withGroupLabels(after, before.labels ?? []);
+    const removed = new Set(
+      (before.labels ?? [])
+        .filter((label) => !after.labels?.some((l) => l.id === label.id))
+        .map((label) => label.id),
+    );
+    const tasks = Object.fromEntries(
+      Object.values(restored.tasks).map((task) => {
+        const previous = before.tasks[task.id]?.labelIds ?? [];
+        const assigned = new Set([
+          ...(task.labelIds ?? []),
+          ...previous.filter((key) => removed.has(key)),
+        ]);
+        const ids = [
+          ...previous.filter((key) => assigned.has(key)),
+          ...[...assigned].filter((key) => !previous.includes(key)),
+        ];
+        return [
+          task.id,
+          previous.some((key) => removed.has(key)) ? withTaskLabels(task, ids) : task,
+        ];
+      }),
+    );
+    return { ...restored, tasks };
+  }
+  if (command.action === "task-labels") {
+    const task = after.tasks[command.id];
+    const previous = before.tasks[command.id];
+    if (!task || !previous) return after;
+    const labels = (previous.labelIds ?? []).filter((key) =>
+      after.labels?.some((label) => label.id === key),
+    );
+    return { ...after, tasks: { ...after.tasks, [task.id]: withTaskLabels(task, labels) } };
+  }
   if (command.action === "archive-naming") {
     const { archiveNaming: _naming, ...rest } = after;
     return before.archiveNaming ? { ...rest, archiveNaming: before.archiveNaming } : rest;
@@ -298,6 +497,11 @@ export function todoUndoGroup(
   if (command.action === "schedule") {
     const { schedule: _schedule, ...rest } = after;
     return before.schedule ? { ...rest, schedule: before.schedule } : rest;
+  }
+  if (command.action === "reorder-tasks") {
+    const key = command.status === "pending" ? "pendingOrder" : "doneOrder";
+    const { [key]: _order, ...rest } = after;
+    return before[key] ? { ...rest, [key]: before[key] } : rest;
   }
   const tasks = { ...after.tasks };
   const ids =
@@ -316,14 +520,49 @@ export function todoUndoGroup(
   return { ...after, tasks };
 }
 
+/** A reorder may be retried, but cannot replace an order changed by a different browser. */
+function validatedOrder(current: string[], command: Record<string, unknown>): string[] | undefined {
+  const { ids, expected } = command;
+  const currentIds = new Set(current);
+  if (
+    !idList(ids) ||
+    !idList(expected) ||
+    ids.length !== current.length ||
+    ids.some((key) => !currentIds.has(key))
+  )
+    throw new Error("The task list changed elsewhere. Try reordering again");
+  if (ids.every((key, index) => key === current[index])) return undefined;
+  if (expected.length !== current.length || expected.some((key, index) => key !== current[index]))
+    throw new Error("The task order changed elsewhere. Try reordering again");
+  return ids;
+}
+
+/** Retain the positions of temporarily absent items so restoring them can recover their order. */
+function updateSavedOrder(order: string[], saved: readonly string[] | undefined): string[] {
+  const visible = new Set(order);
+  const result = [...order];
+  for (const [index, key] of (saved ?? []).entries()) {
+    if (!visible.has(key)) result.splice(index, 0, key);
+  }
+  return result;
+}
+
 /** Applies a validated command to the latest host state. Repeated status and clear commands are safe. */
 export function applyTodoCommand(data: TodoData, command: unknown, at: string): TodoData {
   if (!record(command)) throw new Error("Invalid task command");
   if (command.action === "restore-group") return restoreGroup(data, command);
+  if (command.action === "reorder-groups") {
+    const order = validatedOrder(
+      orderedTodoGroups(data).map((group) => group.id),
+      command,
+    );
+    return order ? { ...data, groupOrder: updateSavedOrder(order, data.groupOrder) } : data;
+  }
   if (command.action === "create-group") {
     if (!id(command.id) || !text(command.name, 120)) throw new Error("Invalid group name or ID");
     if (data.groups[command.id]) return data;
     return {
+      ...data,
       groups: {
         ...data.groups,
         [command.id]: { id: command.id, name: command.name.trim(), createdAt: at, tasks: {} },
@@ -336,10 +575,55 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
   if (command.action === "rename-group" && text(command.name, 120))
     next = { ...group, name: command.name.trim() };
   else if (command.action === "remove-group") {
-    if (Object.keys(group.tasks).length) throw new Error("Only empty task groups can be removed");
+    if (command.expected !== undefined && canonical(group) !== canonical(command.expected))
+      throw new Error("This group changed elsewhere. Confirm deletion again");
+    if (command.expected === undefined && Object.keys(group.tasks).length)
+      throw new Error("Confirm deletion of this group and its tasks");
     const groups = { ...data.groups };
     delete groups[group.id];
-    return { groups };
+    return { ...data, groups };
+  } else if (command.action === "group-icon") {
+    if (command.icon !== null && !isNotebookIconValue(command.icon))
+      throw new Error("Invalid group icon");
+    const { icon: _icon, ...rest } = group;
+    next = command.icon === null ? rest : { ...rest, icon: command.icon };
+  } else if (command.action === "set-labels") {
+    if (!isLabelSet(command.labels) || !isLabelSet(command.expected))
+      throw new Error("Invalid label set or duplicate name and color");
+    const labels = command.labels.map(cleanLabel);
+    if (canonical(group.labels ?? []) === canonical(labels)) return data;
+    if (canonical(group.labels ?? []) !== canonical(command.expected))
+      throw new Error("The label set changed elsewhere. Try again");
+    next = withGroupLabels(group, labels);
+  } else if (command.action === "import-labels") {
+    const source = id(command.sourceGroupId) ? data.groups[command.sourceGroupId] : undefined;
+    if (
+      !source ||
+      source.id === group.id ||
+      !idList(command.ids) ||
+      command.ids.length !== (source.labels?.length ?? 0)
+    )
+      throw new Error("The source label set changed. Try importing again");
+    const labels = [...(group.labels ?? [])];
+    for (const [index, label] of (source.labels ?? []).entries()) {
+      if (labels.some((existing) => labelKey(existing) === labelKey(label))) continue;
+      const importedId = command.ids[index]!;
+      if (labels.some((existing) => existing.id === importedId))
+        throw new Error("Invalid imported label ID");
+      labels.push({ ...cleanLabel(label), id: importedId });
+    }
+    if (labels.length !== (group.labels?.length ?? 0)) next = withGroupLabels(group, labels);
+  } else if (command.action === "reorder-tasks") {
+    if (command.status !== "pending" && command.status !== "done")
+      throw new Error("Invalid task list");
+    const order = validatedOrder(
+      orderedTodoTasks(group, command.status).map((task) => task.id),
+      command,
+    );
+    if (order) {
+      const key = command.status === "pending" ? "pendingOrder" : "doneOrder";
+      next = { ...group, [key]: updateSavedOrder(order, group[key]) };
+    }
   } else if (command.action === "archive-naming") {
     if (!isArchiveNaming(command.naming)) throw new Error("Invalid archive naming");
     const { archiveNaming: _naming, ...rest } = group;
@@ -387,6 +671,8 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
       text(command.description, 20_000, false)
     ) {
       if (task) return data;
+      if (command.labelIds !== undefined && !validTaskLabels(group, command.labelIds))
+        throw new Error("Invalid task labels");
       updated = {
         id: command.id,
         title: command.title.trim(),
@@ -395,6 +681,7 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
         createdAt: at,
         history: [],
       };
+      if (command.labelIds !== undefined) updated = withTaskLabels(updated, command.labelIds);
     } else {
       if (!task) throw new Error("Task no longer exists");
       if (
@@ -403,6 +690,8 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
         text(command.description, 20_000, false)
       )
         updated = { ...task, title: command.title.trim(), description: command.description };
+      else if (command.action === "task-labels" && validTaskLabels(group, command.labelIds))
+        updated = withTaskLabels(task, command.labelIds);
       else if (command.action === "attention" && typeof command.attention === "boolean")
         updated = { ...task, attention: command.attention };
       else if (command.action === "working" && typeof command.working === "boolean") {
@@ -423,7 +712,7 @@ export function applyTodoCommand(data: TodoData, command: unknown, at: string): 
     }
     next = { ...group, tasks: { ...group.tasks, [updated.id]: updated } };
   }
-  return next === group ? data : { groups: { ...data.groups, [group.id]: next } };
+  return next === group ? data : { ...data, groups: { ...data.groups, [group.id]: next } };
 }
 
 function clearGroup(
@@ -544,7 +833,7 @@ export function clearScheduledTodo(data: TodoData, at: string): TodoData {
       changed = true;
     }
   }
-  return changed ? { groups } : data;
+  return changed ? { ...data, groups } : data;
 }
 
 export interface TodoArchiveBatch {

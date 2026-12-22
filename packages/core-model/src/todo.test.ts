@@ -5,6 +5,8 @@ import {
   nextScheduledTodoClear,
   EMPTY_TODO,
   isTodoData,
+  orderedTodoGroups,
+  orderedTodoTasks,
   todoArchiveBatches,
   todoStatus,
   todoUndoGroup,
@@ -28,6 +30,68 @@ const created = applyTodoCommand(
 );
 
 describe("personal task lifecycle", () => {
+  it("persists manual order, rejects stale reorders and restores temporarily absent groups", () => {
+    let data = applyTodoCommand(group, { action: "create-group", id, name: "Other" }, start);
+    data = applyTodoCommand(data, { action: "create-group", id: second, name: "Third" }, start);
+    data = applyTodoCommand(
+      data,
+      {
+        action: "reorder-groups",
+        expected: [groupId, id, second],
+        ids: [second, id, groupId],
+      },
+      start,
+    );
+    const removed = data.groups[id]!;
+    data = applyTodoCommand(data, { action: "remove-group", groupId: id }, start);
+    const command = {
+      action: "reorder-groups",
+      expected: [second, groupId],
+      ids: [groupId, second],
+    };
+    data = applyTodoCommand(data, command, start);
+    expect(applyTodoCommand(data, command, start)).toBe(data);
+    data = applyTodoCommand(
+      data,
+      { action: "restore-group", groupId: id, group: removed, expected: null },
+      start,
+    );
+    expect(orderedTodoGroups(data).map((item) => item.id)).toEqual([groupId, id, second]);
+    expect(() => applyTodoCommand(data, command, start)).toThrow(/changed elsewhere/);
+    data = applyTodoCommand(
+      data,
+      { action: "create-task", groupId, id, title: "First", description: "" },
+      start,
+    );
+    data = applyTodoCommand(
+      data,
+      { action: "create-task", groupId, id: second, title: "Second", description: "" },
+      start,
+    );
+    data = applyTodoCommand(
+      data,
+      {
+        action: "reorder-tasks",
+        groupId,
+        status: "pending",
+        expected: [id, second],
+        ids: [second, id],
+      },
+      start,
+    );
+    data = applyTodoCommand(data, { action: "status", groupId, id: second, status: "done" }, start);
+    data = applyTodoCommand(
+      data,
+      { action: "status", groupId, id: second, status: "pending" },
+      start,
+    );
+    expect(orderedTodoTasks(data.groups[groupId]!, "pending").map((task) => task.id)).toEqual([
+      second,
+      id,
+    ]);
+    expect(isTodoData(data)).toBe(true);
+  });
+
   it("archives selected tasks and preserves their original identity, attention, and history on reopening", () => {
     const flagged = applyTodoCommand(
       created,
@@ -224,5 +288,87 @@ describe("personal task lifecycle", () => {
     expect(todoStatus(before.groups[groupId]!.tasks[id]!)).toBe("done");
     const caughtUp = clearScheduledTodo(done, "2026-11-01T06:15:00.000Z");
     expect(todoStatus(caughtUp.groups[groupId]!.tasks[id]!)).toBe("archived");
+  });
+});
+
+describe("personal group labels and icons", () => {
+  it("unions label names and colors, preserves task assignments, and restores removed labels", () => {
+    const blue = { id: second, name: "Work", color: "#3478bb" };
+    const red = { id: groupId, name: "Work", color: "#dd4444" };
+    const sourceId = "00000000-0000-4000-8000-000000000004";
+    const importedId = "00000000-0000-4000-8000-000000000005";
+    let data = applyTodoCommand(
+      created,
+      { action: "set-labels", groupId, labels: [blue], expected: [] },
+      start,
+    );
+    data = applyTodoCommand(
+      data,
+      { action: "task-labels", groupId, id, labelIds: [blue.id] },
+      start,
+    );
+    data = applyTodoCommand(data, { action: "create-group", id: sourceId, name: "Other" }, start);
+    data = applyTodoCommand(
+      data,
+      { action: "set-labels", groupId: sourceId, labels: [blue, red], expected: [] },
+      start,
+    );
+    const importCommand = {
+      action: "import-labels",
+      groupId,
+      sourceGroupId: sourceId,
+      ids: [id, importedId],
+    } as const;
+    data = applyTodoCommand(data, importCommand, start);
+    expect(data.groups[groupId]!.labels).toEqual([blue, { ...red, id: importedId }]);
+    expect(data.groups[groupId]!.tasks[id]!.labelIds).toEqual([blue.id]);
+    expect(applyTodoCommand(data, importCommand, start)).toBe(data);
+    expect(() =>
+      applyTodoCommand(data, { action: "task-labels", groupId, id, labelIds: [red.id] }, start),
+    ).toThrow();
+    const before = data.groups[groupId]!;
+    const command = {
+      action: "set-labels",
+      groupId,
+      labels: [before.labels![1]!],
+      expected: before.labels!,
+    } as const;
+    data = applyTodoCommand(data, command, start);
+    expect(data.groups[groupId]!.tasks[id]!.labelIds).toBeUndefined();
+    const undo = todoUndoGroup(command, before, data.groups[groupId]);
+    data = applyTodoCommand(
+      data,
+      { action: "restore-group", groupId, group: undo, expected: data.groups[groupId] },
+      start,
+    );
+    expect(data.groups[groupId]!.tasks[id]!.labelIds).toEqual([blue.id]);
+    expect(isTodoData(data)).toBe(true);
+  });
+
+  it("validates icons and protects group deletion from changes since confirmation", () => {
+    const command = { action: "group-icon", groupId, icon: "briefcase" } as const;
+    const data = applyTodoCommand(created, command, start);
+    const before = data.groups[groupId]!;
+    expect(before.icon).toBe("briefcase");
+    expect(todoUndoGroup(command, created.groups[groupId], before)?.icon).toBeUndefined();
+    expect(() => applyTodoCommand(data, { ...command, icon: "invalid" }, start)).toThrow();
+    expect(() =>
+      applyTodoCommand(
+        data,
+        { action: "remove-group", groupId, expected: created.groups[groupId] },
+        start,
+      ),
+    ).toThrow(/changed elsewhere/);
+    const deletion = { action: "remove-group", groupId, expected: before } as const;
+    const deleted = applyTodoCommand(data, deletion, start);
+    expect(deleted.groups[groupId]).toBeUndefined();
+    const undo = todoUndoGroup(deletion, before, undefined);
+    expect(
+      applyTodoCommand(
+        deleted,
+        { action: "restore-group", groupId, group: undo, expected: null },
+        start,
+      ).groups[groupId],
+    ).toEqual(before);
   });
 });
