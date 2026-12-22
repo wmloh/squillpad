@@ -34,6 +34,7 @@ import {
   randomId,
   TagTokenText,
   TagTokenTextarea,
+  useEscapeLayer,
 } from "@squillpad/ui";
 import { errorMessage, requestJson } from "./host-api";
 import type { TodoWorkspaceStatus } from "./app-types";
@@ -44,8 +45,23 @@ import {
   type TodoGroupMenuTarget,
 } from "./TodoGroupMenu";
 import { NotebookIconGlyph } from "./notebook-icons";
+import {
+  ARCHIVE,
+  BACK,
+  CHECK,
+  FLAG,
+  GEAR,
+  GRIP,
+  NOTES,
+  PLUS,
+  SPARKLE,
+  UNARCHIVE,
+  todoIcon,
+} from "./todo-icons";
+import { TodoLabelToggles, TodoTaskMenu, type TodoTaskMenuTarget } from "./TodoTaskMenu";
 
 type Command = (command: TodoCommand) => Promise<boolean>;
+type OpenTaskMenu = (target: Omit<TodoTaskMenuTarget, "request">) => void;
 type Pane = "pending" | "done" | "archive";
 /** Group states on either side of one recorded command; undefined means the group is absent. */
 interface GroupHistoryEntry {
@@ -56,6 +72,11 @@ interface GroupHistoryEntry {
 type HistoryEntry =
   | GroupHistoryEntry
   | { readonly order: true; readonly undo: readonly string[]; readonly redo: readonly string[] };
+
+interface QueuedCommand {
+  readonly command: TodoCommand;
+  readonly settle: (saved: boolean) => void;
+}
 
 const HISTORY_LIMIT = 100;
 const sameGroup = (a: TodoGroup | undefined, b: TodoGroup | undefined) =>
@@ -70,26 +91,6 @@ const editsText = (target: EventTarget | null) =>
       (target instanceof HTMLInputElement &&
         !["checkbox", "radio", "button", "submit", "reset"].includes(target.type))) &&
       target.value !== ""));
-
-const icon = (path: string) => (
-  <svg className="todo-icon" viewBox="0 0 16 16" aria-hidden="true">
-    <path d={path} />
-  </svg>
-);
-const PLUS = "M8 3.5v9M3.5 8h9";
-const NOTES = "M3 4.5h10M3 8h10M3 11.5h6";
-const FLAG = "M4 14V2.5M4 3h7l-1.5 2.75L11 8.5H4";
-const CHECK = "M4 8.5l2.5 2.5L12 5.5";
-const SPARKLE =
-  "M8 1.75l1.5 4.25 4.25 1.5-4.25 1.5L8 13.25 6.5 9 2.25 7.5 6.5 6zM12.75 11v3M11.25 12.5h3";
-const ARCHIVE = "M2.5 3h11v3h-11zM3.5 6v6.5h9V6M6.5 8.5h3";
-const UNARCHIVE = "M2.5 3h11v3h-11zM3.5 6v6.5h9V6M8 11.5V8M6.5 9.25L8 7.75l1.5 1.5";
-const BACK = "M9.5 4L5.5 8l4 4";
-const GRIP = "M6 3h.1M10 3h.1M6 8h.1M10 8h.1M6 13h.1M10 13h.1";
-const GEAR =
-  "M8 5.75a2.25 2.25 0 100 4.5 2.25 2.25 0 000-4.5zM8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05";
-
-const dateTime = (at: string) => new Date(at).toLocaleString();
 
 /** Reorder by pointer capture and an insertion slot between rows, like the layers panel. */
 function useTodoReorder(
@@ -193,12 +194,21 @@ function useTodoReorder(
 
 type TodoReorder = ReturnType<typeof useTodoReorder>;
 
-function WorkingBorder() {
+/** Drifting light inside the card, and two comets chasing each other around its edge. */
+function WorkingMotion() {
   return (
-    <svg className="todo-working-border" aria-hidden="true">
-      <rect className="todo-working-trail" pathLength="100" />
-      <rect className="todo-working-highlight" pathLength="100" />
-    </svg>
+    <>
+      <span className="todo-working-aura" aria-hidden="true" />
+      <svg className="todo-working-border" aria-hidden="true">
+        {["lead", "chase"].map((comet) => (
+          <g key={comet} className={`todo-comet todo-comet--${comet}`}>
+            {["glow", "tail", "body", "head"].map((part) => (
+              <rect key={part} className={`todo-comet-${part}`} pathLength="100" />
+            ))}
+          </g>
+        ))}
+      </svg>
+    </>
   );
 }
 
@@ -225,7 +235,8 @@ export function TodoWorkspace({
   const [pane, setPane] = useState<Pane>("pending");
   const [newGroup, setNewGroup] = useState("");
   const [groupMenu, setGroupMenu] = useState<TodoGroupMenuTarget>();
-  const groupMenuRequest = useRef(0);
+  const [taskMenu, setTaskMenu] = useState<TodoTaskMenuTarget>();
+  const menuRequest = useRef(0);
   const newGroupId = useRef<string>(undefined);
   const active = useRef(false);
   const mutating = useRef(false);
@@ -327,6 +338,22 @@ export function TodoWorkspace({
     return true;
   };
 
+  /** Commands from surfaces that stay usable during a save, sent in order once it finishes. */
+  const [queue, setQueue] = useState<readonly QueuedCommand[]>([]);
+  const draining = useRef(false);
+  const enqueue: Command = (command) =>
+    new Promise((settle) => setQueue((current) => [...current, { command, settle }]));
+  useEffect(() => {
+    const next = queue[0];
+    if (!next || draining.current || !username || disabled || saving || !data) return;
+    draining.current = true;
+    void run(next.command).then((saved) => {
+      draining.current = false;
+      setQueue((current) => current.slice(1));
+      next.settle(saved);
+    });
+  });
+
   const step = async (direction: "undo" | "redo") => {
     const stacks = history.current;
     const entry = stacks[direction].at(-1);
@@ -400,7 +427,7 @@ export function TodoWorkspace({
     if (unavailable) return;
     const rect = trigger.getBoundingClientRect();
     setGroupMenu({
-      request: ++groupMenuRequest.current,
+      request: ++menuRequest.current,
       group: item,
       trigger,
       view,
@@ -486,7 +513,7 @@ export function TodoWorkspace({
                   }}
                 >
                   <span className="todo-group-grip" aria-hidden="true">
-                    {icon(GRIP)}
+                    {todoIcon(GRIP)}
                   </span>
                   {todoGroupIcon(item.icon) && (
                     <NotebookIconGlyph
@@ -520,7 +547,7 @@ export function TodoWorkspace({
                 aria-label="Add group"
                 title="Add group"
               >
-                {icon(PLUS)}
+                {todoIcon(PLUS)}
               </button>
             </form>
           </aside>
@@ -532,7 +559,9 @@ export function TodoWorkspace({
               setPane={setPane}
               disabled={unavailable}
               run={run}
+              enqueue={enqueue}
               openLabels={(trigger) => openGroupMenu(group, trigger, "labels")}
+              openTaskMenu={(target) => setTaskMenu({ ...target, request: ++menuRequest.current })}
             />
           ) : (
             <div className="todo-empty">
@@ -549,6 +578,16 @@ export function TodoWorkspace({
               onClose={() => setGroupMenu(undefined)}
             />
           )}
+          {taskMenu && (
+            <TodoTaskMenu
+              key={taskMenu.request}
+              target={taskMenu}
+              group={groups.find((item) => item.id === taskMenu.groupId)}
+              queued={queue.map((item) => item.command)}
+              run={enqueue}
+              onClose={() => setTaskMenu(undefined)}
+            />
+          )}
         </div>
       )}
     </section>
@@ -561,14 +600,18 @@ function TodoGroupView({
   setPane,
   disabled,
   run,
+  enqueue,
   openLabels,
+  openTaskMenu,
 }: {
   readonly group: TodoGroup;
   readonly pane: Pane;
   readonly setPane: (pane: Pane) => void;
   readonly disabled: boolean;
   readonly run: Command;
+  readonly enqueue: Command;
   readonly openLabels: (trigger: HTMLElement) => void;
+  readonly openTaskMenu: OpenTaskMenu;
 }) {
   const pending = orderedTodoTasks(group, "pending");
   const done = orderedTodoTasks(group, "done");
@@ -647,7 +690,7 @@ function TodoGroupView({
           onClick={(event) => openLabels(event.currentTarget)}
           aria-haspopup="true"
         >
-          {icon("M2.5 7.5v-5h5l6 6-5 5zM5.5 5.5h.1")}
+          {todoIcon("M2.5 7.5v-5h5l6 6-5 5zM5.5 5.5h.1")}
           <span>Manage labels</span>
         </button>
         <details
@@ -672,7 +715,7 @@ function TodoGroupView({
               prepareAnimatedMenuFromSummary(event.currentTarget, event);
             }}
           >
-            {icon(GEAR)}
+            {todoIcon(GEAR)}
             <span>Group settings</span>
           </summary>
           <div
@@ -711,8 +754,7 @@ function TodoGroupView({
                 Pending <span className="todo-count todo-badge">{pending.length}</span>
               </h3>
             </div>
-            <TaskForm
-              key="new"
+            <TaskComposer
               disabled={disabled}
               labels={group.labels ?? []}
               submitLabel="Add task"
@@ -739,6 +781,8 @@ function TodoGroupView({
                   labels={group.labels ?? []}
                   disabled={disabled}
                   run={run}
+                  enqueue={enqueue}
+                  openMenu={openTaskMenu}
                   reorder={pendingReorder}
                 />
               ))}
@@ -771,7 +815,7 @@ function TodoGroupView({
                   title="Back to Done"
                   onClick={() => setPane("done")}
                 >
-                  {icon(BACK)}
+                  {todoIcon(BACK)}
                 </button>
               ) : (
                 <button
@@ -780,7 +824,7 @@ function TodoGroupView({
                   title={`View archive (${archived.length} ${archived.length === 1 ? "task" : "tasks"})`}
                   onClick={() => setPane("archive")}
                 >
-                  {icon(ARCHIVE)}
+                  {todoIcon(ARCHIVE)}
                   {archived.length > 0 && (
                     <span className="todo-icon-count" aria-hidden="true">
                       {archived.length}
@@ -821,7 +865,7 @@ function TodoGroupView({
                           void run({ action: "unarchive", groupId: group.id, ids: batch.allIds })
                         }
                       >
-                        {icon(UNARCHIVE)}
+                        {todoIcon(UNARCHIVE)}
                         <span>Unarchive</span>
                       </button>
                       <span className="todo-muted">
@@ -843,6 +887,8 @@ function TodoGroupView({
                         labels={group.labels ?? []}
                         disabled={disabled}
                         run={run}
+                        enqueue={enqueue}
+                        openMenu={openTaskMenu}
                       />
                     ))}
                   </section>
@@ -861,7 +907,7 @@ function TodoGroupView({
                     disabled={disabled || !done.length}
                     onClick={() => void clear(done.map((task) => task.id))}
                   >
-                    {icon(ARCHIVE)}
+                    {todoIcon(ARCHIVE)}
                     <span>Archive all done</span>
                   </button>
                   <button
@@ -869,7 +915,7 @@ function TodoGroupView({
                     disabled={disabled || !selectedDone.length}
                     onClick={() => void clear(selectedDone.map((task) => task.id))}
                   >
-                    {icon(ARCHIVE)}
+                    {todoIcon(ARCHIVE)}
                     <span>Archive selected ({selectedDone.length})</span>
                   </button>
                   {group.schedule && (
@@ -887,6 +933,8 @@ function TodoGroupView({
                       labels={group.labels ?? []}
                       disabled={disabled}
                       run={run}
+                      enqueue={enqueue}
+                      openMenu={openTaskMenu}
                       selected={selected.has(task.id)}
                       reorder={doneReorder}
                       toggleSelection={() => toggleSelection(task.id)}
@@ -903,15 +951,12 @@ function TodoGroupView({
   );
 }
 
-function TaskForm({
-  task,
+function TaskComposer({
   labels = [],
   disabled,
   submitLabel,
   onSubmit,
-  onCancel,
 }: {
-  readonly task?: TodoTask;
   readonly labels?: readonly TodoLabel[];
   readonly disabled: boolean;
   readonly submitLabel: string;
@@ -920,11 +965,10 @@ function TaskForm({
     description: string,
     labelIds: readonly string[],
   ) => Promise<boolean>;
-  readonly onCancel?: () => void;
 }) {
-  const [title, setTitle] = useState(task?.title ?? "");
-  const [description, setDescription] = useState(task?.description ?? "");
-  const [showDescription, setShowDescription] = useState(!!task?.description);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [showDescription, setShowDescription] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
   const [labelIds, setLabelIds] = useState<readonly string[]>([]);
   const titleInput = useRef<HTMLInputElement>(null);
@@ -948,27 +992,22 @@ function TaskForm({
       ))
     )
       return;
-    if (!task) {
-      focusAfterSubmit.current = true;
-      setTitle("");
-      setDescription("");
-      setShowDescription(false);
-      setLabelIds([]);
-      setShowLabels(false);
-    }
+    focusAfterSubmit.current = true;
+    setTitle("");
+    setDescription("");
+    setShowDescription(false);
+    setLabelIds([]);
+    setShowLabels(false);
   };
   return (
-    <form
-      className={`todo-task-form${task ? "" : " todo-composer"}`}
-      onSubmit={(event) => void submit(event)}
-    >
+    <form className="todo-task-form todo-composer" onSubmit={(event) => void submit(event)}>
       <div className="todo-form-line">
-        {!task && <span className="todo-composer-mark">{icon(PLUS)}</span>}
+        <span className="todo-composer-mark">{todoIcon(PLUS)}</span>
         <input
           ref={titleInput}
           className="todo-title-input"
-          aria-label={task ? "Edit task title" : "New task title"}
-          placeholder={task ? "Task title" : "Add a task…"}
+          aria-label="New task title"
+          placeholder="Add a task…"
           maxLength={500}
           required
           value={title}
@@ -981,10 +1020,10 @@ function TaskForm({
           aria-expanded={showDescription}
           onClick={() => setShowDescription(!showDescription)}
         >
-          {icon(NOTES)}
+          {todoIcon(NOTES)}
           <span>Description</span>
         </button>
-        {!task && labels.length > 0 && (
+        {labels.length > 0 && (
           <button
             type="button"
             className="todo-button todo-button--quiet"
@@ -1000,22 +1039,14 @@ function TaskForm({
           type="submit"
           disabled={disabled || !title.trim()}
         >
-          {!task && icon(PLUS)}
+          {todoIcon(PLUS)}
           <span>{submitLabel}</span>
         </button>
-        {onCancel && (
-          <button className="todo-button" type="button" onClick={onCancel}>
-            Cancel
-          </button>
-        )}
       </div>
       {showLabels && labels.length > 0 && (
-        <LabelChoices
-          labels={labels}
-          selected={labelIds}
-          disabled={disabled}
-          onChange={setLabelIds}
-        />
+        <div className="todo-composer-labels" role="group" aria-label="Task labels">
+          <TodoLabelToggles labels={labels} selected={labelIds} onChange={setLabelIds} />
+        </div>
       )}
       {showDescription && (
         <TagTokenTextarea
@@ -1034,47 +1065,14 @@ function TaskForm({
   );
 }
 
-function LabelChoices({
-  labels,
-  selected,
-  disabled,
-  onChange,
-}: {
-  readonly labels: readonly TodoLabel[];
-  readonly selected: readonly string[];
-  readonly disabled: boolean;
-  readonly onChange: (ids: readonly string[]) => void;
-}) {
-  return (
-    <div className="todo-label-choices" role="group" aria-label="Task labels">
-      {labels.map((label) => (
-        <label key={label.id}>
-          <input
-            type="checkbox"
-            aria-label={`${label.name} ${label.color}`}
-            disabled={disabled}
-            checked={selected.includes(label.id)}
-            onChange={(event) =>
-              onChange(
-                event.target.checked
-                  ? [...selected, label.id]
-                  : selected.filter((id) => id !== label.id),
-              )
-            }
-          />
-          <TodoLabelChip label={label} />
-        </label>
-      ))}
-    </div>
-  );
-}
-
 function TaskRow({
   task,
   groupId,
   labels,
   disabled,
   run,
+  enqueue,
+  openMenu,
   selected,
   toggleSelection,
   reorder,
@@ -1084,23 +1082,62 @@ function TaskRow({
   readonly labels: readonly TodoLabel[];
   readonly disabled: boolean;
   readonly run: Command;
+  readonly enqueue: Command;
+  readonly openMenu: OpenTaskMenu;
   readonly selected?: boolean;
   readonly toggleSelection?: () => void;
   readonly reorder?: TodoReorder;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [history, setHistory] = useState(false);
-  const [showLabels, setShowLabels] = useState(false);
+  const row = useRef<HTMLElement>(null);
+  const [editing, setEditing] = useState<EditField>();
   const taskLabels = labels.filter((label) => task.labelIds?.includes(label.id));
   const status = todoStatus(task);
+  const showMenu = (point?: { x: number; y: number }) => {
+    const trigger = row.current;
+    if (!trigger) return;
+    const active = document.activeElement;
+    openMenu({
+      groupId,
+      task,
+      trigger,
+      x: point?.x ?? 48,
+      y: point?.y ?? 40,
+      focus: active instanceof HTMLElement && trigger.contains(active) ? active : trigger,
+      onEdit: () => setEditing("title"),
+    });
+  };
   return (
     <article
+      ref={row}
+      tabIndex={-1}
+      onDoubleClick={(event) => {
+        const target = event.target as Element;
+        if (disabled || editing || target.closest("button, a, input, textarea")) return;
+        setEditing(target.closest(".todo-task-copy p") ? "description" : "title");
+      }}
+      onContextMenu={(event) => {
+        // Text fields keep the browser's own menu.
+        if ((event.target as Element).closest("input:not([type=checkbox]), textarea")) return;
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        showMenu(
+          event.clientX || event.clientY
+            ? { x: event.clientX - rect.left, y: event.clientY - rect.top }
+            : undefined,
+        );
+      }}
+      onKeyDown={(event) => {
+        if (editing || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")))
+          return;
+        event.preventDefault();
+        showMenu();
+      }}
       {...reorder?.row(task.id)}
       className={`todo-task todo-task--${status}${task.attention ? " needs-attention" : ""}${
         task.working && status === "pending" ? " is-working" : ""
       }${selected ? " is-selected" : ""}`}
     >
-      {task.working && status === "pending" && <WorkingBorder />}
+      {task.working && status === "pending" && <WorkingMotion />}
       <div className="todo-task-line">
         {reorder && (
           <button
@@ -1111,7 +1148,7 @@ function TaskRow({
             disabled={!reorder.available}
             {...reorder.handle(task.id)}
           >
-            {icon(GRIP)}
+            {todoIcon(GRIP)}
           </button>
         )}
         {toggleSelection && (
@@ -1137,31 +1174,39 @@ function TaskRow({
             })
           }
         >
-          <span className="todo-check">{status !== "pending" && icon(CHECK)}</span>
+          <span className="todo-check">{status !== "pending" && todoIcon(CHECK)}</span>
         </button>
-        <div className="todo-task-copy">
-          <div className="todo-task-title">
+        {editing ? (
+          <TaskEditor
+            task={task}
+            field={editing}
+            save={(title, description) =>
+              enqueue({ action: "edit-task", groupId, id: task.id, title, description })
+            }
+            close={(refocus) => {
+              setEditing(undefined);
+              if (refocus) row.current?.focus({ preventScroll: true });
+            }}
+          />
+        ) : (
+          <div
+            className="todo-task-copy"
+            title="Double-click to edit. Right-click for labels and history."
+          >
             <h4>{task.title}</h4>
+            {task.description && (
+              <p>
+                <TagTokenText text={task.description} />
+              </p>
+            )}
+          </div>
+        )}
+        {taskLabels.length > 0 && (
+          <div className="todo-task-labels">
             {taskLabels.map((label) => (
               <TodoLabelChip key={label.id} label={label} />
             ))}
           </div>
-          {task.description && (
-            <p>
-              <TagTokenText text={task.description} />
-            </p>
-          )}
-        </div>
-        {labels.length > 0 && (
-          <button
-            className="todo-button todo-button--quiet"
-            aria-label={`Labels: ${task.title}`}
-            aria-expanded={showLabels}
-            disabled={disabled}
-            onClick={() => setShowLabels(!showLabels)}
-          >
-            Labels
-          </button>
         )}
         {status === "pending" && (
           <button
@@ -1174,7 +1219,7 @@ function TaskRow({
               void run({ action: "working", groupId, id: task.id, working: !task.working })
             }
           >
-            {icon(SPARKLE)}
+            {todoIcon(SPARKLE)}
           </button>
         )}
         <button
@@ -1187,73 +1232,123 @@ function TaskRow({
             void run({ action: "attention", groupId, id: task.id, attention: !task.attention })
           }
         >
-          {icon(FLAG)}
-        </button>
-        <button
-          className="todo-button todo-button--quiet"
-          disabled={disabled}
-          onClick={() => setEditing(!editing)}
-          aria-expanded={editing}
-        >
-          Edit
-        </button>
-        <button
-          className="todo-button todo-button--quiet"
-          onClick={() => setHistory(!history)}
-          aria-expanded={history}
-        >
-          History
+          {todoIcon(FLAG)}
         </button>
       </div>
-      {showLabels && labels.length > 0 && (
-        <LabelChoices
-          labels={labels}
-          selected={task.labelIds ?? []}
-          disabled={disabled}
-          onChange={(labelIds) =>
-            void run({ action: "task-labels", groupId, id: task.id, labelIds })
-          }
-        />
-      )}
-      {editing && (
-        <TaskForm
-          task={task}
-          disabled={disabled}
-          submitLabel="Save"
-          onCancel={() => setEditing(false)}
-          onSubmit={async (title, description) => {
-            const saved = await run({
-              action: "edit-task",
-              groupId,
-              id: task.id,
-              title,
-              description,
-            });
-            if (saved) setEditing(false);
-            return saved;
-          }}
-        />
-      )}
-      {history && (
-        <ol className="todo-history">
-          <li>Created {dateTime(task.createdAt)}</li>
-          {task.history.map((event, index) => (
-            <li key={index}>
-              {event.kind === "done"
-                ? "Marked done"
-                : event.kind === "cleared"
-                  ? event.reason === "scheduled"
-                    ? "Archived automatically"
-                    : "Archived manually"
-                  : event.kind === "unarchived"
-                    ? "Unarchived"
-                    : "Reopened"}{" "}
-              {dateTime(event.at)}
-            </li>
-          ))}
-        </ol>
-      )}
     </article>
+  );
+}
+
+type EditField = "title" | "description";
+
+/**
+ * Edits a task in place. Enter in the title, Ctrl+Enter in the description, or leaving the
+ * fields saves; Escape cancels. A failed save keeps the text open for another try.
+ */
+function TaskEditor({
+  task,
+  field,
+  save,
+  close,
+}: {
+  readonly task: TodoTask;
+  readonly field: EditField;
+  readonly save: (title: string, description: string) => Promise<boolean>;
+  readonly close: (refocus: boolean) => void;
+}) {
+  const [title, setTitle] = useState(task.title);
+  const [description, setDescription] = useState(task.description);
+  const [committing, setCommitting] = useState(false);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const input = editor.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      field === "title" ? "input" : "textarea",
+    );
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }, [field]);
+  useEscapeLayer(!committing, { element: () => editor.current, onEscape: () => close(true) });
+  const commit = async (refocus: boolean) => {
+    if (committing) return;
+    // A cleared title falls back to the saved one, so description edits are not lost.
+    const nextTitle = title.trim() || task.title;
+    if (nextTitle === task.title && description === task.description) {
+      close(refocus);
+      return;
+    }
+    setCommitting(true);
+    if (await save(nextTitle, description)) close(refocus);
+    else setCommitting(false);
+  };
+  const leave = useRef<() => void>(undefined);
+  useEffect(() => {
+    leave.current = () => void commit(false);
+  });
+  useEffect(() => {
+    let pressedInside = true;
+    let tabbing = false;
+    const inside = (event: Event) =>
+      event.target instanceof Node && !!editor.current?.contains(event.target);
+    const onPointerDown = (event: Event) => {
+      tabbing = false;
+      pressedInside = inside(event);
+    };
+    // Bubbling to the document runs after the clicked control's own action, so saving here
+    // cannot disable that control first. A text selection dragged out of a field is not a leave.
+    const onClick = (event: Event) => {
+      if (!pressedInside && !inside(event)) leave.current?.();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      tabbing = event.key === "Tab";
+    };
+    const onFocusIn = (event: Event) => {
+      if (tabbing && !inside(event)) leave.current?.();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("focusin", onFocusIn);
+    };
+  }, []);
+  return (
+    <div className="todo-task-copy todo-task-editor" ref={editor} aria-busy={committing}>
+      <input
+        className="todo-task-editor-title"
+        aria-label="Edit task title"
+        placeholder={task.title}
+        maxLength={500}
+        value={title}
+        readOnly={committing}
+        onChange={(event) => setTitle(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          void commit(true);
+        }}
+      />
+      <TagTokenTextarea
+        className="todo-task-editor-description"
+        aria-label="Task description"
+        placeholder="Add a description (optional)"
+        rows={2}
+        maxLength={20000}
+        value={description}
+        readOnly={committing}
+        onValueChange={setDescription}
+        requirePageKey
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+          event.preventDefault();
+          void commit(true);
+        }}
+      />
+      <span className="todo-task-editor-hint">Click outside to save · Esc to cancel</span>
+    </div>
   );
 }
 

@@ -62,12 +62,23 @@ test("reorders groups and tasks, persists the order and animates the working bor
   await page.getByRole("button", { name: "Working on: Second task" }).click();
   const border = page.locator(".todo-working-border");
   await expect(border).toBeVisible();
-  await expect(border).toHaveCSS("animation-name", "todo-border-travel");
+  const comet = border.locator("rect").first();
+  await expect(comet).toHaveCSS("animation-name", "todo-comet-travel");
+  // Between the ends of its range: an offset the browser cannot interpolate only ever jumps.
+  await expect
+    .poll(() =>
+      comet.evaluate((rect) => {
+        const offset = parseFloat(getComputedStyle(rect).strokeDashoffset);
+        return offset < 10 && offset > -80;
+      }),
+    )
+    .toBe(true);
   await page.screenshot({ path: testInfo.outputPath("reordered-light.png") });
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.screenshot({ path: testInfo.outputPath("reordered-dark.png") });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(border).toHaveCSS("animation-name", "none");
+  await expect(comet).toHaveCSS("animation-name", "none");
+  await expect(border).toBeVisible();
   for (const title of ["Second task", "First task"]) {
     await page.getByRole("button", { name: `Mark done: ${title}` }).click();
     await expect(saved).toBeVisible();
@@ -148,8 +159,16 @@ test("personal To-Do switches panes, archives, reopens and persists task history
   await page.getByRole("checkbox", { name: "Select Review draft to archive" }).check();
   await page.getByRole("button", { name: "Archive selected (1)" }).click();
   await page.getByRole("button", { name: "View archive (1)" }).click();
-  await page.getByRole("button", { name: "History" }).click();
-  await expect(page.getByText(/Archived manually/)).toBeVisible();
+  const taskMenu = page.locator(".todo-task-menu");
+  await page.getByRole("heading", { name: "Review draft" }).click({ button: "right" });
+  await taskMenu.getByRole("menuitem", { name: "History" }).click();
+  await expect(taskMenu.getByRole("listitem")).toHaveText([
+    /^Archived manually/,
+    /^Marked done/,
+    /^Created/,
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(taskMenu).toHaveCount(0);
   await expect(page.getByRole("region", { name: /^Archive batch / })).toHaveCount(1);
   await page.getByRole("button", { name: /^Unarchive / }).click();
   await expect(page.getByText("No archived tasks yet.")).toBeVisible();
@@ -165,8 +184,9 @@ test("personal To-Do switches panes, archives, reopens and persists task history
     "aria-pressed",
     "true",
   );
-  await page.getByRole("button", { name: "History" }).click();
-  await expect(page.getByText(/Reopened/)).toBeVisible();
+  await page.getByRole("heading", { name: "Review draft" }).click({ button: "right" });
+  await taskMenu.getByRole("menuitem", { name: "History" }).click();
+  await expect(taskMenu.getByText("Reopened")).toBeVisible();
   const settings = await page.request.get(`${base}/api/profile/settings`);
   expect(settings.ok()).toBe(true);
   expect((await settings.json()).settings).not.toHaveProperty("todo");
@@ -436,21 +456,38 @@ test("manages group icons, label sets, assignments, union imports and deletion",
   await projects.click();
   await page.getByRole("textbox", { name: "New task title" }).fill("Prepare report");
   await page.getByRole("button", { name: "Labels", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Work #3478bb" }).check();
+  await page.getByRole("button", { name: "Work #3478bb" }).click();
   await page.getByRole("button", { name: "Add task" }).click();
   await expect(saved).toBeVisible();
   const row = page.locator(".todo-task--pending");
   const bounds = await row.boundingBox();
   expect(bounds!.height).toBeGreaterThanOrEqual(46);
   expect(bounds!.height).toBeLessThanOrEqual(49);
-  await row.getByRole("button", { name: "Labels: Prepare report" }).click();
-  await expect(row.getByRole("checkbox", { name: "Work #3478bb" })).toBeChecked();
-  const red = row.getByRole("checkbox", { name: "Work #dd4444" });
+  const taskMenu = page.locator(".todo-task-menu");
+  const openTask = async () => {
+    await row.getByRole("heading").click({ button: "right" });
+    await expect(taskMenu).toHaveAttribute("data-context-menu-phase", "open");
+  };
+  await openTask();
+  const blue = taskMenu.getByRole("menuitemcheckbox", { name: "Work #3478bb" });
+  const red = taskMenu.getByRole("menuitemcheckbox", { name: "Work #dd4444" });
+  await expect(blue).toBeChecked();
+  // Quick choices queue behind the running save instead of being dropped.
+  await blue.click();
   await red.click();
+  await blue.click();
   await expect(red).toBeChecked();
+  await expect(blue).toBeChecked();
+  await expect(row.locator(".todo-label-chip")).toHaveCount(2);
   await expect(saved).toBeVisible();
-  await row.getByRole("button", { name: "Labels: Prepare report" }).click();
-  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath("task-menu-light.png") });
+  await page.keyboard.press("Escape");
+  await expect(taskMenu).toHaveCount(0);
+  await expect(row).toBeFocused();
+  const labelsBox = (await row.locator(".todo-task-labels").boundingBox())!;
+  const working = (await row.getByRole("button", { name: /^Working on/ }).boundingBox())!;
+  expect(working.x - (labelsBox.x + labelsBox.width)).toBeGreaterThanOrEqual(0);
+  expect(working.x - (labelsBox.x + labelsBox.width)).toBeLessThan(16);
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.getByRole("button", { name: "Manage labels" }).click();
   await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
@@ -459,13 +496,13 @@ test("manages group icons, label sets, assignments, union imports and deletion",
   await menu.getByRole("button", { name: "Edit label Work #3478bb" }).click();
   await menu.getByLabel("Label name").fill("Review");
   await menu.getByRole("button", { name: "Save label" }).click();
-  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveText(["Review", "Work"]);
+  await expect(row.locator(".todo-label-chip")).toHaveText(["Review", "Work"]);
   await menu.getByRole("button", { name: "Remove label Work #dd4444" }).click();
-  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveText(["Review"]);
+  await expect(row.locator(".todo-label-chip")).toHaveText(["Review"]);
   await page.getByRole("heading", { name: "To-Do", exact: true }).click();
   await expect(menu).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveText(["Review", "Work"]);
+  await expect(row.locator(".todo-label-chip")).toHaveText(["Review", "Work"]);
   await row.getByRole("button", { name: "Mark done: Prepare report" }).click();
   await page.getByRole("button", { name: "Show done (1)" }).click();
   await expect(page.locator(".todo-task--done .todo-label-chip")).toHaveText(["Review", "Work"]);
@@ -473,7 +510,7 @@ test("manages group icons, label sets, assignments, union imports and deletion",
   await page.getByRole("button", { name: "Show pending (1)" }).click();
   await page.reload();
   await projects.click();
-  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveCount(2);
+  await expect(row.locator(".todo-label-chip")).toHaveCount(2);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await projects.press("Shift+F10");
   await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
@@ -485,7 +522,94 @@ test("manages group icons, label sets, assignments, union imports and deletion",
   await expect(saved).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(projects).toBeVisible();
-  await expect(row.locator(".todo-task-title .todo-label-chip")).toHaveCount(2);
-  await row.getByRole("button", { name: "History" }).click();
-  await expect(row.getByText(/Reopened/)).toBeVisible();
+  await expect(row.locator(".todo-label-chip")).toHaveCount(2);
+  await openTask();
+  await taskMenu.getByRole("menuitem", { name: "History" }).click();
+  await expect(taskMenu.getByText("Reopened")).toBeVisible();
+});
+
+test("edits tasks in place and adds a label from the task menu at UWQHD", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  const base = "http://127.0.0.1:4274";
+  const token = "e".repeat(43);
+  const response = await page.request.post(`${base}/api/auth/register`, {
+    headers: { authorization: `Bearer ${token}` },
+    data: { username: "todo-inline", password: "test-password" },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto(`${base}/#access_token=${token}`);
+  await openNavigation(page);
+  await page.getByRole("button", { name: "To-Do", exact: true }).click();
+  const dark = page.getByRole("button", { name: "Switch to dark mode" });
+  if (await dark.isVisible()) await dark.click();
+  const saved = page.getByRole("button", { name: "Save status: Saved" });
+  await page.getByRole("textbox", { name: "New group name" }).fill("Inline");
+  await page.getByRole("button", { name: "Add group" }).click();
+  await page.getByRole("textbox", { name: "New task title" }).fill("Draft");
+  await page.getByRole("button", { name: "Add task" }).click();
+  await expect(saved).toBeVisible();
+  const row = page.locator(".todo-task");
+  const heading = row.getByRole("heading");
+  const title = row.getByRole("textbox", { name: "Edit task title" });
+  const description = row.getByRole("textbox", { name: "Task description" });
+
+  await heading.dblclick();
+  await expect(title).toBeFocused();
+  await expect(description).toBeVisible();
+  await title.fill("Discarded");
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveCount(0);
+  await expect(heading).toHaveText("Draft");
+
+  await heading.dblclick();
+  await title.fill("Outline");
+  await description.fill("Three sections");
+  await page.screenshot({ path: testInfo.outputPath("editing-dark.png") });
+  await title.press("Enter");
+  await expect(heading).toHaveText("Outline");
+  await expect(row.getByText("Three sections")).toBeVisible();
+  await expect(row).toBeFocused();
+
+  // Leaving through another control applies both the control and the edit.
+  await row.getByText("Three sections").dblclick();
+  await expect(description).toBeFocused();
+  await description.fill("Four sections");
+  await row.getByRole("button", { name: /^Working on/ }).click();
+  await expect(row).toHaveClass(/is-working/);
+  await expect(row.getByText("Four sections")).toBeVisible();
+
+  await page.route(
+    `${base}/api/profile/todo`,
+    (route) => route.fulfill({ status: 500, json: { error: "Injected edit failure" } }),
+    { times: 1 },
+  );
+  await heading.dblclick();
+  await title.fill("Kept after failure");
+  await title.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("Injected edit failure");
+  await expect(title).toHaveValue("Kept after failure");
+  await title.press("Enter");
+  await expect(heading).toHaveText("Kept after failure");
+  await expect(saved).toBeVisible();
+
+  const menu = page.locator(".todo-task-menu");
+  await row.press("Shift+F10");
+  await expect(menu).toHaveAttribute("data-context-menu-phase", "open");
+  await expect(menu.getByRole("menuitem", { name: "New label" })).toBeFocused();
+  await menu.getByRole("menuitem", { name: "New label" }).click();
+  await menu.getByRole("textbox", { name: "New label name" }).fill("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(menu.getByRole("menuitemcheckbox", { name: /^Urgent/ })).toBeChecked();
+  await expect(menu.getByRole("button", { name: /remove|delete/i })).toHaveCount(0);
+  await expect(row.locator(".todo-label-chip")).toHaveText(["Urgent"]);
+  await page.screenshot({ path: testInfo.outputPath("task-menu-dark.png") });
+  await menu.getByRole("menuitem", { name: "History" }).click();
+  await expect(menu.getByText("Created")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("history-dark.png") });
+  await menu.getByRole("button", { name: "Back to task actions" }).click();
+  await menu.getByRole("menuitem", { name: "Edit task" }).click();
+  await expect(title).toBeFocused();
+  await expect(menu).toHaveCount(0);
 });

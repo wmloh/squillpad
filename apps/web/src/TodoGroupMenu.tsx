@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type FormEvent,
-} from "react";
+import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import {
   isBuiltInNotebookIcon,
   type NotebookIcon,
@@ -14,16 +6,14 @@ import {
   type TodoGroup,
   type TodoLabel,
 } from "@squillpad/core-model";
-import { randomId, useEscapeLayer, useMotionSettle } from "@squillpad/ui";
+import { randomId } from "@squillpad/ui";
 import { NotebookIconPicker } from "./notebook-icons";
+import { useTodoMenu, type TodoMenuAnchor } from "./useTodoMenu";
 
 type MenuView = "actions" | "rename" | "icon" | "labels" | "import" | "delete";
-export interface TodoGroupMenuTarget {
+export interface TodoGroupMenuTarget extends TodoMenuAnchor {
   readonly request: number;
   readonly group: TodoGroup;
-  readonly trigger: HTMLElement;
-  readonly x: number;
-  readonly y: number;
   readonly view: MenuView;
 }
 
@@ -61,74 +51,8 @@ export function TodoGroupMenu({
 }) {
   const group = groups.find((item) => item.id === target.group.id) ?? target.group;
   const [view, setView] = useState(target.view);
-  const [phase, setPhase] = useState<"opening" | "open" | "closing">("opening");
   const [name, setName] = useState(group.name);
-  const [style, setStyle] = useState<CSSProperties>({ left: 0, top: 0, visibility: "hidden" });
-  const menu = useRef<HTMLDivElement>(null);
-  const capture = useMotionSettle(menu, phase, (settled) => {
-    if (settled === "opening") setPhase("open");
-    else onClose();
-  });
-  const close = useCallback(() => {
-    if (phase === "closing") return;
-    capture();
-    setPhase("closing");
-  }, [capture, phase]);
-  const restoreFocus = () => {
-    if (!menu.current) return;
-    if (target.trigger.isConnected) target.trigger.focus({ preventScroll: true });
-    close();
-  };
-  useEscapeLayer(phase !== "closing", { element: () => menu.current, onEscape: restoreFocus });
-  useLayoutEffect(() => {
-    const element = menu.current;
-    if (!element) return;
-    const position = () => {
-      if (!target.trigger.isConnected) return;
-      const rect = target.trigger.getBoundingClientRect();
-      const x = rect.left + target.x;
-      const y = rect.top + target.y;
-      const left = Math.max(8, Math.min(x, window.innerWidth - element.offsetWidth - 8));
-      const top = Math.max(8, Math.min(y, window.innerHeight - element.offsetHeight - 8));
-      setStyle({
-        left,
-        top,
-        "--context-menu-origin-x": `${x - left}px`,
-        "--context-menu-origin-y": `${y - top}px`,
-      } as CSSProperties);
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(element);
-    observer.observe(target.trigger);
-    document.addEventListener("scroll", position, true);
-    window.addEventListener("resize", position);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
-    };
-  }, [target, view]);
-  useLayoutEffect(() => {
-    if (phase === "open") {
-      const focus =
-        menu.current?.querySelector<HTMLElement>("[data-todo-menu-focus]") ??
-        menu.current?.querySelector<HTMLElement>("input:not(:disabled)") ??
-        menu.current?.querySelector<HTMLElement>("button:not(:disabled)");
-      focus?.focus({ preventScroll: true });
-    }
-  }, [phase, view]);
-  useEffect(() => {
-    const outside = (event: Event) => {
-      if (event.target instanceof Node && !menu.current?.contains(event.target)) close();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-    };
-  }, [close]);
+  const { close, restoreFocus, surface } = useTodoMenu(target, view, view === "actions", onClose);
   useEffect(() => {
     if (!groups.some((item) => item.id === target.group.id)) close();
   }, [groups, target, close]);
@@ -140,32 +64,10 @@ export function TodoGroupMenu({
   const taskCount = Object.keys(group.tasks).length;
   return (
     <div
-      ref={menu}
+      {...surface}
       className={`hierarchy-context-menu todo-group-menu${view === "labels" ? " todo-group-menu--labels" : ""}`}
       role={view === "actions" || view === "icon" ? "menu" : "group"}
       aria-label={`${group.name} group menu`}
-      style={style}
-      data-context-menu-phase={phase}
-      inert={phase !== "open"}
-      onContextMenu={(event) => event.preventDefault()}
-      onKeyDown={(event) => {
-        if (view !== "actions" || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
-          return;
-        const items = [
-          ...(menu.current?.querySelectorAll<HTMLButtonElement>(
-            '[role="menuitem"]:not(:disabled)',
-          ) ?? []),
-        ];
-        const current = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next =
-          event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? items.length - 1
-              : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-        items[next]?.focus();
-        event.preventDefault();
-      }}
     >
       <header className="hierarchy-context-menu__heading">
         <span>Group</span>
