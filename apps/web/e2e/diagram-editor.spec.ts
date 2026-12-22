@@ -197,14 +197,6 @@ test("FHD: light editor menu, keyboard selection, local undo and discard", async
   await expect(palette).not.toBeVisible();
   await expect(fill).toBeFocused();
   await editor.locator(".diagram-editor-surface").focus();
-  const frame = editor.locator(".diagram-inspector-frame");
-  await expect(frame).toHaveAttribute("data-scrollable", "");
-  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
-  const rail = (await frame.locator(".scroll-frame__rail").boundingBox())!;
-  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
-  await expect(frame).toHaveAttribute("data-scrollbar-visible", "");
-  await page.mouse.move(400, 300);
-  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
   await testInfo.attach("light-editor", {
     body: await page.screenshot({ path: testInfo.outputPath("editor.png") }),
     contentType: "image/png",
@@ -441,6 +433,7 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await field("Scale by %").fill("150");
   await field("Scale by %").press("Enter");
   await expect(field("Width")).toHaveValue("270");
+  await editor.locator(".diagram-section > summary", { hasText: "Ports" }).click();
   await button("Add port").click();
   await editor.getByLabel("Port name").fill("Residual");
   await editor.getByLabel("Port name").press("Enter");
@@ -488,8 +481,10 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
     "#fb923c",
   );
   await page.screenshot({ path: testInfo.outputPath("dark-palette.png") });
-  await button("Fill mask").click();
+  await button("Apply mask").click();
   await expect(palette).not.toBeVisible();
+  await expect(editor.getByLabel("#diagonal color", { exact: true })).toBeVisible();
+  await button("Fill cell").click();
   const matchesFill = async () =>
     expect(await sample.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
       await cells.first().evaluate((element) => getComputedStyle(element).fill),
@@ -543,11 +538,11 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   expect(await strokeSample.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
     await polygon.evaluate((element) => getComputedStyle(element).stroke),
   );
-  await button("No fill").click();
-  await expect(polygon).toHaveAttribute("fill", "none");
   const shapeFill = editor.getByLabel("Fill", { exact: true });
   await shapeFill.click();
   const shapePalette = editor.getByRole("group", { name: "Fill palette" });
+  await shapePalette.getByRole("button", { name: "No fill" }).click();
+  await expect(polygon).toHaveAttribute("fill", "none");
   await shapePalette.getByRole("textbox", { name: "Fill light hex color" }).press("Enter");
   await shapePalette.getByRole("button", { name: "Done" }).click();
   await expect(shapePalette).not.toBeVisible();
@@ -612,6 +607,78 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await editor.getByLabel("Angle °").fill("45");
   await editor.getByLabel("Angle °").press("Enter");
   await expect(surface.locator('g[transform*="rotate(45"]')).toHaveCount(1);
+  await closeDirty(page, "Discard draft");
+});
+
+test("FHD: color variables recolor a mask, follow diagram colors and survive reopening", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const surface = editor.locator(".diagram-editor-surface");
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  await addModule(page, "Attention mask");
+  const cells = surface.locator('[data-diagram-geometry="rectangle"] path');
+  const upper = cells.nth(5);
+  const lower = cells.nth(30);
+  const original = await lower.getAttribute("fill");
+
+  const frame = editor.locator(".diagram-inspector-frame");
+  await expect(frame).toHaveAttribute("data-scrollable", "");
+  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
+  const rail = (await frame.locator(".scroll-frame__rail").boundingBox())!;
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
+  await expect(frame).toHaveAttribute("data-scrollbar-visible", "");
+  await page.mouse.move(400, 300);
+  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
+
+  // The palette floats over the inspector without moving the settings under it.
+  const labels = editor.locator(".diagram-section > summary", { hasText: "Labels" });
+  const before = (await labels.boundingBox())!;
+  const triu = editor.getByLabel("#triu color", { exact: true });
+  const palette = editor.getByRole("group", { name: "#triu color palette" });
+  await triu.click();
+  await expect(triu.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  expect((await labels.boundingBox())!.y).toBe(before.y);
+  const popup = (await palette.boundingBox())!;
+  expect(popup.x + popup.width).toBeLessThanOrEqual(1920);
+  expect(popup.y + popup.height).toBeLessThanOrEqual(1080);
+  await palette.getByRole("button", { name: "Select palette color #1e3a8a" }).click();
+  await expect(upper).toHaveCSS("fill", "rgb(30, 58, 138)");
+  expect(await lower.getAttribute("fill")).toBe(original);
+  await page.keyboard.press("Escape");
+  await expect(palette).not.toBeVisible();
+
+  await editor.getByLabel("New diagram color").fill("#accent");
+  await editor.getByLabel("New diagram color").press("Enter");
+  await triu.click();
+  await palette.getByRole("button", { name: "#accent" }).click();
+  await expect(upper).toHaveCSS("fill", "rgb(37, 99, 235)");
+  await expect(palette.getByLabel("#triu color light hex color")).toHaveValue("#2563eb");
+  await page.screenshot({ path: testInfo.outputPath("color-variables.png") });
+  await page.keyboard.press("Escape");
+  const accent = editor.getByLabel("#accent color", { exact: true });
+  await accent.click();
+  await editor
+    .getByRole("group", { name: "#accent color palette" })
+    .getByRole("button", { name: "Select palette color #7f1d1d" })
+    .click();
+  await expect(upper).toHaveCSS("fill", "rgb(127, 29, 29)");
+  await page.keyboard.press("Escape");
+
+  // Added rows continue the mask.
+  await editor.getByLabel("Rows", { exact: true }).fill("7");
+  await editor.getByLabel("Rows", { exact: true }).press("Enter");
+  await expect(cells).toHaveCount(42);
+  expect(await cells.nth(41).getAttribute("fill")).toBe(original);
+
+  await closeDirty(page, "Keep draft");
+  await openEditor(page);
+  await editor.locator(".diagram-object-list button").first().click();
+  await expect(editor.getByLabel("#triu color", { exact: true })).toContainText("#accent");
+  await button("Remove #accent").click();
+  await expect(upper).toHaveCSS("fill", "rgb(127, 29, 29)");
   await closeDirty(page, "Discard draft");
 });
 

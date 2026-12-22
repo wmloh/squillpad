@@ -49,6 +49,7 @@ export * from "./canvas-measurement.js";
 
 export * from "./todo.js";
 export * from "./diagram-model.js";
+export * from "./diagram-colors.js";
 export * from "./diagram-validation.js";
 export * from "./diagram-commands.js";
 export * from "./diagram-anchors.js";
@@ -79,6 +80,7 @@ export {
   createDiagramMatrixSpec,
   createDiagramTensor,
   diagramMaskActive,
+  DIAGRAM_MASK_VARIABLES,
   diagramMatrixCellFill,
   resizeDiagramMatrix,
   updateDiagramMatrixCells,

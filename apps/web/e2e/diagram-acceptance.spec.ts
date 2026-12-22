@@ -222,7 +222,7 @@ test("UWQHD: masked attention route, annotation, mask and perimeter reconnection
 
     await select(page, surface, fixture.ids.mask!);
     await choose(editor, "Mask pattern", "Band");
-    await button("Fill mask").click();
+    await button("Apply mask").click();
 
     await select(page, surface, "mha-mask-in");
     const start = (await surface.locator('[data-route="start"]').boundingBox())!;

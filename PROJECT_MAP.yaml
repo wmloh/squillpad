@@ -79,7 +79,7 @@ packages/:
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
       "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
+      "diagram-*.ts": Versioned diagram graphs, module and diagram-wide color variables, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages, diagram library views and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
@@ -118,7 +118,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Diagram workspace with light and dark previews, collapsible module library, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, inspectors with live label previews and themed color palettes, local history, drafts, and diagram-only SVG and PNG export
+      diagram/: Diagram workspace with light and dark previews, collapsible module library, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, sectioned inspectors with live label previews, color variables and popup color palettes, local history, drafts, and diagram-only SVG and PNG export
       SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow, shared by the canvas, diagram editor and export

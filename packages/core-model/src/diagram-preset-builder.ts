@@ -1,8 +1,15 @@
 import type { CanonicalPoint } from "./canonical-format.js";
 import { createDiagramAnchorResolver, recommendedDiagramPorts } from "./diagram-anchors.js";
 import {
+  setDiagramFill,
+  setDiagramLabelColor,
+  setDiagramStroke,
+  type DiagramColorChoice,
+} from "./diagram-colors.js";
+import {
   DIAGRAM_IDENTITY,
   emptyDiagram,
+  type DiagramColorVariable,
   type DiagramConnector,
   type DiagramEndpoint,
   type DiagramGeometry,
@@ -150,6 +157,8 @@ export interface DiagramPresetOptions {
   readonly palette?: Partial<DiagramPalette>;
   readonly fontSize?: number;
   readonly parameters?: DiagramPresetValues;
+  /** Set to false to leave colors unbound, for fragments merged into an existing module. */
+  readonly colorVariables?: boolean;
 }
 
 export interface DiagramPresetFragment {
@@ -416,21 +425,116 @@ function presetContext(
   };
 }
 
+const fillRoles: readonly (readonly [keyof DiagramPalette, string])[] = [
+  ["fill", "fill"],
+  ["muted", "muted"],
+  ["container", "container"],
+  ["attention", "attention"],
+  ["feedForward", "feed-forward"],
+  ["normalization", "normalization"],
+  ["embedding", "embedding"],
+  ["convolution", "convolution"],
+  ["routing", "routing"],
+  ["data", "data"],
+  ["highlight", "highlight"],
+];
+
+/**
+ * Declares a group preset's color variables on its root. Builders may name a variable explicitly;
+ * other colors taken from the palette are named after their role. Custom colors stay fixed.
+ */
+function bindPresetColors(
+  items: readonly DiagramItem[],
+  rootId: string,
+  palette: DiagramPalette,
+): readonly DiagramItem[] {
+  const names = new Map<string, string>();
+  const colors: DiagramColorVariable[] = [];
+  const bind = (color: string, explicit: string | undefined, role?: string): DiagramColorChoice => {
+    const wanted = explicit ?? role;
+    if (wanted === undefined) return { color };
+    const key = `${wanted} ${color}`;
+    let name = names.get(key);
+    if (name === undefined) {
+      name = wanted;
+      for (let copy = 2; colors.some((variable) => variable.name === name); copy++)
+        name = `${wanted}-${copy}`;
+      names.set(key, name);
+      colors.push({ name, color });
+    }
+    return { color, variable: name };
+  };
+  const role = (color: string) => fillRoles.find(([key]) => palette[key] === color)?.[1];
+  const label = (value: DiagramLabel): DiagramLabel =>
+    setDiagramLabelColor(
+      value,
+      bind(value.color, value.colorVariable, value.color === palette.text ? "text" : undefined),
+    );
+  const bound = items.map((item): DiagramItem => {
+    let result = item;
+    if (result.kind !== "group") {
+      let style = result.style;
+      if (result.kind === "node" && style.fillColor !== null)
+        style = setDiagramFill(
+          style,
+          bind(style.fillColor, style.fillVariable, role(style.fillColor)),
+        );
+      if (style.strokeWidth > 0)
+        style = setDiagramStroke(
+          style,
+          bind(
+            style.strokeColor,
+            style.strokeVariable,
+            style.strokeColor === palette.stroke ? "stroke" : undefined,
+          ),
+        );
+      result = { ...result, style };
+    }
+    if (result.kind === "connector")
+      return result.label
+        ? { ...result, label: { ...result.label, text: label(result.label.text) } }
+        : result;
+    return {
+      ...result,
+      labels: Object.fromEntries(
+        Object.entries(result.labels).map(([slot, value]) => [slot, label(value)]),
+      ),
+    };
+  });
+  // Fills are the usual targets, so list them before the shared stroke and text colors.
+  const rank = ({ name }: DiagramColorVariable) =>
+    name.startsWith("text") ? 2 : name.startsWith("stroke") ? 1 : 0;
+  colors.sort((a, b) => rank(a) - rank(b));
+  return colors.length
+    ? bound.map((item) =>
+        item.id === rootId && item.kind === "group" ? { ...item, colors } : item,
+      )
+    : bound;
+}
+
 /** Creates an independent, validated snapshot of a catalog entry. */
 export function instantiateDiagramPreset(
   entry: DiagramCatalogEntry,
   options: DiagramPresetOptions = {},
 ): DiagramPresetFragment {
   const builder = new DiagramFragmentBuilder(options.newId ?? ((key) => `${entry.id}-${key}`));
-  const rootKey = entry.build(presetContext(entry, options, builder));
+  const context = presetContext(entry, options, builder);
+  const rootKey = entry.build(context);
   const rootId = builder.id(rootKey);
   const rootIndex = builder.items.findIndex((item) => item.id === rootId);
-  const root = builder.items[rootIndex];
+  // Saved modules already carry the variables they were captured with.
+  const contents =
+    builder.items[rootIndex]?.kind === "group" &&
+    entry.category !== "custom" &&
+    options.colorVariables !== false
+      ? bindPresetColors(builder.items, rootId, context.palette)
+      : builder.items;
+  const root = contents[rootIndex];
   if (!root || root.parentId !== null) throw new Error("Preset root must be a top-level item");
   if (builder.items.some((item) => item.parentId === null && item.id !== rootId))
     throw new Error("Preset items must descend from its root");
   // Validate in isolation before the caller's parent and placement are applied.
-  const local = { ...emptyDiagram(), items: builder.items };
+  const local = { ...emptyDiagram(), items: contents };
   assertDiagramDocument(local);
   let size: DiagramPresetFragment["size"];
   if (root.kind === "connector") {
@@ -448,6 +552,6 @@ export function instantiateDiagramPreset(
     parentId: options.parentId ?? null,
     transform: options.transform ?? DIAGRAM_IDENTITY,
   };
-  const items = builder.items.map((item, index) => (index === rootIndex ? placed : item));
+  const items = contents.map((item, index) => (index === rootIndex ? placed : item));
   return { rootId, items, size };
 }

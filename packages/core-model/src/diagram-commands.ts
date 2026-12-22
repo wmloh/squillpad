@@ -16,10 +16,17 @@ import {
   applyDiagramConnectionCommand,
   type DiagramConnectionCommand,
 } from "./diagram-connection-commands.js";
+import {
+  applyDiagramColorCommand,
+  releaseDiagramGroupColors,
+  resolveDiagramColors,
+  type DiagramColorCommand,
+} from "./diagram-colors.js";
 import { assertDiagramDocument } from "./diagram-validation.js";
 
 export type DiagramCommand =
   | DiagramConnectionCommand
+  | DiagramColorCommand
   | { readonly kind: "insert"; readonly items: readonly DiagramItem[] }
   | { readonly kind: "replace"; readonly items: readonly DiagramItem[] }
   | { readonly kind: "delete"; readonly ids: readonly string[] }
@@ -340,6 +347,7 @@ export function applyDiagramCommand(
   command: DiagramCommand,
 ): DiagramDocument {
   assertDiagramDocument(document);
+  let base = document;
   let items: readonly DiagramItem[];
   switch (command.kind) {
     case "connect":
@@ -348,6 +356,12 @@ export function applyDiagramCommand(
     case "insert-on-connector":
     case "junction":
       items = applyDiagramConnectionCommand(document, command);
+      break;
+    case "set-color":
+    case "rename-color":
+    case "remove-color":
+      base = applyDiagramColorCommand(document, command);
+      items = base.items;
       break;
     case "insert":
       items = [...document.items, ...command.items];
@@ -371,7 +385,7 @@ export function applyDiagramCommand(
       items = groupSelection(document, command.ids, command.group);
       break;
     case "ungroup":
-      items = ungroup(document, command.id);
+      items = ungroup(releaseDiagramGroupColors(document, command.id), command.id);
       break;
     case "duplicate":
       items = duplicate(document, command.ids, command.newId, command.delta ?? DIAGRAM_IDENTITY);
@@ -392,7 +406,7 @@ export function applyDiagramCommand(
       break;
     }
   }
-  const result = { ...document, items };
+  const result = resolveDiagramColors({ ...base, items });
   assertDiagramDocument(result);
   return result;
 }

@@ -14,6 +14,7 @@ import {
   reconstructNativeDiagram,
   redoDiagram,
   remapDiagramIds,
+  resolveDiagramColors,
   resolveDiagramConnector,
   suggestDiagramModuleInsertion,
   undoDiagram,
@@ -70,6 +71,7 @@ describe("diagram acceptance fixtures", () => {
   it.each(fixtures.map((fixture) => [fixture.name, fixture] as const))(
     "%s round-trips through its native projection and remaps independently",
     (_name, { document }) => {
+      expect(resolveDiagramColors(document)).toBe(document);
       const members = materialize(document, [100.5, -40]);
       expect(members.filter((member) => member.diagram.source)).toHaveLength(1);
       const rebuilt = reconstructNativeDiagram(

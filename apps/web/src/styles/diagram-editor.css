@@ -178,7 +178,25 @@
 .diagram-inspector {
   display: block;
   overflow: auto;
-  padding-inline-end: 16px;
+  padding: var(--ui-space-6) 16px var(--ui-space-9) var(--ui-space-7);
+}
+.diagram-inspector > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
+  margin-bottom: var(--ui-space-3);
+}
+.diagram-inspector > header h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diagram-inspector > header small {
+  color: var(--app-muted);
+  text-transform: capitalize;
 }
 .diagram-library h3,
 .diagram-inspector h3 {
@@ -198,6 +216,10 @@
   background: var(--app-surface);
   padding: 0.55rem 0.65rem;
 }
+.diagram-library-frame {
+  flex: 1;
+  margin-top: var(--ui-space-4);
+}
 .diagram-library-results {
   overflow: auto;
   min-height: 0;
@@ -205,26 +227,28 @@
 }
 .diagram-preset-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.35rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
 }
 .diagram-editor-dialog .diagram-preset-grid button {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 0.3rem;
+  gap: 0.2rem;
   min-width: 0;
+  min-height: 0;
   text-align: center;
-  font-size: var(--type-label-size);
-  padding: 0.35rem;
+  font-size: 0.625rem;
+  line-height: 1.2;
+  padding: 0.25rem;
   background: var(--app-surface);
   border: 1px solid var(--app-border);
 }
 .diagram-preset-grid svg {
   display: block;
   width: 100%;
-  height: 3.5rem;
+  height: 2.6rem;
   background: var(--diagram-preview-background);
   color-scheme: var(--diagram-preview-scheme);
   border-radius: var(--ui-radius-action);
@@ -324,9 +348,6 @@
   margin: 0;
   text-align: right;
 }
-.diagram-properties h4 {
-  overflow-wrap: anywhere;
-}
 .diagram-object-list {
   display: flex;
   flex-direction: column;
@@ -362,30 +383,52 @@
   border: 0;
   min-width: 0;
   display: grid;
-  gap: 0.5rem;
-  font-size: var(--type-label-size);
+  font-size: var(--type-secondary-size);
 }
 .diagram-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.45rem;
+  gap: var(--ui-space-4) var(--ui-space-6);
+}
+.diagram-properties label,
+.diagram-choice,
+.diagram-color-field > summary {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(3.25rem, 1fr);
+  align-items: center;
+  gap: var(--ui-space-4);
+  min-width: 0;
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  line-height: 1.15;
+}
+.diagram-properties label.diagram-field--stacked {
+  grid-template-columns: minmax(0, 1fr);
 }
 .diagram-properties :is(input, textarea) {
   display: block;
-  margin-top: 0.15rem;
-  padding: 0.3rem 0.4rem;
+  padding: 0.2rem 0.35rem;
   width: 100%;
-  min-height: 2rem;
+  min-width: 0;
+  min-height: 1.75rem;
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-action);
   background: var(--app-surface);
   color: var(--app-text);
   font: inherit;
+  font-size: var(--type-secondary-size);
   font-variant-numeric: tabular-nums;
+}
+/* Spinners would hide most of a value in the narrow two-column fields. */
+.diagram-properties input[type="number"] {
+  appearance: textfield;
+}
+.diagram-properties input[type="number"]::-webkit-inner-spin-button {
+  display: none;
 }
 .diagram-properties textarea {
   resize: vertical;
-  min-height: 4rem;
+  min-height: 3rem;
 }
 .diagram-properties textarea:focus-visible {
   outline: 2px solid var(--app-accent);
@@ -500,6 +543,9 @@
 .diagram-preset-tile > button:first-child {
   flex: 1;
 }
+.diagram-library-results > p {
+  color: var(--app-muted);
+}
 
 .diagram-toolbar .diagram-tool-group {
   gap: 0.15rem;
@@ -574,29 +620,128 @@
   cursor: inherit;
 }
 
-.diagram-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-5);
-  min-width: 0;
-}
 .diagram-choice .dropdown {
+  --dropdown-height: 1.75rem;
   min-width: 0;
   max-width: 100%;
+}
+.diagram-inspector .diagram-choice .dropdown > .dropdown__trigger[role="combobox"][aria-haspopup] {
+  padding: 0.15rem 0.3rem 0.15rem 0.4rem;
+  font-size: var(--type-secondary-size);
+}
+
+/* Inspector sections */
+.diagram-section {
+  border-top: 1px solid var(--app-border);
+}
+.diagram-section > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4) 0;
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  font-size: var(--type-secondary-size);
+  font-weight: var(--type-weight-strong);
+  list-style: none;
+  cursor: pointer;
+}
+.diagram-section > summary::-webkit-details-marker {
+  display: none;
+}
+.diagram-section > summary:hover {
+  color: var(--app-accent-foreground);
+}
+.diagram-section > summary:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: -2px;
+}
+.diagram-section > summary .tool-icon {
+  width: 0.8rem;
+  height: 0.8rem;
+  color: var(--app-muted);
+  transition: transform var(--ui-motion-layout);
+}
+.diagram-section[open] > summary .tool-icon {
+  transform: rotate(90deg);
+}
+.diagram-section__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-5);
+  padding-bottom: var(--ui-space-7);
+}
+.diagram-inspector .diagram-section p {
+  margin: 0;
+  font-size: var(--type-caption-size);
+}
+.diagram-subsection {
+  display: grid;
+  gap: var(--ui-space-4);
+  padding-top: var(--ui-space-5);
+  border-top: 1px dashed var(--app-border);
+}
+.diagram-editor-dialog .diagram-inspector :is(.diagram-actions, .diagram-object-list) button,
+.diagram-editor-dialog .diagram-section__body > button {
+  min-height: 1.75rem;
+  padding: 0.15rem 0.45rem;
+  border-color: var(--app-border);
+  font-size: var(--type-caption-size);
+}
+.diagram-icon-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+}
+.diagram-align-row {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 0;
+}
+.diagram-editor-dialog .diagram-align-row .diagram-icon-button {
+  width: 100%;
+}
+.diagram-properties fieldset > .diagram-icon-row {
+  padding-bottom: var(--ui-space-4);
+}
+.diagram-editor-dialog .diagram-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  min-height: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  color: var(--app-muted);
+}
+.diagram-icon-button .tool-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+/* Color variables */
+.diagram-variables {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.diagram-variable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 1.75rem;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+.diagram-variable--new {
+  grid-template-columns: minmax(0, 1fr) 1.75rem;
 }
 
 .diagram-color-field {
   min-width: 0;
 }
-.diagram-fields > .diagram-color-field[open] {
-  grid-column: 1 / -1;
-}
 .diagram-color-field > summary {
-  display: grid;
-  gap: 0.15rem;
   list-style: none;
   cursor: pointer;
+}
+.diagram-color-field > summary > .diagram-color-trigger:only-child {
+  grid-column: 1 / -1;
 }
 .diagram-color-field > summary::-webkit-details-marker {
   display: none;
@@ -604,11 +749,24 @@
 .diagram-color-trigger {
   display: flex;
   align-items: center;
-  min-height: 2rem;
-  padding: 0.35rem 0.5rem;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.3rem;
   border: 1px solid var(--app-control-border);
   border-radius: var(--ui-radius-action);
   background: var(--app-surface);
+}
+.diagram-color-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--app-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diagram-color-value[data-variable] {
+  color: var(--app-accent-foreground);
+  font-weight: var(--type-weight-strong);
 }
 .diagram-color-field > summary:is(:hover, :focus-visible) .diagram-color-trigger,
 .diagram-color-field[open] > summary .diagram-color-trigger {
@@ -625,9 +783,10 @@
 .diagram-color-sample {
   color-scheme: var(--diagram-preview-scheme);
 }
-.diagram-color-trigger > .diagram-color-sample {
-  flex: 1;
-  height: 0.8rem;
+.diagram-color-trigger > .diagram-color-sample,
+.diagram-color-options .diagram-color-sample {
+  flex: 0 0 0.9rem;
+  height: 0.9rem;
   border: 1px solid var(--app-control-border);
   border-radius: 2px;
 }
@@ -638,12 +797,52 @@
     )
     50% / 0.6rem 0.6rem;
 }
+/* Shown in the top layer and placed beside its trigger by script, like the shared dropdown. */
 .diagram-color-palette.palette-editor {
-  position: static;
-  width: 100%;
-  margin-top: var(--ui-space-4);
+  position: fixed;
+  inset: auto;
+  width: 18rem;
+  max-height: calc(100dvh - 1rem);
+  margin: 0;
+  overflow: auto;
+  color: var(--app-text);
   gap: var(--ui-space-6);
   padding: var(--ui-space-6);
+}
+.diagram-color-palette:not(:popover-open) {
+  display: none;
+}
+.diagram-color-options {
+  display: grid;
+  gap: var(--ui-space-2);
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+}
+.diagram-color-options > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.diagram-editor-dialog .diagram-color-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-height: 1.6rem;
+  padding: 0.1rem 0.4rem;
+  border-color: var(--app-border);
+  background: var(--app-surface);
+  font-size: var(--type-caption-size);
+}
+.diagram-editor-dialog .diagram-color-options button[aria-pressed="true"] {
+  border-color: var(--app-accent-border);
+  background: var(--app-accent-soft);
+}
+.diagram-color-palette .palette-editor__exact-color > button {
+  flex: none;
+  min-height: var(--ui-control-height-inline);
+  padding-block: 0;
+  border-color: var(--app-control-border);
+  font-size: var(--type-caption-size);
 }
 .diagram-color-palette .palette-editor__color-grid {
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -661,8 +860,8 @@
 .diagram-color-palette .palette-editor__exact-color label span {
   min-width: 0;
 }
-.diagram-color-palette .palette-editor__exact-color input {
-  margin-top: 0;
+.diagram-properties .diagram-color-palette .palette-editor__exact-color label {
+  display: flex;
 }
 .diagram-custom-color {
   position: relative;

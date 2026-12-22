@@ -17,6 +17,7 @@ import {
   type DiagramGeometry,
   type DiagramLabel,
   type DiagramPathSegment,
+  type DiagramStyle,
   type DiagramTransform,
 } from "./diagram-model.js";
 import { transformDiagramPath, type DiagramBounds, type DiagramPath } from "./diagram-path.js";
@@ -132,7 +133,13 @@ function roundedSegment(segment: DiagramPathSegment): DiagramPathSegment {
   };
 }
 
-function nativePath(path: DiagramPath, style: ShapeStyle, closed: boolean): NativeDiagramPart {
+function nativePath(
+  path: DiagramPath,
+  source: ShapeStyle & Pick<DiagramStyle, "strokeVariable" | "fillVariable">,
+  closed: boolean,
+): NativeDiagramPart {
+  // Variables stay in the diagram source; native shapes store resolved colors.
+  const { strokeVariable: _stroke, fillVariable: _fill, ...style } = source;
   const position = coordinate(path.start);
   const local = transformDiagramPath(path, [1, 0, 0, 1, -position[0], -position[1]]);
   return {
@@ -200,7 +207,7 @@ function nativeLabel(
   angle = 0,
   region?: readonly CanonicalPoint[],
 ): NativeDiagramPart {
-  const { frameScale: _frameScale, ...text } = label;
+  const { frameScale: _frameScale, colorVariable: _colorVariable, ...text } = label;
   const width = Math.max(0.001, canonicalCoordinate(bounds.right - bounds.left));
   const height = Math.max(0.001, canonicalCoordinate(bounds.bottom - bounds.top));
   const [x, y] = [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];

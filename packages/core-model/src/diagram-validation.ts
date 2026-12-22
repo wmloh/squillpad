@@ -11,6 +11,11 @@ import {
   type DiagramTransform,
 } from "./diagram-model.js";
 import type { CanonicalPoint } from "./canonical-format.js";
+import {
+  DIAGRAM_COLOR_VARIABLES_MAX,
+  isDiagramColorName,
+  isDiagramColorReference,
+} from "./diagram-colors.js";
 import { isHexColor, isIntegerInRange, isUnitInterval } from "./value-normalization.js";
 
 export const DIAGRAM_LIMITS = {
@@ -133,14 +138,39 @@ function transform(value: unknown, path: string): asserts value is DiagramTransf
   );
 }
 
+function colorReference(value: unknown, path: string): void {
+  requireValue(
+    value === undefined || isDiagramColorReference(value),
+    path,
+    "invalid color variable reference",
+  );
+}
+
+function colorVariables(value: unknown, path: string, optional: readonly string[] = []): void {
+  if (value === undefined) return;
+  const names = list(value, path, DIAGRAM_COLOR_VARIABLES_MAX).map((entry, index) => {
+    const object = record(entry, `${path}[${index}]`, ["name", "color"], optional);
+    requireValue(isDiagramColorName(object.name), path, "invalid color variable name");
+    requireValue(isHexColor(object.color), path, "invalid color variable");
+    requireValue(
+      object.global === undefined || isDiagramColorName(object.global),
+      path,
+      "invalid linked color variable",
+    );
+    return object.name;
+  });
+  requireValue(new Set(names).size === names.length, path, "duplicate color variable");
+}
+
 function style(value: unknown, path: string): void {
-  const object = record(value, path, [
-    "strokeColor",
-    "strokeWidth",
-    "fillColor",
-    "opacity",
-    "dash",
-  ]);
+  const object = record(
+    value,
+    path,
+    ["strokeColor", "strokeWidth", "fillColor", "opacity", "dash"],
+    ["strokeVariable", "fillVariable"],
+  );
+  colorReference(object.strokeVariable, path);
+  colorReference(object.fillVariable, path);
   requireValue(isHexColor(object.strokeColor), path, "invalid stroke color");
   requireValue(
     object.fillColor === null || isHexColor(object.fillColor),
@@ -167,8 +197,9 @@ function label(value: unknown, path: string): void {
       "rotateWithItem",
       "padding",
     ],
-    ["frameScale"],
+    ["frameScale", "colorVariable"],
   );
+  colorReference(object.colorVariable, path);
   text(object.source, path, DIAGRAM_LIMITS.labelLength);
   requireValue(isHexColor(object.color), path, "invalid label color");
   number(object.fontSize, path, 0.1, 10_000);
@@ -335,12 +366,13 @@ function item(value: unknown, path: string): void {
           [...base, "start", "end", "route", "style", "startMarker", "endMarker"],
           ["label"],
         )
-      : record(value, path, [
-          ...base,
-          "ports",
-          "labels",
-          ...(kind === "node" ? ["geometry", "style"] : []),
-        ]);
+      : record(
+          value,
+          path,
+          [...base, "ports", "labels", ...(kind === "node" ? ["geometry", "style"] : [])],
+          kind === "group" ? ["colors"] : [],
+        );
+  if (kind === "group") colorVariables(object.colors, `${path}.colors`, ["global"]);
   id(object.id, path);
   if (object.parentId !== null) id(object.parentId, path);
   transform(object.transform, `${path}.transform`);
@@ -448,7 +480,8 @@ function localGeometryPoints(item: DiagramItem): CanonicalPoint[] {
 
 /** Throws with a field path for malformed or unsupported document data. */
 export function assertDiagramDocument(value: unknown): asserts value is DiagramDocument {
-  const object = record(value, "$", ["version", "items"]);
+  const object = record(value, "$", ["version", "items"], ["colors"]);
+  colorVariables(object.colors, "$.colors");
   requireValue(
     object.version === DIAGRAM_DOCUMENT_VERSION,
     "$.version",

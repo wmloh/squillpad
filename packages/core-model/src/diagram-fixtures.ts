@@ -27,6 +27,7 @@ import {
   type DiagramPresetOptions,
 } from "./diagram-preset-builder.js";
 import { recommendedDiagramPorts } from "./diagram-anchors.js";
+import { setDiagramStroke } from "./diagram-colors.js";
 import { assertDiagramDocument } from "./diagram-validation.js";
 
 /** Display target each acceptance figure is checked at in rendered browser cases. */
@@ -200,7 +201,7 @@ export function encoderDecoderFixture(): DiagramAcceptanceFixture {
     item.kind === "connector"
       ? {
           ...item,
-          style: { ...item.style, strokeColor: palette.highlight, strokeWidth: 2 },
+          style: setDiagramStroke({ ...item.style, strokeWidth: 2 }, { color: palette.highlight }),
           label: {
             text: diagramLabel("$K, V$", palette, 12, { fit: false }),
             t: 0.5,

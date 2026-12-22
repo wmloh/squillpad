@@ -62,9 +62,41 @@ const paths = {
   ),
   fit: <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M9 9h6v6H9z" />,
   chevron: <path d="m9 5 7 7-7 7" />,
+  add: <path d="M12 5v14M5 12h14" />,
+  remove: <path d="m6 6 12 12M18 6 6 18" />,
+  enter: <path d="M13 4h7v16h-7M4 12h11m-4-4 4 4-4 4" />,
+  group: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="3 2.5" />
+      <path d="M7 7h6v6H7zM11 13v4h6v-6h-4" />
+    </>
+  ),
+  ungroup: <path d="M4 4h8v8H4zM15 12h5v8h-8v-5" />,
+  duplicate: (
+    <>
+      <rect x="8" y="8" width="12" height="12" rx="2" />
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </>
+  ),
+  "to-back": <path d="M12 4v11m-4-4 4 4 4-4M5 20h14" />,
+  "to-front": <path d="M12 20V9m-4 4 4-4 4 4M5 4h14" />,
+  "mirror-x": <path d="M12 3v18M9 7v10H3zM15 7v10h6z" />,
+  "mirror-y": <path d="M3 12h18M7 9h10V3zM7 15h10v6z" />,
+  Left: <path d="M4 3v18M8 6h12v4H8zM8 14h7v4H8z" />,
+  "Center X": <path d="M12 3v3m0 4v4m0 4v3M5 6h14v4H5zM8 14h8v4H8z" />,
+  Right: <path d="M20 3v18M4 6h12v4H4zM9 14h7v4H9z" />,
+  Top: <path d="M3 4h18M6 8h4v12H6zM14 8h4v7h-4z" />,
+  "Center Y": <path d="M3 12h3m4 0h4m4 0h3M6 5h4v14H6zM14 8h4v8h-4z" />,
+  Bottom: <path d="M3 20h18M6 4h4v12H6zM14 9h4v7h-4z" />,
+  "Space X": <path d="M4 4v16M20 4v16M10 7h4v10h-4z" />,
+  "Space Y": <path d="M4 4h16M4 20h16M7 10h10v4H7z" />,
+  "Equal width": <path d="M4 4v16M20 4v16M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" />,
+  "Equal height": <path d="M4 4h16M4 20h16M12 7v10m-3-7 3-3 3 3m-6 4 3 3 3-3" />,
 };
 
-export function connectorIcon(id: string): keyof typeof paths {
+export type DiagramToolIconName = keyof typeof paths;
+
+export function connectorIcon(id: string): DiagramToolIconName {
   switch (id) {
     case "connector-arrow":
     case "connector-elbow":
@@ -76,6 +108,6 @@ export function connectorIcon(id: string): keyof typeof paths {
   }
 }
 
-export function DiagramToolIcon({ name }: { readonly name: keyof typeof paths }) {
+export function DiagramToolIcon({ name }: { readonly name: DiagramToolIconName }) {
   return <ToolIcon>{paths[name]}</ToolIcon>;
 }

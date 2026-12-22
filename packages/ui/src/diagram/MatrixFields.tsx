@@ -3,17 +3,23 @@ import {
   createDiagramMatrix,
   createDiagramMatrixSpec,
   diagramChildren,
+  availableDiagramColors,
   diagramMaskActive,
+  DIAGRAM_MASK_VARIABLES,
+  setDiagramFill,
   DIAGRAM_LIGHT_PALETTE,
   type DiagramDocument,
   type DiagramNode,
   type DiagramGroup,
   type DiagramCommand,
+  type DiagramColorChoice,
+  type DiagramColorVariable,
+  type DiagramMatrixMask,
   type DiagramMatrixSpec,
   type DiagramMaskPattern,
 } from "@squillpad/core-model";
 import { randomId } from "../random-id";
-import { Choice, NumberField, TextField, ColorField } from "./DiagramFields";
+import { Choice, NumberField, TextField, ColorField, InspectorSection } from "./DiagramFields";
 import type { Commit, PreviewEdit } from "./diagram-layout";
 
 // Recover the regular grid from its editable nodes, including after duplication or draft reload.
@@ -89,14 +95,59 @@ export function matrixGrid(document: DiagramDocument, group: DiagramGroup) {
   };
 }
 
+const cellKey = /^matrix-c(\d+)-(\d+)$/;
+const maskPatterns = Object.keys(DIAGRAM_MASK_VARIABLES) as DiagramMaskPattern[];
+const sizedPattern = (pattern: DiagramMaskPattern) =>
+  pattern === "band" || pattern === "block" || pattern === "prefix";
+const maskNames = new Set(
+  Object.values(DIAGRAM_MASK_VARIABLES).flatMap(({ active, inactive }) => [active, inactive]),
+);
+
+/** The mask whose variables every cell still follows, so added rows and columns continue it. */
+export function matrixMask(
+  grid: NonNullable<ReturnType<typeof matrixGrid>>,
+): DiagramMatrixMask | undefined {
+  const cells = [...grid.nodes].flatMap(([key, node]) => {
+    const match = cellKey.exec(key);
+    return match ? [{ row: Number(match[1]), column: Number(match[2]), style: node.style }] : [];
+  });
+  const used = new Set(cells.map(({ style }) => style.fillVariable));
+  for (const pattern of maskPatterns) {
+    const names = DIAGRAM_MASK_VARIABLES[pattern];
+    if ([...used].some((name) => name !== names.active && name !== names.inactive)) continue;
+    const fill = (name: string, fallback: string) =>
+      cells.find(({ style }) => style.fillVariable === name)?.style.fillColor ?? fallback;
+    const colors = {
+      activeFill: fill(names.active, DIAGRAM_LIGHT_PALETTE.highlight),
+      inactiveFill: fill(names.inactive, DIAGRAM_LIGHT_PALETTE.muted),
+    };
+    const sized = sizedPattern(pattern);
+    const last = sized ? Math.max(grid.rows, grid.columns) : 0;
+    for (let size = pattern === "block" ? 1 : 0; size <= last; size++) {
+      const mask = { pattern, size, ...colors };
+      if (
+        cells.every(
+          ({ row, column, style }) =>
+            style.fillVariable ===
+            (diagramMaskActive(mask, row, column) ? names.active : names.inactive),
+        )
+      )
+        return mask;
+    }
+  }
+  return undefined;
+}
+
 export function matrixEdit(
   group: DiagramGroup,
   grid: NonNullable<ReturnType<typeof matrixGrid>>,
   patch: Partial<DiagramMatrixSpec>,
 ): DiagramCommand[] {
   const { nodes, ...settings } = grid;
-  const spec = createDiagramMatrixSpec({ ...settings, ...patch });
+  const mask = matrixMask(grid);
+  const spec = createDiagramMatrixSpec({ ...settings, ...(mask ? { mask } : {}), ...patch });
   const fragment = createDiagramMatrix(spec, {
+    colorVariables: false,
     newId: (key) => (key === "matrix" ? group.id : (nodes.get(key)?.id ?? randomId())),
   });
   const prev = new Map([...nodes.values()].map((node) => [node.id, node]));
@@ -148,13 +199,16 @@ export function MatrixFields({
   disabled: boolean;
 }) {
   const [error, warn] = useState("");
-  const [pattern, choose] = useState<DiagramMaskPattern>("causal");
-  const [size, setSize] = useState(2);
+  const [chosenPattern, choosePattern] = useState<DiagramMaskPattern>();
+  const [chosenSize, chooseSize] = useState<number>();
   const [row, setRow] = useState(1),
     [col, setCol] = useState(1);
-  const [fill, setFill] = useState(DIAGRAM_LIGHT_PALETTE.highlight);
+  const [fill, setFill] = useState<DiagramColorChoice>({ color: DIAGRAM_LIGHT_PALETTE.highlight });
   const grid = useMemo(() => matrixGrid(document, group), [document, group]);
+  const mask = useMemo(() => grid && matrixMask(grid), [grid]);
   if (!grid) return null;
+  const pattern = chosenPattern ?? mask?.pattern ?? "causal";
+  const size = chosenSize ?? (mask && sizedPattern(mask.pattern) ? mask.size : 2);
   function change(patch: Partial<DiagramMatrixSpec>) {
     try {
       warn("");
@@ -172,28 +226,54 @@ export function MatrixFields({
   }
   const r = Math.min(grid.rows, row),
     c = Math.min(grid.columns, col);
-  function paint(mode: "mask" | "row" | "column" | "cell") {
+  function paint(mode: "row" | "column" | "cell") {
     const items: DiagramNode[] = [];
-    const mask = { pattern, size, activeFill: fill, inactiveFill: DIAGRAM_LIGHT_PALETTE.muted };
     for (const [key, node] of grid!.nodes) {
-      const match = /^matrix-c(\d+)-(\d+)$/.exec(key);
+      const match = cellKey.exec(key);
       if (!match) continue;
-      const y = Number(match[1]),
-        x = Number(match[2]);
       if (
-        mode !== "mask" &&
-        ((mode !== "column" && y !== r - 1) || (mode !== "row" && x !== c - 1))
+        (mode !== "column" && Number(match[1]) !== r - 1) ||
+        (mode !== "row" && Number(match[2]) !== c - 1)
       )
         continue;
-      const fillColor =
-        mode === "mask" && !diagramMaskActive(mask, y, x) ? mask.inactiveFill : fill;
-      items.push({ ...node, style: { ...node.style, fillColor } });
+      items.push({ ...node, style: setDiagramFill(node.style, fill) });
     }
     commit({ kind: "replace", items });
   }
+  /** Points every cell at the pattern's two variables, carrying over colors already chosen. */
+  function applyMask() {
+    const names = DIAGRAM_MASK_VARIABLES[pattern];
+    const colors = group.colors ?? [];
+    const variable = (role: "active" | "inactive", color: string): DiagramColorVariable => {
+      const name = names[role];
+      const previous = mask && DIAGRAM_MASK_VARIABLES[mask.pattern][role];
+      const source =
+        colors.find((entry) => entry.name === name) ??
+        colors.find((entry) => entry.name === previous);
+      return { ...(source ?? { color }), name };
+    };
+    const active = variable("active", DIAGRAM_LIGHT_PALETTE.highlight);
+    const inactive = variable("inactive", DIAGRAM_LIGHT_PALETTE.muted);
+    const shape = { pattern, size, activeFill: null, inactiveFill: null };
+    const cells = [...grid!.nodes].flatMap(([key, node]): DiagramNode[] => {
+      const match = cellKey.exec(key);
+      if (!match) return [];
+      const { name, color } = diagramMaskActive(shape, Number(match[1]), Number(match[2]))
+        ? active
+        : inactive;
+      return [{ ...node, style: setDiagramFill(node.style, { color, variable: name }) }];
+    });
+    const next = {
+      ...group,
+      colors: [active, inactive, ...colors.filter((entry) => !maskNames.has(entry.name))],
+    };
+    if (commit({ kind: "replace", items: [next, ...cells] })) {
+      choosePattern(undefined);
+      chooseSize(undefined);
+    }
+  }
   return (
-    <>
-      <h4>Matrix</h4>
+    <InspectorSection title="Matrix">
       <div className="diagram-fields">
         <NumberField
           name="Rows"
@@ -248,26 +328,42 @@ export function MatrixFields({
         />
       </div>
       {error && <p role="alert">{error}</p>}
-      <div className="diagram-fields">
-        <NumberField name="Row" integer min={1} max={grid.rows} value={r} set={setRow} />
-        <NumberField name="Column" integer min={1} max={grid.columns} value={c} set={setCol} />
-        <ColorField name="Cell fill" disabled={disabled} value={fill} set={setFill} />
-        <NumberField name="Mask size" integer min={0} max={64} value={size} set={setSize} />
-      </div>
-      <Choice
-        name="Mask pattern"
-        choices={["causal", "upper", "diagonal", "band", "block", "prefix"]}
-        value={pattern}
-        set={choose}
-      />
-      <div className="diagram-actions">
-        {(["cell", "row", "column", "mask"] as const).map((mode) => (
-          <button key={mode} onClick={() => paint(mode)}>
-            Fill {mode}
+      <div className="diagram-subsection">
+        <Choice name="Mask pattern" choices={maskPatterns} value={pattern} set={choosePattern} />
+        {sizedPattern(pattern) && (
+          <NumberField name="Mask size" integer min={0} max={64} value={size} set={chooseSize} />
+        )}
+        <div className="diagram-actions">
+          <button
+            title="Color the cells with two module color variables, one for each side of the mask"
+            onClick={applyMask}
+          >
+            Apply mask
           </button>
-        ))}
+        </div>
       </div>
-      <p>Enter group to edit individual cell labels and styles.</p>
-    </>
+      <div className="diagram-subsection">
+        <div className="diagram-fields">
+          <NumberField name="Row" integer min={1} max={grid.rows} value={r} set={setRow} />
+          <NumberField name="Column" integer min={1} max={grid.columns} value={c} set={setCol} />
+        </div>
+        <ColorField
+          name="Cell fill"
+          disabled={disabled}
+          value={fill.color}
+          variable={fill.variable}
+          options={availableDiagramColors(document, group.id)}
+          set={(choice) => choice && setFill(choice)}
+        />
+        <div className="diagram-actions">
+          {(["cell", "row", "column"] as const).map((mode) => (
+            <button key={mode} onClick={() => paint(mode)}>
+              Fill {mode}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p>Enter the group to edit individual cells.</p>
+    </InspectorSection>
   );
 }

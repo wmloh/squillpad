@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { isHexColor } from "@squillpad/core-model";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  diagramColorLabel,
+  isHexColor,
+  type DiagramColorChoice,
+  type DiagramColorOption,
+} from "@squillpad/core-model";
 import {
   closeAnimatedMenu,
   closeAnimatedMenuOnEscape,
@@ -7,11 +12,11 @@ import {
   finishAnimatedMenu,
   prepareAnimatedMenu,
   prepareAnimatedMenuFromSummary,
-  refreshAnimatedMenuOrigin,
 } from "../animated-menu";
 import { PREDEFINED_COLOR_MATRIX } from "../drawing-preferences";
 import { diagramThemeColor } from "../native-shape-rendering";
 import { Dropdown } from "../Dropdown";
+import { DiagramToolIcon, type DiagramToolIconName } from "./diagram-tool-icons";
 
 export function NumberField({
   name,
@@ -67,12 +72,14 @@ export function TextField({
   value,
   set,
   multi = false,
+  hideName = false,
   preview,
 }: {
   name: string;
   value: string;
   set: (v: string) => void;
   multi?: boolean;
+  hideName?: boolean;
   preview?: (value?: string) => void;
 }) {
   const props = {
@@ -94,44 +101,81 @@ export function TextField({
       if (e.key === "Enter" && (!multi || e.ctrlKey || e.metaKey)) e.currentTarget.blur();
     },
   };
+  if (hideName) return <input key={value} aria-label={name} {...props} />;
   return (
-    <label>
+    <label className={multi ? "diagram-field--stacked" : undefined}>
       {name}
       {multi ? <textarea key={value} {...props} /> : <input key={value} {...props} />}
     </label>
   );
 }
 
+const VIEWPORT_MARGIN = 8;
+const POPUP_GAP = 4;
+
+/** Keeps a top-layer popup beside its trigger and inside the viewport. */
+function placePopup(popup: HTMLElement, trigger: HTMLElement) {
+  const anchor = trigger.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const below = window.innerHeight - anchor.bottom - POPUP_GAP - VIEWPORT_MARGIN;
+  const above = anchor.top - POPUP_GAP - VIEWPORT_MARGIN;
+  const top =
+    height > below && above > below ? anchor.top - POPUP_GAP - height : anchor.bottom + POPUP_GAP;
+  const clamp = (value: number, limit: number) =>
+    Math.max(VIEWPORT_MARGIN, Math.min(value, limit - VIEWPORT_MARGIN));
+  popup.style.left = `${clamp(anchor.right - width, window.innerWidth - width)}px`;
+  popup.style.top = `${clamp(top, window.innerHeight - height)}px`;
+}
+
+/** A color swatch that opens a floating palette, optionally offering the color variables in scope. */
 export function ColorField({
   name,
   value,
+  variable,
+  options = [],
   set,
+  allowNone = false,
+  hideName = false,
   disabled = false,
 }: {
   name: string;
   value: string | null;
-  set: (v: string) => void;
+  /** Reference of the variable the color follows. */
+  variable?: string | undefined;
+  options?: readonly DiagramColorOption[];
+  /** Null removes the color; only offered with `allowNone`. */
+  set: (choice: DiagramColorChoice | null) => void;
+  allowNone?: boolean;
+  hideName?: boolean;
   disabled?: boolean;
 }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   const baseColor = value ?? "#ffffff";
-  const [hex, setHex] = useState(baseColor);
-  useEffect(() => setHex(baseColor), [baseColor]);
+  // Holds only unfinished typing, so the field otherwise always shows the current color.
+  const [draft, setDraft] = useState<string>();
+  const hex = draft ?? baseColor;
   useEffect(() => {
+    if (!open) return;
     const dismiss = (event: Event) =>
       dismissAnimatedMenuFromInteraction(detailsRef.current, event.target);
-    const refresh = () => {
-      if (detailsRef.current?.open) refreshAnimatedMenuOrigin(detailsRef.current);
+    // The inspector can scroll or relayout under the popup, so its position follows the trigger.
+    let frame = 0;
+    const follow = () => {
+      const trigger = detailsRef.current?.querySelector("summary");
+      if (trigger && popupRef.current) placePopup(popupRef.current, trigger);
+      frame = window.requestAnimationFrame(follow);
     };
+    follow();
     window.addEventListener("pointerdown", dismiss);
     window.addEventListener("focusin", dismiss);
-    window.addEventListener("resize", refresh);
     return () => {
+      window.cancelAnimationFrame(frame);
       window.removeEventListener("pointerdown", dismiss);
       window.removeEventListener("focusin", dismiss);
-      window.removeEventListener("resize", refresh);
     };
-  }, []);
+  }, [open]);
   useEffect(() => {
     if (disabled && detailsRef.current) closeAnimatedMenu(detailsRef.current);
   }, [disabled]);
@@ -143,26 +187,44 @@ export function ColorField({
     }
   }
 
+  function toggled(details: HTMLDetailsElement) {
+    const popup = popupRef.current;
+    setOpen(details.open);
+    if (popup && typeof popup.showPopover === "function") {
+      if (details.open && !popup.matches(":popover-open")) popup.showPopover();
+      else if (!details.open && popup.matches(":popover-open")) popup.hidePopover();
+    }
+    if (popup && details.open) placePopup(popup, details.querySelector("summary")!);
+    if (details.dataset.menuPhase !== "closing") prepareAnimatedMenu(details);
+  }
+
   function chooseColor(color: string) {
-    setHex(color);
-    set(color);
+    setDraft(undefined);
+    set({ color });
   }
 
   function commitHex(explicit = false) {
     if (isHexColor(hex)) {
-      if (hex.toLowerCase() !== baseColor.toLowerCase() || (explicit && value === null))
+      if (
+        hex.toLowerCase() !== baseColor.toLowerCase() ||
+        (explicit && (value === null || variable !== undefined))
+      )
         chooseColor(hex.toLowerCase());
-    } else setHex(baseColor);
+    }
+    setDraft(undefined);
   }
+
+  const groups = [
+    { title: "Module colors", options: options.filter((option) => option.owner !== null) },
+    { title: "Diagram colors", options: options.filter((option) => option.owner === null) },
+  ].filter((group) => group.options.length > 0);
+  const shown = variable ? diagramColorLabel(variable) : (value ?? "None");
 
   return (
     <details
       className="diagram-color-field"
       ref={detailsRef}
-      onToggle={(event) => {
-        if (event.currentTarget.dataset.menuPhase !== "closing")
-          prepareAnimatedMenu(event.currentTarget);
-      }}
+      onToggle={(event) => toggled(event.currentTarget)}
       onAnimationEnd={(event) =>
         finishAnimatedMenu(event.currentTarget, event.animationName, event.target)
       }
@@ -171,26 +233,35 @@ export function ColorField({
       <summary
         aria-label={name}
         aria-disabled={disabled}
+        title={`${name}: ${shown}`}
         tabIndex={disabled ? -1 : undefined}
         onClick={(event) => {
           if (disabled) event.preventDefault();
           else prepareAnimatedMenuFromSummary(event.currentTarget, event);
         }}
       >
-        <span>{name}</span>
+        {!hideName && <span>{name}</span>}
         <span className="diagram-color-trigger">
           <span
             className="diagram-color-sample"
             style={{ backgroundColor: value ? diagramThemeColor(value) : undefined }}
             data-no-fill={value === null ? "" : undefined}
           />
+          <span className="diagram-color-value" data-variable={variable ? "" : undefined}>
+            {shown}
+          </span>
         </span>
       </summary>
       <div
+        ref={popupRef}
         className="palette-editor diagram-color-palette"
         data-animated-menu
+        popover="manual"
         role="group"
         aria-label={name + " palette"}
+        // React passes the popover's own toggle events up to the disclosure.
+        onToggle={(event) => event.stopPropagation()}
+        onBeforeToggle={(event) => event.stopPropagation()}
       >
         <div className="palette-editor__header">
           <strong>{name}</strong>
@@ -198,6 +269,27 @@ export function ColorField({
             Done
           </button>
         </div>
+        {groups.map((group) => (
+          <div key={group.title} className="diagram-color-options">
+            <span>{group.title}</span>
+            <div role="group" aria-label={group.title}>
+              {group.options.map((option) => (
+                <button
+                  key={option.reference}
+                  type="button"
+                  aria-pressed={variable === option.reference}
+                  onClick={() => set({ color: option.color, variable: option.reference })}
+                >
+                  <span
+                    className="diagram-color-sample"
+                    style={{ backgroundColor: diagramThemeColor(option.color) }}
+                  />
+                  {diagramColorLabel(option.reference)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
         <div className="palette-editor__color-grid" aria-label="Common color palette">
           {PREDEFINED_COLOR_MATRIX.flat().map((color, index) => (
             <button
@@ -206,7 +298,7 @@ export function ColorField({
               className="palette-color-swatch diagram-color-sample"
               style={{ backgroundColor: diagramThemeColor(color) }}
               aria-label={`Select palette color ${color}`}
-              aria-pressed={value?.toLowerCase() === color}
+              aria-pressed={variable === undefined && value?.toLowerCase() === color}
               onClick={() => chooseColor(color)}
             />
           ))}
@@ -219,7 +311,7 @@ export function ColorField({
               aria-label={name + " light hex color"}
               value={hex}
               spellCheck={false}
-              onChange={(event) => setHex(event.target.value)}
+              onChange={(event) => setDraft(event.target.value)}
               onBlur={() => commitHex()}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
@@ -241,11 +333,75 @@ export function ColorField({
               onChange={(event) => chooseColor(event.target.value)}
             />
           </span>
+          {allowNone && (
+            <button type="button" aria-pressed={value === null} onClick={() => set(null)}>
+              No fill
+            </button>
+          )}
         </div>
       </div>
     </details>
   );
 }
+
+const sectionStates = new Map<string, boolean>();
+
+/** A collapsible inspector section. It stays open or closed as the selection changes. */
+export function InspectorSection({
+  title,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(() => sectionStates.get(title) ?? defaultOpen);
+  return (
+    <details
+      className="diagram-section"
+      open={open}
+      onToggle={(event) => {
+        // Color popups inside the section report their own toggles through React.
+        if (event.target !== event.currentTarget) return;
+        sectionStates.set(title, event.currentTarget.open);
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>
+        <DiagramToolIcon name="chevron" />
+        {title}
+      </summary>
+      {open && <div className="diagram-section__body">{children}</div>}
+    </details>
+  );
+}
+
+export function IconButton({
+  icon,
+  name,
+  title = name,
+  ...props
+}: {
+  icon: DiagramToolIconName;
+  name: string;
+  title?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="diagram-icon-button"
+      aria-label={name}
+      title={title}
+      {...props}
+    >
+      <DiagramToolIcon name={icon} />
+    </button>
+  );
+}
+
 export function Choice<T extends string>({
   name,
   choices,

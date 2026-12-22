@@ -1,4 +1,5 @@
 import { createDiagramAnchorResolver } from "./diagram-anchors.js";
+import { resolveDiagramColors } from "./diagram-colors.js";
 import {
   expandDiagramSelection,
   diagramSelectionRoots,
@@ -70,7 +71,10 @@ export function assertDiagramModuleDocument(value: unknown): asserts value is Di
   }
 }
 
-/** Snapshot a sibling selection and its internal links in independent local coordinates. */
+/**
+ * Snapshot a sibling selection and its internal links in independent local coordinates. Module color
+ * variables are kept; links to variables outside the snapshot become fixed colors.
+ */
 export function captureDiagramModule(
   document: DiagramDocument,
   selection: readonly string[],
@@ -105,7 +109,7 @@ export function captureDiagramModule(
       ),
     };
     assertDiagramModuleDocument(graph);
-    return remapDiagramIds(structuredClone(graph), () => newId());
+    return remapDiagramIds(structuredClone(resolveDiagramColors(graph)), () => newId());
   }
   const resolver = createDiagramAnchorResolver(document);
   const bounds = top
@@ -157,7 +161,7 @@ export function captureDiagramModule(
     ],
   };
   assertDiagramModuleDocument(graph);
-  return remapDiagramIds(structuredClone(graph), () => newId());
+  return remapDiagramIds(structuredClone(resolveDiagramColors(graph)), () => newId());
 }
 
 export function diagramModuleCatalogEntry(
