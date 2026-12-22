@@ -23,7 +23,6 @@ export interface CanvasContextMenuItem {
   readonly title: string;
   readonly icon: ReactNode;
   readonly select?: () => void;
-  readonly disabled?: boolean;
   readonly color?: { readonly colors: readonly string[]; readonly apply: (color: string) => void };
 }
 
@@ -87,7 +86,7 @@ export function CanvasContextMenu({
     content.style.left = `${offset.x}px`;
     content.style.top = `${offset.y}px`;
     prepareAnimatedMenu(details, "opening");
-    (content.querySelector<HTMLElement>("button:not(:disabled)") ?? content).focus({
+    (content.querySelector<HTMLElement>("button") ?? content).focus({
       preventScroll: true,
     });
     // Opened once per menu; a new right-click remounts it at the new anchor.
@@ -134,9 +133,7 @@ export function CanvasContextMenu({
   }, []);
 
   const moveFocus = (step: number | "first" | "last") => {
-    const buttons = [
-      ...(contentRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []),
-    ];
+    const buttons = [...(contentRef.current?.querySelectorAll<HTMLElement>("button") ?? [])];
     if (buttons.length === 0) return;
     const current = buttons.indexOf(document.activeElement as HTMLElement);
     const next =
@@ -200,7 +197,6 @@ export function CanvasContextMenu({
               type="button"
               role="menuitem"
               title={item.title}
-              disabled={item.disabled}
               aria-expanded={item.color === undefined ? undefined : expandedPalette === item.id}
               onClick={(event) => {
                 if (item.color !== undefined) {

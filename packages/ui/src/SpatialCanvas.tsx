@@ -1,5 +1,12 @@
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import {
+  MarkdownDocumentView,
+  type MarkdownDocumentBlock,
+  type MarkdownDocumentPanes,
+} from "./MarkdownDocumentView";
+import { findMarkdownFragmentTarget } from "./markdown-fragments";
+import { ToolIcon } from "./ToolIcon";
+import {
   forwardRef,
   useCallback,
   useContext,
@@ -102,6 +109,7 @@ import {
   setElementsLocked,
   setMarkdownColorStyle,
   assignTextBoxGroup,
+  textBoxGroupBlocks,
   textBoxGroupBounds,
   ungroupElements,
   unlockedElementIds,
@@ -1001,6 +1009,15 @@ function SpatialCanvasImpl(
     readonly cardId: string;
   }>();
   const [editingMarkdownId, setEditingMarkdownId] = useState<string>();
+  const [documentView, setDocumentView] = useState<{
+    readonly elementId: string;
+    readonly textGroupId: string | undefined;
+    readonly panes: MarkdownDocumentPanes;
+    readonly open: boolean;
+  }>();
+  /** Boxes edited in the document view and not yet committed. */
+  const documentEditsRef = useRef(new Set<string>());
+  const documentEditing = documentView?.open === true && documentView.panes.edit;
   const [activePath, setActivePath] = useState<ActivePath>();
   const [activeShape, setActiveShape] = useState<ShapeCanvasRecord>();
   const [activeShapeGuide, setActiveShapeGuide] = useState<readonly Point[]>();
@@ -1010,7 +1027,11 @@ function SpatialCanvasImpl(
   const [contextMenu, setContextMenu] = useState<
     CanvasContextMenuState & {
       readonly key: number;
+      /** An element was clicked, so the menu holds only that element's own commands. */
+      readonly elementHit?: boolean;
       readonly selectionHit?: boolean;
+      readonly markdownId?: string;
+      readonly sourceTagId?: string;
       readonly diagramGroupId?: string;
       readonly diagramMemberId?: string;
     }
@@ -2268,6 +2289,10 @@ function SpatialCanvasImpl(
 
   // The context menu belongs to the page, view and permissions it was opened with.
   useEffect(() => setContextMenu(undefined), [pageId, fullscreen, readOnly]);
+  useEffect(() => {
+    documentEditsRef.current.clear();
+    setDocumentView(undefined);
+  }, [pageId]);
 
   useEffect(
     () => () => {
@@ -2278,9 +2303,9 @@ function SpatialCanvasImpl(
   );
 
   useEffect(() => {
-    onMarkdownEditingChange?.(!readOnly && editingMarkdownId !== undefined);
+    onMarkdownEditingChange?.(!readOnly && (editingMarkdownId !== undefined || documentEditing));
     return () => onMarkdownEditingChange?.(false);
-  }, [editingMarkdownId, onMarkdownEditingChange, readOnly]);
+  }, [documentEditing, editingMarkdownId, onMarkdownEditingChange, readOnly]);
 
   useEffect(() => () => onFullscreenChange?.(false), [onFullscreenChange]);
 
@@ -5766,7 +5791,7 @@ function SpatialCanvasImpl(
     }
   };
   const openContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (readOnlyRef.current || presentationOnly || isEditableTarget(event.target)) return;
+    if (presentationOnly || isEditableTarget(event.target)) return;
     // Touch and pen long presses belong to drawing and the radial toolbar.
     const native = event.nativeEvent;
     const pointerType = "pointerType" in native ? String(native.pointerType) : "mouse";
@@ -5779,6 +5804,21 @@ function SpatialCanvasImpl(
     }
     const world = viewportToWorld(anchor, cameraRef.current);
     const hit = selectionElementAt(world);
+    const markdownHit = hit?.kind === "markdown" ? { markdownId: hit.id } : {};
+    if (readOnlyRef.current) {
+      // Reading a text box as a document is the only command that changes nothing.
+      if (hit?.kind === "markdown")
+        setContextMenu({ anchor, world, key: event.timeStamp, elementHit: true, ...markdownHit });
+      return;
+    }
+    const selectable =
+      tool === "select" && activeStamp === undefined && diagramPlacement === undefined;
+    if (hit !== undefined && selectable && !effectiveSelectedIds.has(hit.id)) {
+      setSelectedTextGroupId(undefined);
+      setSelectedIds(
+        selectCanvasElement(elementsRef.current, effectiveSelectedIds, hit, false, false),
+      );
+    }
     const diagramHit =
       diagrams &&
       !diagramPlacement &&
@@ -5792,16 +5832,14 @@ function SpatialCanvasImpl(
       anchor,
       world,
       key: event.timeStamp,
-      selectionHit: tool === "select" && hit !== undefined && effectiveSelectedIds.has(hit.id),
+      elementHit: hit !== undefined,
+      selectionHit:
+        tool === "select" && hit !== undefined && (selectable || effectiveSelectedIds.has(hit.id)),
+      ...markdownHit,
+      ...(hit?.kind === "source-tag" && !isLockedElement(hit) ? { sourceTagId: hit.id } : {}),
       ...(diagramHit ? { diagramGroupId: diagramHit.groupId, diagramMemberId: diagramHit.id } : {}),
     });
   };
-  const editableSourceTagId = (() => {
-    if (tagServices?.editSourceTag === undefined || selectedIds.size !== 1) return undefined;
-    const [id] = selectedIds;
-    const element = elementsRef.current.find((candidate) => candidate.id === id);
-    return element?.kind === "source-tag" && !isLockedElement(element) ? element.id : undefined;
-  })();
   const selectedStampElements = selectedElements.filter(isStampElement);
   const recolorableElements = selectedStampElements.filter(
     (element) => editableSelectedIds.has(element.id) && !isNativeDiagramMember(element),
@@ -5814,56 +5852,59 @@ function SpatialCanvasImpl(
         ? inkPaletteForControls
         : profileDrawingPalettes.pen;
   const selectionColors = [...new Set(selectionPalette.slots.map((slot) => slot.color))];
-  const selectionMenuItems: readonly CanvasContextMenuItem[] = [
-    {
-      id: "create-stamp",
-      label: "Create temporary stamp",
-      title: "Save the selected drawings and shapes for this browser session",
-      icon: <StampIcon />,
-      disabled: selectedStampElements.length === 0 || stamps === undefined,
-      select: () => {
-        const stamp = captureCanvasStamp(
-          view.display(elementsRef.current),
-          effectiveSelectedIds,
-          randomId(),
-        );
-        if (stamp !== undefined) stamps?.capture(stamp);
-      },
-    },
-    {
-      id: "change-color",
-      label: "Change color",
-      title: "Change selected ink and shape outlines",
-      icon: (
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          aria-hidden="true"
-        >
-          <path d="m4 16 12-12 4 4L8 20H4zM12 8l4 4" />
-        </svg>
-      ),
-      disabled: recolorableElements.length === 0,
-      color: {
-        colors: selectionColors,
-        apply: (color) =>
-          onElementsChange(
-            elementsRef.current.map((element) => {
-              if (!editableSelectedIds.has(element.id)) return element;
-              if (element.kind === "ink") return { ...element, style: { ...element.style, color } };
-              if (element.kind === "shape" && !isNativeDiagramMember(element))
-                return { ...element, style: { ...element.style, strokeColor: color } };
-              return element;
-            }),
-            false,
+  const stampCommand: CanvasContextMenuItem | undefined =
+    selectedStampElements.length === 0 || stamps === undefined
+      ? undefined
+      : {
+          id: "create-stamp",
+          label: "Create temporary stamp",
+          title: "Save the selected drawings and shapes for this browser session",
+          icon: <StampIcon />,
+          select: () => {
+            const stamp = captureCanvasStamp(
+              view.display(elementsRef.current),
+              effectiveSelectedIds,
+              randomId(),
+            );
+            if (stamp !== undefined) stamps.capture(stamp);
+          },
+        };
+  const colorCommand: CanvasContextMenuItem | undefined =
+    recolorableElements.length === 0
+      ? undefined
+      : {
+          id: "change-color",
+          label: "Change color",
+          title: "Change selected ink and shape outlines",
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <path d="m4 16 12-12 4 4L8 20H4zM12 8l4 4" />
+            </svg>
           ),
-      },
-    },
-  ];
+          color: {
+            colors: selectionColors,
+            apply: (color) =>
+              onElementsChange(
+                elementsRef.current.map((element) => {
+                  if (!editableSelectedIds.has(element.id)) return element;
+                  if (element.kind === "ink")
+                    return { ...element, style: { ...element.style, color } };
+                  if (element.kind === "shape" && !isNativeDiagramMember(element))
+                    return { ...element, style: { ...element.style, strokeColor: color } };
+                  return element;
+                }),
+                false,
+              ),
+          },
+        };
   const contextMenuItems = (world: Point): readonly CanvasContextMenuItem[] => [
     {
       id: "markdown",
@@ -5897,17 +5938,6 @@ function SpatialCanvasImpl(
             select: () => requestTagInsert("source-tag", world),
           },
         ]),
-    ...(editableSourceTagId === undefined
-      ? []
-      : [
-          {
-            id: "edit-source-tag",
-            label: "Edit source tag…",
-            title: "Change the selected source tag's ID or header",
-            icon: <SourceTagIcon />,
-            select: () => requestSourceTagEdit(editableSourceTagId),
-          },
-        ]),
     ...(tagServices?.createReference === undefined
       ? []
       : [
@@ -5931,32 +5961,6 @@ function SpatialCanvasImpl(
           },
         ]),
   ];
-  const stampPointer =
-    pendingStampTapRef.current !== undefined && stampTouchPoint !== undefined
-      ? stampTouchPoint
-      : cursorVisible
-        ? cursorViewport
-        : undefined;
-  const stampPreviewWorld =
-    stampPointer === undefined ? undefined : viewportToWorld(stampPointer, camera);
-  const stampPreviewHit =
-    activeStamp !== undefined && stampPreviewWorld !== undefined && effectiveSelectedIds.size > 0
-      ? selectionElementAt(stampPreviewWorld)
-      : undefined;
-  const showStampPreview =
-    activeStamp !== undefined &&
-    stampPreviewWorld !== undefined &&
-    !readOnly &&
-    !isPanning &&
-    !spaceHeldRef.current &&
-    radialMenu === undefined &&
-    contextMenu === undefined &&
-    activeLayer.visible &&
-    !activeLayer.locked &&
-    elementDragRef.current === undefined &&
-    resizeDragRef.current === undefined &&
-    shapeEditDragRef.current === undefined &&
-    (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
   const diagramServices = diagrams && {
     ...diagrams,
     hasNativeDiagramSelection,
@@ -5970,6 +5974,58 @@ function SpatialCanvasImpl(
     if (!diagrams || diagramPlacement || (readOnly && !diagrams.allowOfflineDrafts)) return;
     setDiagramSession({ scope: diagrams.scope, target, trigger, open: true });
   }
+  const documentBlocks: readonly MarkdownDocumentBlock[] =
+    documentView === undefined
+      ? []
+      : (documentView.textGroupId === undefined
+          ? elements.filter((element) => element.id === documentView.elementId)
+          : textBoxGroupBlocks(elements, documentView.textGroupId)
+        ).flatMap((element) => {
+          if (element.kind !== "markdown") return [];
+          const colorStyle = effectiveMarkdownColorStyles.styles.find(
+            (style) => style.id === element.markdownStyleId,
+          );
+          return [
+            {
+              id: element.id,
+              source: markdownSources[element.id] ?? "",
+              locked: isLockedElement(element),
+              ...(colorStyle === undefined ? {} : { colorStyle }),
+            },
+          ];
+        });
+  function openDocumentView(elementId: string) {
+    const element = elementsRef.current.find((candidate) => candidate.id === elementId);
+    if (element?.kind !== "markdown") return;
+    setEditingMarkdownId(undefined);
+    documentEditsRef.current.clear();
+    setDocumentView({
+      elementId,
+      textGroupId: element.textGroupId,
+      panes: { read: true, edit: false },
+      open: true,
+    });
+  }
+  /** Commits boxes edited in the document. An emptied box is removed only once it closes. */
+  const commitDocumentEdits = (closing: boolean) => {
+    for (const id of [...documentEditsRef.current]) {
+      const source = sourcesRef.current[id] ?? "";
+      if (!closing && source.trim().length === 0) continue;
+      documentEditsRef.current.delete(id);
+      commitMarkdown(id, source);
+    }
+  };
+  const closeDocumentView = () => {
+    commitDocumentEdits(true);
+    // Reported now, not after rendering, so a followed page link is not blocked by editing.
+    onMarkdownEditingChange?.(false);
+    setDocumentView((current) => current && { ...current, open: false });
+  };
+  const documentMissing = documentView?.open === true && documentBlocks.length === 0;
+  useEffect(() => {
+    // The text boxes were deleted elsewhere while the document was open.
+    if (documentMissing) setDocumentView((current) => current && { ...current, open: false });
+  }, [documentMissing]);
   const diagramMenuItems: readonly CanvasContextMenuItem[] = contextMenu?.diagramGroupId
     ? [
         {
@@ -6026,7 +6082,77 @@ function SpatialCanvasImpl(
         },
       ]
     : [];
-  const contextMenuOverlay = contextMenu !== undefined && (
+  const elementMenuItems: readonly CanvasContextMenuItem[] = [
+    ...(contextMenu?.markdownId === undefined
+      ? []
+      : [
+          {
+            id: "document-view",
+            label: "Document view",
+            title: "Read or edit this text in a large window",
+            icon: (
+              <ToolIcon>
+                <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 14.5h7M9 18h4" />
+              </ToolIcon>
+            ),
+            select: () => openDocumentView(contextMenu.markdownId!),
+          },
+        ]),
+    ...(contextMenu?.sourceTagId === undefined || tagServices?.editSourceTag === undefined
+      ? []
+      : [
+          {
+            id: "edit-source-tag",
+            label: "Edit source tag…",
+            title: "Change this source tag's ID or header",
+            icon: <SourceTagIcon />,
+            select: () => requestSourceTagEdit(contextMenu.sourceTagId!),
+          },
+        ]),
+    ...diagramMenuItems,
+    ...(contextMenu?.selectionHit
+      ? [stampCommand, colorCommand].filter((item) => item !== undefined)
+      : []),
+  ];
+  const shownMenuItems =
+    contextMenu === undefined
+      ? []
+      : contextMenu.elementHit
+        ? elementMenuItems
+        : contextMenuItems(contextMenu.world);
+  // An element without commands of its own shows no menu.
+  const contextMenuShown = shownMenuItems.length > 0;
+  const contextMenuEmpty = contextMenu !== undefined && !contextMenuShown;
+  useLayoutEffect(() => {
+    if (contextMenuEmpty) setContextMenu(undefined);
+  }, [contextMenuEmpty]);
+  const stampPointer =
+    pendingStampTapRef.current !== undefined && stampTouchPoint !== undefined
+      ? stampTouchPoint
+      : cursorVisible
+        ? cursorViewport
+        : undefined;
+  const stampPreviewWorld =
+    stampPointer === undefined ? undefined : viewportToWorld(stampPointer, camera);
+  const stampPreviewHit =
+    activeStamp !== undefined && stampPreviewWorld !== undefined && effectiveSelectedIds.size > 0
+      ? selectionElementAt(stampPreviewWorld)
+      : undefined;
+  const showStampPreview =
+    activeStamp !== undefined &&
+    stampPreviewWorld !== undefined &&
+    !readOnly &&
+    !isPanning &&
+    !spaceHeldRef.current &&
+    radialMenu === undefined &&
+    !contextMenuShown &&
+    activeLayer.visible &&
+    !activeLayer.locked &&
+    elementDragRef.current === undefined &&
+    resizeDragRef.current === undefined &&
+    shapeEditDragRef.current === undefined &&
+    (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
+  const contextMenuOverlay = contextMenu !== undefined && contextMenuShown && (
     <CanvasContextMenu
       key={contextMenu.key}
       menu={contextMenu}
@@ -6035,14 +6161,15 @@ function SpatialCanvasImpl(
       label={
         contextMenu.diagramGroupId
           ? "Diagram commands"
-          : contextMenu.selectionHit
-            ? "Selected canvas elements"
-            : "Add to canvas"
+          : contextMenu.markdownId
+            ? "Text box commands"
+            : contextMenu.sourceTagId
+              ? "Source tag commands"
+              : contextMenu.elementHit
+                ? "Selected canvas elements"
+                : "Add to canvas"
       }
-      items={[
-        ...diagramMenuItems,
-        ...(contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)),
-      ]}
+      items={shownMenuItems}
       onClosed={() =>
         setContextMenu((current) => (current?.key === contextMenu.key ? undefined : current))
       }
@@ -6791,6 +6918,34 @@ function SpatialCanvasImpl(
           onClosed={() => setDiagramSession(undefined)}
         />
       )}
+      {documentView !== undefined && (
+        <MarkdownDocumentView
+          key={documentView.elementId}
+          open={documentView.open}
+          blocks={documentBlocks}
+          initialBlockId={documentView.elementId}
+          panes={documentView.panes}
+          readOnly={readOnly}
+          fontSize={effectiveMarkdownBoxAppearance.fontSize}
+          theme={theme}
+          trigger={() =>
+            surfaceRef.current?.querySelector<HTMLElement>(
+              `[data-canvas-element-id="${CSS.escape(documentView.elementId)}"]`,
+            )
+          }
+          fallbackFocus={() => surfaceRef.current}
+          onPanesChange={(panes) => {
+            if (!panes.edit) commitDocumentEdits(false);
+            setDocumentView((current) => current && { ...current, panes });
+          }}
+          onSourceChange={(id, source) => {
+            documentEditsRef.current.add(id);
+            onMarkdownSourceChange(id, source);
+          }}
+          onClose={closeDocumentView}
+          onClosed={() => setDocumentView(undefined)}
+        />
+      )}
       <ConfirmationDialog
         open={recording.leaveRequest !== undefined}
         title="Discard unfinished ink recording?"
@@ -7004,28 +7159,6 @@ function isBehindModalDialog(surface: HTMLElement | null): boolean {
   return focused === undefined
     ? modals.some((dialog) => !dialog.contains(surface))
     : !focused.contains(surface);
-}
-
-function findMarkdownFragmentTarget(
-  anchor: HTMLAnchorElement,
-  surface: HTMLDivElement,
-  href: string,
-): HTMLElement | undefined {
-  const encodedId = href.slice(1);
-  if (encodedId.length === 0) return undefined;
-  let id: string;
-  try {
-    id = decodeURIComponent(encodedId);
-  } catch {
-    return undefined;
-  }
-
-  const markdownContent = anchor.closest<HTMLElement>(".markdown-content");
-  const localTarget = [...(markdownContent?.querySelectorAll<HTMLElement>("[id]") ?? [])].find(
-    (element) => element.id === id,
-  );
-  if (localTarget !== undefined) return localTarget;
-  return [...surface.querySelectorAll<HTMLElement>("[id]")].find((element) => element.id === id);
 }
 
 function surfacePointScale(surface: HTMLDivElement | null, rect: DOMRect | undefined): Point {

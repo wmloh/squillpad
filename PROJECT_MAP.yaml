@@ -143,11 +143,12 @@ packages/:
       markdown-template-context.ts: Project Markdown templates and page title offered to Markdown editors
       "{drawing-*,ink-*,geometry-preview,palette-interaction-group}.ts": Drawing tools, preferences and editable palettes, ink, shapes, and tables
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
+      MarkdownDocumentView.tsx: Floating document view of a text box or group with read, edit and linked split panes
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
       tag-registry.ts: Tag registry context, resolution hook and reference target completions
       tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
-      "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
+      "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, source passage mapping, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Page and diagram export with embedded math typography, menu and motion timing, and shared UI helpers
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
       HoldToConfirmButton.tsx: Press-and-hold button with a filling ring for mouse, pen and touch

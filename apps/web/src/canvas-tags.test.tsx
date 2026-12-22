@@ -471,9 +471,8 @@ describe("tag navigation history", () => {
 });
 
 /** Presses an object twice with a mouse, as a double-click does. */
-function pressTwice(target: Element) {
+function pressTwice(target: Element, box = { x: 1000, y: 400 }) {
   // At the default camera the tag's top-left corner is at its world position.
-  const box = { x: 1000, y: 400 };
   const surface = target.closest<HTMLElement>(".spatial-canvas")!;
   // jsdom has no pointer capture.
   Object.assign(surface, {
@@ -514,9 +513,11 @@ describe("source tag editing", () => {
     const onElementsChange = vi.fn();
     const editSourceTag = vi.fn(async () => ({ tagId: "intro", header: "Start here" }));
     const tags: CanvasTagServices = { follow: vi.fn(), editSourceTag };
-    const canvas = renderCanvas({ elements: [sourceTag], onElementsChange }, tags);
+    // jsdom measures an empty viewport, which puts a right-click at the canvas origin.
+    const tag = { ...sourceTag, position: [-10, -10] } as CanvasElement;
+    const canvas = renderCanvas({ elements: [tag], onElementsChange }, tags);
     await act(async () => {
-      pressTwice(container.querySelector(".canvas-source-tag")!);
+      pressTwice(container.querySelector(".canvas-source-tag")!, { x: -10, y: -10 });
     });
     expect(editSourceTag).toHaveBeenCalledWith(PAGE_A, {
       elementId: SOURCE_ID,
@@ -529,7 +530,7 @@ describe("source tag editing", () => {
       header: "Start here",
     });
 
-    // The double-click selected the tag, so the context menu offers editing it again.
+    // Right-clicking the tag offers only its own command.
     act(() => {
       canvas.dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, clientX: 200, clientY: 150 }),
@@ -537,7 +538,7 @@ describe("source tag editing", () => {
     });
     expect(
       [...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
-    ).toContain("Edit source tag…");
+    ).toEqual(["Edit source tag…"]);
   });
 
   it("does not offer editing to read-only canvases", () => {
