@@ -8,7 +8,9 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import fs from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { isDeepStrictEqual } from "node:util";
 import * as Y from "yjs";
 import { join } from "node:path";
@@ -466,6 +468,7 @@ describe("host synchronization", () => {
       onWatchError: (_directory, message) => {
         throw new Error(message);
       },
+      onWatchRecovered: () => undefined,
     });
     onTestCleanup(() => watcher.close());
     await watcher.start();
@@ -474,6 +477,34 @@ describe("host synchronization", () => {
     await eventually(() => watcher.busy);
     const scan = await watcher.scan(watcher.beginRescan());
     expect(scan.changed).toContain("notebook.json");
+  });
+
+  it("reports a directory that is watched again after a failure", async () => {
+    const project = await disposableProject();
+    const events: string[] = [];
+    const watcher = new CanonicalFileWatcher({
+      projectRoot: project.root,
+      rescanDelayMs: 20,
+      isActive: () => true,
+      onEvent: () => undefined,
+      onRescanDue: () => undefined,
+      onWatchError: (directory, message) => events.push(`${message}: ${directory}`),
+      onWatchRecovered: (directory) => events.push(`recovered: ${directory}`),
+    });
+    onTestCleanup(() => watcher.close());
+    const watch = vi.spyOn(fs, "watch").mockImplementationOnce(() => {
+      throw new Error("watch limit reached");
+    });
+    syncBuiltinESMExports();
+    try {
+      await watcher.start();
+    } finally {
+      watch.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(events).toEqual([`watch limit reached: ${project.root}`]);
+    await watcher.scan(watcher.beginRescan());
+    expect(events.at(-1)).toBe(`recovered: ${project.root}`);
   });
 
   it("keeps concurrent moves and resizes on a bounded page after they merge", async () => {
@@ -2063,6 +2094,70 @@ describe("host synchronization", () => {
     );
     await eventually(() => (fixture.synchronization.status().hierarchyRevision ?? 0) > 0);
     expect((await fixture.hierarchy.load()).sections[0]?.manifest.title).toBe("Edited by Git");
+  });
+
+  it("saves loaded rooms on shutdown while another room fails to load", async () => {
+    const fixture = await startHost(undefined, { materializeDelayMs: 60_000 });
+    const tree = await fixture.hierarchy.createPage(fixture.sectionId, "Unreadable");
+    const unreadable = tree.sections[0]!.pages.at(-1)!;
+    const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(clientValue);
+    replacePageContent(clientValue.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "saved on shutdown" },
+    });
+    await fixture.synchronization.ready();
+    await eventually(
+      () =>
+        fixture.synchronization.status().canonical?.[`${fixture.projectId}:${fixture.pageId}`]
+          ?.dirty === true,
+    );
+    let failLoad: () => void = () => undefined;
+    const loadPage = fixture.hierarchy.loadPage.bind(fixture.hierarchy);
+    const loading = vi
+      .spyOn(fixture.hierarchy, "loadPage")
+      .mockImplementation((sectionId, pageId) =>
+        pageId === unreadable.id
+          ? new Promise((_resolve, reject) => {
+              failLoad = () => reject(new Error("unreadable page"));
+            })
+          : loadPage(sectionId, pageId),
+      );
+    client(fixture.url, fixture.projectId, unreadable.id);
+    await eventually(() => fixture.synchronization.status().activeRooms === 2);
+    await eventually(() => loading.mock.calls.length > 0);
+    const stopping = fixture.stop();
+    failLoad();
+    await stopping;
+    expect((await loadPage(fixture.sectionId, fixture.pageId)).markdown[MARKDOWN_ID]).toBe(
+      "saved on shutdown",
+    );
+  });
+
+  it("resumes saving once a failed rescan succeeds", async () => {
+    const fixture = await startHost();
+    const clientValue = client(fixture.url, fixture.projectId, fixture.pageId);
+    await synced(clientValue);
+    vi.spyOn(CanonicalFileWatcher.prototype, "scan").mockRejectedValueOnce(
+      new Error("temporary read failure"),
+    );
+    const manifest = join(fixture.root, "sections", fixture.sectionId, "section.json");
+    await utimes(manifest, new Date(), new Date());
+    await eventually(
+      () => fixture.synchronization.status().canonicalError === "temporary read failure",
+    );
+    replacePageContent(clientValue.document, {
+      canvas: [markdownRecord()],
+      markdown: { [MARKDOWN_ID]: "saved after recovery" },
+    });
+    await utimes(manifest, new Date(), new Date());
+    await eventually(
+      async () =>
+        (await fixture.hierarchy.loadPage(fixture.sectionId, fixture.pageId)).markdown[
+          MARKDOWN_ID
+        ] === "saved after recovery",
+    );
+    expect(fixture.synchronization.status().canonicalError).toBeUndefined();
   });
 
   it("debounces rapid synchronized edits and persists the final revision", async () => {

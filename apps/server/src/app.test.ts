@@ -289,6 +289,7 @@ describe("host server", () => {
     await mkdir(join(webRoot, "assets"));
     await writeFile(join(webRoot, "index.html"), "<!doctype html><title>SquillPad</title>");
     await writeFile(join(webRoot, "assets", "app.js"), "export const ready = true;");
+    await writeFile(join(webRoot, "assets", "index-Ab3_x-9Z.js"), "export {};");
     await writeFile(join(webRoot, "manifest.webmanifest"), '{"name":"SquillPad"}');
     const base = await startServer({ webRoot });
 
@@ -298,6 +299,11 @@ describe("host server", () => {
     expect(rootResponse.headers.get("x-frame-options")).toBe("DENY");
     expect(await (await fetch(`${base}/projects/example`)).text()).toContain("SquillPad");
     expect(await (await fetch(`${base}/assets/app.js`)).text()).toContain("ready = true");
+    const cachePolicy = async (path: string) =>
+      (await fetch(`${base}${path}`)).headers.get("cache-control");
+    expect(await cachePolicy("/assets/index-Ab3_x-9Z.js")).toContain("immutable");
+    expect(await cachePolicy("/assets/app.js")).toBe("no-store");
+    expect(await cachePolicy("/")).toBe("no-store");
     expect((await fetch(`${base}/manifest.webmanifest`)).headers.get("content-type")).toContain(
       "application/manifest+json",
     );
@@ -305,6 +311,17 @@ describe("host server", () => {
       activeRooms: 0,
       connectedClients: 0,
     });
+  });
+
+  it("answers an oversized request body instead of resetting the connection", async () => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const response = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "create-section",
+      title: "x".repeat(9 * 1024 * 1024),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Request body is too large" });
   });
 
   it("serves canonical hierarchy queries and commands", async () => {

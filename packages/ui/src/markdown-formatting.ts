@@ -32,7 +32,8 @@ export function createMarkdownInlineFormattingEdit(
 
   const before = source.slice(Math.max(0, from - markerLength), from);
   const after = source.slice(to, to + markerLength);
-  if (before === marker && after === marker) {
+  const outside = before === marker && after === marker;
+  if (outside && (marker !== "*" || isItalic(source.slice(0, from), source.slice(to)))) {
     return {
       changes: [
         { from: from - markerLength, to: from, insert: "" },
@@ -46,7 +47,8 @@ export function createMarkdownInlineFormattingEdit(
   if (
     selected.length >= markerLength * 2 &&
     selected.startsWith(marker) &&
-    selected.endsWith(marker)
+    selected.endsWith(marker) &&
+    (marker !== "*" || isItalic(/^\**/u.exec(selected)![0], /\**$/u.exec(selected)![0]))
   ) {
     return {
       changes: [
@@ -68,6 +70,11 @@ export function createMarkdownInlineFormattingEdit(
     changes: [{ from, to, insert: marker + selected + marker }],
     selection: preserveSelectionDirection(anchor, head, from + markerLength, to + markerLength),
   };
+}
+
+/** Whether adjoining asterisks include an italic one: `*` and `***` do, but `**` is only bold. */
+function isItalic(before: string, after: string): boolean {
+  return /\**$/u.exec(before)![0].length % 2 === 1 && /^\**/u.exec(after)![0].length % 2 === 1;
 }
 
 /** Creates a Markdown link edit and selects the URL placeholder for replacement. */

@@ -162,16 +162,14 @@ export async function cleanupRuntimeCache(
   let removedFileCount = 0;
   const entries = await readOptionalDirectory(sync);
   for (const entry of entries) {
-    if (preservedFiles.has(entry.name)) continue;
+    if (isPreservedRuntimeFile(entry.name, preservedFiles)) continue;
     if (entry.isSymbolicLink()) {
       throw new Error(
         `Runtime cache cleanup will not follow symbolic links: ${join(sync, entry.name)}`,
       );
     }
     const path = join(sync, entry.name);
-    const size = entry.isDirectory()
-      ? await measureDirectory(path, false)
-      : { bytes: (await lstat(path)).size, fileCount: 1 };
+    const size = entry.isDirectory() ? await measureDirectory(path, false) : await fileSize(path);
     await rm(path, { force: true, recursive: true });
     removedBytes += size.bytes;
     removedFileCount += size.fileCount;
@@ -184,10 +182,25 @@ interface SizeTotal {
   readonly fileCount: number;
 }
 
+/** Keeps the named files and the temporary files that are about to replace them. */
+function isPreservedRuntimeFile(name: string, preserved: ReadonlySet<string>): boolean {
+  return preserved.has(name.replace(/\.\d+\.\d+\.tmp$/, ""));
+}
+
+/** Measures one file, counting nothing when a concurrent save has already replaced it. */
+async function fileSize(path: string): Promise<SizeTotal> {
+  try {
+    return { bytes: (await lstat(path)).size, fileCount: 1 };
+  } catch (error) {
+    if (isFileSystemError(error, "ENOENT")) return { bytes: 0, fileCount: 0 };
+    throw error;
+  }
+}
+
 async function measureDirectory(directory: string, skipRuntimeAtRoot: boolean): Promise<SizeTotal> {
   let bytes = 0;
   let fileCount = 0;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
+  for (const entry of await readOptionalDirectory(directory)) {
     if (skipRuntimeAtRoot && (entry.name === RUNTIME_DIRECTORY || entry.name === TRASH_DIRECTORY)) {
       continue;
     }
@@ -201,9 +214,9 @@ async function measureDirectory(directory: string, skipRuntimeAtRoot: boolean): 
       bytes += nested.bytes;
       fileCount += nested.fileCount;
     } else if (entry.isFile()) {
-      const stats = await lstat(entryPath);
-      bytes += stats.size;
-      fileCount += 1;
+      const file = await fileSize(entryPath);
+      bytes += file.bytes;
+      fileCount += file.fileCount;
     }
   }
   return { bytes, fileCount };

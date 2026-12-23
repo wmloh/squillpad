@@ -148,15 +148,18 @@ export class PagePersistenceScheduler {
     this.#autosaveIntervalSeconds = seconds;
     if (this.#host.sharingEnabled()) return;
     for (const roomPromise of rooms) {
-      void roomPromise.then((room) => {
-        this.cancelScheduled(room);
-        if (seconds === 0) {
-          if (room.materializationStatus === "saving") room.materializationStatus = "saved";
-          this.#host.publish(room);
-        } else if (!this.#host.sharingEnabled() && roomIsDirty(room)) {
-          this.schedule(room);
-        }
-      });
+      void roomPromise.then(
+        (room) => {
+          this.cancelScheduled(room);
+          if (seconds === 0) {
+            if (room.materializationStatus === "saving") room.materializationStatus = "saved";
+            this.#host.publish(room);
+          } else if (!this.#host.sharingEnabled() && roomIsDirty(room)) {
+            this.schedule(room);
+          }
+        },
+        () => undefined,
+      );
     }
   }
 
@@ -223,9 +226,17 @@ export class PagePersistenceScheduler {
   }
 
   async #persistRuntimeUpdate(room: HostPageRoom, update: Uint8Array): Promise<void> {
-    await appendRuntimeUpdate(room, update);
     room.updatesSinceCompaction += 1;
-    if (room.updatesSinceCompaction < COMPACT_AFTER_UPDATES) return;
+    if (room.updatesSinceCompaction < COMPACT_AFTER_UPDATES) {
+      try {
+        await appendRuntimeUpdate(room, update);
+      } catch (error) {
+        // The journal now lacks this update, so the next write must store the full document.
+        room.updatesSinceCompaction = COMPACT_AFTER_UPDATES;
+        throw error;
+      }
+      return;
+    }
     await this.compact(room);
     room.updatesSinceCompaction = 0;
   }

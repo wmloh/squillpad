@@ -6,6 +6,9 @@ import { isWindowsDeviceName } from "@squillpad/core-model";
 import type { HostRoute } from "./host-route.js";
 import { sendJson } from "./request-io.js";
 
+/** Bundled files named by content hash, which browsers can keep without asking the host again. */
+const HASHED_ASSET = /^assets\/.+-[\w-]{8}\.\w+$/;
+
 /** Serves the built browser application, falling back to index.html for client routes. */
 export function webApplicationRoute(webRoot: string): HostRoute {
   return {
@@ -39,6 +42,9 @@ async function serveWebApplication(
     response.writeHead(200, {
       "content-length": contents.length,
       "content-type": contentType(filePath),
+      ...(HASHED_ASSET.test(relativePath)
+        ? { "cache-control": "public, max-age=31536000, immutable" }
+        : {}),
     });
     response.end(request.method === "HEAD" ? undefined : contents);
   } catch {

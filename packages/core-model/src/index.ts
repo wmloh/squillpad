@@ -96,6 +96,8 @@ export type {
   DiagramTensorSpec,
 } from "./diagram-matrices.js";
 
+export { minimalTextChange, type TextChange } from "./text-change.js";
+
 export * from "./diagram-modules.js";
 export * from "./diagram-native.js";
 export * from "./diagram-fixtures.js";

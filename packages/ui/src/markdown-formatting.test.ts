@@ -24,6 +24,23 @@ describe("Markdown inline formatting", () => {
     });
   });
 
+  it.each([
+    ["**word**", 2, 6, "***word***"],
+    ["**word**", 0, 8, "***word***"],
+    ["***word***", 3, 7, "**word**"],
+    ["*word*", 1, 5, "word"],
+    ["****", 2, 2, "******"],
+  ])("toggles italic in %j at %i-%i without breaking bold", (source, anchor, head, expected) => {
+    const { changes } = createMarkdownInlineFormattingEdit(source, anchor, head, "*");
+    const result = [...changes]
+      .reverse()
+      .reduce(
+        (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to),
+        source,
+      );
+    expect(result).toBe(expected);
+  });
+
   it("inserts an empty pair and places the cursor between markers", () => {
     expect(createMarkdownInlineFormattingEdit("hello", 5, 5, "*")).toEqual({
       changes: [{ from: 5, to: 5, insert: "**" }],

@@ -307,7 +307,8 @@ export function markdownTableAtLine(
 
 /** Guesses the separator from the first record: tab, semicolon or comma. */
 export function detectDelimiter(text: string): string {
-  const firstLine = firstRecord(text);
+  // Separators inside quoted fields are text.
+  const firstLine = firstRecord(text).replace(/"(?:[^"]|"")*"/gu, "");
   const counts = ["\t", ";", ","].map((delimiter) => ({
     delimiter,
     count: firstLine.split(delimiter).length - 1,

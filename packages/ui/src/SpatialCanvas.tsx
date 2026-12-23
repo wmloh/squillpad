@@ -418,8 +418,10 @@ export interface SpatialCanvasHandle {
   /** Returns the current camera and selection for a later `initialView`. */
   readonly captureView: () => CanvasView;
   readonly confirmLeaveInkRecording: (confirm: () => void) => boolean;
-  /** Centers an element after the page's opening fit, for example a block opened from a list. */
-  /** Centers an element; for a board, `cardId` centers and briefly highlights one card. */
+  /**
+   * Centers an element after the page's opening fit, for example a block opened from a list. For a
+   * board, `cardId` centers and briefly highlights one card.
+   */
   readonly centerElement: (elementId: string, cardId?: string) => void;
   readonly exportMarkdownPage: () => void;
   readonly exportPng: () => Promise<void>;

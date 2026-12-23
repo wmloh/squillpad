@@ -28,6 +28,7 @@ import {
   outdentMarkdownLines,
   toggleMarkdownInlineFormatting,
 } from "./markdown-formatting";
+import { externalSourceEdit, isExternalEdit } from "./markdown-external-edit";
 import { lintMarkdown } from "./markdown-lint";
 import {
   markdownIssueExtension,
@@ -219,8 +220,8 @@ export function useMarkdownEditor({
 
   useEffect(() => {
     const view = viewRef.current;
-    if (view === undefined || view.state.doc.toString() === source) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+    const edit = view === undefined ? undefined : externalSourceEdit(view.state, source);
+    if (edit !== undefined) view?.dispatch(edit);
   }, [source]);
 
   useLayoutEffect(() => {
@@ -298,7 +299,8 @@ export function useMarkdownEditor({
             if (issues !== update.startState.field(markdownIssueField)) {
               setMarkdownCheck((check) => check && { ...check, remaining: issues.length });
             }
-            if (update.docChanged) {
+            // The owner already has a source that came from it.
+            if (update.docChanged && !isExternalEdit(update.transactions)) {
               callbacksRef.current.onChange(update.state.doc.toString());
               const historyCommand = update.transactions.some(
                 (transaction) => transaction.isUserEvent("undo") || transaction.isUserEvent("redo"),

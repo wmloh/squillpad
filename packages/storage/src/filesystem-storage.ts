@@ -1126,7 +1126,6 @@ function assertStableId(value: string, label: string): void {
   }
 }
 
-/** Applies the shared page-content rules with storage's error type and file attribution. */
 /** The SHA-256 digest of prior bytes, or of a file whose observation is still valid. */
 function fileDigest(file: Buffer | Uint8Array | FileDigest): string {
   return file instanceof Uint8Array ? contentDigest(file) : file.sha256;
@@ -1138,6 +1137,7 @@ function matchesFile(expected: Uint8Array | FileDigest, current: Buffer): boolea
     : contentDigest(current) === expected.sha256;
 }
 
+/** Applies the shared page-content rules with storage's error type and file attribution. */
 function validatedPageContent(
   sectionId: string,
   pageId: string,

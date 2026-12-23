@@ -43,6 +43,13 @@ describe("formulas", () => {
     ]);
   });
 
+  it("keeps lost references readable and still moves the others", () => {
+    expect(shown([["1", "=A1+#REF!", "=SUM(#REF!)", "=#NOPE"]])).toEqual([
+      ["1", "#REF!", "#REF!", "#ERROR!"],
+    ]);
+    expect(shiftFormula("=A1+#REF!", 1, 0)).toBe("=A2+#REF!");
+  });
+
   it("moves relative references and keeps absolute ones", () => {
     expect(shiftFormula("=A1+$B$1+B$2+$C3", 2, 1)).toBe("=B3+$B$1+C$2+$C5");
     expect(shiftFormula("=A1", -1, 0)).toBe("=#REF!");

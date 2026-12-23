@@ -379,7 +379,7 @@ export class ProjectHierarchyService {
         ...current.notebook,
         settings: mergePortableProjectSettings(current.notebook.settings, settings),
       };
-      await this.#session.saveNotebook(notebook);
+      await this.#invalidating(() => this.#session.saveNotebook(notebook));
       return { ...current, notebook };
     });
   }
@@ -1147,8 +1147,7 @@ export class ProjectHierarchyService {
 
   #mutate(operation: () => Promise<void>): Promise<NotebookHierarchy> {
     return this.#mutateContent(async () => {
-      this.invalidateCachedHierarchy();
-      await operation();
+      await this.#invalidating(operation);
       return this.#readCachedHierarchy();
     });
   }
@@ -1156,10 +1155,19 @@ export class ProjectHierarchyService {
   /** Runs a mutation that allocates an item inside the serialized mutation and reports its ID. */
   #mutateCreating(operation: () => Promise<string>): Promise<CreatedHierarchy> {
     return this.#mutateContent(async () => {
-      this.invalidateCachedHierarchy();
-      const createdId = await operation();
+      const createdId = await this.#invalidating(operation);
       return { ...(await this.#readCachedHierarchy()), createdId };
     });
+  }
+
+  /** Invalidates again afterwards, because a concurrent read may cache a half-applied change. */
+  async #invalidating<T>(operation: () => Promise<T>): Promise<T> {
+    this.invalidateCachedHierarchy();
+    try {
+      return await operation();
+    } finally {
+      this.invalidateCachedHierarchy();
+    }
   }
 
   #mutateContent<T>(operation: () => Promise<T>): Promise<T> {

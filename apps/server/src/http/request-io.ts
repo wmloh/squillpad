@@ -19,13 +19,18 @@ export function sendNotFound(response: ServerResponse): void {
   sendJson(response, 404, { error: "Not found" });
 }
 
+/** Iterates a body without closing the socket on an early exit, so the error can be sent. */
+function requestChunks(request: IncomingMessage): AsyncIterable<Buffer | string> {
+  return request.iterator({ destroyOnReturn: false });
+}
+
 export async function readJsonObject(
   request: IncomingMessage,
   maximumBytes = MAX_JSON_BODY_BYTES,
 ): Promise<JsonBody> {
   const chunks: Uint8Array[] = [];
   let length = 0;
-  for await (const chunk of request) {
+  for await (const chunk of requestChunks(request)) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += buffer.length;
     if (length > maximumBytes) throw new Error("Request body is too large");
@@ -44,7 +49,7 @@ export async function readRequestBytes(
 ): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let length = 0;
-  for await (const chunk of request) {
+  for await (const chunk of requestChunks(request)) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += bytes.byteLength;
     if (length > maximumBytes) throw new Error("Image asset exceeds the 25 MiB limit");

@@ -214,6 +214,19 @@ describe("page synchronization document", () => {
     right.destroy();
   });
 
+  it.each([
+    ["hi 😀!", "hi 😁!"],
+    ["😀", "👀"],
+    ["😀", "😁😀"],
+    ["😀😀", "😀"],
+  ])("keeps emoji whole when Markdown changes from %s to %s", (before, after) => {
+    const [left, right] = forkPage({ ...initial, markdown: { [MARKDOWN_ID]: before } });
+    updateMarkdownSource(left, MARKDOWN_ID, after);
+    exchange(left, right);
+    expect(materializePageDocument(left).markdown[MARKDOWN_ID]).toBe(after);
+    expect(materializePageDocument(right).markdown[MARKDOWN_ID]).toBe(after);
+  });
+
   it("converges concurrent Markdown insertions made by independent clients", () => {
     const [left, right] = forkPage(initial);
     updateMarkdownSource(left, MARKDOWN_ID, "Hello left");

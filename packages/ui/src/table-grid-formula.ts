@@ -191,7 +191,8 @@ function tokenize(source: string): Token[] | undefined {
       index += ref[0].length;
       continue;
     }
-    const name = /^[A-Za-z_][A-Za-z0-9_.]*/u.exec(rest);
+    // References lost to a deletion or fill stay readable, so the rest of the formula still works.
+    const name = /^(?:#REF!|[A-Za-z_][A-Za-z0-9_.]*)/u.exec(rest);
     if (name !== null) {
       tokens.push({
         type: "name",
@@ -347,7 +348,7 @@ function parse(tokens: readonly Token[]): Node {
         if (token.value === "TRUE" || token.value === "FALSE") {
           return { type: "value", value: { kind: "boolean", value: token.value === "TRUE" } };
         }
-        if (token.value.startsWith("#")) return { type: "value", value: error("#REF!") };
+        if (token.value === "#REF!") return { type: "value", value: error("#REF!") };
         return { type: "value", value: error("#NAME?") };
       }
       case "op":

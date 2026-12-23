@@ -994,7 +994,8 @@ export function duplicateElements(
   offset: CanvasDelta = { x: 24, y: 24 },
   createGroupId: () => string = createId,
 ): DuplicateElementsResult {
-  let result = [...elements];
+  let result = elements;
+  const existingIds = new Set(elements.map((element) => element.id));
   const duplicatedIds = new Set<string>();
   const duplicatedGroupIds = new Map<string, string>();
   const duplicatedTextGroupIds = new Map<string, string>();
@@ -1012,7 +1013,7 @@ export function duplicateElements(
     )
       continue;
     const id = createId();
-    if (result.some((candidate) => candidate.id === id)) {
+    if (existingIds.has(id)) {
       throw new Error(`Canvas element ID already exists: ${id}`);
     }
     const groupId =
@@ -1041,7 +1042,8 @@ export function duplicateElements(
         if (copy.cards[copied]?.notes === true) sourceIds.set(copied, original);
       }
     }
-    result = [...insertElement(result, copy)];
+    existingIds.add(id);
+    result = insertElement(result, copy);
     duplicatedIds.add(id);
   }
   return { elements: result, duplicatedIds, sourceIds };
