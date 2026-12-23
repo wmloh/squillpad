@@ -22,6 +22,50 @@
   stroke-width: 2px;
   filter: drop-shadow(0 0 0.3rem color-mix(in srgb, var(--app-accent) 50%, transparent));
 }
+/* Themes canvas content without adding a box or a stacking context. */
+.canvas-content-theme {
+  display: contents;
+  color: var(--app-text);
+}
+.pdf-sheet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pdf-sheet[data-theme="light"] {
+  color: #242826;
+  background: #fff;
+}
+.pdf-sheet[data-theme="dark"] {
+  color: #eceeea;
+  background: #000;
+}
+.pdf-page {
+  position: absolute;
+  overflow: hidden;
+}
+.pdf-page[data-pdf-colors="inverted"] {
+  filter: invert(1);
+}
+.pdf-page[data-pdf-colors="inverted-hue"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+.pdf-page canvas {
+  position: absolute;
+  display: block;
+}
+.pdf-sheet__status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  padding: 1rem;
+  font-size: var(--type-label-size);
+  text-align: center;
+}
 .spatial-canvas.tool-picture-in-picture {
   cursor: crosshair;
 }
@@ -955,7 +999,7 @@
 .markdown-content code {
   border-radius: 0.2rem;
   font-family: var(--app-font-family-mono);
-  background: var(--markdown-color-codeBackground, #eef3ef);
+  background: var(--markdown-color-codeBackground, var(--app-code-background));
 }
 .markdown-content code {
   padding: 0.08rem 0.22rem;

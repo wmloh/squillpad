@@ -46,16 +46,19 @@ export async function readJsonObject(
 export async function readRequestBytes(
   request: IncomingMessage,
   maximumBytes: number,
+  label = "Image asset",
 ): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let length = 0;
   for await (const chunk of requestChunks(request)) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += bytes.byteLength;
-    if (length > maximumBytes) throw new Error("Image asset exceeds the 25 MiB limit");
+    if (length > maximumBytes) {
+      throw new Error(`${label} exceeds the ${maximumBytes / (1024 * 1024)} MiB limit`);
+    }
     chunks.push(bytes);
   }
-  if (length === 0) throw new Error("Image asset is empty");
+  if (length === 0) throw new Error(`${label} is empty`);
   return new Uint8Array(Buffer.concat(chunks));
 }
 

@@ -35,6 +35,8 @@ apps/:
       diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded canvas and editor mutations, and retry recovery
       diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
+      "{PdfPageDialog,PdfPaper}.tsx": New page from PDF dialog, and live PDF sheets drawn behind the canvas
+      pdf-document.ts: Shared PDF loading for the dialog and canvas
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
@@ -45,6 +47,7 @@ apps/:
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
+    vite-pdfjs-assets.ts: Bundles the PDF renderer's fonts, character maps and decoders for offline use
     public/: Built-in guide, including diagram editor usage, with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers, and diagram-support.ts seeds committed diagrams
   server/:
@@ -84,6 +87,7 @@ packages/:
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
       "diagram-*.ts": Versioned diagram graphs, module and diagram-wide color variables, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
       bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
+      pdf-background.ts: PDF page metadata, page ranges, margins, sheet layout, and color modes
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages, diagram library views and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks

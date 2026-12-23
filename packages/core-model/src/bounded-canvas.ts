@@ -161,6 +161,17 @@ export function nearestPageIndex(layout: CanvasPageLayout, y: number): number {
   );
 }
 
+/** The first and last (inclusive) discrete pages that touch a vertical span. */
+export function pageIndexesInSpan(
+  layout: CanvasPageLayout,
+  top: number,
+  bottom: number,
+): readonly [first: number, last: number] {
+  const stride = layout.size.height + PAGE_GAP;
+  const clamp = (index: number) => Math.max(0, Math.min((layout.pageCount ?? 1) - 1, index));
+  return [clamp(Math.floor((top + PAGE_GAP) / stride)), clamp(Math.floor(bottom / stride))];
+}
+
 /** Looks up the page containing a point, excluding the gaps and off-page background. */
 export function pageIndexAtPoint(
   layout: CanvasPageLayout,

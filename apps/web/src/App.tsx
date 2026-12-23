@@ -95,6 +95,7 @@ import { saveApplicationPreferences } from "./application-preferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { BoundedPageDialog } from "./BoundedPageDialog";
+import { PdfPageDialog } from "./PdfPageDialog";
 import { useKanbanCardTemplates } from "./CardTemplates";
 import { MarkdownTemplatesDialog } from "./MarkdownTemplatesDialog";
 import type { HealthRevealTarget } from "./NotebookHealth";
@@ -340,6 +341,7 @@ export function App() {
     createPage,
     createPageFromTemplate,
     createPageInBackground,
+    createPdfPage,
     duplicateSection,
     duplicatePage,
     updateSectionColor,
@@ -367,11 +369,13 @@ export function App() {
   }, [selection.pageId]);
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
   const [boundedPageSection, setBoundedPageSection] = useState<string>();
+  const [pdfPageSection, setPdfPageSection] = useState<string>();
   const [pageKeyTarget, setPageKeyTarget] = useState<{
     readonly sectionId: string;
     readonly pageId: string;
   }>();
   const openBoundedPageDialog = () => setBoundedPageSection(selectedSection?.manifest.id);
+  const openPdfPageDialog = () => setPdfPageSection(selectedSection?.manifest.id);
   const [keyboardShortcutsOpen, setKeyboardShortcutsOpen] = useState(false);
   /** The open page as template commands see it when they run. */
   const templateTargetRef = useRef<{ sectionId: string; pageId: string; title: string }>(undefined);
@@ -1679,6 +1683,7 @@ export function App() {
         onCreateSection={createSection}
         onCreatePage={createPage}
         onCreateBoundedPage={openBoundedPageDialog}
+        onCreatePdfPage={openPdfPageDialog}
         onCreatePageFromTemplate={chooseTemplateForNewPage}
         onRenameSection={(title) =>
           void command({
@@ -1752,6 +1757,7 @@ export function App() {
                       todo={todoAvailable ? homeTodo : undefined}
                       onCreatePage={() => createPage()}
                       onCreateBoundedPage={openBoundedPageDialog}
+                      onCreatePdfPage={openPdfPageDialog}
                       onCreatePageFromTemplate={chooseTemplateForNewPage}
                       onCreateSection={() => createSection()}
                       onOpenPage={openDashboardPage}
@@ -1833,6 +1839,20 @@ export function App() {
                           title,
                         });
                       }}
+                      onPdfColorModeChange={(colorMode) => {
+                        if (selectedSection === undefined || selectedPage === undefined) return;
+                        void command({
+                          action: "set-pdf-color-mode",
+                          sectionId: selectedSection.manifest.id,
+                          pageId: selectedPage.id,
+                          colorMode,
+                        });
+                      }}
+                      findPageManifest={(pageId) =>
+                        hierarchy?.sections
+                          .flatMap((section) => section.pages)
+                          .find((page) => page.id === pageId)
+                      }
                       onMarkdownSearchQueryChange={(query) => {
                         setMarkdownSearchQuery(query);
                         setMarkdownSearchActiveIndex(0);
@@ -1964,6 +1984,16 @@ export function App() {
           if (mutationDisabled || boundedPageSection !== selectedSection?.manifest.id) return;
           if (navigationOverlay) closeNavigation({ restoreFocus: false });
           createPage(undefined, preset, flow);
+        }}
+      />
+      <PdfPageDialog
+        open={pdfPageSection !== undefined && pdfPageSection === selectedSection?.manifest.id}
+        disabled={mutationDisabled}
+        onCancel={() => setPdfPageSection(undefined)}
+        onCreate={async (request) => {
+          await createPdfPage(request);
+          setPdfPageSection(undefined);
+          if (navigationOverlay) closeNavigation({ restoreFocus: false });
         }}
       />
       <TemplateDialog

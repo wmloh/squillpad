@@ -24,6 +24,8 @@ export {
   DEFAULT_CANVAS_TOOLBAR_HEIGHT,
   type CanvasBackground,
   type CanvasView,
+  type CanvasPaper,
+  type CanvasPaperView,
   type LaserPointer,
   type PictureInPictureCapture,
   type RestorableImageAsset,

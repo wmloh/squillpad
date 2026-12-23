@@ -19,6 +19,7 @@ import {
   isSynchronizedInkColors,
   readPageKey,
   mergePortableProjectSettings,
+  pdfPageLayout,
   serializeCanonicalJson,
   starterTemplate,
   substituteTemplateMarkdown,
@@ -31,6 +32,8 @@ import {
   type NotebookHierarchy,
   type NotebookManifest,
   type PageManifest,
+  type PdfColorMode,
+  type PdfPageLayoutInput,
   type PortableProjectSettings,
   type SectionManifest,
   type SynchronizedInkColors,
@@ -83,6 +86,14 @@ export interface PageKeyOptions {
    * Defaults to reading the page's canonical canvas.
    */
   readonly hasSourceTags?: () => Promise<boolean>;
+}
+
+/** An uploaded PDF and how to lay it out as a new page. */
+export interface PdfPageInput extends PdfPageLayoutInput {
+  readonly bytes: Uint8Array;
+  /** One-based PDF page numbers, one sheet each. */
+  readonly pages: readonly number[];
+  readonly colorMode: PdfColorMode;
 }
 
 /** A hierarchy returned by a create or duplicate command, with the ID of the item it added. */
@@ -395,6 +406,11 @@ export class ProjectHierarchyService {
     return this.#session.loadImageAsset(sectionId, pageId, asset);
   }
 
+  async loadPdfAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
+    await this.#loadReferencedPage(sectionId, pageId);
+    return this.#session.loadPdfAsset(sectionId, pageId, asset);
+  }
+
   async saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
     await this.#loadReferencedPage(sectionId, pageId);
     return this.#session.saveImageAsset(sectionId, pageId, bytes);
@@ -669,6 +685,63 @@ export class ProjectHierarchyService {
         await this.#session.saveSection({ ...section, pageIds });
       });
       return manifest.id;
+    });
+  }
+
+  /** Creates a page whose sheets show the given PDF pages behind an empty canvas. */
+  createPdfPage(
+    sectionId: string,
+    title: string,
+    input: PdfPageInput,
+    targetIndex?: number,
+  ): Promise<CreatedHierarchy> {
+    return this.#mutateCreating(async () => {
+      await this.#assertSectionReferenced(sectionId);
+      const section = await this.#session.loadSection(sectionId);
+      const insertionIndex = validInsertionIndex(targetIndex, section.pageIds.length);
+      const { canvasSize, marginLeft, contentWidth } = pdfPageLayout(input);
+      const pageId = randomUUID();
+      const sheets = input.pages.map((page) => [randomUUID(), page] as const);
+      await this.#withPartialCleanup(pageDirectory(sectionId, pageId), async () => {
+        const asset = await this.#session.savePdfAsset(sectionId, pageId, input.bytes);
+        await this.#session.savePage(sectionId, {
+          manifest: {
+            schemaVersion: CANONICAL_SCHEMA_VERSION,
+            id: pageId,
+            title: normalizedTitle(title, "Untitled PDF"),
+            metadata: {},
+            canvasSize,
+            canvasFlow: "pages",
+            pdf: {
+              asset,
+              colorMode: input.colorMode,
+              marginLeft,
+              contentWidth,
+              sheets: Object.fromEntries(sheets),
+            },
+          },
+          canvas: [],
+          markdown: {},
+          pageSlots: sheets.map(([slotId]) => slotId),
+        });
+        const pageIds = [...section.pageIds];
+        pageIds.splice(insertionIndex, 0, pageId);
+        await this.#session.saveSection({ ...section, pageIds });
+      });
+      return pageId;
+    });
+  }
+
+  /** Changes how a PDF page's colors are shown to everyone. */
+  updatePdfColorMode(
+    sectionId: string,
+    pageId: string,
+    colorMode: PdfColorMode,
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      if (page.pdf === undefined) throw new HierarchyError("conflict", "This page has no PDF");
+      await this.#session.savePageManifest(sectionId, { ...page, pdf: { ...page.pdf, colorMode } });
     });
   }
 
@@ -1119,6 +1192,15 @@ export class ProjectHierarchyService {
       if (copied !== asset) {
         throw new HierarchyError("conflict", `Image asset ${asset} does not match its contents`);
       }
+    }
+    const pdf = sourcePage.manifest.pdf;
+    if (pdf !== undefined) {
+      const bytes = await this.#session.loadPdfAsset(
+        sourceSectionId,
+        sourcePage.manifest.id,
+        pdf.asset,
+      );
+      await this.#session.savePdfAsset(targetSectionId, targetPageId, bytes);
     }
     await this.#session.savePage(targetSectionId, {
       ...sourcePage,

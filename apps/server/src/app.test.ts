@@ -378,6 +378,73 @@ describe("host server", () => {
     }
   });
 
+  it("creates, recolors and duplicates a page from an uploaded PDF", async () => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const bytes = new TextEncoder().encode("%PDF-1.4 test");
+    const upload = (changes: Record<string, string> = {}, body: Uint8Array = bytes) =>
+      fetch(
+        `${base}/api/hierarchy/pdf-pages?${String(
+          new URLSearchParams({
+            sectionId: project.sectionId,
+            title: "Paper",
+            pages: "2-3, 7",
+            colorMode: "inverted",
+            contentWidth: "600",
+            contentHeight: "800",
+            marginLeftPercent: "10",
+            marginRightPercent: "50",
+            ...changes,
+          }),
+        )}`,
+        { method: "POST", body: Buffer.from(body) },
+      );
+    const before = await project.hierarchy.load();
+    for (const response of [
+      await upload({ pages: "3-1" }),
+      await upload({ marginLeftPercent: "-5" }),
+      await upload({ colorMode: "sepia" }),
+      await upload({}, new TextEncoder().encode("not a document")),
+      await upload({}, new Uint8Array()),
+    ]) {
+      expect(response.status).toBe(400);
+    }
+    expect(await project.hierarchy.load()).toEqual(before);
+
+    const response = await upload();
+    expect(response.status).toBe(200);
+    const { createdId } = (await response.json()) as { createdId: string };
+    const page = await project.hierarchy.loadPage(project.sectionId, createdId);
+    const pdf = page.manifest.pdf!;
+    expect(page.manifest).toMatchObject({
+      title: "Paper",
+      canvasSize: { width: 960, height: 800 },
+      canvasFlow: "pages",
+      pdf: { colorMode: "inverted", marginLeft: 60, contentWidth: 600 },
+    });
+    expect(page.pageSlots?.map((slot) => pdf.sheets[slot])).toEqual([2, 3, 7]);
+
+    const recolored = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "set-pdf-color-mode",
+      sectionId: project.sectionId,
+      pageId: createdId,
+      colorMode: "original",
+    });
+    expect(recolored.status).toBe(200);
+    const copy = await project.hierarchy.duplicatePage(
+      project.sectionId,
+      createdId,
+      project.sectionId,
+    );
+    const copied = await project.hierarchy.loadPage(project.sectionId, copy.createdId);
+    expect(copied.manifest.pdf).toEqual({ ...pdf, colorMode: "original" });
+    for (const pageId of [createdId, copy.createdId]) {
+      const file = await fetch(`${base}/api/pages/${project.sectionId}/${pageId}/${pdf.asset}`);
+      expect(file.headers.get("content-type")).toBe("application/pdf");
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+    }
+  });
+
   it.each(metadataCommands)("persists the $name through the hierarchy command API", async (row) => {
     const project = await disposableProject();
     const base = await startServer({ hierarchy: project.hierarchy });

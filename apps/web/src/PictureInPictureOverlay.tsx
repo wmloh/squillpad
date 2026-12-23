@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import type { MarkdownBoxAppearance, MarkdownColorStyleLibrary } from "@squillpad/core-model";
+import type {
+  MarkdownBoxAppearance,
+  MarkdownColorStyleLibrary,
+  PageManifest,
+} from "@squillpad/core-model";
 import { SpatialCanvas, type Bounds, type Camera } from "@squillpad/ui";
 
 import type { PageData } from "./app-types";
+import { usePdfPaper } from "./PdfPaper";
 
 const LONG_PRESS_MS = 500;
 const HOLD_CANCEL_DISTANCE_PX = 8;
@@ -24,6 +29,7 @@ export interface PictureInPictureView {
 interface PictureInPictureOverlayProps {
   readonly views: readonly PictureInPictureView[];
   readonly pages: Readonly<Record<string, PageData>>;
+  readonly findPageManifest: (pageId: string) => PageManifest | undefined;
   readonly pageBackground: "blank" | "ruled" | "grid";
   readonly theme: "light" | "dark";
   readonly markdownBoxAppearance: MarkdownBoxAppearance;
@@ -48,6 +54,7 @@ interface WindowInteraction {
 export function PictureInPictureOverlay({
   views,
   pages,
+  findPageManifest,
   pageBackground,
   theme,
   markdownBoxAppearance,
@@ -95,6 +102,7 @@ export function PictureInPictureOverlay({
             key={view.id}
             view={view}
             page={page}
+            manifest={findPageManifest(view.pageId) ?? page.manifest}
             pageBackground={pageBackground}
             theme={theme}
             markdownBoxAppearance={markdownBoxAppearance}
@@ -113,6 +121,7 @@ export function PictureInPictureOverlay({
 function PictureInPictureWindow({
   view,
   page,
+  manifest,
   pageBackground,
   theme,
   markdownBoxAppearance,
@@ -121,10 +130,14 @@ function PictureInPictureWindow({
   onChange,
   onClose,
   loadImageAsset,
-}: Omit<PictureInPictureOverlayProps, "views" | "pages"> & {
+}: Omit<PictureInPictureOverlayProps, "views" | "pages" | "findPageManifest"> & {
   readonly view: PictureInPictureView;
   readonly page: PageData;
+  readonly manifest: PageManifest;
 }) {
+  const paper = usePdfPaper(manifest, page.pageSlots, (asset) =>
+    loadImageAsset(view.sectionId, view.pageId, asset),
+  );
   const windowRef = useRef<HTMLElement>(null);
   const interactionRef = useRef<WindowInteraction | undefined>(undefined);
   const holdTimerRef = useRef<number | undefined>(undefined);
@@ -257,6 +270,7 @@ function PictureInPictureWindow({
           markdownBoxAppearance={markdownBoxAppearance}
           markdownColorStyles={markdownColorStyles}
           pageBackground={pageBackground}
+          paper={paper}
           pageId={`picture-in-picture:${view.id}:${view.pageId}`}
           presentationOnly
           readOnly

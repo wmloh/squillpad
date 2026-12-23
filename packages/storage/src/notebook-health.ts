@@ -8,6 +8,7 @@ import {
   findPageLinks,
   readArchived,
   validateCanvasLines,
+  validatePageManifest,
   type CanvasRecord,
   type NotebookHealthElementBreakdown,
   type NotebookHealthElementKind,
@@ -135,7 +136,7 @@ interface PageContentSummary {
   readonly unreadable: boolean;
   /** Element usage before image file sizes are added. */
   readonly elements: NotebookHealthElementBreakdown;
-  /** Manifest, canvas and Markdown bytes. */
+  /** Manifest, PDF, canvas and Markdown bytes. */
   readonly bytes: number;
   readonly images: readonly { readonly id: string; readonly asset: string }[];
   readonly cardLinks: readonly {
@@ -597,7 +598,12 @@ async function scanPageContent(directory: string): Promise<PageContentSummary> {
   try {
     if (!(await isRealDirectory(directory))) return unreadable();
     await stamp("page.json");
-    const manifestBytes = await fileSize(join(directory, "page.json"));
+    const manifestPath = join(directory, "page.json");
+    const manifestBytes = await fileSize(manifestPath);
+    const manifest = validatePageManifest(JSON.parse(await readFile(manifestPath, "utf8")));
+    const pdf = manifest.success ? manifest.data.pdf : undefined;
+    const pdfBytes =
+      pdf === undefined ? 0 : ((await optionalFileSize(join(directory, pdf.asset))) ?? 0);
     const canvasPath = join(directory, "canvas.jsonl");
     await stamp("canvas.jsonl");
     await fileSize(canvasPath);
@@ -614,7 +620,7 @@ async function scanPageContent(directory: string): Promise<PageContentSummary> {
     const images: { id: string; asset: string }[] = [];
     const cardLinks: { elementId: string; cardId: string; pageId: string }[] = [];
     const noteOwners = new Map<string, string>();
-    let bytes = manifestBytes + canvasBytes.byteLength;
+    let bytes = manifestBytes + pdfBytes + canvasBytes.byteLength;
     for (const [index, record] of canvas.entries()) {
       const usage = elements[elementKind(record)];
       usage.count += 1;

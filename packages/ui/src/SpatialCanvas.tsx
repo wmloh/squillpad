@@ -89,6 +89,7 @@ import {
   nearestPageIndex,
   PAGE_GAP,
   pageCountForSlots,
+  pageIndexesInSpan,
   pageRectangle,
   pageIsEmpty,
   pageStackHeight,
@@ -291,7 +292,7 @@ import {
   type BoardUpdate,
   type KanbanCanvasServices,
 } from "./KanbanBoard";
-import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+import type { CanvasPaper, LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
   describeElementChanges,
   reconcileElementSources,
@@ -319,6 +320,8 @@ export interface SpatialCanvasProps {
   readonly pageFlow?: CanvasFlow;
   /** Slot IDs of a discrete page stack, one per page; missing or empty means one page. */
   readonly pageSlots?: readonly string[] | undefined;
+  /** Fixed content drawn behind the canvas, which also sets the content theme. */
+  readonly paper?: CanvasPaper | undefined;
   /** Element IDs to render at reduced opacity for visual comparison views. */
   readonly dimmedElementIds?: ReadonlySet<string>;
   readonly elements?: readonly CanvasElement[];
@@ -438,7 +441,12 @@ export function clampCanvasToolbarHeight(value: number): number {
   );
 }
 
-export type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+export type {
+  CanvasPaper,
+  CanvasPaperView,
+  LaserPointer,
+  RestorableImageAsset,
+} from "./canvas-types";
 
 /** Pause after the last keyboard scaling press before the combined change is saved. */
 const DIAGRAM_KEY_SCALE_DELAY = 250;
@@ -523,6 +531,7 @@ function SpatialCanvasImpl(
     pageSize,
     pageFlow,
     pageSlots,
+    paper,
     dimmedElementIds,
     elements: allElements = [],
     layers = DEFAULT_LAYERS,
@@ -870,6 +879,7 @@ function SpatialCanvasImpl(
             : { size: pageSize, flow: pageFlow },
     [pageCount, pageFlow, pageSize],
   );
+  const contentTheme = paper?.theme ?? theme;
   const scrollPage = pageLayout?.flow === "scroll";
   const discretePages = pageLayout?.flow === "pages";
   const pageSlotsRef = useRef(pageSlots);
@@ -2001,6 +2011,21 @@ function SpatialCanvasImpl(
       }),
     );
   }, [derivedContentBounds, setCamera]);
+  /** The view a page opens with: a document starts at its first sheet, not the whole stack. */
+  const showOpeningView = () => {
+    const surface = surfaceRef.current;
+    if (paper === undefined || pageLayout === undefined || surface === null) home();
+    else {
+      setCamera(
+        fitCamera(pageRectangle(pageLayout), {
+          width: surface.clientWidth,
+          height: surface.clientHeight,
+        }),
+      );
+    }
+  };
+  const showOpeningViewRef = useRef(showOpeningView);
+  showOpeningViewRef.current = showOpeningView;
   const centerCameraOn = useCallback(
     (point: Point) => {
       const surface = surfaceRef.current;
@@ -2014,8 +2039,6 @@ function SpatialCanvasImpl(
     },
     [setCamera],
   );
-  const homeRef = useRef(home);
-  homeRef.current = home;
   const setCameraRef = useRef(setCamera);
   setCameraRef.current = setCamera;
   const tagServices = presentationOnly ? undefined : canvasTagServices;
@@ -2213,7 +2236,7 @@ function SpatialCanvasImpl(
     setArrivingTag(undefined);
     const frame = requestAnimationFrame(() => {
       if (arriving && showTagArrivalRef.current(arrival, false)) return;
-      if (restoredView === undefined) homeRef.current();
+      if (restoredView === undefined) showOpeningViewRef.current();
       else setCameraRef.current(restoredView.camera);
     });
     return () => {
@@ -5428,6 +5451,7 @@ function SpatialCanvasImpl(
   /** Inserts or removes a discrete page with its content shift as one undoable step. */
   const commitPageStack = (index: number, remove: boolean) => {
     if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
+    if (remove && paper?.lockedSlots.has(pageSlotsRef.current?.[index] ?? "")) return;
     const current = publishedElementsRef.current;
     const edit = remove
       ? removePage(current, pageLayout, pageSlotsRef.current, index)
@@ -5611,7 +5635,7 @@ function SpatialCanvasImpl(
           ? derivedContentBounds
           : undefined,
     pageLayout,
-    theme,
+    theme: contentTheme,
     markdownFontSize: effectiveMarkdownBoxAppearance.fontSize,
     loadImage: loadImageAsset === undefined ? undefined : loadImageForCanvas,
     position: cursorWorld,
@@ -6478,7 +6502,7 @@ function SpatialCanvasImpl(
           {pageSize === undefined ? (
             <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
           ) : discretePages && pageLayout !== undefined ? (
-            Array.from({ length: pageCount }, (_, index) => (
+            stackPageIndexes(pageLayout, camera, viewportSize.height).map((index) => (
               <div
                 key={pageSlots?.[index] ?? index}
                 className={`canvas-page-boundary page-background-${pageBackground}`}
@@ -6511,6 +6535,7 @@ function SpatialCanvasImpl(
               aria-hidden="true"
             />
           )}
+          {paper?.render({ camera, viewport: viewportSize })}
           {activePictureInPicture !== undefined && (
             <svg
               className="canvas-picture-in-picture-preview"
@@ -6523,124 +6548,132 @@ function SpatialCanvasImpl(
               />
             </svg>
           )}
-          <CanvasElementLayer
-            pageId={pageId}
-            arrivingTagId={arrivingTag?.id}
-            onFollowTag={tagServices === undefined ? undefined : followTag}
-            transform={transform}
-            inkPlayback={inkPlayback}
-            visibleTextBoxGroups={visibleTextBoxGroups}
-            visibleElements={visibleElements}
-            visibleSelectedElements={visibleSelectedElements}
-            selectedElements={selectedElements}
-            displayElements={displayElements}
-            effectiveSelectedIds={effectiveSelectedIds}
-            selectedTextGroupId={selectedTextGroupId}
-            cursorVisible={cursorVisible}
-            cursorWorld={cursorWorld}
-            textGroupDropTargetId={textGroupDropTargetId}
-            selectionZIndex={selectionZIndex}
-            diagramResize={diagramResize}
-            onScaleDiagramByKeyboard={scaleDiagramByKeyboard}
-            readOnly={readOnly}
-            dimmedElementIds={dimmedElementIds}
-            layerOpacity={layerOpacity}
-            tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
-            hoveredId={hoveredId}
-            effectiveEditingMarkdownId={effectiveEditingMarkdownId}
-            markdownSearchBlocks={markdownSearchBlocks}
-            activeMarkdownSearchElementId={activeMarkdownSearchElementId}
-            activeMarkdownSearchMatch={activeMarkdownSearchMatch}
-            markdownSearchQuery={markdownSearchQuery}
-            effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
-            effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
-            theme={theme}
-            markdownSources={markdownSources}
-            surfaceRef={surfaceRef}
-            editorOverlayRef={editorOverlayRef}
-            elementsRef={elementsRef}
-            cameraRef={cameraRef}
-            gestureHistoryRef={gestureHistoryRef}
-            resizeDragRef={resizeDragRef}
-            shapeEditDragRef={shapeEditDragRef}
-            elementDragRef={elementDragRef}
-            localPoint={localPoint}
-            setSelectedTextGroupId={setSelectedTextGroupId}
-            setSelectedIds={setSelectedIds}
-            setHoveredId={setHoveredId}
-            setEditingMarkdownId={setEditingMarkdownId}
-            sourcesRef={sourcesRef}
-            onMarkdownSourceChange={onMarkdownSourceChange}
-            commitMarkdown={commitMarkdown}
-            removeMarkdown={removeMarkdown}
-            beginMarkdownEditing={beginMarkdownEditing}
-            createTextGroup={createTextGroup}
-            addTextGroupBlock={addTextGroupBlock}
-            detachTextGroupBlock={detachTextGroupBlock}
-            changeMarkdownStyle={changeMarkdownStyle}
-            updateBoard={updateBoard}
-            updateLabel={(id, previous, source) => {
-              const current = elementsRef.current.find((record) => record.id === id);
-              if (
-                current?.kind !== "shape" ||
-                current.geometry.kind !== "label" ||
-                current.geometry.text.source !== previous ||
-                previous === source
-              )
-                return;
-              const geometry = { ...current.geometry, text: { ...current.geometry.text, source } };
-              if (!isShapeGeometry(geometry)) return;
-              gestureHistoryRef.current = undefined;
-              onElementsChange(
-                elementsRef.current.map((record) =>
-                  record.id === id ? { ...current, geometry } : record,
-                ),
-              );
-            }}
-            boardCanvas={boardCanvas}
-            onMarkdownHeightChange={handleMarkdownHeightChange}
-            {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
-            activeInkPreviewRef={activeInkPreviewRef}
-            activeInkPreviewSvgRef={activeInkPreviewSvgRef}
-            activeInkPreviewPathRef={activeInkPreviewPathRef}
-            activeShape={activeShape}
-            {...(activeShapeGuide === undefined ? {} : { activeShapeGuide })}
-            activePath={activePath}
-            activeSpace={activeSpace}
-            visibleWorldBounds={visibleWorldBounds}
-            cameraZoom={camera.zoom}
-            remoteLaserPointers={remoteLaserPointers}
-            localLaserPointers={localLaserPointers}
-            laserPointerDecaySeconds={laserPointerDecaySeconds}
-            laserZIndex={laserZIndex}
-          >
-            {children}
-            {diagramPlacement !== undefined &&
-              !diagramPlacing &&
-              (diagramKeyboardPoint ?? stampPreviewWorld) !== undefined && (
+          <ContentTheme theme={paper?.theme}>
+            <CanvasElementLayer
+              pageId={pageId}
+              arrivingTagId={arrivingTag?.id}
+              onFollowTag={tagServices === undefined ? undefined : followTag}
+              transform={transform}
+              inkPlayback={inkPlayback}
+              visibleTextBoxGroups={visibleTextBoxGroups}
+              visibleElements={visibleElements}
+              visibleSelectedElements={visibleSelectedElements}
+              selectedElements={selectedElements}
+              displayElements={displayElements}
+              effectiveSelectedIds={effectiveSelectedIds}
+              selectedTextGroupId={selectedTextGroupId}
+              cursorVisible={cursorVisible}
+              cursorWorld={cursorWorld}
+              textGroupDropTargetId={textGroupDropTargetId}
+              selectionZIndex={selectionZIndex}
+              diagramResize={diagramResize}
+              onScaleDiagramByKeyboard={scaleDiagramByKeyboard}
+              readOnly={readOnly}
+              dimmedElementIds={dimmedElementIds}
+              layerOpacity={layerOpacity}
+              tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
+              hoveredId={hoveredId}
+              effectiveEditingMarkdownId={effectiveEditingMarkdownId}
+              markdownSearchBlocks={markdownSearchBlocks}
+              activeMarkdownSearchElementId={activeMarkdownSearchElementId}
+              activeMarkdownSearchMatch={activeMarkdownSearchMatch}
+              markdownSearchQuery={markdownSearchQuery}
+              effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
+              effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
+              theme={contentTheme}
+              markdownSources={markdownSources}
+              surfaceRef={surfaceRef}
+              editorOverlayRef={editorOverlayRef}
+              elementsRef={elementsRef}
+              cameraRef={cameraRef}
+              gestureHistoryRef={gestureHistoryRef}
+              resizeDragRef={resizeDragRef}
+              shapeEditDragRef={shapeEditDragRef}
+              elementDragRef={elementDragRef}
+              localPoint={localPoint}
+              setSelectedTextGroupId={setSelectedTextGroupId}
+              setSelectedIds={setSelectedIds}
+              setHoveredId={setHoveredId}
+              setEditingMarkdownId={setEditingMarkdownId}
+              sourcesRef={sourcesRef}
+              onMarkdownSourceChange={onMarkdownSourceChange}
+              commitMarkdown={commitMarkdown}
+              removeMarkdown={removeMarkdown}
+              beginMarkdownEditing={beginMarkdownEditing}
+              createTextGroup={createTextGroup}
+              addTextGroupBlock={addTextGroupBlock}
+              detachTextGroupBlock={detachTextGroupBlock}
+              changeMarkdownStyle={changeMarkdownStyle}
+              updateBoard={updateBoard}
+              updateLabel={(id, previous, source) => {
+                const current = elementsRef.current.find((record) => record.id === id);
+                if (
+                  current?.kind !== "shape" ||
+                  current.geometry.kind !== "label" ||
+                  current.geometry.text.source !== previous ||
+                  previous === source
+                )
+                  return;
+                const geometry = {
+                  ...current.geometry,
+                  text: { ...current.geometry.text, source },
+                };
+                if (!isShapeGeometry(geometry)) return;
+                gestureHistoryRef.current = undefined;
+                onElementsChange(
+                  elementsRef.current.map((record) =>
+                    record.id === id ? { ...current, geometry } : record,
+                  ),
+                );
+              }}
+              boardCanvas={boardCanvas}
+              onMarkdownHeightChange={handleMarkdownHeightChange}
+              {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
+              activeInkPreviewRef={activeInkPreviewRef}
+              activeInkPreviewSvgRef={activeInkPreviewSvgRef}
+              activeInkPreviewPathRef={activeInkPreviewPathRef}
+              activeShape={activeShape}
+              {...(activeShapeGuide === undefined ? {} : { activeShapeGuide })}
+              activePath={activePath}
+              activeSpace={activeSpace}
+              visibleWorldBounds={visibleWorldBounds}
+              cameraZoom={camera.zoom}
+              remoteLaserPointers={remoteLaserPointers}
+              localLaserPointers={localLaserPointers}
+              laserPointerDecaySeconds={laserPointerDecaySeconds}
+              laserZIndex={laserZIndex}
+            >
+              {children}
+              {diagramPlacement !== undefined &&
+                !diagramPlacing &&
+                (diagramKeyboardPoint ?? stampPreviewWorld) !== undefined && (
+                  <CanvasStampPlacementPreview
+                    stamp={diagramPlacement}
+                    point={(diagramKeyboardPoint ?? stampPreviewWorld)!}
+                    pageLayout={pageLayout}
+                    zIndex={selectionZIndex}
+                    cameraZoom={camera.zoom}
+                  />
+                )}
+              {showStampPreview && activeStamp !== undefined && stampPreviewWorld !== undefined && (
                 <CanvasStampPlacementPreview
-                  stamp={diagramPlacement}
-                  point={(diagramKeyboardPoint ?? stampPreviewWorld)!}
+                  stamp={activeStamp}
+                  point={stampPreviewWorld}
                   pageLayout={pageLayout}
                   zIndex={selectionZIndex}
                   cameraZoom={camera.zoom}
                 />
               )}
-            {showStampPreview && activeStamp !== undefined && stampPreviewWorld !== undefined && (
-              <CanvasStampPlacementPreview
-                stamp={activeStamp}
-                point={stampPreviewWorld}
-                pageLayout={pageLayout}
-                zIndex={selectionZIndex}
-                cameraZoom={camera.zoom}
-              />
-            )}
-          </CanvasElementLayer>
+            </CanvasElementLayer>
+          </ContentTheme>
           {discretePages && pageLayout !== undefined && !readOnly && !presentationOnly && (
             <DiscretePageControls
               layout={pageLayout}
               elements={allElements}
+              slots={pageSlots}
+              lockedSlots={paper?.lockedSlots}
               camera={camera}
+              viewportHeight={viewportSize.height}
               zIndex={laserZIndex}
               onInsert={(index) => commitPageStack(index, false)}
               onRemove={(index) => commitPageStack(index, true)}
@@ -7006,18 +7039,59 @@ const MIN_GAP_PX = 12;
 const MIN_GAP_CONTROL_PX = 18;
 const PAGE_CONTROL_PX = 32;
 
+/** Applies the paper's theme to canvas content, leaving controls on the application theme. */
+function ContentTheme({
+  theme,
+  children,
+}: {
+  readonly theme: "light" | "dark" | undefined;
+  readonly children: ReactNode;
+}) {
+  if (theme === undefined) return children;
+  return (
+    <div className="canvas-content-theme" data-theme={theme}>
+      {children}
+    </div>
+  );
+}
+
+/** Longer stacks render only the pages near the viewport. */
+const FULLY_RENDERED_PAGES = 30;
+
+function stackPageIndexes(
+  layout: CanvasPageLayout,
+  camera: Camera,
+  viewportHeight: number,
+): readonly number[] {
+  const count = layout.pageCount ?? 1;
+  const top = -camera.y / camera.zoom;
+  const height = viewportHeight / camera.zoom;
+  const [first, last] =
+    count <= FULLY_RENDERED_PAGES
+      ? [0, count - 1]
+      : pageIndexesInSpan(layout, top - height, top + 2 * height);
+  return Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
+}
+
 /** Hold-to-confirm controls that add a page in each gap and below the stack, or remove an empty one. */
 function DiscretePageControls({
   layout,
   elements,
+  slots,
+  lockedSlots,
   camera,
+  viewportHeight,
   zIndex,
   onInsert,
   onRemove,
 }: {
   readonly layout: CanvasPageLayout;
   readonly elements: readonly CanvasElement[];
+  readonly slots: readonly string[] | undefined;
+  /** Slots that cannot be removed even while no element is on them. */
+  readonly lockedSlots: ReadonlySet<string> | undefined;
   readonly camera: Camera;
+  readonly viewportHeight: number;
   readonly zIndex: number;
   readonly onInsert: (index: number) => void;
   readonly onRemove: (index: number) => void;
@@ -7035,7 +7109,9 @@ function DiscretePageControls({
     zIndex,
   });
   const controls: ReactNode[] = [];
-  for (let index = 1; index <= count; index += 1) {
+  const indexes = stackPageIndexes(layout, camera, viewportHeight);
+  for (const previous of indexes) {
+    const index = previous + 1;
     const last = index === count;
     if (!last && gapPixels < MIN_GAP_PX) continue;
     // Below the stack, the control sits inside the camera's 48-pixel margin so it stays reachable.
@@ -7066,7 +7142,8 @@ function DiscretePageControls({
     );
   }
   if (count > 1) {
-    for (let index = 0; index < count; index += 1) {
+    for (const index of indexes) {
+      if (lockedSlots?.has(slots?.[index] ?? "")) continue;
       if (!pageIsEmpty(elements, layout, index)) continue;
       const page = pageRectangle(layout, index);
       const inset = 12 + PAGE_CONTROL_PX / 2;

@@ -74,6 +74,7 @@ function contentType(filePath: string): string {
     case ".html":
       return "text/html; charset=utf-8";
     case ".js":
+    case ".mjs":
       return "text/javascript; charset=utf-8";
     case ".json":
       return "application/json; charset=utf-8";

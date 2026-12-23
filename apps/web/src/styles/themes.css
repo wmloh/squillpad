@@ -1,4 +1,5 @@
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+.canvas-content-theme[data-theme="dark"] {
   color-scheme: dark;
   --ui-depth-shade: 0 0 0;
   --ui-depth-1: 0 1px 2px rgb(0 0 0 / 24%);
@@ -128,7 +129,10 @@
   border-color: var(--app-accent-strong);
   color: var(--app-muted);
 }
-[data-theme="dark"] .markdown-content mark.markdown-highlight {
+/* Literal colors: skipped on light PDF paper inside the dark application. */
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  mark.markdown-highlight {
   background: #75651f;
   box-shadow: inset 0 -0.12em rgb(255 225 91 / 30%);
 }
@@ -139,50 +143,102 @@
 [data-theme="dark"] .markdown-content code {
   background: var(--markdown-color-codeBackground, var(--app-code-background));
 }
-[data-theme="dark"] .markdown-content .hljs-comment,
-[data-theme="dark"] .markdown-content .hljs-quote {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-comment,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-quote {
   color: #8b949e;
 }
-[data-theme="dark"] .markdown-content .hljs-keyword,
-[data-theme="dark"] .markdown-content .hljs-selector-tag,
-[data-theme="dark"] .markdown-content .hljs-subst {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-keyword,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-selector-tag,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-subst {
   color: #ff7b72;
 }
-[data-theme="dark"] .markdown-content .hljs-number,
-[data-theme="dark"] .markdown-content .hljs-literal,
-[data-theme="dark"] .markdown-content .hljs-variable,
-[data-theme="dark"] .markdown-content .hljs-template-variable,
-[data-theme="dark"] .markdown-content .hljs-tag .hljs-attr {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-number,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-literal,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-variable,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-template-variable,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-tag
+  .hljs-attr {
   color: #79c0ff;
 }
-[data-theme="dark"] .markdown-content .hljs-string,
-[data-theme="dark"] .markdown-content .hljs-doctag {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-string,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-doctag {
   color: #a5d6ff;
 }
-[data-theme="dark"] .markdown-content .hljs-title,
-[data-theme="dark"] .markdown-content .hljs-section,
-[data-theme="dark"] .markdown-content .hljs-selector-id {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-title,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-section,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-selector-id {
   color: #d2a8ff;
 }
-[data-theme="dark"] .markdown-content .hljs-type,
-[data-theme="dark"] .markdown-content .hljs-class .hljs-title {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-type,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-class
+  .hljs-title {
   color: #ffa657;
 }
-[data-theme="dark"] .markdown-content .hljs-attr,
-[data-theme="dark"] .markdown-content .hljs-attribute,
-[data-theme="dark"] .markdown-content .hljs-name,
-[data-theme="dark"] .markdown-content .hljs-built_in,
-[data-theme="dark"] .markdown-content .hljs-builtin-name {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-attr,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-attribute,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-name,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-built_in,
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-builtin-name {
   color: #7ee787;
 }
-[data-theme="dark"] .markdown-content .hljs-meta {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-meta {
   color: #ff7b72;
 }
-[data-theme="dark"] .markdown-content .hljs-addition {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-addition {
   color: #aff5b4;
   background: #033a16;
 }
-[data-theme="dark"] .markdown-content .hljs-deletion {
+[data-theme="dark"]
+  .markdown-content:where(:not(.canvas-content-theme[data-theme="light"] *))
+  .hljs-deletion {
   color: #ffdcd7;
   background: #67060c;
 }

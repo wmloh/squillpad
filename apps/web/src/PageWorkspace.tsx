@@ -7,12 +7,14 @@ import type {
   MarkdownColorStyleLibrary,
   NotebookSection,
   PageManifest,
+  PdfColorMode,
   ProfileDrawingPalettes,
   DiagramConnectorPreferences,
 } from "@squillpad/core-model";
 import { readNotebookIcon, readPageKey } from "@squillpad/core-model";
 import {
   CanvasFileMenu,
+  Dropdown,
   type CanvasSession,
   type CanvasTemplateServices,
   type CanvasStampServices,
@@ -42,6 +44,8 @@ import { PageHeadingIconMenuContext } from "./AppNavigation";
 import type { PageData } from "./app-types";
 import { isPageHidden } from "./hierarchy-visibility";
 import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph } from "./notebook-icons";
+import { PDF_COLOR_OPTIONS } from "./PdfPageDialog";
+import { usePdfPaper } from "./PdfPaper";
 import { PictureInPictureOverlay, type PictureInPictureView } from "./PictureInPictureOverlay";
 
 export interface PageWorkspaceProps {
@@ -100,6 +104,9 @@ export interface PageWorkspaceProps {
   readonly initialCanvasView?: CanvasView | undefined;
   readonly fileMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly onPageTitleCommit: (title: string) => void;
+  readonly onPdfColorModeChange: (mode: PdfColorMode) => void;
+  /** The current manifest of any page, for picture-in-picture views of other pages. */
+  readonly findPageManifest: (pageId: string) => PageManifest | undefined;
   readonly onMarkdownSearchQueryChange: (query: string) => void;
   readonly onMarkdownSearchActiveIndexChange: (index: number) => void;
   readonly onMoveMarkdownSearch: (direction: number) => void;
@@ -208,6 +215,8 @@ export function PageWorkspace({
   restoreImageAssets,
   loadPictureInPictureImageAsset,
   onOperationError,
+  onPdfColorModeChange,
+  findPageManifest,
   templates,
   stamps,
   onSavePageAsTemplate,
@@ -252,6 +261,7 @@ export function PageWorkspace({
     }),
     [diagramServices, diagramConnectorPreferences, onDiagramConnectorPreferencesChange],
   );
+  const paper = usePdfPaper(selectedPage, selectedPageData?.pageSlots, loadImageAsset);
   const iconMenu = useContext(PageHeadingIconMenuContext);
   const pageIcon = selectedPage === undefined ? undefined : readNotebookIcon(selectedPage.metadata);
   const pageKey = selectedPage === undefined ? undefined : readPageKey(selectedPage.metadata);
@@ -327,6 +337,17 @@ export function PageWorkspace({
               }}
               onMove={onMoveMarkdownSearch}
             />
+            {selectedPage.pdf !== undefined && (
+              <Dropdown
+                className="page-heading__pdf-colors"
+                ariaLabel="PDF colors"
+                title="PDF colors, shown to everyone"
+                value={selectedPage.pdf.colorMode}
+                options={PDF_COLOR_OPTIONS}
+                disabled={mutationDisabled}
+                onChange={onPdfColorModeChange}
+              />
+            )}
             <CanvasFileMenu
               detailsRef={fileMenuRef}
               disabled={busy || selectedPageData === undefined || !pageReady}
@@ -368,6 +389,7 @@ export function PageWorkspace({
                 ? {}
                 : { pageFlow: selectedPage.canvasFlow })}
               pageSlots={selectedPageData.pageSlots}
+              paper={paper}
               pageBackground={pageBackground}
               theme={theme}
               toolbarHeight={canvasToolbarHeight}
@@ -420,6 +442,7 @@ export function PageWorkspace({
           <PictureInPictureOverlay
             views={pictureInPictures}
             pages={pages}
+            findPageManifest={findPageManifest}
             pageBackground={pageBackground}
             theme={theme}
             markdownBoxAppearance={markdownBoxAppearance}

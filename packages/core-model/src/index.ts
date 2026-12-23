@@ -5,6 +5,7 @@ export * from "./card-templates.js";
 export * from "./canvas-elements.js";
 export * from "./canvas-stamps.js";
 export * from "./bounded-canvas.js";
+export * from "./pdf-background.js";
 export * from "./shape-geometry.js";
 export * from "./path-geometry.js";
 export * from "./label-geometry.js";

@@ -145,7 +145,8 @@ export function createHostServer(options: HostServerOptions = {}): Server {
     projectEvents.attach(server, guard, authentication);
   }
   options.synchronization?.attach(server, guard, options.authentication, projectEventsAttached);
-  server.requestTimeout = 15_000;
+  // Allows a 50 MiB PDF upload over slow Wi-Fi; headers keep their own shorter limit.
+  server.requestTimeout = 120_000;
   server.headersTimeout = 10_000;
   return server;
 }

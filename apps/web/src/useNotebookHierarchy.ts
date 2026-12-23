@@ -29,6 +29,7 @@ import {
   withRepositoryOperationRetry,
   type RepositoryRetryNotice,
 } from "./host-api";
+import type { PdfPageRequest } from "./PdfPageDialog";
 
 const API_PATH = "/api/hierarchy";
 
@@ -236,7 +237,11 @@ export function useNotebookHierarchy({
     });
 
   /** Selects the section or page a hierarchy command created and focuses its title. */
-  const selectCreatedItem = (next: HierarchyCommandResult, kind: "section" | "page") => {
+  const selectCreatedItem = (
+    next: HierarchyCommandResult,
+    kind: "section" | "page",
+    focusTitle = true,
+  ) => {
     const createdId = next.createdId;
     if (createdId === undefined) return;
     const section =
@@ -250,6 +255,7 @@ export function useNotebookHierarchy({
       ...(pageId === undefined ? {} : { pageId }),
     };
     selectRoute(next.notebook.projectId, nextSelection, () => {
+      if (!focusTitle) return;
       pendingTitleFocusRef.current =
         pageId === undefined
           ? { kind: "section", id: section.manifest.id }
@@ -313,6 +319,27 @@ export function useNotebookHierarchy({
         ...(targetIndex === undefined ? {} : { targetIndex }),
       },
       (next) => selectCreatedItem(next, "page"),
+    );
+  };
+
+  /** Uploads a PDF as a new page in the open section and opens it; rejects with the reason. */
+  const createPdfPage = async ({ file, ...layout }: PdfPageRequest): Promise<void> => {
+    if (selectedSection === undefined || navigationBlocked()) {
+      throw new Error("Pages cannot be created right now.");
+    }
+    const query = new URLSearchParams({ sectionId: selectedSection.manifest.id });
+    for (const [key, value] of Object.entries(layout)) query.set(key, String(value));
+    await mutateHierarchy(
+      (isCurrent) =>
+        withRepositoryOperationRetry(() => {
+          if (!isCurrent()) return Promise.resolve(undefined);
+          return requestJson<HierarchyCommandResult>(`${API_PATH}/pdf-pages?${query}`, {
+            method: "POST",
+            headers: { "content-type": "application/pdf" },
+            body: file,
+          });
+        }),
+      (next) => selectCreatedItem(next, "page", false),
     );
   };
 
@@ -516,6 +543,7 @@ export function useNotebookHierarchy({
     createPage,
     createPageFromTemplate,
     createPageInBackground,
+    createPdfPage,
     duplicateSection,
     duplicatePage,
     updateSectionColor,

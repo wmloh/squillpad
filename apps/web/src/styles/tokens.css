@@ -1,4 +1,5 @@
-:root {
+:root,
+.canvas-content-theme[data-theme="light"] {
   color-scheme: light;
 
   /* Theme roles. The background is the one neutral frame color shared by the header, sidebar,
@@ -11,6 +12,7 @@
   --app-muted: #5b655e;
   --app-border: #dbe1dd;
   --app-control-border: #cdd6d0;
+  --app-code-background: #eef3ef;
   --app-accent: #2f6b4f;
   --app-accent-strong: #3a7a5c;
   --app-accent-border: #6f9a83;
@@ -246,7 +248,8 @@
 
 /* Opaque glass when blur is unavailable or the reader asks for less transparency. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root {
+  :root,
+  .canvas-content-theme[data-theme="light"] {
     --app-glass-alpha-chrome: 1;
     --app-glass-alpha-floating: 1;
     --app-glass-highlight-alpha-chrome: 1;
@@ -256,7 +259,8 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root,
+  .canvas-content-theme[data-theme="light"] {
     --app-glass-alpha-chrome: 1;
     --app-glass-alpha-floating: 1;
     --app-glass-highlight-alpha-chrome: 1;

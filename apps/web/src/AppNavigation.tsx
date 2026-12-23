@@ -28,6 +28,7 @@ import { useEscapeLayer } from "@squillpad/ui";
 import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import { BoundedPageGlyph } from "./BoundedPageDialog";
+import { PdfPageGlyph } from "./PdfPageDialog";
 import { RecycleBin, type RecycleBinProps } from "./RecycleBin";
 import { ScrollFrame } from "./ScrollFrame";
 import type { Selection } from "./app-types";
@@ -191,6 +192,7 @@ export interface AppNavigationProps {
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
   readonly onCreateBoundedPage: () => void;
+  readonly onCreatePdfPage: () => void;
   /** Opens the template picker to create a page in the selected section. */
   readonly onCreatePageFromTemplate: () => void;
   readonly onRenameSection: (title: string) => void;
@@ -250,6 +252,7 @@ export function AppNavigation({
   onCreatePage,
   onCreatePageFromTemplate,
   onCreateBoundedPage,
+  onCreatePdfPage,
   homeActive,
   onOpenHome,
   todoActive,
@@ -1467,6 +1470,19 @@ export function AppNavigation({
                 >
                   <BoundedPageGlyph />
                   <span className="visually-hidden">New bounded page</span>
+                </button>
+                <button
+                  className="new-navigation-button"
+                  type="button"
+                  title="New page from PDF"
+                  aria-haspopup="dialog"
+                  disabled={
+                    creationDisabled || selectedSection === undefined || !selectedSectionListed
+                  }
+                  onClick={onCreatePdfPage}
+                >
+                  <PdfPageGlyph />
+                  <span className="visually-hidden">New page from PDF</span>
                 </button>
                 <button
                   className="new-navigation-button"

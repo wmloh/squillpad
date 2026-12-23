@@ -43,6 +43,9 @@ self.addEventListener("fetch", (event) => {
         if (
           response.ok &&
           (request.destination === "script" ||
+            request.destination === "worker" ||
+            // Fonts, character maps and decoders that PDF pages fetch as they need them.
+            url.pathname.includes("/pdfjs/") ||
             request.destination === "style" ||
             request.destination === "font" ||
             request.destination === "document")

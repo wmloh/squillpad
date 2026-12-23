@@ -16,6 +16,8 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 import {
   EMPTY_TRASH_MANIFEST,
   assertDiagramModuleDefinition,
+  isPdfAssetPath,
+  MAX_PDF_BYTES,
   type DiagramModuleDefinition,
   TEMPLATES_DIRECTORY,
   TRASH_MANIFEST_PATH,
@@ -111,6 +113,7 @@ export interface ProjectStorage {
   loadMarkdown(sectionId: string, pageId: string, objectId: string): Promise<string>;
   loadCanvas(sectionId: string, pageId: string): Promise<readonly CanvasRecord[]>;
   loadImageAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array>;
+  loadPdfAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array>;
   saveNotebook(notebook: NotebookManifest): Promise<void>;
   saveSection(section: SectionManifest): Promise<void>;
   savePageManifest(sectionId: string, page: PageManifest): Promise<void>;
@@ -124,6 +127,7 @@ export interface ProjectStorage {
   ): Promise<void>;
   saveCanvas(sectionId: string, pageId: string, records: readonly CanvasRecord[]): Promise<void>;
   saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string>;
+  savePdfAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string>;
 }
 
 /** Node filesystem implementation of canonical project persistence. */
@@ -213,6 +217,16 @@ export class FileSystemProjectStorage implements ProjectStorage {
   async loadImageAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
     validateHierarchyIds(sectionId, pageId);
     return this.#loadVerifiedAsset(pageAssetPath(sectionId, pageId, asset), asset);
+  }
+
+  /** Reads a page's PDF and checks it against the content hash in its name. */
+  async loadPdfAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
+    const path = await this.#safeExistingPath(pdfAssetPath(sectionId, pageId, asset));
+    const bytes = new Uint8Array(await readFile(path));
+    if (asset !== `assets/${contentDigest(bytes)}.pdf`) {
+      throw new CanonicalStorageError("PDF bytes do not match their content hash", asset);
+    }
+    return bytes;
   }
 
   /** Reads an image asset and checks its size, raster type and content hash against its name. */
@@ -498,6 +512,19 @@ export class FileSystemProjectStorage implements ProjectStorage {
     const digest = createHash("sha256").update(bytes).digest("hex");
     const asset = `assets/${digest}.${extension}`;
     await this.#writeFileAtomically(pageAssetPath(sectionId, pageId, asset), bytes);
+    return asset;
+  }
+
+  async savePdfAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
+    if (bytes.byteLength > MAX_PDF_BYTES) {
+      throw new CanonicalStorageError("PDF files must be at most 50 MiB", "assets");
+    }
+    // Readers accept the marker anywhere in the first kilobyte, after stray leading bytes.
+    if (!Buffer.from(bytes.subarray(0, 1024)).includes("%PDF-")) {
+      throw new CanonicalStorageError("The file is not a PDF", "assets");
+    }
+    const asset = `assets/${contentDigest(bytes)}.pdf`;
+    await this.#writeFileAtomically(pdfAssetPath(sectionId, pageId, asset), bytes);
     return asset;
   }
 
@@ -1087,6 +1114,14 @@ function pageAssetPath(sectionId: string, pageId: string, asset: string): string
       "Image asset path must be content-addressed and page-local",
       asset,
     );
+  }
+  return `${pageDirectory(sectionId, pageId)}/${asset}`;
+}
+
+function pdfAssetPath(sectionId: string, pageId: string, asset: string): string {
+  validateHierarchyIds(sectionId, pageId);
+  if (!isPdfAssetPath(asset)) {
+    throw new CanonicalStorageError("PDF path must be content-addressed and page-local", asset);
   }
   return `${pageDirectory(sectionId, pageId)}/${asset}`;
 }
