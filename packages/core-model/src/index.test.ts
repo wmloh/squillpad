@@ -7,7 +7,9 @@ import {
   PAGE_GAP,
   elementFitsLayout,
   fitElementsInLayout,
+  deletePage,
   insertPage,
+  movePage,
   layoutContentBottom,
   nearestPageIndex,
   pageCountForSlots,
@@ -236,6 +238,40 @@ describe("canvas records", () => {
     const appended = insertPage([first], { ...pages, pageCount: 1 }, undefined, 1, createId);
     expect(appended).toEqual({ elements: [first], pageSlots: [ids[1], ids[2]] });
     expect(removePage([], { ...pages, pageCount: 1 }, [PAGE_ID], 0)).toBeUndefined();
+  });
+
+  it("moves and deletes discrete pages with their content", () => {
+    const stride = 400 + PAGE_GAP;
+    const pages = { size: { width: 600, height: 400 }, flow: "pages" as const, pageCount: 3 };
+    const elements = [0, 1, 2].map((page) => ({
+      ...markdown,
+      id: `on-${page}`,
+      position: [40, page * stride + 100 + page] as const,
+    }));
+    const rows = (edit: ReturnType<typeof movePage>) =>
+      edit && [
+        edit.pageSlots.join(""),
+        ...edit.elements.map(({ id, position }) => [id, position[1]]),
+      ];
+    expect(rows(movePage(elements, pages, ["a", "b", "c"], 0, 2))).toEqual([
+      "bca",
+      ["on-0", 2 * stride + 100],
+      ["on-1", 101],
+      ["on-2", stride + 102],
+    ]);
+    expect(rows(movePage(elements, pages, ["a", "b", "c"], 2, 1))).toEqual([
+      "acb",
+      ["on-0", 100],
+      ["on-1", 2 * stride + 101],
+      ["on-2", stride + 102],
+    ]);
+    expect(movePage(elements, pages, ["a", "b", "c"], 1, 3)).toBeUndefined();
+    expect(rows(deletePage(elements, pages, ["a", "b", "c"], 1))).toEqual([
+      "ac",
+      ["on-0", 100],
+      ["on-2", stride + 102],
+    ]);
+    expect(deletePage(elements, { ...pages, pageCount: 1 }, ["a"], 0)).toBeUndefined();
   });
 
   it("reads unversioned records and default layers and validates layer headers and membership", () => {

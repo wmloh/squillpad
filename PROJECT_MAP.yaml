@@ -86,7 +86,7 @@ packages/:
       "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
       "diagram-*.ts": Versioned diagram graphs, module and diagram-wide color variables, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
-      bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
+      bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion, removal and moves, and placement limits for bounded canvases
       pdf-background.ts: PDF page metadata, page ranges, margins, sheet layout, and color modes
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages, diagram library views and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files

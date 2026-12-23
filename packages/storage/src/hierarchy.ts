@@ -19,6 +19,7 @@ import {
   isSynchronizedInkColors,
   readPageKey,
   mergePortableProjectSettings,
+  MAX_PDF_SHEETS,
   pdfPageLayout,
   serializeCanonicalJson,
   starterTemplate,
@@ -742,6 +743,40 @@ export class ProjectHierarchyService {
       const { page } = await this.#loadReferencedPage(sectionId, pageId);
       if (page.pdf === undefined) throw new HierarchyError("conflict", "This page has no PDF");
       await this.#session.savePageManifest(sectionId, { ...page, pdf: { ...page.pdf, colorMode } });
+    });
+  }
+
+  /**
+   * Lets a new page slot show the same PDF page as an existing one. The slot itself is added to the
+   * canvas separately, so an entry stays usable when that edit is undone and redone.
+   */
+  duplicatePdfSheet(
+    sectionId: string,
+    pageId: string,
+    slotId: string,
+    newSlotId: string,
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      const sheets = page.pdf?.sheets ?? {};
+      if (page.pdf === undefined || !Object.hasOwn(sheets, slotId)) {
+        throw new HierarchyError("conflict", "This sheet has no PDF page");
+      }
+      if (Object.hasOwn(sheets, newSlotId)) {
+        // A retried request finds its own entry.
+        if (sheets[newSlotId] === sheets[slotId]) return;
+        throw new HierarchyError("conflict", "The new sheet already shows another PDF page");
+      }
+      if (Object.keys(sheets).length >= MAX_PDF_SHEETS) {
+        throw new HierarchyError(
+          "conflict",
+          `A page can have at most ${MAX_PDF_SHEETS} PDF sheets, including deleted ones`,
+        );
+      }
+      await this.#session.savePageManifest(sectionId, {
+        ...page,
+        pdf: { ...page.pdf, sheets: { ...sheets, [newSlotId]: sheets[slotId]! } },
+      });
     });
   }
 

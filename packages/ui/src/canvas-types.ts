@@ -25,7 +25,7 @@ export interface CanvasPaperView {
 export interface CanvasPaper {
   /** Theme of the canvas content, matching the paper instead of the application. */
   readonly theme: "light" | "dark";
-  /** Slots of sheets that hold paper content and so cannot be removed. */
-  readonly lockedSlots: ReadonlySet<string>;
+  /** Slots of sheets that hold paper content. */
+  readonly contentSlots: ReadonlySet<string>;
   readonly render: (view: CanvasPaperView) => ReactNode;
 }

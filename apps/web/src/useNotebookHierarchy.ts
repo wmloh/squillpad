@@ -376,6 +376,20 @@ export function useNotebookHierarchy({
     );
   };
 
+  /** Lets a new page slot show another slot's PDF page; resolves to whether the host accepted it. */
+  const duplicatePdfSheet = async (
+    sectionId: string,
+    pageId: string,
+    slotId: string,
+    newSlotId: string,
+  ): Promise<boolean> => {
+    let accepted = false;
+    await command({ action: "duplicate-pdf-sheet", sectionId, pageId, slotId, newSlotId }, () => {
+      accepted = true;
+    });
+    return accepted;
+  };
+
   const duplicatePage = (
     sourceSectionId: string,
     sourcePageId: string,
@@ -546,6 +560,7 @@ export function useNotebookHierarchy({
     createPdfPage,
     duplicateSection,
     duplicatePage,
+    duplicatePdfSheet,
     updateSectionColor,
     setIcon,
     setPageKey,

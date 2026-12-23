@@ -576,7 +576,7 @@ export function CanvasElementLayer({
                     type="button"
                     className={`canvas-resize-handle is-${handle}`}
                     aria-label={`Resize ${element.kind} element${handle === "se" ? "" : ` from ${resizeHandleLabel(handle)}`}`}
-                    title={`Resize from ${resizeHandleLabel(handle)}${element.kind === "shape" ? "; Shift keeps proportions" : ""}`}
+                    title={`Resize from ${resizeHandleLabel(handle)}${element.kind === "shape" ? "; Shift keeps proportions" : element.kind === "image" && handle.length === 2 ? "; keeps proportions" : ""}`}
                     onPointerDown={(event) => {
                       beginHandleDrag(event);
                       resizeDragRef.current = {

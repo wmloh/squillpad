@@ -286,6 +286,37 @@ test("undoes and redoes palette color changes and Markdown style edits", async (
   await expect(bodyLight).toHaveValue("#ff0000");
 });
 
+test("scales pasted images from corners and stretches them from edges", async ({ page }) => {
+  await gotoStarterPage(page);
+  await openNewPage(page);
+  const canvas = page.getByLabel("Infinite page canvas");
+  const view = (await canvas.boundingBox())!;
+  await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+  await pasteImage(page, { width: 200, height: 100 });
+  const image = page.locator("[data-canvas-element-id].kind-image");
+  await expect(image).toHaveCount(1);
+  const resize = async (from: string, dx: number, dy: number) => {
+    const name = `Resize image element${from}`;
+    const handle = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+    await drag(page, handle.x + handle.width / 2, handle.y + handle.height / 2, dx, dy);
+    return (await image.boundingBox())!;
+  };
+  const start = (await image.boundingBox())!;
+  const larger = await resize("", 100, 10);
+  expect(larger.width).toBeCloseTo(start.width + 100, 0);
+  expect(larger.width / larger.height).toBeCloseTo(2, 1);
+  const smaller = await resize(" from top-left corner", 60, 30);
+  expect(smaller.width).toBeCloseTo(larger.width - 60, 0);
+  expect(smaller.width / smaller.height).toBeCloseTo(2, 1);
+  expect(smaller.x + smaller.width).toBeCloseTo(larger.x + larger.width, 0);
+  const wider = await resize(" from right edge", 50, 40);
+  expect(wider.width).toBeCloseTo(smaller.width + 50, 0);
+  expect(wider.height).toBeCloseTo(smaller.height, 0);
+  const taller = await resize(" from bottom edge", 50, 40);
+  expect(taller.width).toBeCloseTo(wider.width, 0);
+  expect(taller.height).toBeCloseTo(wider.height + 40, 0);
+});
+
 test("pastes, copies, moves, and groups embedded clipboard images", async ({ page }) => {
   await gotoStarterPage(page);
   await expect(page.getByLabel("Infinite page canvas")).toBeVisible();
@@ -368,11 +399,13 @@ test("docks primary tools in one row and keeps other commands in labeled menus",
   await page.getByRole("button", { name: "Text", exact: true }).click();
   const toolbar = page.locator(".canvas-toolbar:not(.is-fullscreen)");
   await expect(toolbar).toHaveAttribute("data-density", "full");
-  const primaryGroups = await toolbar.locator("> .canvas-toolbar-group").evaluateAll((groups) =>
-    groups.map((group) =>
-      [...group.querySelectorAll(".canvas-toolbar-label")].map((label) => label.textContent),
-    ),
-  );
+  const primaryGroups = await toolbar
+    .locator("> .canvas-toolbar-group")
+    .evaluateAll((groups) =>
+      groups.map((group) =>
+        [...group.querySelectorAll(".canvas-toolbar-label")].map((label) => label.textContent),
+      ),
+    );
   expect(primaryGroups).toEqual([
     ["Select", "Hand"],
     ["Layers", "Stamps"],

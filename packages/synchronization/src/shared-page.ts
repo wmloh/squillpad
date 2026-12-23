@@ -29,8 +29,9 @@ export function pageSlotArray(document: Y.Doc): Y.Array<string> {
   return document.getArray<string>("pageSlots");
 }
 
+/** Two people moving the same page at once both insert its slot; only the first one counts. */
 export function readPageSlots(document: Y.Doc): readonly string[] | undefined {
-  const slots = pageSlotArray(document).toArray();
+  const slots = [...new Set(pageSlotArray(document).toArray())];
   return slots.length === 0 ? undefined : slots;
 }
 

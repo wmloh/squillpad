@@ -319,7 +319,8 @@ function reconcilePageSlots(
   const removed = new Set(previous === undefined ? target.toArray() : before);
   for (let i = target.length - 1; i >= 0; i--) {
     const id = target.get(i);
-    if (removed.has(id) && !retained.has(id)) target.delete(i);
+    const repeated = target.toArray().indexOf(id) < i;
+    if (repeated || (removed.has(id) && !retained.has(id))) target.delete(i);
   }
 
   const reordered =

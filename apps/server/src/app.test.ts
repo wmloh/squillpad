@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -392,8 +393,7 @@ describe("host server", () => {
             colorMode: "inverted",
             contentWidth: "600",
             contentHeight: "800",
-            marginLeftPercent: "10",
-            marginRightPercent: "50",
+            marginPercent: "10",
             ...changes,
           }),
         )}`,
@@ -402,7 +402,7 @@ describe("host server", () => {
     const before = await project.hierarchy.load();
     for (const response of [
       await upload({ pages: "3-1" }),
-      await upload({ marginLeftPercent: "-5" }),
+      await upload({ marginPercent: "-5" }),
       await upload({ colorMode: "sepia" }),
       await upload({}, new TextEncoder().encode("not a document")),
       await upload({}, new Uint8Array()),
@@ -418,7 +418,7 @@ describe("host server", () => {
     const pdf = page.manifest.pdf!;
     expect(page.manifest).toMatchObject({
       title: "Paper",
-      canvasSize: { width: 960, height: 800 },
+      canvasSize: { width: 720, height: 800 },
       canvasFlow: "pages",
       pdf: { colorMode: "inverted", marginLeft: 60, contentWidth: 600 },
     });
@@ -431,13 +431,30 @@ describe("host server", () => {
       colorMode: "original",
     });
     expect(recolored.status).toBe(200);
+    const newSlotId = randomUUID();
+    const duplicateSheet = (slotId: string, target: string = newSlotId) =>
+      postJson(`${base}/api/hierarchy/commands`, {
+        action: "duplicate-pdf-sheet",
+        sectionId: project.sectionId,
+        pageId: createdId,
+        slotId,
+        newSlotId: target,
+      });
+    const [first, second] = page.pageSlots!;
+    // A retried request succeeds; reusing the slot for another PDF page does not.
+    expect((await duplicateSheet(first!)).status).toBe(200);
+    expect((await duplicateSheet(first!)).status).toBe(200);
+    expect((await duplicateSheet(second!)).ok).toBe(false);
+    expect((await duplicateSheet(randomUUID())).ok).toBe(false);
+    expect((await duplicateSheet(first!, "not-a-slot")).ok).toBe(false);
+    const sheets = { ...pdf.sheets, [newSlotId]: 2 };
     const copy = await project.hierarchy.duplicatePage(
       project.sectionId,
       createdId,
       project.sectionId,
     );
     const copied = await project.hierarchy.loadPage(project.sectionId, copy.createdId);
-    expect(copied.manifest.pdf).toEqual({ ...pdf, colorMode: "original" });
+    expect(copied.manifest.pdf).toEqual({ ...pdf, colorMode: "original", sheets });
     for (const pageId of [createdId, copy.createdId]) {
       const file = await fetch(`${base}/api/pages/${project.sectionId}/${pageId}/${pdf.asset}`);
       expect(file.headers.get("content-type")).toBe("application/pdf");

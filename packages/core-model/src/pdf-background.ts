@@ -26,7 +26,10 @@ export interface PdfBackground {
   readonly marginLeft: number;
   /** Width of the area PDF pages are centered in; the rest of the sheet is the right margin. */
   readonly contentWidth: number;
-  /** One-based PDF page numbers by page slot ID. Slots without an entry are blank sheets. */
+  /**
+   * One-based PDF page numbers by page slot ID. Slots without an entry are blank sheets. Entries of
+   * deleted sheets stay, so undoing the deletion brings back their PDF page.
+   */
   readonly sheets: Readonly<Record<string, number>>;
 }
 
@@ -87,7 +90,7 @@ export function pdfBackgroundProblem(
 }
 
 /**
- * Reads page numbers such as `1-5, 8` in ascending order without duplicates. Throws a message for
+ * Reads page numbers such as `1-3, 5-9` in ascending order without duplicates. Throws a message for
  * the person who typed it when the text is not a range within the document.
  */
 export function parsePdfPageRange(text: string, pageCount: number): readonly number[] {
@@ -95,7 +98,7 @@ export function parsePdfPageRange(text: string, pageCount: number): readonly num
   const pages = new Set<number>();
   for (const part of text.split(",")) {
     const match = /^\s*(\d{1,7})(?:\s*[-–]\s*(\d{1,7}))?\s*$/.exec(part);
-    if (match === null) throw new Error("Use page numbers and ranges, such as 1-5, 8.");
+    if (match === null) throw new Error("Use page numbers and ranges, such as 1-3, 5-9.");
     const first = Number(match[1]);
     const last = match[2] === undefined ? first : Number(match[2]);
     if (first < 1 || last > pageCount || first > pageCount) {
@@ -119,8 +122,7 @@ export interface PdfPageLayoutInput {
   readonly contentWidth: number;
   readonly contentHeight: number;
   /** Blank space on each side, as a percentage of the PDF width. */
-  readonly marginLeftPercent: number;
-  readonly marginRightPercent: number;
+  readonly marginPercent: number;
 }
 
 /** Sizes the shared sheet around the largest PDF page and its margins. */
@@ -129,25 +131,20 @@ export function pdfPageLayout(input: PdfPageLayoutInput): {
   readonly marginLeft: number;
   readonly contentWidth: number;
 } {
-  const { contentWidth, contentHeight, marginLeftPercent, marginRightPercent } = input;
+  const { contentWidth, contentHeight, marginPercent } = input;
   if (
     [contentWidth, contentHeight].some((length) => !(length > 0) || length > MAX_PDF_CONTENT_LENGTH)
   ) {
     throw new Error("The PDF page size is not supported");
   }
-  if (
-    [marginLeftPercent, marginRightPercent].some(
-      (percent) => !(percent >= 0) || percent > MAX_PDF_MARGIN_PERCENT,
-    )
-  ) {
+  if (!(marginPercent >= 0) || marginPercent > MAX_PDF_MARGIN_PERCENT) {
     throw new Error(`Margins must be from 0 to ${MAX_PDF_MARGIN_PERCENT}% of the PDF width`);
   }
   const width = Math.ceil(contentWidth);
-  const marginLeft = Math.round((width * marginLeftPercent) / 100);
-  const marginRight = Math.round((width * marginRightPercent) / 100);
+  const margin = Math.round((width * marginPercent) / 100);
   return {
-    canvasSize: { width: marginLeft + width + marginRight, height: Math.ceil(contentHeight) },
-    marginLeft,
+    canvasSize: { width: width + 2 * margin, height: Math.ceil(contentHeight) },
+    marginLeft: margin,
     contentWidth: width,
   };
 }

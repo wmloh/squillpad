@@ -85,7 +85,10 @@ import {
   reconstructNativeDiagram,
   layoutContentBottom,
   scrollPageHeight,
+  deletePage,
   insertPage,
+  movePage,
+  pageElements,
   nearestPageIndex,
   PAGE_GAP,
   pageCountForSlots,
@@ -94,6 +97,7 @@ import {
   pageIsEmpty,
   pageStackHeight,
   removePage,
+  type PageStackEdit,
   markdownSourceIds,
   moveShapeEditPoint,
   isShapeGeometry,
@@ -163,6 +167,7 @@ import {
 } from "./canvas-templates";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
+import { Dropdown } from "./Dropdown";
 import { HoldToConfirmButton } from "./HoldToConfirmButton";
 import { TableSettingsPanel } from "./TableSettingsPanel";
 import {
@@ -322,6 +327,11 @@ export interface SpatialCanvasProps {
   readonly pageSlots?: readonly string[] | undefined;
   /** Fixed content drawn behind the canvas, which also sets the content theme. */
   readonly paper?: CanvasPaper | undefined;
+  /**
+   * Gives a new slot the same paper content as an existing one before the canvas inserts it.
+   * Resolves to false when that failed; the owner reports the reason.
+   */
+  readonly onDuplicatePaperSheet?: (slotId: string, newSlotId: string) => Promise<boolean>;
   /** Element IDs to render at reduced opacity for visual comparison views. */
   readonly dimmedElementIds?: ReadonlySet<string>;
   readonly elements?: readonly CanvasElement[];
@@ -532,6 +542,7 @@ function SpatialCanvasImpl(
     pageFlow,
     pageSlots,
     paper,
+    onDuplicatePaperSheet,
     dimmedElementIds,
     elements: allElements = [],
     layers = DEFAULT_LAYERS,
@@ -2811,16 +2822,20 @@ function SpatialCanvasImpl(
    * Removes objects after confirming when source tags among them still have references. Runs at
    * once when none do; after a confirmation, only while the canvas still shows the same page.
    */
-  const removeWithTagCheck = (ids: ReadonlySet<string>, remove: () => void) => {
+  const removeWithTagCheck = (
+    ids: ReadonlySet<string>,
+    remove: () => void,
+    candidates: readonly CanvasElement[] = elementsRef.current.filter(
+      (element) => !isLockedElement(element),
+    ),
+  ) => {
     const confirm = tagServicesRef.current?.confirmSourceTagRemoval;
     const lookup = tagRegistry?.lookup;
     let tagCount = 0;
     let referenceCount = 0;
     if (confirm !== undefined && lookup !== undefined) {
-      for (const element of elementsRef.current) {
-        if (element.kind !== "source-tag" || !ids.has(element.id) || isLockedElement(element)) {
-          continue;
-        }
+      for (const element of candidates) {
+        if (element.kind !== "source-tag" || !ids.has(element.id)) continue;
         const resolution = lookup.resolve({ tagId: element.tagId }, pageId);
         if (resolution.status !== "resolved" || resolution.tag.elementId !== element.id) continue;
         tagCount += 1;
@@ -4045,7 +4060,11 @@ function SpatialCanvasImpl(
       if (resizedElement?.kind === "markdown" && Math.abs(delta.y) > 1) {
         manualMarkdownHeightRef.current.add(resizeDrag.elementId);
       }
-      const keepAspect = event.shiftKey && resizedElement?.kind === "shape";
+      // Image corners scale proportionally; image edges and other elements stretch.
+      const keepAspect =
+        resizedElement?.kind === "image"
+          ? resizeDrag.handle.length === 2
+          : event.shiftKey && resizedElement?.kind === "shape";
       const rotated = resizeDrag.rotatedShape;
       if (rotated !== undefined) {
         // Rotated boxes resize along their own axes so the opposite handle stays still.
@@ -5448,37 +5467,98 @@ function SpatialCanvasImpl(
   };
   const commitLayersRef = useRef(commitLayers);
   commitLayersRef.current = commitLayers;
-  /** Inserts or removes a discrete page with its content shift as one undoable step. */
-  const commitPageStack = (index: number, remove: boolean) => {
-    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
-    if (remove && paper?.lockedSlots.has(pageSlotsRef.current?.[index] ?? "")) return;
-    const current = publishedElementsRef.current;
-    const edit = remove
-      ? removePage(current, pageLayout, pageSlotsRef.current, index)
-      : insertPage(current, pageLayout, pageSlotsRef.current, index, randomId);
-    if (edit === undefined) {
-      setNotice("Only an empty page can be removed, and one page always remains.");
-      return;
-    }
+  /** Publishes a page stack edit with its content shift as one undoable step. */
+  const commitPageEdit = (edit: PageStackEdit<CanvasElement>, onAccepted?: () => void) => {
     cancelActiveInk();
     finishGesture();
     const before = snapshot();
-    const record = (accepted: readonly CanvasElement[]) =>
+    const sourceIds = new Set(markdownSourceIds(edit.elements));
+    const sources = Object.fromEntries(
+      Object.entries(sourcesRef.current).filter(([id]) => sourceIds.has(id)),
+    );
+    sourcesRef.current = sources;
+    const accept = (accepted: readonly CanvasElement[]) => {
       canvasHistory.record(pageId, before, {
         ...before,
         elements: accepted,
         pageSlots: edit.pageSlots,
+        sources,
       });
+      if (mountedRef.current && pageIdRef.current === pageId) onAccepted?.();
+    };
     const pending = publish(edit.elements, undefined, undefined, edit.pageSlots);
     if (pending)
       void pending.then((accepted) => {
-        if (accepted) record(accepted);
+        if (accepted) accept(accepted);
       });
     else {
-      record(edit.elements);
+      accept(edit.elements);
       elementsRef.current = layerView(edit.elements, layers).elements;
       pageSlotsRef.current = edit.pageSlots;
     }
+  };
+  /** Inserts a blank page or removes an empty one. */
+  const commitPageStack = (index: number, remove: boolean, createId = randomId) => {
+    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
+    const current = publishedElementsRef.current;
+    const edit = remove
+      ? removePage(current, pageLayout, pageSlotsRef.current, index)
+      : insertPage(current, pageLayout, pageSlotsRef.current, index, createId);
+    if (edit === undefined) {
+      setNotice("Only an empty page can be removed, and one page always remains.");
+      return;
+    }
+    commitPageEdit(edit);
+  };
+  const commitPageStackRef = useRef(commitPageStack);
+  commitPageStackRef.current = commitPageStack;
+  /** Deletes a sheet of a paper stack with its annotations on every layer. */
+  const deletePaperSheet = (slot: string) => {
+    const index = pageSlotsRef.current?.indexOf(slot) ?? -1;
+    if (readOnlyRef.current || pageLayout?.flow !== "pages" || index < 0) return;
+    const edit = deletePage(publishedElementsRef.current, pageLayout, pageSlotsRef.current, index);
+    if (edit === undefined) {
+      setNotice("One page always remains.");
+      return;
+    }
+    const kept = new Set(edit.elements.map((element) => element.id));
+    commitPageEdit(edit, () =>
+      setSelectedIds((current) => new Set([...current].filter((id) => kept.has(id)))),
+    );
+  };
+  const deletePaperSheetRef = useRef(deletePaperSheet);
+  deletePaperSheetRef.current = deletePaperSheet;
+  const requestPaperSheetDeletion = (index: number) => {
+    const slot = pageSlotsRef.current?.[index];
+    if (pageLayout === undefined || slot === undefined) return;
+    const removed = pageElements(publishedElementsRef.current, pageLayout, index);
+    // Pages may be edited while the tag confirmation is open, so the sheet is found again by slot.
+    removeWithTagCheck(
+      new Set(removed.map((element) => element.id)),
+      () => deletePaperSheetRef.current(slot),
+      removed,
+    );
+  };
+  /** Moves a sheet with its annotations; the view follows, so the sheet stays where it was. */
+  const movePaperSheet = (from: number, to: number) => {
+    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
+    const edit = movePage(publishedElementsRef.current, pageLayout, pageSlotsRef.current, from, to);
+    if (edit === undefined) return;
+    const distance = pageRectangle(pageLayout, to).y - pageRectangle(pageLayout, from).y;
+    commitPageEdit(edit, () =>
+      setCamera((current) => ({ ...current, y: current.y - distance * current.zoom })),
+    );
+  };
+  /** Adds an unannotated copy of a sheet's paper content directly below it. */
+  const duplicatePaperSheet = async (index: number) => {
+    const slot = pageSlotsRef.current?.[index];
+    if (readOnlyRef.current || slot === undefined || onDuplicatePaperSheet === undefined) return;
+    const newSlot = randomId();
+    if (!(await onDuplicatePaperSheet(slot, newSlot))) return;
+    if (!mountedRef.current || pageIdRef.current !== pageId) return;
+    // Pages may have been added or removed while the request ran.
+    const current = pageSlotsRef.current?.indexOf(slot) ?? -1;
+    if (current >= 0) commitPageStackRef.current(current + 1, false, () => newSlot);
   };
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -6671,12 +6751,17 @@ function SpatialCanvasImpl(
               layout={pageLayout}
               elements={allElements}
               slots={pageSlots}
-              lockedSlots={paper?.lockedSlots}
+              paper={paper}
               camera={camera}
               viewportHeight={viewportSize.height}
               zIndex={laserZIndex}
               onInsert={(index) => commitPageStack(index, false)}
               onRemove={(index) => commitPageStack(index, true)}
+              onDelete={requestPaperSheetDeletion}
+              onMove={movePaperSheet}
+              {...(onDuplicatePaperSheet === undefined
+                ? {}
+                : { onDuplicate: (index) => void duplicatePaperSheet(index) })}
             />
           )}
           {activePath?.kind === "eraser" && (
@@ -7038,8 +7123,12 @@ function pointOnPage(
 const MIN_GAP_PX = 12;
 const MIN_GAP_CONTROL_PX = 18;
 const PAGE_CONTROL_PX = 32;
+/** Narrower sheets on screen have no room for duplicate and delete controls on each of them. */
+const MIN_SHEET_CONTROLS_PX = 160;
+const MIN_MOVE_SHEET_PX = 240;
+const MOVE_CONTROL_PX = 104;
 
-/** Applies the paper's theme to canvas content, leaving controls on the application theme. */
+/** Applies the paper's theme to what is drawn on it, leaving other controls on the application theme. */
 function ContentTheme({
   theme,
   children,
@@ -7073,31 +7162,47 @@ function stackPageIndexes(
   return Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
 }
 
-/** Hold-to-confirm controls that add a page in each gap and below the stack, or remove an empty one. */
+/**
+ * Hold-to-confirm controls that add a page in each gap and below the stack, or remove an empty
+ * page. Sheets of a paper stack can also be moved, deleted and, with paper content, duplicated.
+ */
 function DiscretePageControls({
   layout,
   elements,
   slots,
-  lockedSlots,
+  paper,
   camera,
   viewportHeight,
   zIndex,
   onInsert,
   onRemove,
+  onDelete,
+  onMove,
+  onDuplicate,
 }: {
   readonly layout: CanvasPageLayout;
   readonly elements: readonly CanvasElement[];
   readonly slots: readonly string[] | undefined;
-  /** Slots that cannot be removed even while no element is on them. */
-  readonly lockedSlots: ReadonlySet<string> | undefined;
+  readonly paper: CanvasPaper | undefined;
   readonly camera: Camera;
   readonly viewportHeight: number;
   readonly zIndex: number;
   readonly onInsert: (index: number) => void;
   readonly onRemove: (index: number) => void;
+  readonly onDelete: (index: number) => void;
+  readonly onMove: (from: number, to: number) => void;
+  readonly onDuplicate?: (index: number) => void;
 }) {
   const count = layout.pageCount ?? 1;
   const { width } = layout.size;
+  const pageOptions = useMemo(
+    () =>
+      Array.from({ length: count }, (_, index) => ({
+        value: String(index),
+        label: `Page ${index + 1}`,
+      })),
+    [count],
+  );
   const centerX = camera.x + (width / 2) * camera.zoom;
   const gapPixels = PAGE_GAP * camera.zoom;
   const gapSize = Math.max(MIN_GAP_CONTROL_PX, Math.min(PAGE_CONTROL_PX, gapPixels - 4));
@@ -7109,6 +7214,7 @@ function DiscretePageControls({
     zIndex,
   });
   const controls: ReactNode[] = [];
+  const cornerControls: ReactNode[] = [];
   const indexes = stackPageIndexes(layout, camera, viewportHeight);
   for (const previous of indexes) {
     const index = previous + 1;
@@ -7141,23 +7247,84 @@ function DiscretePageControls({
       </HoldToConfirmButton>,
     );
   }
+  /** The top right corner of a sheet, or the place left of it. */
+  const cornerPosition = (index: number, place: 0 | 1) => {
+    const page = pageRectangle(layout, index);
+    const inset = 12 + PAGE_CONTROL_PX / 2;
+    return position(
+      camera.x + (page.x + width) * camera.zoom - inset - place * (PAGE_CONTROL_PX + 8),
+      camera.y + page.y * camera.zoom + inset,
+      PAGE_CONTROL_PX,
+    );
+  };
+  const sheetPixels = width * camera.zoom;
+  const hasPaper = (index: number) => paper?.contentSlots.has(slots?.[index] ?? "") === true;
+  const showDuplicate = onDuplicate !== undefined && sheetPixels >= MIN_SHEET_CONTROLS_PX;
+  if (showDuplicate) {
+    for (const index of indexes) {
+      if (!hasPaper(index)) continue;
+      cornerControls.push(
+        <HoldToConfirmButton
+          key={`duplicate-${slots?.[index]}`}
+          className="canvas-page-control canvas-page-duplicate"
+          label={`Hold to duplicate page ${index + 1} without annotations`}
+          style={cornerPosition(index, 0)}
+          onConfirm={() => onDuplicate(index)}
+        >
+          <svg viewBox="0 0 16 16" focusable="false">
+            <path
+              d="M6 5.5h6.5v8H6zM10 5.5v-3H3.5v8H6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </HoldToConfirmButton>,
+      );
+    }
+  }
   if (count > 1) {
     for (const index of indexes) {
-      if (lockedSlots?.has(slots?.[index] ?? "")) continue;
-      if (!pageIsEmpty(elements, layout, index)) continue;
-      const page = pageRectangle(layout, index);
-      const inset = 12 + PAGE_CONTROL_PX / 2;
-      controls.push(
+      const empty = pageIsEmpty(elements, layout, index);
+      const blank = empty && !hasPaper(index);
+      const place = showDuplicate && hasPaper(index) ? 1 : 0;
+      if (paper !== undefined && sheetPixels >= MIN_MOVE_SHEET_PX) {
+        const { left, top } = cornerPosition(index, place);
+        cornerControls.push(
+          <div
+            key={`move-${slots?.[index] ?? index}`}
+            className="canvas-page-move"
+            style={{
+              left: left - 8 - MOVE_CONTROL_PX,
+              top,
+              width: MOVE_CONTROL_PX,
+              height: PAGE_CONTROL_PX,
+              zIndex,
+            }}
+          >
+            <Dropdown
+              value={String(index)}
+              options={pageOptions}
+              ariaLabel={`Move page ${index + 1}`}
+              title={`Move page ${index + 1} to another place`}
+              onChange={(target) => onMove(index, Number(target))}
+            />
+          </div>,
+        );
+      }
+      if (!blank && (paper === undefined || sheetPixels < MIN_SHEET_CONTROLS_PX)) continue;
+      cornerControls.push(
         <HoldToConfirmButton
-          key={`remove-${index}`}
+          key={`remove-${slots?.[index] ?? index}`}
           className="canvas-page-control canvas-page-remove"
-          label={`Hold to remove empty page ${index + 1}`}
-          style={position(
-            camera.x + (page.x + width) * camera.zoom - inset,
-            camera.y + page.y * camera.zoom + inset,
-            PAGE_CONTROL_PX,
-          )}
-          onConfirm={() => onRemove(index)}
+          label={
+            blank
+              ? `Hold to remove empty page ${index + 1}`
+              : `Hold to delete page ${index + 1}${empty ? "" : " and its annotations"}`
+          }
+          style={cornerPosition(index, place)}
+          onConfirm={() => (blank ? onRemove(index) : onDelete(index))}
         >
           <svg viewBox="0 0 16 16" focusable="false">
             <path
@@ -7172,7 +7339,13 @@ function DiscretePageControls({
       );
     }
   }
-  return <>{controls}</>;
+  return (
+    <>
+      {controls}
+      {/* These sit on the sheets, so they follow the paper instead of the application theme. */}
+      <ContentTheme theme={paper?.theme}>{cornerControls}</ContentTheme>
+    </>
+  );
 }
 
 /** The page a gesture starting at `start` stays on. */
@@ -7350,7 +7523,8 @@ function proportionalBoundsForHandle(
     const scaleX = horizontal === 0 ? 0 : (bounds.width + horizontal * delta.x) / bounds.width;
     const scaleY = vertical === 0 ? 0 : (bounds.height + vertical * delta.y) / bounds.height;
     scale = Math.max(
-      limits / Math.min(bounds.width, bounds.height),
+      // Content already below the minimum keeps its size instead of jumping up to it.
+      Math.min(1, limits / Math.min(bounds.width, bounds.height)),
       horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY,
     );
   }

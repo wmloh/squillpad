@@ -69,8 +69,7 @@ export function PdfPageDialog({
   const [failure, setFailure] = useState<string>();
   const [title, setTitle] = useState("");
   const [range, setRange] = useState("");
-  const [left, setLeft] = useState(DEFAULT_MARGIN_PERCENT);
-  const [right, setRight] = useState(DEFAULT_MARGIN_PERCENT);
+  const [margin, setMargin] = useState(DEFAULT_MARGIN_PERCENT);
   const [colorMode, setColorMode] = useState<PdfColorMode>("original");
   const [measured, setMeasured] = useState<MeasuredPages>();
   /** Identifies the latest chosen file, so a slower earlier one cannot replace it. */
@@ -92,8 +91,7 @@ export function PdfPageDialog({
     setMeasured(undefined);
     setOpening(false);
     setFailure(undefined);
-    setLeft(DEFAULT_MARGIN_PERCENT);
-    setRight(DEFAULT_MARGIN_PERCENT);
+    setMargin(DEFAULT_MARGIN_PERCENT);
     setColorMode("original");
   }, [modal.visible]);
 
@@ -136,11 +134,10 @@ export function PdfPageDialog({
 
   if (!modal.visible) return null;
 
-  const marginLeftPercent = readPercent(left);
-  const marginRightPercent = readPercent(right);
+  const marginPercent = readPercent(margin);
   const marginProblem =
-    marginLeftPercent === undefined || marginRightPercent === undefined
-      ? `Enter margins from 0 to ${MAX_PDF_MARGIN_PERCENT}%.`
+    marginPercent === undefined
+      ? `Enter a margin from 0 to ${MAX_PDF_MARGIN_PERCENT}%.`
       : undefined;
   const ready = measured?.document === document && measured?.range === range && rangeValid;
   const input: PdfPageLayoutInput | undefined =
@@ -149,8 +146,7 @@ export function PdfPageDialog({
       : {
           contentWidth: measured.width,
           contentHeight: measured.height,
-          marginLeftPercent: marginLeftPercent ?? 0,
-          marginRightPercent: marginRightPercent ?? 0,
+          marginPercent: marginPercent ?? 0,
         };
 
   const choose = async (file: File | undefined) => {
@@ -252,7 +248,7 @@ export function PdfPageDialog({
               PDF pages
               <input
                 value={range}
-                placeholder="1-5, 8"
+                placeholder="1-3, 5-9"
                 aria-invalid={rangeProblem !== undefined}
                 aria-describedby={`${id}-status`}
                 onChange={(event) => setRange(event.target.value)}
@@ -268,8 +264,19 @@ export function PdfPageDialog({
                 onChange={setColorMode}
               />
             </div>
-            <MarginField label="Left margin (% of PDF width)" value={left} onChange={setLeft} />
-            <MarginField label="Right margin (% of PDF width)" value={right} onChange={setRight} />
+            <label className="template-dialog__field pdf-page-dialog__wide">
+              Margin on each side (% of PDF width)
+              <input
+                type="number"
+                min={0}
+                max={MAX_PDF_MARGIN_PERCENT}
+                step="any"
+                value={margin}
+                aria-invalid={marginProblem !== undefined}
+                aria-describedby={`${id}-status`}
+                onChange={(event) => setMargin(event.target.value)}
+              />
+            </label>
             {input !== undefined && measured !== undefined && (
               <PdfPreview
                 document={measured.document}
@@ -288,7 +295,7 @@ export function PdfPageDialog({
           {problem ??
             (uploading
               ? "Uploading…"
-              : "Margins cannot be changed after the page is created. Colors can.")}
+              : "Separate PDF pages and ranges with commas, such as 1-3, 5-9. Margins cannot be changed after the page is created. Colors can.")}
         </p>
         <div className="confirmation-dialog__actions">
           <button type="button" disabled={uploading} onClick={onCancel}>
@@ -304,31 +311,6 @@ export function PdfPageDialog({
         </div>
       </form>
     </dialog>
-  );
-}
-
-function MarginField({
-  label,
-  value,
-  onChange,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-}) {
-  return (
-    <label className="template-dialog__field">
-      {label}
-      <input
-        type="number"
-        min={0}
-        max={MAX_PDF_MARGIN_PERCENT}
-        step="any"
-        value={value}
-        aria-invalid={readPercent(value) === undefined}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
   );
 }
 

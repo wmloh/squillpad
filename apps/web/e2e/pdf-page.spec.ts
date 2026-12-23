@@ -10,6 +10,7 @@ import {
   pageElements,
   settleFrames,
   test,
+  type CanonicalPage,
   type Locator,
   type Page,
 } from "./support";
@@ -65,6 +66,22 @@ async function createPage(page: Page) {
   await settleFrames(page);
 }
 
+async function hold(page: Page, control: Locator) {
+  const box = (await control.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1150);
+  await page.mouse.up();
+}
+
+/** The PDF page number saved for each sheet, from the top. */
+async function pdfOrder(page: Page) {
+  const saved = (await canonicalPage(page)) as CanonicalPage & {
+    readonly manifest: { readonly pdf: { readonly sheets: Readonly<Record<string, number>> } };
+  };
+  return saved.pageSlots!.map((slot) => saved.manifest.pdf.sheets[slot]);
+}
+
 /** The rendered color at a point given as fractions of an element's box. */
 async function colorAt(page: Page, target: Locator, fx: number, fy: number) {
   const box = (await target.boundingBox())!;
@@ -93,16 +110,15 @@ test("creates an annotatable page from a mixed-size PDF at FHD", async ({ page }
   await expect(dialog(page).getByRole("alert")).toHaveText("Choose pages from 1 to 3.");
   await expect(dialog(page).getByRole("button", { name: "Create page" })).toBeDisabled();
   await dialog(page).getByLabel("PDF pages").fill("1, 3");
-  await dialog(page).getByLabel("Left margin (% of PDF width)").fill("0");
-  await dialog(page).getByLabel("Right margin (% of PDF width)").fill("50");
+  await dialog(page).getByLabel("Margin on each side (% of PDF width)").fill("50");
   await createPage(page);
 
-  // Letter is 816 × 1056 canvas units, and half its width is added on the right only.
+  // Letter is 816 × 1056 canvas units, and half its width is added on both sides.
   const sheet = (await sheets(page).first().boundingBox())!;
   const first = (await pdfPage(page, 1).boundingBox())!;
-  expect(sheet.width / sheet.height).toBeCloseTo(1224 / 1056, 2);
-  expect(first.x).toBeCloseTo(sheet.x, 0);
-  expect(first.width).toBeCloseTo((sheet.width * 2) / 3, 0);
+  expect(sheet.width / sheet.height).toBeCloseTo(1632 / 1056, 2);
+  expect(first.x).toBeCloseTo(sheet.x + sheet.width / 4, 0);
+  expect(first.width).toBeCloseTo(sheet.width / 2, 0);
   expect(await colorAt(page, pdfPage(page, 1), 0.25, 0.1)).toEqual([255, 0, 0]);
   expect(await colorAt(page, pdfPage(page, 1), 0.75, 0.1)).toEqual([255, 255, 255]);
   expect(await colorAt(page, sheets(page).first(), 0.9, 0.1)).toEqual([255, 255, 255]);
@@ -115,23 +131,140 @@ test("creates an annotatable page from a mixed-size PDF at FHD", async ({ page }
   expect(third.y + third.height / 2).toBeCloseTo(second.y + second.height / 2, 0);
 
   await chooseRectangle(page);
-  await drag(page, sheet.x + sheet.width * 0.75, sheet.y + 80, 60, 50);
+  await drag(page, sheet.x + sheet.width * 0.8, sheet.y + 80, 60, 50);
   await expect(pageElements(page)).toHaveCount(1);
   await expectSaved(page);
 
-  // Sheets with PDF pages stay; blank ones can be added after them and removed again.
-  const remove = page.locator(".canvas-page-remove");
-  await expect(remove).toHaveCount(0);
   const add = page.getByRole("button", { name: "Hold to add a page between pages 1 and 2" });
   await add.dispatchEvent("pointerdown", { pointerId: 1, pointerType: "mouse", button: 0 });
   await expect(page.locator(".canvas-page-boundary")).toHaveCount(3);
-  await expect(remove).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Hold to remove empty page 2" })).toBeVisible();
   await expectSaved(page, (saved) => saved.pageSlots?.length === 3);
 
   await page.reload();
   await expect(pdfPage(page, 1).locator("canvas")).not.toHaveCount(0);
   await expect(pageElements(page)).toHaveCount(1);
   expect((await canonicalPage(page)).pageSlots).toHaveLength(3);
+});
+
+test("duplicates a PDF sheet without annotations and deletes the copy", async ({ page }, info) => {
+  await gotoStarterPage(page);
+  await choosePdf(page, [
+    [612, 396],
+    [612, 396],
+  ]);
+  await page.screenshot({ path: info.outputPath("dialog.png") });
+  await createPage(page);
+  const sheet = (await sheets(page).first().boundingBox())!;
+  await chooseRectangle(page);
+  await drag(page, sheet.x + 40, sheet.y + 80, 60, 50);
+  await expectSaved(page, (saved) => saved.canvas.length === 1);
+  const before = await canonicalPage(page);
+
+  await hold(
+    page,
+    page.getByRole("button", { name: "Hold to duplicate page 1 without annotations" }),
+  );
+  await expect(pdfPage(page, 1)).toHaveCount(2);
+  await expect(pageElements(page)).toHaveCount(1);
+  await expectSaved(page, (saved) => saved.pageSlots?.length === 3);
+  const duplicated = await canonicalPage(page);
+  expect([duplicated.pageSlots![0], duplicated.pageSlots![2]]).toEqual(before.pageSlots);
+  expect(duplicated.canvas).toEqual(before.canvas);
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: info.outputPath("light.png") });
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await page.screenshot({ path: info.outputPath("dark.png"), animations: "disabled" });
+
+  await canvas(page).focus();
+  await page.keyboard.press("Control+z");
+  await expect(pdfPage(page, 1)).toHaveCount(1);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(pdfPage(page, 1)).toHaveCount(2);
+  await page.reload();
+  await expect(pdfPage(page, 1)).toHaveCount(2);
+
+  await hold(page, page.getByRole("button", { name: "Hold to delete page 2", exact: true }));
+  await expect(pdfPage(page, 1)).toHaveCount(1);
+  await expectSaved(
+    page,
+    (saved) => JSON.stringify(saved.pageSlots) === JSON.stringify(before.pageSlots),
+  );
+});
+
+test("imports PDF slices, then moves and deletes sheets with their annotations", async ({
+  page,
+}, info) => {
+  await gotoStarterPage(page);
+  await choosePdf(
+    page,
+    Array.from({ length: 10 }, () => [612, 396] as const),
+  );
+  await dialog(page).getByLabel("PDF pages").fill("1-3, 5-9");
+  await createPage(page);
+  const imported = [1, 2, 3, 5, 6, 7, 8, 9];
+  await expect.poll(() => pdfOrder(page)).toEqual(imported);
+
+  const sheet = (await sheets(page).first().boundingBox())!;
+  await chooseRectangle(page);
+  await drag(page, sheet.x + 40, sheet.y + 80, 60, 50);
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(sheet.x + 60, sheet.y + 300);
+  await page.keyboard.type("Margin note");
+  await page.keyboard.press("Escape");
+  await expectSaved(
+    page,
+    (saved) => saved.canvas.length === 2 && Object.values(saved.markdown).join() === "Margin note",
+  );
+  const before = await canonicalPage(page);
+  const annotation = pageElements(page).first();
+  const placed = (await annotation.boundingBox())!;
+
+  await page.getByRole("combobox", { name: "Move page 1", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Page 8" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: info.outputPath("move.png") });
+  await page.keyboard.press("Escape");
+  // The view follows the moved sheet, so it and its annotation stay in place on screen.
+  await chooseOption(page.getByRole("combobox", { name: "Move page 1", exact: true }), "Page 3");
+  const moved = [2, 3, 1, 5, 6, 7, 8, 9];
+  await expect.poll(() => pdfOrder(page)).toEqual(moved);
+  await expect(page.getByRole("combobox", { name: "Move page 3", exact: true })).toBeFocused();
+  const after = (await annotation.boundingBox())!;
+  expect(after.x).toBeCloseTo(placed.x, 0);
+  expect(after.y).toBeCloseTo(placed.y, 0);
+  const shown = (await pdfPage(page, 1).boundingBox())!;
+  expect(shown.y).toBeCloseTo(sheet.y, 0);
+  const slots = before.pageSlots!;
+  await expectSaved(
+    page,
+    (saved) =>
+      JSON.stringify(saved.pageSlots) ===
+      JSON.stringify([slots[1], slots[2], slots[0], ...slots.slice(3)]),
+  );
+
+  await hold(
+    page,
+    page.getByRole("button", { name: "Hold to delete page 3 and its annotations", exact: true }),
+  );
+  await expect.poll(() => pdfOrder(page)).toEqual(moved.filter((_, index) => index !== 2));
+  await expect(pageElements(page)).toHaveCount(0);
+  await expectSaved(page, (saved) => saved.pageSlots?.length === 7 && saved.canvas.length === 0);
+
+  await canvas(page).focus();
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => pdfOrder(page)).toEqual(moved);
+  await expect(pageElements(page)).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => pdfOrder(page)).toEqual(imported);
+  await expect
+    .poll(async () => {
+      const { pageSlots, canvas, markdown } = await canonicalPage(page);
+      return { pageSlots, canvas, markdown };
+    })
+    .toEqual({ pageSlots: slots, canvas: before.canvas, markdown: before.markdown });
+  await page.reload();
+  await expect(pageElements(page)).toHaveCount(2);
 });
 
 test("shows a stored PDF page while offline", async ({ page, context }) => {
@@ -169,7 +302,7 @@ test.describe("at QHD", () => {
     expect(await colorAt(page, pdfPage(page, 1), 0.25, 0.1)).toEqual([0, 255, 255]);
     expect(await colorAt(page, pdfPage(page, 1), 0.75, 0.1)).toEqual([0, 0, 0]);
     expect(await colorAt(page, sheet, 0.02, 0.1)).toEqual([0, 0, 0]);
-    const theme = page.locator(".canvas-content-theme");
+    const theme = page.locator(".canvas-content-theme").first();
     await expect(theme).toHaveCSS("color", "rgb(236, 238, 234)");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 

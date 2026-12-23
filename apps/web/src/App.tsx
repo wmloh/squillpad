@@ -344,6 +344,7 @@ export function App() {
     createPdfPage,
     duplicateSection,
     duplicatePage,
+    duplicatePdfSheet,
     updateSectionColor,
     setIcon,
     setPageKey,
@@ -1848,6 +1849,16 @@ export function App() {
                           colorMode,
                         });
                       }}
+                      onDuplicatePdfSheet={(slotId, newSlotId) =>
+                        selectedSection === undefined || selectedPage === undefined
+                          ? Promise.resolve(false)
+                          : duplicatePdfSheet(
+                              selectedSection.manifest.id,
+                              selectedPage.id,
+                              slotId,
+                              newSlotId,
+                            )
+                      }
                       findPageManifest={(pageId) =>
                         hierarchy?.sections
                           .flatMap((section) => section.pages)

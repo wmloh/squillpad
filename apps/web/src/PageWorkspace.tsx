@@ -105,6 +105,8 @@ export interface PageWorkspaceProps {
   readonly fileMenuRef: RefObject<HTMLDetailsElement | null>;
   readonly onPageTitleCommit: (title: string) => void;
   readonly onPdfColorModeChange: (mode: PdfColorMode) => void;
+  /** Lets a new slot show another slot's PDF page; resolves to whether the host accepted it. */
+  readonly onDuplicatePdfSheet: (slotId: string, newSlotId: string) => Promise<boolean>;
   /** The current manifest of any page, for picture-in-picture views of other pages. */
   readonly findPageManifest: (pageId: string) => PageManifest | undefined;
   readonly onMarkdownSearchQueryChange: (query: string) => void;
@@ -216,6 +218,7 @@ export function PageWorkspace({
   loadPictureInPictureImageAsset,
   onOperationError,
   onPdfColorModeChange,
+  onDuplicatePdfSheet,
   findPageManifest,
   templates,
   stamps,
@@ -390,6 +393,7 @@ export function PageWorkspace({
                 : { pageFlow: selectedPage.canvasFlow })}
               pageSlots={selectedPageData.pageSlots}
               paper={paper}
+              onDuplicatePaperSheet={onDuplicatePdfSheet}
               pageBackground={pageBackground}
               theme={theme}
               toolbarHeight={canvasToolbarHeight}

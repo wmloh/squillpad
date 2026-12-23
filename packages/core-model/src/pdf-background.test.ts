@@ -10,6 +10,7 @@ const SLOT_ID = "c23e4567-e89b-42d3-a456-426614174002";
 describe("PDF page ranges", () => {
   it("reads pages and ranges in order without duplicates", () => {
     expect(parsePdfPageRange(" 8, 1-3,2 – 4", 10)).toEqual([1, 2, 3, 4, 8]);
+    expect(parsePdfPageRange("1-3, 5-9", 10)).toEqual([1, 2, 3, 5, 6, 7, 8, 9]);
   });
 
   it.each(["", "0", "11", "3-1", "1-", "a", "1,,2", "4-900000"])("rejects %j", (text) => {
@@ -26,18 +27,16 @@ describe("PDF page ranges", () => {
 describe("PDF page layout", () => {
   const size = { contentWidth: 793.7, contentHeight: 1122.5 };
 
-  it("adds each margin as a share of the PDF width", () => {
-    expect(pdfPageLayout({ ...size, marginLeftPercent: 0, marginRightPercent: 50 })).toEqual({
-      canvasSize: { width: 1191, height: 1123 },
-      marginLeft: 0,
+  it("adds the same margin on both sides as a share of the PDF width", () => {
+    expect(pdfPageLayout({ ...size, marginPercent: 50 })).toEqual({
+      canvasSize: { width: 1588, height: 1123 },
+      marginLeft: 397,
       contentWidth: 794,
     });
   });
 
   it.each([-1, 201, Number.NaN])("rejects a margin of %s percent", (percent) => {
-    expect(() =>
-      pdfPageLayout({ ...size, marginLeftPercent: percent, marginRightPercent: 0 }),
-    ).toThrow("Margins");
+    expect(() => pdfPageLayout({ ...size, marginPercent: percent })).toThrow("Margins");
   });
 });
 

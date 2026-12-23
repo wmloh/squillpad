@@ -60,7 +60,7 @@ export function usePdfPaper(
       loaded !== undefined && loaded.key === key ? loaded.state : { status: "loading" };
     return {
       theme: pdfPaperTheme(pdf.colorMode),
-      lockedSlots: new Set(Object.keys(pdf.sheets)),
+      contentSlots: new Set(Object.keys(pdf.sheets)),
       render: (view) => (
         <PdfPaper state={state} pdf={pdf} canvasSize={canvasSize} slots={slots ?? []} view={view} />
       ),

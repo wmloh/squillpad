@@ -540,8 +540,7 @@ async function readPdfPageRequest(
     colorMode,
     contentWidth: number("contentWidth"),
     contentHeight: number("contentHeight"),
-    marginLeftPercent: number("marginLeftPercent"),
-    marginRightPercent: number("marginRightPercent"),
+    marginPercent: number("marginPercent"),
   };
   const title = optionalString(body, "title") ?? "";
   const bytes = await readRequestBytes(request, MAX_PDF_BYTES, "PDF");
@@ -600,6 +599,13 @@ async function executeHierarchyCommand(
         body.colorMode,
       );
     }
+    case "duplicate-pdf-sheet":
+      return hierarchy.duplicatePdfSheet(
+        requiredString(body, "sectionId"),
+        requiredString(body, "pageId"),
+        requiredString(body, "slotId"),
+        requiredString(body, "newSlotId"),
+      );
     case "set-page-key": {
       const sectionId = requiredString(body, "sectionId");
       const pageId = requiredString(body, "pageId");
