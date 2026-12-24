@@ -53,6 +53,12 @@ export interface LivePage {
 
 export type SaveStatus = "saving" | "saved" | "error";
 
+/** A task to select, scroll to and focus once To-Do shows it. */
+export interface TodoFocusRequest {
+  readonly groupId: string;
+  readonly taskId: string;
+}
+
 export interface TodoWorkspaceStatus {
   readonly loaded: boolean;
   readonly saving: boolean;

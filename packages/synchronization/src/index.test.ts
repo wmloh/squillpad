@@ -85,6 +85,33 @@ describe("page synchronization document", () => {
     right.destroy();
   });
 
+  it("keeps one slot when two people move the same page at once", () => {
+    const page = { ...initial, pageSlots: [PAGE_ID, SHAPE_ID, IMAGE_ID] };
+    const left = createPageDocument(page);
+    const right = createPageDocument();
+    const exchange = () => {
+      Y.applyUpdate(left, Y.encodeStateAsUpdate(right));
+      Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    };
+    exchange();
+    reconcilePageContentById(left, page, { ...page, pageSlots: [SHAPE_ID, PAGE_ID, IMAGE_ID] });
+    reconcilePageContentById(right, page, { ...page, pageSlots: [SHAPE_ID, IMAGE_ID, PAGE_ID] });
+    exchange();
+    const merged = materializePageDocument(left);
+    expect([...merged.pageSlots!].sort()).toEqual([...page.pageSlots].sort());
+    expect(materializePageDocument(right)).toEqual(merged);
+    for (const pageSlots of [
+      [SHAPE_ID, IMAGE_ID, PAGE_ID],
+      [PAGE_ID, IMAGE_ID, SHAPE_ID],
+    ]) {
+      const current = materializePageDocument(left);
+      reconcilePageContentById(left, current, { ...current, pageSlots });
+      expect(materializePageDocument(left).pageSlots).toEqual(pageSlots);
+    }
+    left.destroy();
+    right.destroy();
+  });
+
   it("merges simultaneous layer fields and reconciles deletion by ID", () => {
     const layer = { ...DEFAULT_LAYER, id: IMAGE_ID, name: "Notes", order: 1 };
     const page = {
@@ -212,6 +239,19 @@ describe("page synchronization document", () => {
     expect(materializePageDocument(left)).toEqual(initial);
     left.destroy();
     right.destroy();
+  });
+
+  it.each([
+    ["hi 😀!", "hi 😁!"],
+    ["😀", "👀"],
+    ["😀", "😁😀"],
+    ["😀😀", "😀"],
+  ])("keeps emoji whole when Markdown changes from %s to %s", (before, after) => {
+    const [left, right] = forkPage({ ...initial, markdown: { [MARKDOWN_ID]: before } });
+    updateMarkdownSource(left, MARKDOWN_ID, after);
+    exchange(left, right);
+    expect(materializePageDocument(left).markdown[MARKDOWN_ID]).toBe(after);
+    expect(materializePageDocument(right).markdown[MARKDOWN_ID]).toBe(after);
   });
 
   it("converges concurrent Markdown insertions made by independent clients", () => {

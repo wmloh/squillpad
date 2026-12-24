@@ -8,7 +8,7 @@ apps/:
       useLivePages.ts: On-demand page loading, live page connections, edits, awareness, and save acknowledgements
       "{live-page-retention,page-assets,page-content-cache}.ts": Live page retention, image asset access, and stored page copies for offline viewing
       "{useNotebookHierarchy,page-routing,hierarchy-request-order}.ts": Hierarchy commands, event-driven ordered refreshes, and routing
-      "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and section and page icons
+      "{hierarchy-visibility.ts,notebook-icons.tsx}": Archive filtering, listed-order moves, and shared notebook icons and icon picker
       RecycleBin.tsx: Sidebar recycle bin listing with restore and host-only permanent deletion
       PageLinks.tsx: Page link resolution for canvases and the choose-or-restore link dialog
       "{PageKeyDialog.tsx,useTagRegistry.ts}": Page ID dialog and the on-demand, event-refreshed tag registry
@@ -19,7 +19,11 @@ apps/:
       MarkdownTemplatesDialog.tsx: Project Markdown template manager opened from the Markdown editor footer
       "{KeyboardShortcutsDialog.tsx,useAppShortcuts.ts}": Keyboard shortcut dialog with key recording, conflicts, presets and profile files, and app-wide shortcut handling
       "{PageShortcuts.tsx,usePageShortcuts.ts,page-shortcuts.ts}": Sidebar favorites and recent pages, with profile or browser storage
-      TodoWorkspace.tsx: Personal task groups, sliding pending and done panes, clearing schedules, archive and tag references
+      "{TodoWorkspace,TodoGroupMenu,TodoTaskMenu,todo-icons}.tsx": Reorderable personal task groups with icons and labels, task lists edited in place, group and task context menus with labels and history, sliding panes, clearing schedules, archive and tag references
+      "{TodoReminders.tsx,TodoDueForm.tsx,todo-due.ts}": Due reminder popup with snoozing, due date form, and snooze and due time helpers
+      deadline.ts: Single-timer wait for a clock time that rechecks on focus instead of polling
+      top-layer-host.ts: Portal container kept above dialogs, menus and fullscreen
+      useTodoMenu.ts: Placement, motion, dismissal and focus shared by the To-Do context menus
       "{NotebookHome,HomePinnedBoards,HomeTodoSummary}.tsx": Home dashboard with pinned board tabs and card filters, a personal To-Do summary, recent changes, shortcuts and create actions
       "{useNotebookDashboard,useHomeBoardPins}.ts": Event-driven Home activity and pinned board contents, and personal pin preferences
       "{useProfilePreferences,project-preferences,application-preferences}.ts": Profile settings, project preferences, and browser caches
@@ -31,6 +35,8 @@ apps/:
       diagram-reservation-api.ts: Page-scoped diagram lease renewal, guarded canvas and editor mutations, and retry recovery
       diagram-module-api.ts: Authenticated shared module catalog and versioned management requests
       PageWorkspace.tsx: Selected page, heading actions including icon editing, and shared canvas integration
+      "{PdfPageDialog,PdfPaper}.tsx": New page from PDF dialog, and live PDF sheets drawn behind the canvas
+      pdf-document.ts: Shared PDF loading for the dialog and canvas
       BoundedPageDialog.tsx: Page size and vertical layout picker for new bounded canvases
       "{ConnectionScreen,LanSharing,HostStopControl}.tsx": Host connection, profile sign-in, and sharing controls when LAN hosting is available
       "{RepositorySynchronization,RepositorySynchronizationDialog}.tsx": Snapshot integration and dialogs
@@ -41,6 +47,7 @@ apps/:
       "{app-types,repository-sync-types}.ts": Browser application and snapshot API types
       styles.css: Stylesheet entry point and cascade order
       styles/: Theme, layout, canvas, and responsive styles
+    vite-pdfjs-assets.ts: Bundles the PDF renderer's fonts, character maps and decoders for offline use
     public/: Built-in guide, including diagram editor usage, with a locally saved theme, service worker, and browser assets
     e2e/: Playwright browser coverage; support.ts gives each case a fresh notebook and shared helpers, and diagram-support.ts seeds committed diagrams
   server/:
@@ -71,15 +78,16 @@ packages/:
   core-model/:
     src/:
       "{index,canonical-format,hierarchy}.ts": Current canonical manifests, compact canvas records, layer and page-slot headers, and hierarchy
-      todo.ts: Personal task records, lifecycle commands and calendar clearing
+      todo.ts: Personal task records with due reminders, group icons and label sets, list ordering, lifecycle commands and calendar clearing
       kanban-board.ts: Kanban board layout, order keys, label order, Done column and WIP limits, card details and chips, edits, duplication and Markdown rendering
       kanban-workflow.ts: Kanban card filters, card and Markdown conversion with templated round trips, and due-card listing
       "card-template{s,-format}.ts": Card template shapes and validation, project storage, rule checks and cards made from templates
       "{canvas-elements,canvas-spatial-index,shape-geometry}.ts": Canvas operations, spatial queries, native shape bounds, transforms and edit handles
       "{path-geometry,label-geometry}.ts": Editable polygon and Bézier paths, connector markers, and shape-aware label regions
       canvas-stamps.ts: Drawing stamp capture, placement, validation and project persistence metadata
-      "diagram-*.ts": Versioned diagram graphs, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
-      bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion and removal, and placement limits for bounded canvases
+      "diagram-*.ts": Versioned diagram graphs, module and diagram-wide color variables, transforms, routing, history, native-group projection and proportional scaling, built-in modules and icons, reusable catalogs, and deterministic ML acceptance figures
+      bounded-canvas.ts: Page-size presets, scroll-page length, discrete page-stack layout with page insertion, removal and moves, and placement limits for bounded canvases
+      pdf-background.ts: PDF page metadata, page ranges, margins, sheet layout, and color modes
       "{project,profile}-{preferences,settings}.ts": Shared and per-profile preferences, including favorite pages, diagram library views and shortcut overrides
       keyboard-shortcuts.ts: Shortcut command registry, key chord normalization, conflicts, reserved keys, presets and shortcut profile files
       value-normalization.ts: Shared color and numeric range checks
@@ -117,7 +125,7 @@ packages/:
   ui/:
     src/:
       CanvasStampsPanel.tsx: Docked stamp grid, previews, promotion and grouped placement controls
-      diagram/: Diagram workspace with light and dark previews, collapsible module library, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, inspectors, local history, drafts, and diagram-only SVG and PNG export
+      diagram/: Diagram workspace with light and dark previews, collapsible module library with recently used modules, keyboard editing and clipboard, sticky drawing and placement, connector type cycling, automatic elbow routing, editable bends and angle snapping, splitting and branching, sectioned inspectors with live label previews, color variables and popup color palettes, local history, drafts, and diagram-only SVG and PNG export
       SpatialCanvas.tsx: Canvas event adapters, diagram placement and guarded group operations, history integration, discrete page controls, and composition
       "{Canvas{Toolbar,RadialToolbar,FileMenu,ElementLayer},canvas-tool-icons}.tsx": Canvas controls, shared tool icons, and rendering
       native-shape-rendering.tsx: Native path and marker rendering, multiline math labels, fitting and overflow, shared by the canvas, diagram editor and export
@@ -139,11 +147,12 @@ packages/:
       markdown-template-context.ts: Project Markdown templates and page title offered to Markdown editors
       "{drawing-*,ink-*,geometry-preview,palette-interaction-group}.ts": Drawing tools, preferences and editable palettes, ink, shapes, and tables
       "Markdown{Block,Preview,SearchControl}.tsx": Markdown blocks, preview rendering, and search controls
+      MarkdownDocumentView.tsx: Floating document view of a text box or group with read, edit and linked split panes
       useMarkdownEditor.ts: CodeMirror lifecycle and editor history
       page-links.tsx: Page link context, preview rendering, and editor autocomplete
       tag-registry.ts: Tag registry context, resolution hook and reference target completions
       tag-references.tsx: Inline tag reference chips, To-Do token text and a textarea with tag autocomplete
-      "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, and search indexing
+      "markdown-*.ts": Markdown formatting, slash commands with sized tables opening the table editor, project templates and tag references, tag token completion, on-demand checks with editor marks, layout, keyboard, preview transforms with callouts, source passage mapping, and search indexing
       "{visual-export,animated-menu,motion,performance-*,random-id}.ts": Page and diagram export with embedded math typography, menu and motion timing, and shared UI helpers
       "{ConfirmationDialog.tsx,useModalDialog.ts,useMotionSettle.ts}": Shared centered confirmations, native modal lifecycle and reversible motion phases
       HoldToConfirmButton.tsx: Press-and-hold button with a filling ring for mouse, pen and touch

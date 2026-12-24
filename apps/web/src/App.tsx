@@ -86,6 +86,7 @@ import { loadTemplate, loadTemplateAsset } from "./template-api";
 import { navigateToHome, navigateToPage, navigateToTodo } from "./page-routing";
 import { NotebookHome } from "./NotebookHome";
 import { useHomeTodo } from "./HomeTodoSummary";
+import { TodoReminders } from "./TodoReminders";
 import { TodoWorkspace } from "./TodoWorkspace";
 import { useNotebookDashboard } from "./useNotebookDashboard";
 import { useHomeBoardPins } from "./useHomeBoardPins";
@@ -94,6 +95,7 @@ import { saveApplicationPreferences } from "./application-preferences";
 import { useProjectPreferences } from "./project-preferences";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { BoundedPageDialog } from "./BoundedPageDialog";
+import { PdfPageDialog } from "./PdfPageDialog";
 import { useKanbanCardTemplates } from "./CardTemplates";
 import { MarkdownTemplatesDialog } from "./MarkdownTemplatesDialog";
 import type { HealthRevealTarget } from "./NotebookHealth";
@@ -108,6 +110,7 @@ import type {
   SaveStatus,
   SynchronizationStatusResponse,
   TagRewriteFailures,
+  TodoFocusRequest,
   TodoWorkspaceStatus,
 } from "./app-types";
 
@@ -230,6 +233,9 @@ export function App() {
   const [todoStatus, setTodoStatus] = useState<TodoWorkspaceStatus>();
   /** The group To-Do shows first after it opens from Home; the sidebar entry clears it. */
   const [todoGroupRequest, setTodoGroupRequest] = useState<string>();
+  /** The task a due reminder asked To-Do to show. */
+  const [todoFocusRequest, setTodoFocusRequest] = useState<TodoFocusRequest>();
+  const clearTodoFocusRequest = useCallback(() => setTodoFocusRequest(undefined), []);
   const repositorySynchronizationRef = useRef<RepositorySynchronizationHandle>(null);
   const navigationOverlay = useNavigationOverlay();
   // Docked and overlay navigation keep separate open states, so a phone session never inherits
@@ -335,8 +341,10 @@ export function App() {
     createPage,
     createPageFromTemplate,
     createPageInBackground,
+    createPdfPage,
     duplicateSection,
     duplicatePage,
+    duplicatePdfSheet,
     updateSectionColor,
     setIcon,
     setPageKey,
@@ -362,11 +370,13 @@ export function App() {
   }, [selection.pageId]);
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
   const [boundedPageSection, setBoundedPageSection] = useState<string>();
+  const [pdfPageSection, setPdfPageSection] = useState<string>();
   const [pageKeyTarget, setPageKeyTarget] = useState<{
     readonly sectionId: string;
     readonly pageId: string;
   }>();
   const openBoundedPageDialog = () => setBoundedPageSection(selectedSection?.manifest.id);
+  const openPdfPageDialog = () => setPdfPageSection(selectedSection?.manifest.id);
   const [keyboardShortcutsOpen, setKeyboardShortcutsOpen] = useState(false);
   /** The open page as template commands see it when they run. */
   const templateTargetRef = useRef<{ sectionId: string; pageId: string; title: string }>(undefined);
@@ -944,7 +954,7 @@ export function App() {
           (domain === "activity" && selectedPage === undefined && selection.todo !== true) ||
           domain === "persistence" ||
           domain === "health" ||
-          (domain === "todo" && selectedPage === undefined) ||
+          domain === "todo" ||
           domain === "tags",
       );
       if (affected.length === 0) return;
@@ -1377,6 +1387,12 @@ export function App() {
     setTodoGroupRequest(groupId);
     navigateToTodo(hierarchy.notebook.projectId);
   };
+  const openReminderTask = (groupId: string, taskId: string) => {
+    if (hierarchy === undefined || markdownEditingRef.current) return;
+    if (canvasFullscreen) toggleCanvasFullscreen(false);
+    setTodoFocusRequest({ groupId, taskId });
+    navigateToTodo(hierarchy.notebook.projectId);
+  };
   const openDashboardPage = (sectionId: string, pageId: string) => {
     if (hierarchy === undefined || markdownEditingRef.current) return;
     pendingElementRevealRef.current = undefined;
@@ -1668,6 +1684,7 @@ export function App() {
         onCreateSection={createSection}
         onCreatePage={createPage}
         onCreateBoundedPage={openBoundedPageDialog}
+        onCreatePdfPage={openPdfPageDialog}
         onCreatePageFromTemplate={chooseTemplateForNewPage}
         onRenameSection={(title) =>
           void command({
@@ -1723,6 +1740,8 @@ export function App() {
                         disabled={clientReadOnly}
                         refreshRevision={eventRevisions.todo}
                         initialGroupId={todoGroupRequest}
+                        focusRequest={todoFocusRequest}
+                        onFocusRequestHandled={clearTodoFocusRequest}
                         onStatusChange={setTodoStatus}
                       />
                     </TagReferenceContext.Provider>
@@ -1739,6 +1758,7 @@ export function App() {
                       todo={todoAvailable ? homeTodo : undefined}
                       onCreatePage={() => createPage()}
                       onCreateBoundedPage={openBoundedPageDialog}
+                      onCreatePdfPage={openPdfPageDialog}
                       onCreatePageFromTemplate={chooseTemplateForNewPage}
                       onCreateSection={() => createSection()}
                       onOpenPage={openDashboardPage}
@@ -1820,6 +1840,30 @@ export function App() {
                           title,
                         });
                       }}
+                      onPdfColorModeChange={(colorMode) => {
+                        if (selectedSection === undefined || selectedPage === undefined) return;
+                        void command({
+                          action: "set-pdf-color-mode",
+                          sectionId: selectedSection.manifest.id,
+                          pageId: selectedPage.id,
+                          colorMode,
+                        });
+                      }}
+                      onDuplicatePdfSheet={(slotId, newSlotId) =>
+                        selectedSection === undefined || selectedPage === undefined
+                          ? Promise.resolve(false)
+                          : duplicatePdfSheet(
+                              selectedSection.manifest.id,
+                              selectedPage.id,
+                              slotId,
+                              newSlotId,
+                            )
+                      }
+                      findPageManifest={(pageId) =>
+                        hierarchy?.sections
+                          .flatMap((section) => section.pages)
+                          .find((page) => page.id === pageId)
+                      }
                       onMarkdownSearchQueryChange={(query) => {
                         setMarkdownSearchQuery(query);
                         setMarkdownSearchActiveIndex(0);
@@ -1953,6 +1997,16 @@ export function App() {
           createPage(undefined, preset, flow);
         }}
       />
+      <PdfPageDialog
+        open={pdfPageSection !== undefined && pdfPageSection === selectedSection?.manifest.id}
+        disabled={mutationDisabled}
+        onCancel={() => setPdfPageSection(undefined)}
+        onCreate={async (request) => {
+          await createPdfPage(request);
+          setPdfPageSection(undefined);
+          if (navigationOverlay) closeNavigation({ restoreFocus: false });
+        }}
+      />
       <TemplateDialog
         request={templateRequest}
         theme={applicationPreferences.theme}
@@ -2041,6 +2095,14 @@ export function App() {
   return (
     <KeyboardShortcutsContext.Provider value={keyboardShortcuts}>
       {notebookApp}
+      {/* Outside the app element, so using a reminder does not dismiss the menus open below it. */}
+      <TodoReminders
+        username={authenticatedUsername}
+        enabled={todoAvailable}
+        refreshRevision={eventRevisions.todo}
+        navigationDisabled={navigationDisabled}
+        onSeeTask={openReminderTask}
+      />
     </KeyboardShortcutsContext.Provider>
   );
 }

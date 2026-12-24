@@ -19,6 +19,8 @@ import {
   isSynchronizedInkColors,
   readPageKey,
   mergePortableProjectSettings,
+  MAX_PDF_SHEETS,
+  pdfPageLayout,
   serializeCanonicalJson,
   starterTemplate,
   substituteTemplateMarkdown,
@@ -31,6 +33,8 @@ import {
   type NotebookHierarchy,
   type NotebookManifest,
   type PageManifest,
+  type PdfColorMode,
+  type PdfPageLayoutInput,
   type PortableProjectSettings,
   type SectionManifest,
   type SynchronizedInkColors,
@@ -83,6 +87,14 @@ export interface PageKeyOptions {
    * Defaults to reading the page's canonical canvas.
    */
   readonly hasSourceTags?: () => Promise<boolean>;
+}
+
+/** An uploaded PDF and how to lay it out as a new page. */
+export interface PdfPageInput extends PdfPageLayoutInput {
+  readonly bytes: Uint8Array;
+  /** One-based PDF page numbers, one sheet each. */
+  readonly pages: readonly number[];
+  readonly colorMode: PdfColorMode;
 }
 
 /** A hierarchy returned by a create or duplicate command, with the ID of the item it added. */
@@ -379,7 +391,7 @@ export class ProjectHierarchyService {
         ...current.notebook,
         settings: mergePortableProjectSettings(current.notebook.settings, settings),
       };
-      await this.#session.saveNotebook(notebook);
+      await this.#invalidating(() => this.#session.saveNotebook(notebook));
       return { ...current, notebook };
     });
   }
@@ -393,6 +405,11 @@ export class ProjectHierarchyService {
   async loadImageAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
     await this.#loadReferencedPage(sectionId, pageId);
     return this.#session.loadImageAsset(sectionId, pageId, asset);
+  }
+
+  async loadPdfAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
+    await this.#loadReferencedPage(sectionId, pageId);
+    return this.#session.loadPdfAsset(sectionId, pageId, asset);
   }
 
   async saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
@@ -669,6 +686,97 @@ export class ProjectHierarchyService {
         await this.#session.saveSection({ ...section, pageIds });
       });
       return manifest.id;
+    });
+  }
+
+  /** Creates a page whose sheets show the given PDF pages behind an empty canvas. */
+  createPdfPage(
+    sectionId: string,
+    title: string,
+    input: PdfPageInput,
+    targetIndex?: number,
+  ): Promise<CreatedHierarchy> {
+    return this.#mutateCreating(async () => {
+      await this.#assertSectionReferenced(sectionId);
+      const section = await this.#session.loadSection(sectionId);
+      const insertionIndex = validInsertionIndex(targetIndex, section.pageIds.length);
+      const { canvasSize, marginLeft, contentWidth } = pdfPageLayout(input);
+      const pageId = randomUUID();
+      const sheets = input.pages.map((page) => [randomUUID(), page] as const);
+      await this.#withPartialCleanup(pageDirectory(sectionId, pageId), async () => {
+        const asset = await this.#session.savePdfAsset(sectionId, pageId, input.bytes);
+        await this.#session.savePage(sectionId, {
+          manifest: {
+            schemaVersion: CANONICAL_SCHEMA_VERSION,
+            id: pageId,
+            title: normalizedTitle(title, "Untitled PDF"),
+            metadata: {},
+            canvasSize,
+            canvasFlow: "pages",
+            pdf: {
+              asset,
+              colorMode: input.colorMode,
+              marginLeft,
+              contentWidth,
+              sheets: Object.fromEntries(sheets),
+            },
+          },
+          canvas: [],
+          markdown: {},
+          pageSlots: sheets.map(([slotId]) => slotId),
+        });
+        const pageIds = [...section.pageIds];
+        pageIds.splice(insertionIndex, 0, pageId);
+        await this.#session.saveSection({ ...section, pageIds });
+      });
+      return pageId;
+    });
+  }
+
+  /** Changes how a PDF page's colors are shown to everyone. */
+  updatePdfColorMode(
+    sectionId: string,
+    pageId: string,
+    colorMode: PdfColorMode,
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      if (page.pdf === undefined) throw new HierarchyError("conflict", "This page has no PDF");
+      await this.#session.savePageManifest(sectionId, { ...page, pdf: { ...page.pdf, colorMode } });
+    });
+  }
+
+  /**
+   * Lets a new page slot show the same PDF page as an existing one. The slot itself is added to the
+   * canvas separately, so an entry stays usable when that edit is undone and redone.
+   */
+  duplicatePdfSheet(
+    sectionId: string,
+    pageId: string,
+    slotId: string,
+    newSlotId: string,
+  ): Promise<NotebookHierarchy> {
+    return this.#mutate(async () => {
+      const { page } = await this.#loadReferencedPage(sectionId, pageId);
+      const sheets = page.pdf?.sheets ?? {};
+      if (page.pdf === undefined || !Object.hasOwn(sheets, slotId)) {
+        throw new HierarchyError("conflict", "This sheet has no PDF page");
+      }
+      if (Object.hasOwn(sheets, newSlotId)) {
+        // A retried request finds its own entry.
+        if (sheets[newSlotId] === sheets[slotId]) return;
+        throw new HierarchyError("conflict", "The new sheet already shows another PDF page");
+      }
+      if (Object.keys(sheets).length >= MAX_PDF_SHEETS) {
+        throw new HierarchyError(
+          "conflict",
+          `A page can have at most ${MAX_PDF_SHEETS} PDF sheets, including deleted ones`,
+        );
+      }
+      await this.#session.savePageManifest(sectionId, {
+        ...page,
+        pdf: { ...page.pdf, sheets: { ...sheets, [newSlotId]: sheets[slotId]! } },
+      });
     });
   }
 
@@ -1120,6 +1228,15 @@ export class ProjectHierarchyService {
         throw new HierarchyError("conflict", `Image asset ${asset} does not match its contents`);
       }
     }
+    const pdf = sourcePage.manifest.pdf;
+    if (pdf !== undefined) {
+      const bytes = await this.#session.loadPdfAsset(
+        sourceSectionId,
+        sourcePage.manifest.id,
+        pdf.asset,
+      );
+      await this.#session.savePdfAsset(targetSectionId, targetPageId, bytes);
+    }
     await this.#session.savePage(targetSectionId, {
       ...sourcePage,
       manifest: {
@@ -1147,8 +1264,7 @@ export class ProjectHierarchyService {
 
   #mutate(operation: () => Promise<void>): Promise<NotebookHierarchy> {
     return this.#mutateContent(async () => {
-      this.invalidateCachedHierarchy();
-      await operation();
+      await this.#invalidating(operation);
       return this.#readCachedHierarchy();
     });
   }
@@ -1156,10 +1272,19 @@ export class ProjectHierarchyService {
   /** Runs a mutation that allocates an item inside the serialized mutation and reports its ID. */
   #mutateCreating(operation: () => Promise<string>): Promise<CreatedHierarchy> {
     return this.#mutateContent(async () => {
-      this.invalidateCachedHierarchy();
-      const createdId = await operation();
+      const createdId = await this.#invalidating(operation);
       return { ...(await this.#readCachedHierarchy()), createdId };
     });
+  }
+
+  /** Invalidates again afterwards, because a concurrent read may cache a half-applied change. */
+  async #invalidating<T>(operation: () => Promise<T>): Promise<T> {
+    this.invalidateCachedHierarchy();
+    try {
+      return await operation();
+    } finally {
+      this.invalidateCachedHierarchy();
+    }
   }
 
   #mutateContent<T>(operation: () => Promise<T>): Promise<T> {

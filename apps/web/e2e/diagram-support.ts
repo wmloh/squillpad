@@ -6,7 +6,7 @@ import {
   type NativeDiagramMember,
 } from "@squillpad/core-model";
 import { createPageDocument, PageSyncClient } from "@squillpad/synchronization";
-import { expect, HOST, type Page } from "./support";
+import { expect, HOST, type Locator, type Page } from "./support";
 
 export function diagramEditor(page: Page) {
   return page.getByRole("dialog", { name: "Diagram editor" });
@@ -105,4 +105,14 @@ export async function pagePeer(page: Page) {
       peer.document.destroy();
     },
   };
+}
+
+/**
+ * A named editor button. Placed modules are also listed under Recently used, so that copy of a
+ * library tile is left out.
+ */
+export function editorButton(editor: Locator, name: string) {
+  return editor
+    .getByRole("button", { name, exact: true })
+    .and(editor.page().locator("button:not(#diagram-category-recent button)"));
 }

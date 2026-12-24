@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -289,6 +290,7 @@ describe("host server", () => {
     await mkdir(join(webRoot, "assets"));
     await writeFile(join(webRoot, "index.html"), "<!doctype html><title>SquillPad</title>");
     await writeFile(join(webRoot, "assets", "app.js"), "export const ready = true;");
+    await writeFile(join(webRoot, "assets", "index-Ab3_x-9Z.js"), "export {};");
     await writeFile(join(webRoot, "manifest.webmanifest"), '{"name":"SquillPad"}');
     const base = await startServer({ webRoot });
 
@@ -298,6 +300,11 @@ describe("host server", () => {
     expect(rootResponse.headers.get("x-frame-options")).toBe("DENY");
     expect(await (await fetch(`${base}/projects/example`)).text()).toContain("SquillPad");
     expect(await (await fetch(`${base}/assets/app.js`)).text()).toContain("ready = true");
+    const cachePolicy = async (path: string) =>
+      (await fetch(`${base}${path}`)).headers.get("cache-control");
+    expect(await cachePolicy("/assets/index-Ab3_x-9Z.js")).toContain("immutable");
+    expect(await cachePolicy("/assets/app.js")).toBe("no-store");
+    expect(await cachePolicy("/")).toBe("no-store");
     expect((await fetch(`${base}/manifest.webmanifest`)).headers.get("content-type")).toContain(
       "application/manifest+json",
     );
@@ -305,6 +312,17 @@ describe("host server", () => {
       activeRooms: 0,
       connectedClients: 0,
     });
+  });
+
+  it("answers an oversized request body instead of resetting the connection", async () => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const response = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "create-section",
+      title: "x".repeat(9 * 1024 * 1024),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Request body is too large" });
   });
 
   it("serves canonical hierarchy queries and commands", async () => {
@@ -358,6 +376,89 @@ describe("host server", () => {
       { ...command, canvasPreset: undefined, canvasFlow: "scroll" },
     ]) {
       expect((await postJson(`${base}/api/hierarchy/commands`, invalid)).status).toBe(400);
+    }
+  });
+
+  it("creates, recolors and duplicates a page from an uploaded PDF", async () => {
+    const project = await disposableProject();
+    const base = await startServer({ hierarchy: project.hierarchy });
+    const bytes = new TextEncoder().encode("%PDF-1.4 test");
+    const upload = (changes: Record<string, string> = {}, body: Uint8Array = bytes) =>
+      fetch(
+        `${base}/api/hierarchy/pdf-pages?${String(
+          new URLSearchParams({
+            sectionId: project.sectionId,
+            title: "Paper",
+            pages: "2-3, 7",
+            colorMode: "inverted",
+            contentWidth: "600",
+            contentHeight: "800",
+            marginPercent: "10",
+            ...changes,
+          }),
+        )}`,
+        { method: "POST", body: Buffer.from(body) },
+      );
+    const before = await project.hierarchy.load();
+    for (const response of [
+      await upload({ pages: "3-1" }),
+      await upload({ marginPercent: "-5" }),
+      await upload({ colorMode: "sepia" }),
+      await upload({}, new TextEncoder().encode("not a document")),
+      await upload({}, new Uint8Array()),
+    ]) {
+      expect(response.status).toBe(400);
+    }
+    expect(await project.hierarchy.load()).toEqual(before);
+
+    const response = await upload();
+    expect(response.status).toBe(200);
+    const { createdId } = (await response.json()) as { createdId: string };
+    const page = await project.hierarchy.loadPage(project.sectionId, createdId);
+    const pdf = page.manifest.pdf!;
+    expect(page.manifest).toMatchObject({
+      title: "Paper",
+      canvasSize: { width: 720, height: 800 },
+      canvasFlow: "pages",
+      pdf: { colorMode: "inverted", marginLeft: 60, contentWidth: 600 },
+    });
+    expect(page.pageSlots?.map((slot) => pdf.sheets[slot])).toEqual([2, 3, 7]);
+
+    const recolored = await postJson(`${base}/api/hierarchy/commands`, {
+      action: "set-pdf-color-mode",
+      sectionId: project.sectionId,
+      pageId: createdId,
+      colorMode: "original",
+    });
+    expect(recolored.status).toBe(200);
+    const newSlotId = randomUUID();
+    const duplicateSheet = (slotId: string, target: string = newSlotId) =>
+      postJson(`${base}/api/hierarchy/commands`, {
+        action: "duplicate-pdf-sheet",
+        sectionId: project.sectionId,
+        pageId: createdId,
+        slotId,
+        newSlotId: target,
+      });
+    const [first, second] = page.pageSlots!;
+    // A retried request succeeds; reusing the slot for another PDF page does not.
+    expect((await duplicateSheet(first!)).status).toBe(200);
+    expect((await duplicateSheet(first!)).status).toBe(200);
+    expect((await duplicateSheet(second!)).ok).toBe(false);
+    expect((await duplicateSheet(randomUUID())).ok).toBe(false);
+    expect((await duplicateSheet(first!, "not-a-slot")).ok).toBe(false);
+    const sheets = { ...pdf.sheets, [newSlotId]: 2 };
+    const copy = await project.hierarchy.duplicatePage(
+      project.sectionId,
+      createdId,
+      project.sectionId,
+    );
+    const copied = await project.hierarchy.loadPage(project.sectionId, copy.createdId);
+    expect(copied.manifest.pdf).toEqual({ ...pdf, colorMode: "original", sheets });
+    for (const pageId of [createdId, copy.createdId]) {
+      const file = await fetch(`${base}/api/pages/${project.sectionId}/${pageId}/${pdf.asset}`);
+      expect(file.headers.get("content-type")).toBe("application/pdf");
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
     }
   });
 
@@ -706,9 +807,9 @@ describe("host server", () => {
     ).toEqual({
       [diagramId]: state,
     });
-    const exported = await (
+    const exported = (await (
       await fetch(`${base}/api/profile/settings/export`, { headers: profile })
-    ).json();
+    ).json()) as { settings: unknown };
     expect(exported.settings).not.toHaveProperty("diagramLibraryStates");
     expect(
       (await postJson(`${base}/api/profile/settings/import`, { export: exported }, profile)).status,

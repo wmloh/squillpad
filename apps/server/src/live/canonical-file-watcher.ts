@@ -49,6 +49,8 @@ export interface CanonicalFileWatcherOptions {
   readonly onRescanDue: () => void;
   /** Reports a directory that could not be watched for a reason other than its removal. */
   readonly onWatchError: (directory: string, message: string) => void;
+  /** Reports that a failed directory is watched again or no longer exists. */
+  readonly onWatchRecovered: (directory: string) => void;
 }
 
 /**
@@ -59,6 +61,7 @@ export interface CanonicalFileWatcherOptions {
 export class CanonicalFileWatcher {
   readonly #options: CanonicalFileWatcherOptions;
   readonly #watchers = new Map<string, FSWatcher>();
+  readonly #failedWatches = new Set<string>();
   readonly #files: CanonicalFileMap = new Map();
   readonly #expectedWrites = new Map<
     string,
@@ -200,6 +203,7 @@ export class CanonicalFileWatcher {
     this.#rescanPending = false;
     this.#rescanRunning = false;
     this.#closeWatchers();
+    this.#failedWatches.clear();
     this.#files.clear();
     this.#expectedWrites.clear();
     this.#invalidated.clear();
@@ -222,6 +226,9 @@ export class CanonicalFileWatcher {
       if (directories.has(directory)) continue;
       watcher.close();
       this.#watchers.delete(directory);
+    }
+    for (const directory of this.#failedWatches) {
+      if (!directories.has(directory)) this.#watchRecovered(directory);
     }
     for (const directory of directories) {
       if (this.#watchers.has(directory) || this.#closed) continue;
@@ -251,16 +258,25 @@ export class CanonicalFileWatcher {
           if (this.#watchers.get(directory) !== watcher) return;
           watcher.close();
           this.#watchers.delete(directory);
-          this.#options.onWatchError(directory, errorMessage(error));
+          this.#watchFailed(directory, error);
           this.#handleEvent(directory, null);
         });
         this.#watchers.set(directory, watcher);
+        this.#watchRecovered(directory);
       } catch (error) {
-        if (!isFileSystemError(error, "ENOENT")) {
-          this.#options.onWatchError(directory, errorMessage(error));
-        }
+        if (isFileSystemError(error, "ENOENT")) this.#watchRecovered(directory);
+        else this.#watchFailed(directory, error);
       }
     }
+  }
+
+  #watchFailed(directory: string, error: unknown): void {
+    this.#failedWatches.add(directory);
+    this.#options.onWatchError(directory, errorMessage(error));
+  }
+
+  #watchRecovered(directory: string): void {
+    if (this.#failedWatches.delete(directory)) this.#options.onWatchRecovered(directory);
   }
 
   #handleEvent(directory: string, filename: string | Buffer | null): void {

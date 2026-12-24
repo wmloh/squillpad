@@ -98,6 +98,7 @@ describe("CSV", () => {
       ["x", "y"],
       ["1", "2"],
     ]);
+    expect(parseDelimited('"Last, first, middle";y\n1;2')[0]).toEqual(["Last, first, middle", "y"]);
     expect(parseDelimited("x\ty\n1\t2")).toEqual([
       ["x", "y"],
       ["1", "2"],

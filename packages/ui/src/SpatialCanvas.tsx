@@ -1,5 +1,12 @@
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import {
+  MarkdownDocumentView,
+  type MarkdownDocumentBlock,
+  type MarkdownDocumentPanes,
+} from "./MarkdownDocumentView";
+import { findMarkdownFragmentTarget } from "./markdown-fragments";
+import { ToolIcon } from "./ToolIcon";
+import {
   forwardRef,
   useCallback,
   useContext,
@@ -78,14 +85,19 @@ import {
   reconstructNativeDiagram,
   layoutContentBottom,
   scrollPageHeight,
+  deletePage,
   insertPage,
+  movePage,
+  pageElements,
   nearestPageIndex,
   PAGE_GAP,
   pageCountForSlots,
+  pageIndexesInSpan,
   pageRectangle,
   pageIsEmpty,
   pageStackHeight,
   removePage,
+  type PageStackEdit,
   markdownSourceIds,
   moveShapeEditPoint,
   isShapeGeometry,
@@ -102,6 +114,7 @@ import {
   setElementsLocked,
   setMarkdownColorStyle,
   assignTextBoxGroup,
+  textBoxGroupBlocks,
   textBoxGroupBounds,
   ungroupElements,
   unlockedElementIds,
@@ -154,6 +167,7 @@ import {
 } from "./canvas-templates";
 import { createCanvasFileCommands } from "./canvas-file-commands";
 import { CanvasSession, type CanvasHistorySnapshot } from "./canvas-history";
+import { Dropdown } from "./Dropdown";
 import { HoldToConfirmButton } from "./HoldToConfirmButton";
 import { TableSettingsPanel } from "./TableSettingsPanel";
 import {
@@ -283,7 +297,7 @@ import {
   type BoardUpdate,
   type KanbanCanvasServices,
 } from "./KanbanBoard";
-import type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+import type { CanvasPaper, LaserPointer, RestorableImageAsset } from "./canvas-types";
 import {
   describeElementChanges,
   reconcileElementSources,
@@ -311,6 +325,13 @@ export interface SpatialCanvasProps {
   readonly pageFlow?: CanvasFlow;
   /** Slot IDs of a discrete page stack, one per page; missing or empty means one page. */
   readonly pageSlots?: readonly string[] | undefined;
+  /** Fixed content drawn behind the canvas, which also sets the content theme. */
+  readonly paper?: CanvasPaper | undefined;
+  /**
+   * Gives a new slot the same paper content as an existing one before the canvas inserts it.
+   * Resolves to false when that failed; the owner reports the reason.
+   */
+  readonly onDuplicatePaperSheet?: (slotId: string, newSlotId: string) => Promise<boolean>;
   /** Element IDs to render at reduced opacity for visual comparison views. */
   readonly dimmedElementIds?: ReadonlySet<string>;
   readonly elements?: readonly CanvasElement[];
@@ -410,8 +431,10 @@ export interface SpatialCanvasHandle {
   /** Returns the current camera and selection for a later `initialView`. */
   readonly captureView: () => CanvasView;
   readonly confirmLeaveInkRecording: (confirm: () => void) => boolean;
-  /** Centers an element after the page's opening fit, for example a block opened from a list. */
-  /** Centers an element; for a board, `cardId` centers and briefly highlights one card. */
+  /**
+   * Centers an element after the page's opening fit, for example a block opened from a list. For a
+   * board, `cardId` centers and briefly highlights one card.
+   */
   readonly centerElement: (elementId: string, cardId?: string) => void;
   readonly exportMarkdownPage: () => void;
   readonly exportPng: () => Promise<void>;
@@ -428,7 +451,12 @@ export function clampCanvasToolbarHeight(value: number): number {
   );
 }
 
-export type { LaserPointer, RestorableImageAsset } from "./canvas-types";
+export type {
+  CanvasPaper,
+  CanvasPaperView,
+  LaserPointer,
+  RestorableImageAsset,
+} from "./canvas-types";
 
 /** Pause after the last keyboard scaling press before the combined change is saved. */
 const DIAGRAM_KEY_SCALE_DELAY = 250;
@@ -513,6 +541,8 @@ function SpatialCanvasImpl(
     pageSize,
     pageFlow,
     pageSlots,
+    paper,
+    onDuplicatePaperSheet,
     dimmedElementIds,
     elements: allElements = [],
     layers = DEFAULT_LAYERS,
@@ -860,6 +890,7 @@ function SpatialCanvasImpl(
             : { size: pageSize, flow: pageFlow },
     [pageCount, pageFlow, pageSize],
   );
+  const contentTheme = paper?.theme ?? theme;
   const scrollPage = pageLayout?.flow === "scroll";
   const discretePages = pageLayout?.flow === "pages";
   const pageSlotsRef = useRef(pageSlots);
@@ -1001,6 +1032,15 @@ function SpatialCanvasImpl(
     readonly cardId: string;
   }>();
   const [editingMarkdownId, setEditingMarkdownId] = useState<string>();
+  const [documentView, setDocumentView] = useState<{
+    readonly elementId: string;
+    readonly textGroupId: string | undefined;
+    readonly panes: MarkdownDocumentPanes;
+    readonly open: boolean;
+  }>();
+  /** Boxes edited in the document view and not yet committed. */
+  const documentEditsRef = useRef(new Set<string>());
+  const documentEditing = documentView?.open === true && documentView.panes.edit;
   const [activePath, setActivePath] = useState<ActivePath>();
   const [activeShape, setActiveShape] = useState<ShapeCanvasRecord>();
   const [activeShapeGuide, setActiveShapeGuide] = useState<readonly Point[]>();
@@ -1010,7 +1050,11 @@ function SpatialCanvasImpl(
   const [contextMenu, setContextMenu] = useState<
     CanvasContextMenuState & {
       readonly key: number;
+      /** An element was clicked, so the menu holds only that element's own commands. */
+      readonly elementHit?: boolean;
       readonly selectionHit?: boolean;
+      readonly markdownId?: string;
+      readonly sourceTagId?: string;
       readonly diagramGroupId?: string;
       readonly diagramMemberId?: string;
     }
@@ -1978,6 +2022,21 @@ function SpatialCanvasImpl(
       }),
     );
   }, [derivedContentBounds, setCamera]);
+  /** The view a page opens with: a document starts at its first sheet, not the whole stack. */
+  const showOpeningView = () => {
+    const surface = surfaceRef.current;
+    if (paper === undefined || pageLayout === undefined || surface === null) home();
+    else {
+      setCamera(
+        fitCamera(pageRectangle(pageLayout), {
+          width: surface.clientWidth,
+          height: surface.clientHeight,
+        }),
+      );
+    }
+  };
+  const showOpeningViewRef = useRef(showOpeningView);
+  showOpeningViewRef.current = showOpeningView;
   const centerCameraOn = useCallback(
     (point: Point) => {
       const surface = surfaceRef.current;
@@ -1991,8 +2050,6 @@ function SpatialCanvasImpl(
     },
     [setCamera],
   );
-  const homeRef = useRef(home);
-  homeRef.current = home;
   const setCameraRef = useRef(setCamera);
   setCameraRef.current = setCamera;
   const tagServices = presentationOnly ? undefined : canvasTagServices;
@@ -2190,7 +2247,7 @@ function SpatialCanvasImpl(
     setArrivingTag(undefined);
     const frame = requestAnimationFrame(() => {
       if (arriving && showTagArrivalRef.current(arrival, false)) return;
-      if (restoredView === undefined) homeRef.current();
+      if (restoredView === undefined) showOpeningViewRef.current();
       else setCameraRef.current(restoredView.camera);
     });
     return () => {
@@ -2268,6 +2325,10 @@ function SpatialCanvasImpl(
 
   // The context menu belongs to the page, view and permissions it was opened with.
   useEffect(() => setContextMenu(undefined), [pageId, fullscreen, readOnly]);
+  useEffect(() => {
+    documentEditsRef.current.clear();
+    setDocumentView(undefined);
+  }, [pageId]);
 
   useEffect(
     () => () => {
@@ -2278,9 +2339,9 @@ function SpatialCanvasImpl(
   );
 
   useEffect(() => {
-    onMarkdownEditingChange?.(!readOnly && editingMarkdownId !== undefined);
+    onMarkdownEditingChange?.(!readOnly && (editingMarkdownId !== undefined || documentEditing));
     return () => onMarkdownEditingChange?.(false);
-  }, [editingMarkdownId, onMarkdownEditingChange, readOnly]);
+  }, [documentEditing, editingMarkdownId, onMarkdownEditingChange, readOnly]);
 
   useEffect(() => () => onFullscreenChange?.(false), [onFullscreenChange]);
 
@@ -2761,16 +2822,20 @@ function SpatialCanvasImpl(
    * Removes objects after confirming when source tags among them still have references. Runs at
    * once when none do; after a confirmation, only while the canvas still shows the same page.
    */
-  const removeWithTagCheck = (ids: ReadonlySet<string>, remove: () => void) => {
+  const removeWithTagCheck = (
+    ids: ReadonlySet<string>,
+    remove: () => void,
+    candidates: readonly CanvasElement[] = elementsRef.current.filter(
+      (element) => !isLockedElement(element),
+    ),
+  ) => {
     const confirm = tagServicesRef.current?.confirmSourceTagRemoval;
     const lookup = tagRegistry?.lookup;
     let tagCount = 0;
     let referenceCount = 0;
     if (confirm !== undefined && lookup !== undefined) {
-      for (const element of elementsRef.current) {
-        if (element.kind !== "source-tag" || !ids.has(element.id) || isLockedElement(element)) {
-          continue;
-        }
+      for (const element of candidates) {
+        if (element.kind !== "source-tag" || !ids.has(element.id)) continue;
         const resolution = lookup.resolve({ tagId: element.tagId }, pageId);
         if (resolution.status !== "resolved" || resolution.tag.elementId !== element.id) continue;
         tagCount += 1;
@@ -3995,7 +4060,11 @@ function SpatialCanvasImpl(
       if (resizedElement?.kind === "markdown" && Math.abs(delta.y) > 1) {
         manualMarkdownHeightRef.current.add(resizeDrag.elementId);
       }
-      const keepAspect = event.shiftKey && resizedElement?.kind === "shape";
+      // Image corners scale proportionally; image edges and other elements stretch.
+      const keepAspect =
+        resizedElement?.kind === "image"
+          ? resizeDrag.handle.length === 2
+          : event.shiftKey && resizedElement?.kind === "shape";
       const rotated = resizeDrag.rotatedShape;
       if (rotated !== undefined) {
         // Rotated boxes resize along their own axes so the opposite handle stays still.
@@ -5398,36 +5467,98 @@ function SpatialCanvasImpl(
   };
   const commitLayersRef = useRef(commitLayers);
   commitLayersRef.current = commitLayers;
-  /** Inserts or removes a discrete page with its content shift as one undoable step. */
-  const commitPageStack = (index: number, remove: boolean) => {
-    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
-    const current = publishedElementsRef.current;
-    const edit = remove
-      ? removePage(current, pageLayout, pageSlotsRef.current, index)
-      : insertPage(current, pageLayout, pageSlotsRef.current, index, randomId);
-    if (edit === undefined) {
-      setNotice("Only an empty page can be removed, and one page always remains.");
-      return;
-    }
+  /** Publishes a page stack edit with its content shift as one undoable step. */
+  const commitPageEdit = (edit: PageStackEdit<CanvasElement>, onAccepted?: () => void) => {
     cancelActiveInk();
     finishGesture();
     const before = snapshot();
-    const record = (accepted: readonly CanvasElement[]) =>
+    const sourceIds = new Set(markdownSourceIds(edit.elements));
+    const sources = Object.fromEntries(
+      Object.entries(sourcesRef.current).filter(([id]) => sourceIds.has(id)),
+    );
+    sourcesRef.current = sources;
+    const accept = (accepted: readonly CanvasElement[]) => {
       canvasHistory.record(pageId, before, {
         ...before,
         elements: accepted,
         pageSlots: edit.pageSlots,
+        sources,
       });
+      if (mountedRef.current && pageIdRef.current === pageId) onAccepted?.();
+    };
     const pending = publish(edit.elements, undefined, undefined, edit.pageSlots);
     if (pending)
       void pending.then((accepted) => {
-        if (accepted) record(accepted);
+        if (accepted) accept(accepted);
       });
     else {
-      record(edit.elements);
+      accept(edit.elements);
       elementsRef.current = layerView(edit.elements, layers).elements;
       pageSlotsRef.current = edit.pageSlots;
     }
+  };
+  /** Inserts a blank page or removes an empty one. */
+  const commitPageStack = (index: number, remove: boolean, createId = randomId) => {
+    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
+    const current = publishedElementsRef.current;
+    const edit = remove
+      ? removePage(current, pageLayout, pageSlotsRef.current, index)
+      : insertPage(current, pageLayout, pageSlotsRef.current, index, createId);
+    if (edit === undefined) {
+      setNotice("Only an empty page can be removed, and one page always remains.");
+      return;
+    }
+    commitPageEdit(edit);
+  };
+  const commitPageStackRef = useRef(commitPageStack);
+  commitPageStackRef.current = commitPageStack;
+  /** Deletes a sheet of a paper stack with its annotations on every layer. */
+  const deletePaperSheet = (slot: string) => {
+    const index = pageSlotsRef.current?.indexOf(slot) ?? -1;
+    if (readOnlyRef.current || pageLayout?.flow !== "pages" || index < 0) return;
+    const edit = deletePage(publishedElementsRef.current, pageLayout, pageSlotsRef.current, index);
+    if (edit === undefined) {
+      setNotice("One page always remains.");
+      return;
+    }
+    const kept = new Set(edit.elements.map((element) => element.id));
+    commitPageEdit(edit, () =>
+      setSelectedIds((current) => new Set([...current].filter((id) => kept.has(id)))),
+    );
+  };
+  const deletePaperSheetRef = useRef(deletePaperSheet);
+  deletePaperSheetRef.current = deletePaperSheet;
+  const requestPaperSheetDeletion = (index: number) => {
+    const slot = pageSlotsRef.current?.[index];
+    if (pageLayout === undefined || slot === undefined) return;
+    const removed = pageElements(publishedElementsRef.current, pageLayout, index);
+    // Pages may be edited while the tag confirmation is open, so the sheet is found again by slot.
+    removeWithTagCheck(
+      new Set(removed.map((element) => element.id)),
+      () => deletePaperSheetRef.current(slot),
+      removed,
+    );
+  };
+  /** Moves a sheet with its annotations; the view follows, so the sheet stays where it was. */
+  const movePaperSheet = (from: number, to: number) => {
+    if (readOnlyRef.current || pageLayout?.flow !== "pages") return;
+    const edit = movePage(publishedElementsRef.current, pageLayout, pageSlotsRef.current, from, to);
+    if (edit === undefined) return;
+    const distance = pageRectangle(pageLayout, to).y - pageRectangle(pageLayout, from).y;
+    commitPageEdit(edit, () =>
+      setCamera((current) => ({ ...current, y: current.y - distance * current.zoom })),
+    );
+  };
+  /** Adds an unannotated copy of a sheet's paper content directly below it. */
+  const duplicatePaperSheet = async (index: number) => {
+    const slot = pageSlotsRef.current?.[index];
+    if (readOnlyRef.current || slot === undefined || onDuplicatePaperSheet === undefined) return;
+    const newSlot = randomId();
+    if (!(await onDuplicatePaperSheet(slot, newSlot))) return;
+    if (!mountedRef.current || pageIdRef.current !== pageId) return;
+    // Pages may have been added or removed while the request ran.
+    const current = pageSlotsRef.current?.indexOf(slot) ?? -1;
+    if (current >= 0) commitPageStackRef.current(current + 1, false, () => newSlot);
   };
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -5584,7 +5715,7 @@ function SpatialCanvasImpl(
           ? derivedContentBounds
           : undefined,
     pageLayout,
-    theme,
+    theme: contentTheme,
     markdownFontSize: effectiveMarkdownBoxAppearance.fontSize,
     loadImage: loadImageAsset === undefined ? undefined : loadImageForCanvas,
     position: cursorWorld,
@@ -5766,7 +5897,7 @@ function SpatialCanvasImpl(
     }
   };
   const openContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (readOnlyRef.current || presentationOnly || isEditableTarget(event.target)) return;
+    if (presentationOnly || isEditableTarget(event.target)) return;
     // Touch and pen long presses belong to drawing and the radial toolbar.
     const native = event.nativeEvent;
     const pointerType = "pointerType" in native ? String(native.pointerType) : "mouse";
@@ -5779,6 +5910,21 @@ function SpatialCanvasImpl(
     }
     const world = viewportToWorld(anchor, cameraRef.current);
     const hit = selectionElementAt(world);
+    const markdownHit = hit?.kind === "markdown" ? { markdownId: hit.id } : {};
+    if (readOnlyRef.current) {
+      // Reading a text box as a document is the only command that changes nothing.
+      if (hit?.kind === "markdown")
+        setContextMenu({ anchor, world, key: event.timeStamp, elementHit: true, ...markdownHit });
+      return;
+    }
+    const selectable =
+      tool === "select" && activeStamp === undefined && diagramPlacement === undefined;
+    if (hit !== undefined && selectable && !effectiveSelectedIds.has(hit.id)) {
+      setSelectedTextGroupId(undefined);
+      setSelectedIds(
+        selectCanvasElement(elementsRef.current, effectiveSelectedIds, hit, false, false),
+      );
+    }
     const diagramHit =
       diagrams &&
       !diagramPlacement &&
@@ -5792,16 +5938,14 @@ function SpatialCanvasImpl(
       anchor,
       world,
       key: event.timeStamp,
-      selectionHit: tool === "select" && hit !== undefined && effectiveSelectedIds.has(hit.id),
+      elementHit: hit !== undefined,
+      selectionHit:
+        tool === "select" && hit !== undefined && (selectable || effectiveSelectedIds.has(hit.id)),
+      ...markdownHit,
+      ...(hit?.kind === "source-tag" && !isLockedElement(hit) ? { sourceTagId: hit.id } : {}),
       ...(diagramHit ? { diagramGroupId: diagramHit.groupId, diagramMemberId: diagramHit.id } : {}),
     });
   };
-  const editableSourceTagId = (() => {
-    if (tagServices?.editSourceTag === undefined || selectedIds.size !== 1) return undefined;
-    const [id] = selectedIds;
-    const element = elementsRef.current.find((candidate) => candidate.id === id);
-    return element?.kind === "source-tag" && !isLockedElement(element) ? element.id : undefined;
-  })();
   const selectedStampElements = selectedElements.filter(isStampElement);
   const recolorableElements = selectedStampElements.filter(
     (element) => editableSelectedIds.has(element.id) && !isNativeDiagramMember(element),
@@ -5814,56 +5958,59 @@ function SpatialCanvasImpl(
         ? inkPaletteForControls
         : profileDrawingPalettes.pen;
   const selectionColors = [...new Set(selectionPalette.slots.map((slot) => slot.color))];
-  const selectionMenuItems: readonly CanvasContextMenuItem[] = [
-    {
-      id: "create-stamp",
-      label: "Create temporary stamp",
-      title: "Save the selected drawings and shapes for this browser session",
-      icon: <StampIcon />,
-      disabled: selectedStampElements.length === 0 || stamps === undefined,
-      select: () => {
-        const stamp = captureCanvasStamp(
-          view.display(elementsRef.current),
-          effectiveSelectedIds,
-          randomId(),
-        );
-        if (stamp !== undefined) stamps?.capture(stamp);
-      },
-    },
-    {
-      id: "change-color",
-      label: "Change color",
-      title: "Change selected ink and shape outlines",
-      icon: (
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          aria-hidden="true"
-        >
-          <path d="m4 16 12-12 4 4L8 20H4zM12 8l4 4" />
-        </svg>
-      ),
-      disabled: recolorableElements.length === 0,
-      color: {
-        colors: selectionColors,
-        apply: (color) =>
-          onElementsChange(
-            elementsRef.current.map((element) => {
-              if (!editableSelectedIds.has(element.id)) return element;
-              if (element.kind === "ink") return { ...element, style: { ...element.style, color } };
-              if (element.kind === "shape" && !isNativeDiagramMember(element))
-                return { ...element, style: { ...element.style, strokeColor: color } };
-              return element;
-            }),
-            false,
+  const stampCommand: CanvasContextMenuItem | undefined =
+    selectedStampElements.length === 0 || stamps === undefined
+      ? undefined
+      : {
+          id: "create-stamp",
+          label: "Create temporary stamp",
+          title: "Save the selected drawings and shapes for this browser session",
+          icon: <StampIcon />,
+          select: () => {
+            const stamp = captureCanvasStamp(
+              view.display(elementsRef.current),
+              effectiveSelectedIds,
+              randomId(),
+            );
+            if (stamp !== undefined) stamps.capture(stamp);
+          },
+        };
+  const colorCommand: CanvasContextMenuItem | undefined =
+    recolorableElements.length === 0
+      ? undefined
+      : {
+          id: "change-color",
+          label: "Change color",
+          title: "Change selected ink and shape outlines",
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <path d="m4 16 12-12 4 4L8 20H4zM12 8l4 4" />
+            </svg>
           ),
-      },
-    },
-  ];
+          color: {
+            colors: selectionColors,
+            apply: (color) =>
+              onElementsChange(
+                elementsRef.current.map((element) => {
+                  if (!editableSelectedIds.has(element.id)) return element;
+                  if (element.kind === "ink")
+                    return { ...element, style: { ...element.style, color } };
+                  if (element.kind === "shape" && !isNativeDiagramMember(element))
+                    return { ...element, style: { ...element.style, strokeColor: color } };
+                  return element;
+                }),
+                false,
+              ),
+          },
+        };
   const contextMenuItems = (world: Point): readonly CanvasContextMenuItem[] => [
     {
       id: "markdown",
@@ -5897,17 +6044,6 @@ function SpatialCanvasImpl(
             select: () => requestTagInsert("source-tag", world),
           },
         ]),
-    ...(editableSourceTagId === undefined
-      ? []
-      : [
-          {
-            id: "edit-source-tag",
-            label: "Edit source tag…",
-            title: "Change the selected source tag's ID or header",
-            icon: <SourceTagIcon />,
-            select: () => requestSourceTagEdit(editableSourceTagId),
-          },
-        ]),
     ...(tagServices?.createReference === undefined
       ? []
       : [
@@ -5931,32 +6067,6 @@ function SpatialCanvasImpl(
           },
         ]),
   ];
-  const stampPointer =
-    pendingStampTapRef.current !== undefined && stampTouchPoint !== undefined
-      ? stampTouchPoint
-      : cursorVisible
-        ? cursorViewport
-        : undefined;
-  const stampPreviewWorld =
-    stampPointer === undefined ? undefined : viewportToWorld(stampPointer, camera);
-  const stampPreviewHit =
-    activeStamp !== undefined && stampPreviewWorld !== undefined && effectiveSelectedIds.size > 0
-      ? selectionElementAt(stampPreviewWorld)
-      : undefined;
-  const showStampPreview =
-    activeStamp !== undefined &&
-    stampPreviewWorld !== undefined &&
-    !readOnly &&
-    !isPanning &&
-    !spaceHeldRef.current &&
-    radialMenu === undefined &&
-    contextMenu === undefined &&
-    activeLayer.visible &&
-    !activeLayer.locked &&
-    elementDragRef.current === undefined &&
-    resizeDragRef.current === undefined &&
-    shapeEditDragRef.current === undefined &&
-    (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
   const diagramServices = diagrams && {
     ...diagrams,
     hasNativeDiagramSelection,
@@ -5970,6 +6080,58 @@ function SpatialCanvasImpl(
     if (!diagrams || diagramPlacement || (readOnly && !diagrams.allowOfflineDrafts)) return;
     setDiagramSession({ scope: diagrams.scope, target, trigger, open: true });
   }
+  const documentBlocks: readonly MarkdownDocumentBlock[] =
+    documentView === undefined
+      ? []
+      : (documentView.textGroupId === undefined
+          ? elements.filter((element) => element.id === documentView.elementId)
+          : textBoxGroupBlocks(elements, documentView.textGroupId)
+        ).flatMap((element) => {
+          if (element.kind !== "markdown") return [];
+          const colorStyle = effectiveMarkdownColorStyles.styles.find(
+            (style) => style.id === element.markdownStyleId,
+          );
+          return [
+            {
+              id: element.id,
+              source: markdownSources[element.id] ?? "",
+              locked: isLockedElement(element),
+              ...(colorStyle === undefined ? {} : { colorStyle }),
+            },
+          ];
+        });
+  function openDocumentView(elementId: string) {
+    const element = elementsRef.current.find((candidate) => candidate.id === elementId);
+    if (element?.kind !== "markdown") return;
+    setEditingMarkdownId(undefined);
+    documentEditsRef.current.clear();
+    setDocumentView({
+      elementId,
+      textGroupId: element.textGroupId,
+      panes: { read: true, edit: false },
+      open: true,
+    });
+  }
+  /** Commits boxes edited in the document. An emptied box is removed only once it closes. */
+  const commitDocumentEdits = (closing: boolean) => {
+    for (const id of [...documentEditsRef.current]) {
+      const source = sourcesRef.current[id] ?? "";
+      if (!closing && source.trim().length === 0) continue;
+      documentEditsRef.current.delete(id);
+      commitMarkdown(id, source);
+    }
+  };
+  const closeDocumentView = () => {
+    commitDocumentEdits(true);
+    // Reported now, not after rendering, so a followed page link is not blocked by editing.
+    onMarkdownEditingChange?.(false);
+    setDocumentView((current) => current && { ...current, open: false });
+  };
+  const documentMissing = documentView?.open === true && documentBlocks.length === 0;
+  useEffect(() => {
+    // The text boxes were deleted elsewhere while the document was open.
+    if (documentMissing) setDocumentView((current) => current && { ...current, open: false });
+  }, [documentMissing]);
   const diagramMenuItems: readonly CanvasContextMenuItem[] = contextMenu?.diagramGroupId
     ? [
         {
@@ -6026,7 +6188,77 @@ function SpatialCanvasImpl(
         },
       ]
     : [];
-  const contextMenuOverlay = contextMenu !== undefined && (
+  const elementMenuItems: readonly CanvasContextMenuItem[] = [
+    ...(contextMenu?.markdownId === undefined
+      ? []
+      : [
+          {
+            id: "document-view",
+            label: "Document view",
+            title: "Read or edit this text in a large window",
+            icon: (
+              <ToolIcon>
+                <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 14.5h7M9 18h4" />
+              </ToolIcon>
+            ),
+            select: () => openDocumentView(contextMenu.markdownId!),
+          },
+        ]),
+    ...(contextMenu?.sourceTagId === undefined || tagServices?.editSourceTag === undefined
+      ? []
+      : [
+          {
+            id: "edit-source-tag",
+            label: "Edit source tag…",
+            title: "Change this source tag's ID or header",
+            icon: <SourceTagIcon />,
+            select: () => requestSourceTagEdit(contextMenu.sourceTagId!),
+          },
+        ]),
+    ...diagramMenuItems,
+    ...(contextMenu?.selectionHit
+      ? [stampCommand, colorCommand].filter((item) => item !== undefined)
+      : []),
+  ];
+  const shownMenuItems =
+    contextMenu === undefined
+      ? []
+      : contextMenu.elementHit
+        ? elementMenuItems
+        : contextMenuItems(contextMenu.world);
+  // An element without commands of its own shows no menu.
+  const contextMenuShown = shownMenuItems.length > 0;
+  const contextMenuEmpty = contextMenu !== undefined && !contextMenuShown;
+  useLayoutEffect(() => {
+    if (contextMenuEmpty) setContextMenu(undefined);
+  }, [contextMenuEmpty]);
+  const stampPointer =
+    pendingStampTapRef.current !== undefined && stampTouchPoint !== undefined
+      ? stampTouchPoint
+      : cursorVisible
+        ? cursorViewport
+        : undefined;
+  const stampPreviewWorld =
+    stampPointer === undefined ? undefined : viewportToWorld(stampPointer, camera);
+  const stampPreviewHit =
+    activeStamp !== undefined && stampPreviewWorld !== undefined && effectiveSelectedIds.size > 0
+      ? selectionElementAt(stampPreviewWorld)
+      : undefined;
+  const showStampPreview =
+    activeStamp !== undefined &&
+    stampPreviewWorld !== undefined &&
+    !readOnly &&
+    !isPanning &&
+    !spaceHeldRef.current &&
+    radialMenu === undefined &&
+    !contextMenuShown &&
+    activeLayer.visible &&
+    !activeLayer.locked &&
+    elementDragRef.current === undefined &&
+    resizeDragRef.current === undefined &&
+    shapeEditDragRef.current === undefined &&
+    (stampPreviewHit === undefined || !effectiveSelectedIds.has(stampPreviewHit.id));
+  const contextMenuOverlay = contextMenu !== undefined && contextMenuShown && (
     <CanvasContextMenu
       key={contextMenu.key}
       menu={contextMenu}
@@ -6035,14 +6267,15 @@ function SpatialCanvasImpl(
       label={
         contextMenu.diagramGroupId
           ? "Diagram commands"
-          : contextMenu.selectionHit
-            ? "Selected canvas elements"
-            : "Add to canvas"
+          : contextMenu.markdownId
+            ? "Text box commands"
+            : contextMenu.sourceTagId
+              ? "Source tag commands"
+              : contextMenu.elementHit
+                ? "Selected canvas elements"
+                : "Add to canvas"
       }
-      items={[
-        ...diagramMenuItems,
-        ...(contextMenu.selectionHit ? selectionMenuItems : contextMenuItems(contextMenu.world)),
-      ]}
+      items={shownMenuItems}
       onClosed={() =>
         setContextMenu((current) => (current?.key === contextMenu.key ? undefined : current))
       }
@@ -6349,7 +6582,7 @@ function SpatialCanvasImpl(
           {pageSize === undefined ? (
             <div className="canvas-origin" style={{ transform }} aria-hidden="true" />
           ) : discretePages && pageLayout !== undefined ? (
-            Array.from({ length: pageCount }, (_, index) => (
+            stackPageIndexes(pageLayout, camera, viewportSize.height).map((index) => (
               <div
                 key={pageSlots?.[index] ?? index}
                 className={`canvas-page-boundary page-background-${pageBackground}`}
@@ -6382,6 +6615,7 @@ function SpatialCanvasImpl(
               aria-hidden="true"
             />
           )}
+          {paper?.render({ camera, viewport: viewportSize })}
           {activePictureInPicture !== undefined && (
             <svg
               className="canvas-picture-in-picture-preview"
@@ -6394,127 +6628,140 @@ function SpatialCanvasImpl(
               />
             </svg>
           )}
-          <CanvasElementLayer
-            pageId={pageId}
-            arrivingTagId={arrivingTag?.id}
-            onFollowTag={tagServices === undefined ? undefined : followTag}
-            transform={transform}
-            inkPlayback={inkPlayback}
-            visibleTextBoxGroups={visibleTextBoxGroups}
-            visibleElements={visibleElements}
-            visibleSelectedElements={visibleSelectedElements}
-            selectedElements={selectedElements}
-            displayElements={displayElements}
-            effectiveSelectedIds={effectiveSelectedIds}
-            selectedTextGroupId={selectedTextGroupId}
-            cursorVisible={cursorVisible}
-            cursorWorld={cursorWorld}
-            textGroupDropTargetId={textGroupDropTargetId}
-            selectionZIndex={selectionZIndex}
-            diagramResize={diagramResize}
-            onScaleDiagramByKeyboard={scaleDiagramByKeyboard}
-            readOnly={readOnly}
-            dimmedElementIds={dimmedElementIds}
-            layerOpacity={layerOpacity}
-            tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
-            hoveredId={hoveredId}
-            effectiveEditingMarkdownId={effectiveEditingMarkdownId}
-            markdownSearchBlocks={markdownSearchBlocks}
-            activeMarkdownSearchElementId={activeMarkdownSearchElementId}
-            activeMarkdownSearchMatch={activeMarkdownSearchMatch}
-            markdownSearchQuery={markdownSearchQuery}
-            effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
-            effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
-            theme={theme}
-            markdownSources={markdownSources}
-            surfaceRef={surfaceRef}
-            editorOverlayRef={editorOverlayRef}
-            elementsRef={elementsRef}
-            cameraRef={cameraRef}
-            gestureHistoryRef={gestureHistoryRef}
-            resizeDragRef={resizeDragRef}
-            shapeEditDragRef={shapeEditDragRef}
-            elementDragRef={elementDragRef}
-            localPoint={localPoint}
-            setSelectedTextGroupId={setSelectedTextGroupId}
-            setSelectedIds={setSelectedIds}
-            setHoveredId={setHoveredId}
-            setEditingMarkdownId={setEditingMarkdownId}
-            sourcesRef={sourcesRef}
-            onMarkdownSourceChange={onMarkdownSourceChange}
-            commitMarkdown={commitMarkdown}
-            removeMarkdown={removeMarkdown}
-            beginMarkdownEditing={beginMarkdownEditing}
-            createTextGroup={createTextGroup}
-            addTextGroupBlock={addTextGroupBlock}
-            detachTextGroupBlock={detachTextGroupBlock}
-            changeMarkdownStyle={changeMarkdownStyle}
-            updateBoard={updateBoard}
-            updateLabel={(id, previous, source) => {
-              const current = elementsRef.current.find((record) => record.id === id);
-              if (
-                current?.kind !== "shape" ||
-                current.geometry.kind !== "label" ||
-                current.geometry.text.source !== previous ||
-                previous === source
-              )
-                return;
-              const geometry = { ...current.geometry, text: { ...current.geometry.text, source } };
-              if (!isShapeGeometry(geometry)) return;
-              gestureHistoryRef.current = undefined;
-              onElementsChange(
-                elementsRef.current.map((record) =>
-                  record.id === id ? { ...current, geometry } : record,
-                ),
-              );
-            }}
-            boardCanvas={boardCanvas}
-            onMarkdownHeightChange={handleMarkdownHeightChange}
-            {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
-            activeInkPreviewRef={activeInkPreviewRef}
-            activeInkPreviewSvgRef={activeInkPreviewSvgRef}
-            activeInkPreviewPathRef={activeInkPreviewPathRef}
-            activeShape={activeShape}
-            {...(activeShapeGuide === undefined ? {} : { activeShapeGuide })}
-            activePath={activePath}
-            activeSpace={activeSpace}
-            visibleWorldBounds={visibleWorldBounds}
-            cameraZoom={camera.zoom}
-            remoteLaserPointers={remoteLaserPointers}
-            localLaserPointers={localLaserPointers}
-            laserPointerDecaySeconds={laserPointerDecaySeconds}
-            laserZIndex={laserZIndex}
-          >
-            {children}
-            {diagramPlacement !== undefined &&
-              !diagramPlacing &&
-              (diagramKeyboardPoint ?? stampPreviewWorld) !== undefined && (
+          <ContentTheme theme={paper?.theme}>
+            <CanvasElementLayer
+              pageId={pageId}
+              arrivingTagId={arrivingTag?.id}
+              onFollowTag={tagServices === undefined ? undefined : followTag}
+              transform={transform}
+              inkPlayback={inkPlayback}
+              visibleTextBoxGroups={visibleTextBoxGroups}
+              visibleElements={visibleElements}
+              visibleSelectedElements={visibleSelectedElements}
+              selectedElements={selectedElements}
+              displayElements={displayElements}
+              effectiveSelectedIds={effectiveSelectedIds}
+              selectedTextGroupId={selectedTextGroupId}
+              cursorVisible={cursorVisible}
+              cursorWorld={cursorWorld}
+              textGroupDropTargetId={textGroupDropTargetId}
+              selectionZIndex={selectionZIndex}
+              diagramResize={diagramResize}
+              onScaleDiagramByKeyboard={scaleDiagramByKeyboard}
+              readOnly={readOnly}
+              dimmedElementIds={dimmedElementIds}
+              layerOpacity={layerOpacity}
+              tool={tool === "picture-in-picture" ? previousDrawingToolRef.current : tool}
+              hoveredId={hoveredId}
+              effectiveEditingMarkdownId={effectiveEditingMarkdownId}
+              markdownSearchBlocks={markdownSearchBlocks}
+              activeMarkdownSearchElementId={activeMarkdownSearchElementId}
+              activeMarkdownSearchMatch={activeMarkdownSearchMatch}
+              markdownSearchQuery={markdownSearchQuery}
+              effectiveMarkdownBoxAppearance={effectiveMarkdownBoxAppearance}
+              effectiveMarkdownColorStyles={effectiveMarkdownColorStyles}
+              theme={contentTheme}
+              markdownSources={markdownSources}
+              surfaceRef={surfaceRef}
+              editorOverlayRef={editorOverlayRef}
+              elementsRef={elementsRef}
+              cameraRef={cameraRef}
+              gestureHistoryRef={gestureHistoryRef}
+              resizeDragRef={resizeDragRef}
+              shapeEditDragRef={shapeEditDragRef}
+              elementDragRef={elementDragRef}
+              localPoint={localPoint}
+              setSelectedTextGroupId={setSelectedTextGroupId}
+              setSelectedIds={setSelectedIds}
+              setHoveredId={setHoveredId}
+              setEditingMarkdownId={setEditingMarkdownId}
+              sourcesRef={sourcesRef}
+              onMarkdownSourceChange={onMarkdownSourceChange}
+              commitMarkdown={commitMarkdown}
+              removeMarkdown={removeMarkdown}
+              beginMarkdownEditing={beginMarkdownEditing}
+              createTextGroup={createTextGroup}
+              addTextGroupBlock={addTextGroupBlock}
+              detachTextGroupBlock={detachTextGroupBlock}
+              changeMarkdownStyle={changeMarkdownStyle}
+              updateBoard={updateBoard}
+              updateLabel={(id, previous, source) => {
+                const current = elementsRef.current.find((record) => record.id === id);
+                if (
+                  current?.kind !== "shape" ||
+                  current.geometry.kind !== "label" ||
+                  current.geometry.text.source !== previous ||
+                  previous === source
+                )
+                  return;
+                const geometry = {
+                  ...current.geometry,
+                  text: { ...current.geometry.text, source },
+                };
+                if (!isShapeGeometry(geometry)) return;
+                gestureHistoryRef.current = undefined;
+                onElementsChange(
+                  elementsRef.current.map((record) =>
+                    record.id === id ? { ...current, geometry } : record,
+                  ),
+                );
+              }}
+              boardCanvas={boardCanvas}
+              onMarkdownHeightChange={handleMarkdownHeightChange}
+              {...(loadImageAsset === undefined ? {} : { loadImageForCanvas })}
+              activeInkPreviewRef={activeInkPreviewRef}
+              activeInkPreviewSvgRef={activeInkPreviewSvgRef}
+              activeInkPreviewPathRef={activeInkPreviewPathRef}
+              activeShape={activeShape}
+              {...(activeShapeGuide === undefined ? {} : { activeShapeGuide })}
+              activePath={activePath}
+              activeSpace={activeSpace}
+              visibleWorldBounds={visibleWorldBounds}
+              cameraZoom={camera.zoom}
+              remoteLaserPointers={remoteLaserPointers}
+              localLaserPointers={localLaserPointers}
+              laserPointerDecaySeconds={laserPointerDecaySeconds}
+              laserZIndex={laserZIndex}
+            >
+              {children}
+              {diagramPlacement !== undefined &&
+                !diagramPlacing &&
+                (diagramKeyboardPoint ?? stampPreviewWorld) !== undefined && (
+                  <CanvasStampPlacementPreview
+                    stamp={diagramPlacement}
+                    point={(diagramKeyboardPoint ?? stampPreviewWorld)!}
+                    pageLayout={pageLayout}
+                    zIndex={selectionZIndex}
+                    cameraZoom={camera.zoom}
+                  />
+                )}
+              {showStampPreview && activeStamp !== undefined && stampPreviewWorld !== undefined && (
                 <CanvasStampPlacementPreview
-                  stamp={diagramPlacement}
-                  point={(diagramKeyboardPoint ?? stampPreviewWorld)!}
+                  stamp={activeStamp}
+                  point={stampPreviewWorld}
                   pageLayout={pageLayout}
                   zIndex={selectionZIndex}
                   cameraZoom={camera.zoom}
                 />
               )}
-            {showStampPreview && activeStamp !== undefined && stampPreviewWorld !== undefined && (
-              <CanvasStampPlacementPreview
-                stamp={activeStamp}
-                point={stampPreviewWorld}
-                pageLayout={pageLayout}
-                zIndex={selectionZIndex}
-                cameraZoom={camera.zoom}
-              />
-            )}
-          </CanvasElementLayer>
+            </CanvasElementLayer>
+          </ContentTheme>
           {discretePages && pageLayout !== undefined && !readOnly && !presentationOnly && (
             <DiscretePageControls
               layout={pageLayout}
               elements={allElements}
+              slots={pageSlots}
+              paper={paper}
               camera={camera}
+              viewportHeight={viewportSize.height}
               zIndex={laserZIndex}
               onInsert={(index) => commitPageStack(index, false)}
               onRemove={(index) => commitPageStack(index, true)}
+              onDelete={requestPaperSheetDeletion}
+              onMove={movePaperSheet}
+              {...(onDuplicatePaperSheet === undefined
+                ? {}
+                : { onDuplicate: (index) => void duplicatePaperSheet(index) })}
             />
           )}
           {activePath?.kind === "eraser" && (
@@ -6791,6 +7038,34 @@ function SpatialCanvasImpl(
           onClosed={() => setDiagramSession(undefined)}
         />
       )}
+      {documentView !== undefined && (
+        <MarkdownDocumentView
+          key={documentView.elementId}
+          open={documentView.open}
+          blocks={documentBlocks}
+          initialBlockId={documentView.elementId}
+          panes={documentView.panes}
+          readOnly={readOnly}
+          fontSize={effectiveMarkdownBoxAppearance.fontSize}
+          theme={theme}
+          trigger={() =>
+            surfaceRef.current?.querySelector<HTMLElement>(
+              `[data-canvas-element-id="${CSS.escape(documentView.elementId)}"]`,
+            )
+          }
+          fallbackFocus={() => surfaceRef.current}
+          onPanesChange={(panes) => {
+            if (!panes.edit) commitDocumentEdits(false);
+            setDocumentView((current) => current && { ...current, panes });
+          }}
+          onSourceChange={(id, source) => {
+            documentEditsRef.current.add(id);
+            onMarkdownSourceChange(id, source);
+          }}
+          onClose={closeDocumentView}
+          onClosed={() => setDocumentView(undefined)}
+        />
+      )}
       <ConfirmationDialog
         open={recording.leaveRequest !== undefined}
         title="Discard unfinished ink recording?"
@@ -6848,25 +7123,86 @@ function pointOnPage(
 const MIN_GAP_PX = 12;
 const MIN_GAP_CONTROL_PX = 18;
 const PAGE_CONTROL_PX = 32;
+/** Narrower sheets on screen have no room for duplicate and delete controls on each of them. */
+const MIN_SHEET_CONTROLS_PX = 160;
+const MIN_MOVE_SHEET_PX = 240;
+const MOVE_CONTROL_PX = 104;
 
-/** Hold-to-confirm controls that add a page in each gap and below the stack, or remove an empty one. */
+/** Applies the paper's theme to what is drawn on it, leaving other controls on the application theme. */
+function ContentTheme({
+  theme,
+  children,
+}: {
+  readonly theme: "light" | "dark" | undefined;
+  readonly children: ReactNode;
+}) {
+  if (theme === undefined) return children;
+  return (
+    <div className="canvas-content-theme" data-theme={theme}>
+      {children}
+    </div>
+  );
+}
+
+/** Longer stacks render only the pages near the viewport. */
+const FULLY_RENDERED_PAGES = 30;
+
+function stackPageIndexes(
+  layout: CanvasPageLayout,
+  camera: Camera,
+  viewportHeight: number,
+): readonly number[] {
+  const count = layout.pageCount ?? 1;
+  const top = -camera.y / camera.zoom;
+  const height = viewportHeight / camera.zoom;
+  const [first, last] =
+    count <= FULLY_RENDERED_PAGES
+      ? [0, count - 1]
+      : pageIndexesInSpan(layout, top - height, top + 2 * height);
+  return Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
+}
+
+/**
+ * Hold-to-confirm controls that add a page in each gap and below the stack, or remove an empty
+ * page. Sheets of a paper stack can also be moved, deleted and, with paper content, duplicated.
+ */
 function DiscretePageControls({
   layout,
   elements,
+  slots,
+  paper,
   camera,
+  viewportHeight,
   zIndex,
   onInsert,
   onRemove,
+  onDelete,
+  onMove,
+  onDuplicate,
 }: {
   readonly layout: CanvasPageLayout;
   readonly elements: readonly CanvasElement[];
+  readonly slots: readonly string[] | undefined;
+  readonly paper: CanvasPaper | undefined;
   readonly camera: Camera;
+  readonly viewportHeight: number;
   readonly zIndex: number;
   readonly onInsert: (index: number) => void;
   readonly onRemove: (index: number) => void;
+  readonly onDelete: (index: number) => void;
+  readonly onMove: (from: number, to: number) => void;
+  readonly onDuplicate?: (index: number) => void;
 }) {
   const count = layout.pageCount ?? 1;
   const { width } = layout.size;
+  const pageOptions = useMemo(
+    () =>
+      Array.from({ length: count }, (_, index) => ({
+        value: String(index),
+        label: `Page ${index + 1}`,
+      })),
+    [count],
+  );
   const centerX = camera.x + (width / 2) * camera.zoom;
   const gapPixels = PAGE_GAP * camera.zoom;
   const gapSize = Math.max(MIN_GAP_CONTROL_PX, Math.min(PAGE_CONTROL_PX, gapPixels - 4));
@@ -6878,7 +7214,10 @@ function DiscretePageControls({
     zIndex,
   });
   const controls: ReactNode[] = [];
-  for (let index = 1; index <= count; index += 1) {
+  const cornerControls: ReactNode[] = [];
+  const indexes = stackPageIndexes(layout, camera, viewportHeight);
+  for (const previous of indexes) {
+    const index = previous + 1;
     const last = index === count;
     if (!last && gapPixels < MIN_GAP_PX) continue;
     // Below the stack, the control sits inside the camera's 48-pixel margin so it stays reachable.
@@ -6908,22 +7247,84 @@ function DiscretePageControls({
       </HoldToConfirmButton>,
     );
   }
-  if (count > 1) {
-    for (let index = 0; index < count; index += 1) {
-      if (!pageIsEmpty(elements, layout, index)) continue;
-      const page = pageRectangle(layout, index);
-      const inset = 12 + PAGE_CONTROL_PX / 2;
-      controls.push(
+  /** The top right corner of a sheet, or the place left of it. */
+  const cornerPosition = (index: number, place: 0 | 1) => {
+    const page = pageRectangle(layout, index);
+    const inset = 12 + PAGE_CONTROL_PX / 2;
+    return position(
+      camera.x + (page.x + width) * camera.zoom - inset - place * (PAGE_CONTROL_PX + 8),
+      camera.y + page.y * camera.zoom + inset,
+      PAGE_CONTROL_PX,
+    );
+  };
+  const sheetPixels = width * camera.zoom;
+  const hasPaper = (index: number) => paper?.contentSlots.has(slots?.[index] ?? "") === true;
+  const showDuplicate = onDuplicate !== undefined && sheetPixels >= MIN_SHEET_CONTROLS_PX;
+  if (showDuplicate) {
+    for (const index of indexes) {
+      if (!hasPaper(index)) continue;
+      cornerControls.push(
         <HoldToConfirmButton
-          key={`remove-${index}`}
+          key={`duplicate-${slots?.[index]}`}
+          className="canvas-page-control canvas-page-duplicate"
+          label={`Hold to duplicate page ${index + 1} without annotations`}
+          style={cornerPosition(index, 0)}
+          onConfirm={() => onDuplicate(index)}
+        >
+          <svg viewBox="0 0 16 16" focusable="false">
+            <path
+              d="M6 5.5h6.5v8H6zM10 5.5v-3H3.5v8H6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </HoldToConfirmButton>,
+      );
+    }
+  }
+  if (count > 1) {
+    for (const index of indexes) {
+      const empty = pageIsEmpty(elements, layout, index);
+      const blank = empty && !hasPaper(index);
+      const place = showDuplicate && hasPaper(index) ? 1 : 0;
+      if (paper !== undefined && sheetPixels >= MIN_MOVE_SHEET_PX) {
+        const { left, top } = cornerPosition(index, place);
+        cornerControls.push(
+          <div
+            key={`move-${slots?.[index] ?? index}`}
+            className="canvas-page-move"
+            style={{
+              left: left - 8 - MOVE_CONTROL_PX,
+              top,
+              width: MOVE_CONTROL_PX,
+              height: PAGE_CONTROL_PX,
+              zIndex,
+            }}
+          >
+            <Dropdown
+              value={String(index)}
+              options={pageOptions}
+              ariaLabel={`Move page ${index + 1}`}
+              title={`Move page ${index + 1} to another place`}
+              onChange={(target) => onMove(index, Number(target))}
+            />
+          </div>,
+        );
+      }
+      if (!blank && (paper === undefined || sheetPixels < MIN_SHEET_CONTROLS_PX)) continue;
+      cornerControls.push(
+        <HoldToConfirmButton
+          key={`remove-${slots?.[index] ?? index}`}
           className="canvas-page-control canvas-page-remove"
-          label={`Hold to remove empty page ${index + 1}`}
-          style={position(
-            camera.x + (page.x + width) * camera.zoom - inset,
-            camera.y + page.y * camera.zoom + inset,
-            PAGE_CONTROL_PX,
-          )}
-          onConfirm={() => onRemove(index)}
+          label={
+            blank
+              ? `Hold to remove empty page ${index + 1}`
+              : `Hold to delete page ${index + 1}${empty ? "" : " and its annotations"}`
+          }
+          style={cornerPosition(index, place)}
+          onConfirm={() => (blank ? onRemove(index) : onDelete(index))}
         >
           <svg viewBox="0 0 16 16" focusable="false">
             <path
@@ -6938,7 +7339,13 @@ function DiscretePageControls({
       );
     }
   }
-  return <>{controls}</>;
+  return (
+    <>
+      {controls}
+      {/* These sit on the sheets, so they follow the paper instead of the application theme. */}
+      <ContentTheme theme={paper?.theme}>{cornerControls}</ContentTheme>
+    </>
+  );
 }
 
 /** The page a gesture starting at `start` stays on. */
@@ -7004,28 +7411,6 @@ function isBehindModalDialog(surface: HTMLElement | null): boolean {
   return focused === undefined
     ? modals.some((dialog) => !dialog.contains(surface))
     : !focused.contains(surface);
-}
-
-function findMarkdownFragmentTarget(
-  anchor: HTMLAnchorElement,
-  surface: HTMLDivElement,
-  href: string,
-): HTMLElement | undefined {
-  const encodedId = href.slice(1);
-  if (encodedId.length === 0) return undefined;
-  let id: string;
-  try {
-    id = decodeURIComponent(encodedId);
-  } catch {
-    return undefined;
-  }
-
-  const markdownContent = anchor.closest<HTMLElement>(".markdown-content");
-  const localTarget = [...(markdownContent?.querySelectorAll<HTMLElement>("[id]") ?? [])].find(
-    (element) => element.id === id,
-  );
-  if (localTarget !== undefined) return localTarget;
-  return [...surface.querySelectorAll<HTMLElement>("[id]")].find((element) => element.id === id);
 }
 
 function surfacePointScale(surface: HTMLDivElement | null, rect: DOMRect | undefined): Point {
@@ -7138,7 +7523,8 @@ function proportionalBoundsForHandle(
     const scaleX = horizontal === 0 ? 0 : (bounds.width + horizontal * delta.x) / bounds.width;
     const scaleY = vertical === 0 ? 0 : (bounds.height + vertical * delta.y) / bounds.height;
     scale = Math.max(
-      limits / Math.min(bounds.width, bounds.height),
+      // Content already below the minimum keeps its size instead of jumping up to it.
+      Math.min(1, limits / Math.min(bounds.width, bounds.height)),
       horizontal !== 0 && vertical !== 0 ? Math.max(scaleX, scaleY) : scaleX + scaleY,
     );
   }

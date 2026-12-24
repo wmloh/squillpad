@@ -10,6 +10,15 @@ export interface DiagramDocument {
   readonly version: typeof DIAGRAM_DOCUMENT_VERSION;
   /** Sibling stacking order is back to front. Parents need not precede their children. */
   readonly items: readonly DiagramItem[];
+  /** Diagram-wide color variables, available to every item and module variable. */
+  readonly colors?: readonly DiagramColorVariable[];
+}
+
+export interface DiagramColorVariable {
+  readonly name: string;
+  readonly color: string;
+  /** Name of the diagram variable that a module variable follows; `color` mirrors it. */
+  readonly global?: string;
 }
 
 interface DiagramItemBase {
@@ -25,6 +34,9 @@ export interface DiagramStyle {
   readonly fillColor: string | null;
   readonly opacity: number;
   readonly dash: readonly number[];
+  /** Color variable references; the colors above mirror them. */
+  readonly strokeVariable?: string;
+  readonly fillVariable?: string;
 }
 
 export type DiagramMarker = "none" | "arrow" | "triangle" | "circle" | "diamond" | "bar";
@@ -33,6 +45,7 @@ export interface DiagramLabel {
   /** Plain text with inline/display math delimiters, preserved even when math is invalid. */
   readonly source: string;
   readonly color: string;
+  readonly colorVariable?: string;
   /** Typography uses diagram-world units; the item transform applies to its layout region. */
   readonly fontSize: number;
   readonly minimumFontSize: number;
@@ -111,6 +124,8 @@ export interface DiagramNode extends DiagramModuleBase {
 
 export interface DiagramGroup extends DiagramModuleBase {
   readonly kind: "group";
+  /** Color variables for this module's contents. */
+  readonly colors?: readonly DiagramColorVariable[];
 }
 
 export type DiagramModule = DiagramNode | DiagramGroup;

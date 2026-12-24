@@ -36,10 +36,21 @@ it("prioritizes coincident ports over edge and grid guides at the current zoom",
     point: [10, 10],
     guide: { x: 15, y: 16 },
   });
-  expect(snap([13, 13], options, 4, [b], [[21, 22]], b, [[5, 6]]).point).toEqual([15, 14]);
+  expect(snap([13, 13], options, 4, [b], [[21, 22]], b, [[5, 6]]).point).toEqual([25, 24]);
   expect(
     snap([13, 13], { grid: false, align: false, ports: false }, 1, [b], [[13, 13]], b).point,
   ).toEqual([13, 13]);
+});
+
+it("places and resizes on whole units when no guide applies", () => {
+  const free = { grid: false, align: false, ports: false };
+  const box = { left: 0.25, top: 10, right: 60.6, bottom: 50 };
+  const at = snap([12.8194, 7.2021], free, 1, [], [], box).point;
+  expect([box.left + at[0], box.top + at[1]]).toEqual([13, 17]);
+  const drag = { ids: ["a"], pointerId: 1, start: [60.6, 50] as const, box, handle: "resize" };
+  const { delta } = previewDrag(drag, [173.32931, 90.4], false, (p) => snap(p, free, 1, [], []));
+  expect(delta![0] * (box.right - box.left)).toBeCloseTo(173);
+  expect(delta![3] * 40).toBeCloseTo(80);
 });
 
 it("distributes unequal widths and matches dimensions in a mirrored parent", () => {
@@ -137,7 +148,7 @@ it("keeps surviving cell identities, text, fills and ports across atomic matrix 
   if (updated.kind !== "group") throw Error("Missing matrix");
   expect(updated.ports.find((p) => p.id === "bottom")?.location).toEqual({
     kind: "point",
-    point: [29.6, 78],
+    point: [39, 78],
   });
   expect(undoDiagram(next).document).toEqual(doc);
 });

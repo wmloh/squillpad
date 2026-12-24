@@ -247,6 +247,63 @@
   cursor: not-allowed;
   opacity: 0.5;
 }
+.pdf-page-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+  grid-template-columns: minmax(0, 1fr);
+}
+.pdf-page-dialog__file {
+  display: grid;
+  width: 100%;
+  gap: var(--ui-space-1);
+  margin-top: var(--ui-space-9);
+  padding: var(--ui-space-9);
+  border: 1px dashed var(--app-control-border);
+  border-radius: var(--ui-radius-action);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-surface) 60%, transparent);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-leading);
+}
+.pdf-page-dialog__file:hover:not(:disabled),
+.pdf-page-dialog__file:focus-visible {
+  border-color: var(--app-accent-border);
+  background: color-mix(in srgb, var(--app-accent) 8%, var(--app-surface));
+}
+.pdf-page-dialog__file strong {
+  overflow: hidden;
+  font-weight: var(--type-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdf-page-dialog__file span {
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.pdf-page-dialog__options {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--ui-space-9);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pdf-page-dialog__options input {
+  min-width: 0;
+}
+.pdf-page-dialog__wide,
+.pdf-page-dialog__preview {
+  grid-column: 1 / -1;
+}
+.pdf-page-dialog__preview {
+  display: grid;
+  place-items: center;
+  margin-top: var(--ui-space-9);
+}
+.pdf-page-dialog__preview .pdf-sheet {
+  position: relative;
+  box-shadow: 0 0 0 1px var(--app-control-border);
+}
 .confirmation-dialog__eyebrow {
   margin: 0 0 0.2rem;
   color: var(--app-muted);

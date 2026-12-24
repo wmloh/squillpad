@@ -336,6 +336,23 @@ test("browser commands preserve the entire authorized URL on all platforms", () 
   );
 });
 
+test("the Windows browser opener is not detached", async () => {
+  for (const [platform, detached] of [
+    ["win32", false],
+    ["darwin", true],
+  ]) {
+    let spawned;
+    await openBrowser(url, {
+      platform,
+      spawn: (_command, _args, options) => {
+        spawned = options;
+        return spawn(process.execPath, ["-e", ""]);
+      },
+    });
+    assert.equal(spawned.detached, detached);
+  }
+});
+
 test("browser launch fallback handles spawn and exit failures without losing the fragment", async (context) => {
   const root = await fixture(context);
   const stderr = sink();

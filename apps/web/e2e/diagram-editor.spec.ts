@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  DEFAULT_PROFILE_SETTINGS,
   diagramCatalogEntry,
   elementBounds,
   fitElementsInLayout,
@@ -27,7 +28,14 @@ import {
   reopenHost,
   test,
 } from "./support";
-import { addModule, closeDirty, editDiagram, openEditor, selectMember } from "./diagram-support";
+import {
+  addModule,
+  closeDirty,
+  editDiagram,
+  editorButton,
+  openEditor,
+  selectMember,
+} from "./diagram-support";
 
 test("QHD: a live diagram reservation prevents racing Apply and recovers when released", async ({
   page,
@@ -181,14 +189,22 @@ test("FHD: light editor menu, keyboard selection, local undo and discard", async
   await expect(editor.getByRole("button", { name: "Insert", exact: true })).toBeDisabled();
   await addModule(page, "Rectangle");
   await expect(editor.locator(".diagram-selection-outline")).toHaveCount(1);
-  const frame = editor.locator(".diagram-inspector-frame");
-  await expect(frame).toHaveAttribute("data-scrollable", "");
-  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
-  const rail = (await frame.locator(".scroll-frame__rail").boundingBox())!;
-  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
-  await expect(frame).toHaveAttribute("data-scrollbar-visible", "");
-  await page.mouse.move(400, 300);
-  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
+  const fill = editor.getByLabel("Fill", { exact: true });
+  const palette = editor.getByRole("group", { name: "Fill palette" });
+  await fill.focus();
+  await page.keyboard.press("Enter");
+  await expect(fill.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  await expect(
+    palette.getByRole("button", { name: "Select palette color #ffffff" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await testInfo.attach("light-palette", {
+    body: await page.screenshot({ path: testInfo.outputPath("light-palette.png") }),
+    contentType: "image/png",
+  });
+  await page.keyboard.press("Escape");
+  await expect(palette).not.toBeVisible();
+  await expect(fill).toBeFocused();
+  await editor.locator(".diagram-editor-surface").focus();
   await testInfo.attach("light-editor", {
     body: await page.screenshot({ path: testInfo.outputPath("editor.png") }),
     contentType: "image/png",
@@ -288,6 +304,12 @@ test("UWQHD: reduced motion, pointer placement, panning and zoom", async ({ page
   await editor.getByRole("button", { name: "Matrix", exact: true }).click();
   await surface.click({ position: { x: 300, y: 240 } });
   await expect(editor.locator(".diagram-selection-outline")).toHaveCount(1);
+  const fill = editor.getByLabel("Cell fill", { exact: true });
+  await fill.click();
+  const palette = editor.getByRole("group", { name: "Cell fill palette" });
+  await expect(fill.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  await palette.getByRole("button", { name: "Done" }).click();
+  await expect(palette).not.toBeVisible();
   const initial = await surface.getAttribute("viewBox");
   await editor.getByRole("button", { name: "Pan", exact: true }).click();
   const box = (await surface.boundingBox())!;
@@ -356,26 +378,26 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const field = (name: string) => editor.getByRole("spinbutton", { name, exact: true });
   await button("General shapes").click();
   await button("Snap grid").click();
   await button("Rectangle").dragTo(surface, { targetPosition: { x: 303, y: 244 } });
-  await expect(field("X")).toHaveValue("200");
+  await expect(field("X")).toHaveValue("210");
   await expect(surface).toHaveAttribute("data-tool", "place");
   await button("Rectangle").click();
   await surface.click({ position: { x: 513, y: 245 }, modifiers: ["Alt"] });
-  expect(Math.abs(Number(await field("X").inputValue()) - 413)).toBeLessThan(1);
+  await expect(field("X")).toHaveValue(/^41[234]$/);
   await button("Snap grid").click();
   await button("Select").click();
-  expect(Math.abs(Number(await field("Y").inputValue()) - 145)).toBeLessThan(1);
+  await expect(field("Y")).toHaveValue(/^14[456]$/);
   const rect = (await surface.boundingBox())!;
   await page.mouse.move(rect.x + 530, rect.y + 260);
   await page.mouse.down();
   await page.mouse.move(rect.x + 580, rect.y + 260);
   await expect(surface.locator(".diagram-guide")).toHaveCount(1);
   await page.mouse.up();
-  await expect(field("Y")).toHaveValue("140");
+  await expect(field("Y")).toHaveValue("150");
   const resize = (await surface.locator('[data-handle="resize"]').boundingBox())!;
   await page.mouse.move(resize.x + 6, resize.y + 6);
   await page.mouse.down();
@@ -383,9 +405,9 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   await page.mouse.move(resize.x + 66, resize.y + 6, { steps: 3 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await expect(field("Height")).toHaveValue("90");
+  await expect(field("Height")).toHaveValue("120");
   await page.keyboard.press("Control+z");
-  await expect(field("Height")).toHaveValue("60");
+  await expect(field("Height")).toHaveValue("90");
   await button("To back").click();
   await expect(editor.locator(".diagram-object-list button").first()).toHaveAttribute(
     "aria-pressed",
@@ -413,12 +435,13 @@ test("FHD: drag modules, mix grid and free placement, transform and edit nested 
   expect(Math.abs(end.y + end.height / 2 - rect.y - 470)).toBeLessThan(1);
   await button("Undo").click();
   await editor.locator(".diagram-object-list button").first().click();
-  await field("Width").fill("180");
+  await field("Width").fill("240");
   await field("Width").press("Enter");
-  await expect(field("Width")).toHaveValue("180");
+  await expect(field("Width")).toHaveValue("240");
   await field("Scale by %").fill("150");
   await field("Scale by %").press("Enter");
-  await expect(field("Width")).toHaveValue("270");
+  await expect(field("Width")).toHaveValue("360");
+  await editor.locator(".diagram-section > summary", { hasText: "Ports" }).click();
   await button("Add port").click();
   await editor.getByLabel("Port name").fill("Residual");
   await editor.getByLabel("Port name").press("Enter");
@@ -441,18 +464,56 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   await addModule(page, "Matrix");
   await editor.getByLabel("Rows", { exact: true }).fill("5");
   await editor.getByLabel("Rows", { exact: true }).press("Enter");
   const cells = surface.locator('[data-diagram-item] [data-diagram-geometry="rectangle"] path');
   await expect(cells).toHaveCount(20);
   await editor.getByLabel("Row axis").fill("Query");
+  await expect(surface.getByText("Query")).toBeVisible();
+  await expect(editor.getByLabel("Row axis")).toBeFocused();
   await editor.getByLabel("Row axis").press("Enter");
   await expect(surface.getByText("Query")).toBeVisible();
   await editor.getByRole("combobox", { name: "Mask pattern" }).click();
   await editor.getByRole("option", { name: "Diagonal" }).click();
-  await button("Fill mask").click();
+  const fill = editor.getByLabel("Cell fill", { exact: true });
+  const palette = editor.getByRole("group", { name: "Cell fill palette" });
+  const sample = fill.locator(".diagram-color-sample");
+  await fill.click();
+  await palette.getByRole("button", { name: "Select palette color #fb923c" }).click();
+  await expect(
+    palette.getByRole("button", { name: "Select palette color #fb923c" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(palette.getByRole("textbox", { name: "Cell fill light hex color" })).toHaveValue(
+    "#fb923c",
+  );
+  await page.screenshot({ path: testInfo.outputPath("dark-palette.png") });
+  await button("Apply mask").click();
+  await expect(palette).not.toBeVisible();
+  await expect(editor.getByLabel("#diagonal color", { exact: true })).toBeVisible();
+  await button("Fill cell").click();
+  const matchesFill = async () =>
+    expect(await sample.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+      await cells.first().evaluate((element) => getComputedStyle(element).fill),
+    );
+  await matchesFill();
+  await button("Dark view").click();
+  await matchesFill();
+  await expect(cells.first()).toHaveCSS("fill", "rgb(251, 146, 60)");
+  await fill.click();
+  await expect(fill.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  await palette.getByRole("textbox", { name: "Cell fill light hex color" }).fill("#123456");
+  await palette.getByRole("textbox", { name: "Cell fill light hex color" }).press("Enter");
+  await page.screenshot({ path: testInfo.outputPath("light-preview-palette.png") });
+  await page.keyboard.press("Escape");
+  await expect(palette).not.toBeVisible();
+  await expect(fill).toBeFocused();
+  await button("Fill cell").click();
+  await expect(cells.first()).toHaveCSS("fill", "rgb(18, 52, 86)");
+  await matchesFill();
+  await button("Dark view").click();
+  await matchesFill();
   expect(await cells.nth(0).getAttribute("fill")).not.toEqual(
     await cells.nth(1).getAttribute("fill"),
   );
@@ -475,14 +536,68 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   const polygon = surface.locator('[data-diagram-geometry="polygon"] path');
   await expect(polygon).toHaveAttribute("stroke-width", "3");
   await expect(polygon).toHaveAttribute("stroke-dasharray", "6 4");
+  const stroke = editor.getByLabel("Stroke", { exact: true });
+  await stroke.click();
+  const strokePalette = editor.getByRole("group", { name: "Stroke palette" });
+  await strokePalette.getByLabel("Stroke custom light color picker").fill("#2468ac");
+  await strokePalette.getByRole("button", { name: "Done" }).click();
+  await expect(strokePalette).not.toBeVisible();
+  const strokeSample = stroke.locator(".diagram-color-sample");
+  expect(await strokeSample.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+    await polygon.evaluate((element) => getComputedStyle(element).stroke),
+  );
+  const shapeFill = editor.getByLabel("Fill", { exact: true });
+  await shapeFill.click();
+  const shapePalette = editor.getByRole("group", { name: "Fill palette" });
+  await shapePalette.getByRole("button", { name: "No fill" }).click();
+  await expect(polygon).toHaveAttribute("fill", "none");
+  await shapePalette.getByRole("textbox", { name: "Fill light hex color" }).press("Enter");
+  await shapePalette.getByRole("button", { name: "Done" }).click();
+  await expect(shapePalette).not.toBeVisible();
+  expect(
+    await shapeFill
+      .locator(".diagram-color-sample")
+      .evaluate((element) => getComputedStyle(element).backgroundColor),
+  ).toBe(await polygon.evaluate((element) => getComputedStyle(element).fill));
   const text = editor.getByLabel("Label text");
+  await text.fill("Temporary");
+  await expect(surface.getByText("Temporary", { exact: true })).toBeVisible();
+  await text.press("Escape");
+  await expect(surface.getByText("Temporary", { exact: true })).toHaveCount(0);
   await text.fill("Q");
+  await expect(surface.getByText("Q", { exact: true })).toBeVisible();
+  await expect(text).toBeFocused();
   await text.press("Control+Enter");
-  const inside = (await surface.getByText("Q", { exact: true }).boundingBox())!;
+  const renderedLabel = surface.getByText("Q", { exact: true });
+  await button("Undo").click();
+  await expect(renderedLabel).toHaveCount(0);
+  await button("Redo").click();
+  await expect(renderedLabel).toBeVisible();
+  const inside = (await renderedLabel.boundingBox())!;
   expect(inside.width).toBeLessThan(150);
+  const textColor = editor.getByLabel("Text color", { exact: true });
+  await textColor.click();
+  const textPalette = editor.getByRole("group", { name: "Text color palette" });
+  await textPalette.getByRole("button", { name: "Select palette color #1e3a8a" }).click();
+  await textPalette.getByRole("button", { name: "Done" }).click();
+  await expect(textPalette).not.toBeVisible();
+  const checkTextColor = async () =>
+    expect(
+      await textColor
+        .locator(".diagram-color-sample")
+        .evaluate((element) => getComputedStyle(element).backgroundColor),
+    ).toBe(await renderedLabel.evaluate((element) => getComputedStyle(element).color));
+  await checkTextColor();
+  await button("Dark view").click();
+  await checkTextColor();
+  await expect(renderedLabel).toHaveCSS("color", "rgb(30, 58, 138)");
+  await button("Dark view").click();
+  await checkTextColor();
   await editor.getByRole("combobox", { name: "Position" }).click();
   await editor.getByRole("option", { name: "Above" }).click();
   await text.fill("Query projection");
+  await expect(surface.getByText("Query projection")).toBeVisible();
+  await expect(text).toBeFocused();
   await text.press("Control+Enter");
   const above = (await surface.getByText("Query projection").boundingBox())!;
   const rotate = (await surface.locator('[data-handle="rotate"]').boundingBox())!;
@@ -503,6 +618,98 @@ test("QHD: edit matrix dimensions, apply masks and author labeled free geometry"
   await closeDirty(page, "Discard draft");
 });
 
+test("FHD: color variables recolor a mask, follow diagram colors and survive reopening", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const surface = editor.locator(".diagram-editor-surface");
+  const button = (name: string) => editorButton(editor, name);
+  await addModule(page, "Attention mask");
+  const cells = surface.locator('[data-diagram-geometry="rectangle"] path');
+  const upper = cells.nth(5);
+  const lower = cells.nth(30);
+  const original = await lower.getAttribute("fill");
+
+  const frame = editor.locator(".diagram-inspector-frame");
+  await expect(frame).toHaveAttribute("data-scrollable", "");
+  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
+  const rail = (await frame.locator(".scroll-frame__rail").boundingBox())!;
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
+  await expect(frame).toHaveAttribute("data-scrollbar-visible", "");
+  await page.mouse.move(400, 300);
+  await expect(frame).not.toHaveAttribute("data-scrollbar-visible", "");
+
+  // The palette floats over the inspector without moving the settings under it.
+  const labels = editor.locator(".diagram-section > summary", { hasText: "Labels" });
+  const before = (await labels.boundingBox())!;
+  const triu = editor.getByLabel("#triu color", { exact: true });
+  const palette = editor.getByRole("group", { name: "#triu color palette" });
+  await triu.click();
+  await expect(triu.locator("..")).toHaveAttribute("data-menu-phase", "open");
+  expect((await labels.boundingBox())!.y).toBe(before.y);
+  const popup = (await palette.boundingBox())!;
+  expect(popup.x + popup.width).toBeLessThanOrEqual(1920);
+  expect(popup.y + popup.height).toBeLessThanOrEqual(1080);
+  await palette.getByRole("button", { name: "Select palette color #1e3a8a" }).click();
+  await expect(upper).toHaveCSS("fill", "rgb(30, 58, 138)");
+  expect(await lower.getAttribute("fill")).toBe(original);
+  await page.keyboard.press("Escape");
+  await expect(palette).not.toBeVisible();
+
+  const diagramColors = editor.locator(".diagram-colors-menu > summary");
+  await diagramColors.click();
+  await editor.getByLabel("New diagram color").fill("#accent");
+  await editor.getByLabel("New diagram color").press("Enter");
+  await triu.click();
+  await palette.getByRole("button", { name: "#accent" }).click();
+  await expect(upper).toHaveCSS("fill", "rgb(37, 99, 235)");
+  await expect(palette.getByLabel("#triu color light hex color")).toHaveValue("#2563eb");
+  await page.screenshot({ path: testInfo.outputPath("color-variables.png") });
+  await page.keyboard.press("Escape");
+  const accent = editor.getByLabel("#accent color", { exact: true });
+  await expect(accent).not.toBeVisible();
+  await diagramColors.click();
+  await accent.click();
+  await editor
+    .getByRole("group", { name: "#accent color palette" })
+    .getByRole("button", { name: "Select palette color #7f1d1d" })
+    .click();
+  await expect(upper).toHaveCSS("fill", "rgb(127, 29, 29)");
+  // Escape closes the palette, then the menu holding it, and leaves the editor open.
+  await page.keyboard.press("Escape");
+  await expect(editor.getByRole("group", { name: "#accent color palette" })).not.toBeVisible();
+  await expect(accent).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(accent).not.toBeVisible();
+
+  // Values in each column share their edges although their keys differ in length.
+  const edges = async (names: string[]) => {
+    const boxes = await Promise.all(
+      names.map((name) => editor.getByLabel(name, { exact: true }).boundingBox()),
+    );
+    return new Set(boxes.map((box) => `${Math.round(box!.x)}-${Math.round(box!.x + box!.width)}`));
+  };
+  expect((await edges(["Rows", "Cell width", "Gap", "Row axis"])).size).toBe(1);
+  expect((await edges(["Columns", "Cell height", "Radius", "Column axis"])).size).toBe(1);
+
+  // Added rows continue the mask.
+  await editor.getByLabel("Rows", { exact: true }).fill("7");
+  await editor.getByLabel("Rows", { exact: true }).press("Enter");
+  await expect(cells).toHaveCount(42);
+  expect(await cells.nth(41).getAttribute("fill")).toBe(original);
+
+  await closeDirty(page, "Keep draft");
+  await openEditor(page);
+  await editor.locator(".diagram-object-list button").first().click();
+  await expect(editor.getByLabel("#triu color", { exact: true })).toContainText("#accent");
+  await diagramColors.click();
+  await button("Remove #accent").click();
+  await expect(upper).toHaveCSS("fill", "rgb(127, 29, 29)");
+  await closeDirty(page, "Discard draft");
+});
+
 test("FHD: connect mirrored ports without snapping, edit handles and annotate", async ({
   page,
 }, info) => {
@@ -510,7 +717,7 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
   await button("General shapes").click();
   await button("Snap ports").click();
@@ -523,9 +730,9 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await button("Mirror X").click();
   const rect = (await surface.boundingBox())!;
   const move = (x: number, y: number) => page.mouse.move(rect.x + x, rect.y + y);
-  await move(240, 170);
+  await move(300, 185);
   await page.mouse.down();
-  await move(700, 270);
+  await move(700, 285);
   await expect(surface.locator('[data-target="port"]')).toHaveCount(2);
   await page.mouse.up();
   await expect(surface.locator('[data-attachment="port"]')).toHaveCount(2);
@@ -534,7 +741,7 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
     await editor.getByRole("option", { name: option }).click();
   };
   await choice("Route", "Orthogonal");
-  await move(470, 170);
+  await move(500, 185);
   await page.mouse.down();
   await move(410, 200);
   await page.mouse.up();
@@ -548,20 +755,22 @@ test("FHD: connect mirrored ports without snapping, edit handles and annotate", 
   await choice("Start marker", "Diamond");
   await button("Dashed").click();
   await editor.getByLabel("Label text").fill("Residual $x$");
+  await expect(surface.getByText(/Residual/)).toBeVisible();
+  await expect(editor.getByLabel("Label text")).toBeFocused();
   await editor.getByLabel("Label text").press("Control+Enter");
   await expect(surface.getByText(/Residual/)).toBeVisible();
   await page.screenshot({ path: info.outputPath("route.png") });
   await choice("Route", "Curved");
   await expect(surface.locator("[data-route]")).toHaveCount(4);
-  await move(700, 270);
+  await move(700, 285);
   await page.mouse.down();
-  await move(700, 250);
+  await move(700, 265);
   await page.mouse.up();
   await expect(surface.locator('[data-route="end"]')).toHaveAttribute(
     "data-attachment",
     "perimeter",
   );
-  await move(700, 250);
+  await move(700, 265);
   await page.mouse.down();
   await move(610, 310);
   await page.mouse.up();
@@ -578,7 +787,7 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   const editor = await openEditor(page);
   const surface = editor.locator(".diagram-editor-surface");
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
   const objects = editor.locator(".diagram-object-list button");
   const rect = (await surface.boundingBox())!;
@@ -624,7 +833,7 @@ test("UWQHD: preview, cancel and undo module splits and explicit branches", asyn
   await expect(surface.locator("[data-split]")).toHaveCount(0);
   await at(440, 580);
   await button("Select").click();
-  await move(500, 610);
+  await move(530, 625);
   await page.mouse.down();
   await move(700, 300);
   await expect(surface.locator("[data-split]")).toHaveCount(1);
@@ -642,7 +851,7 @@ test("FHD: cycle live connector routes, avoid obstacles, and cancel sticky drawi
   await openNewPage(page);
   const editor = await openEditor(page);
   const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   const at = (x: number, y: number) => surface.click({ position: { x, y } });
   const right = (x: number, y: number) => surface.click({ button: "right", position: { x, y } });
   const objects = editor.locator(".diagram-object-list button");
@@ -745,7 +954,7 @@ test("FHD: insert and remove free-angle connector bends and tidy small offsets",
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   const editor = await openEditor(page);
   const surface = editor.getByRole("region", { name: "Diagram drawing surface" });
-  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const button = (name: string) => editorButton(editor, name);
   await editor.getByRole("combobox", { name: "Connector types" }).click();
   await expect(editor.getByRole("option", { name: "Elbow arrow" })).toBeVisible();
   await page.screenshot({
@@ -1364,4 +1573,89 @@ test("QHD: diagram library preferences follow the signed-in profile across brows
   } finally {
     await otherContext.close();
   }
+});
+
+test("FHD: the library lists recent modules and the save chord stores the draft", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  const recent = editor.locator("#diagram-category-recent");
+  await expect(recent).toHaveCount(0);
+  await addModule(page, "Rectangle");
+  await addModule(page, "Ellipse");
+  await editor.getByRole("searchbox").fill("");
+  await expect(recent.getByRole("button")).toHaveText(["Ellipse", "Rectangle"]);
+
+  // A later window listener sees whether the editor claimed the key from the browser.
+  await page.evaluate(() =>
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "s") document.body.dataset.saveClaimed = String(event.defaultPrevented);
+    }),
+  );
+  const label = editor.getByRole("textbox", { name: "Label text" });
+  await label.fill("Typed before saving");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("body")).toHaveAttribute("data-save-claimed", "true");
+  await expect(label).toBeFocused();
+  await expect(editor.locator(".diagram-editor-surface")).toContainText("Typed before saving");
+  await expect(editor.getByRole("status").first()).toContainText("Draft saved locally");
+  await page.screenshot({ path: testInfo.outputPath("recent-light.png") });
+
+  // Renaming a color replaces its whole row; the caret stays with the renamed field.
+  await editor.getByLabel("Diagram colors", { exact: true }).click();
+  await editor.getByRole("textbox", { name: "New diagram color" }).fill("#accent");
+  await page.keyboard.press("Enter");
+  await editor.getByRole("textbox", { name: "Name of #accent" }).fill("#brand");
+  await page.keyboard.press("Control+s");
+  await expect(editor.getByRole("textbox", { name: "Name of #brand" })).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  // Connectors count as used once drawn, with the type they were drawn with.
+  const connect = editor.getByRole("button", { name: "Connect", exact: true });
+  await connect.click();
+  await expect(recent.getByRole("button")).toHaveCount(2);
+  await connect.click();
+  const surface = editor.locator(".diagram-editor-surface");
+  await surface.click({ position: { x: 60, y: 60 } });
+  await surface.click({ position: { x: 200, y: 60 } });
+  await expect(recent.getByRole("button")).toHaveText(["Elbow arrow", "Ellipse", "Rectangle"]);
+
+  await closeDirty(page, "Keep draft");
+  const reopened = await openEditor(page);
+  await expect(reopened.locator(".diagram-editor-surface")).toContainText("Typed before saving");
+  await expect(reopened.locator("#diagram-category-recent").getByRole("button")).toHaveCount(3);
+  await reopened.getByRole("button", { name: "Recently used" }).click();
+  await expect(reopened.locator("#diagram-category-recent")).toBeHidden();
+});
+
+test("FHD: a save chord without Ctrl still types into diagram fields", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/api/auth/status", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      status: 200,
+      json: {
+        ...((await response.json()) as Record<string, unknown>),
+        authenticated: true,
+        username: "reader",
+        profileSettingsAvailable: true,
+        profileSettings: {
+          ...DEFAULT_PROFILE_SETTINGS,
+          keyboardShortcuts: { "page.save": ["Shift+S"] },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await openNewPage(page);
+  const editor = await openEditor(page);
+  await addModule(page, "Rectangle");
+  const label = editor.getByRole("textbox", { name: "Label text" });
+  await label.fill("");
+  await page.keyboard.press("Shift+S");
+  await expect(label).toHaveValue("S");
 });

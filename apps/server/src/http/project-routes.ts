@@ -15,10 +15,13 @@ import {
   isProjectSettingsExport,
   isNotebookIconValue,
   isPageKey,
+  isPdfColorMode,
   isSectionColor,
   isSourceTagColor,
   isSynchronizedInkColors,
   MARKDOWN_FONT_SIZE_MAX,
+  MAX_PDF_BYTES,
+  parsePdfPageRange,
   MARKDOWN_FONT_SIZE_MIN,
   type AutosaveIntervalSeconds,
   type CardTemplate,
@@ -209,6 +212,26 @@ async function handlePageRequest(
       sendJson(response, 405, { error: "Method not allowed" });
       return;
     }
+    const pdfMatch = /^\/api\/pages\/([0-9a-f-]+)\/([0-9a-f-]+)\/(assets\/[0-9a-f]{64}\.pdf)$/.exec(
+      request.url ?? "",
+    );
+    if (pdfMatch !== null) {
+      if (request.method !== "GET") {
+        sendJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+      const [, sectionId, pageId, asset] = pdfMatch as unknown as [string, string, string, string];
+      assertId(sectionId);
+      assertId(pageId);
+      const bytes = await hierarchy.loadPdfAsset(sectionId, pageId, asset);
+      response.writeHead(200, {
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-length": bytes.byteLength,
+        "content-type": "application/pdf",
+      });
+      response.end(bytes);
+      return;
+    }
     const match = /^\/api\/pages\/([0-9a-f-]+)\/([0-9a-f-]+)$/.exec(request.url ?? "");
     if (match === null) {
       sendJson(response, 404, { error: "Not found" });
@@ -322,6 +345,15 @@ async function handleHierarchyRequest(
         assertId(boardId);
       }
       sendJson(response, 200, await collectPinnedBoards(hierarchy, synchronization, new Set(pins)));
+      return;
+    }
+    if (request.method === "POST" && request.url?.startsWith("/api/hierarchy/pdf-pages?")) {
+      const create = await readPdfPageRequest(request, hierarchy);
+      const result = await (synchronization === undefined
+        ? create()
+        : synchronization.runHierarchyMutation(create));
+      await onHierarchyMutation?.("create-page", result);
+      sendJson(response, 200, result);
       return;
     }
     if (request.method !== "POST" || request.url !== "/api/hierarchy/commands") {
@@ -492,6 +524,29 @@ function optionalReceipts(body: JsonBody): ReadonlyMap<string, number> {
   return receipts;
 }
 
+/** Reads a PDF upload: the body is the file and the query describes the page to make from it. */
+async function readPdfPageRequest(
+  request: IncomingMessage,
+  hierarchy: ProjectHierarchyService,
+): Promise<() => Promise<CreatedHierarchy>> {
+  const query = new URL(request.url ?? "", "http://localhost").searchParams;
+  const body: JsonBody = Object.fromEntries(query);
+  const sectionId = requiredString(body, "sectionId");
+  const colorMode = body.colorMode;
+  if (!isPdfColorMode(colorMode)) throw new Error("Unknown PDF color mode");
+  const number = (key: string) => Number(requiredString(body, key));
+  const input = {
+    pages: parsePdfPageRange(requiredString(body, "pages"), Number.MAX_SAFE_INTEGER),
+    colorMode,
+    contentWidth: number("contentWidth"),
+    contentHeight: number("contentHeight"),
+    marginPercent: number("marginPercent"),
+  };
+  const title = optionalString(body, "title") ?? "";
+  const bytes = await readRequestBytes(request, MAX_PDF_BYTES, "PDF");
+  return () => hierarchy.createPdfPage(sectionId, title, { ...input, bytes });
+}
+
 /** Reports whether a request may permanently delete recycle bin items. */
 function hostPurgeAuthorized(
   authentication: AuthenticationService | undefined,
@@ -536,6 +591,21 @@ async function executeHierarchyCommand(
         ? hierarchy.updateSectionIcon(sectionId, icon)
         : hierarchy.updatePageIcon(sectionId, pageId, icon);
     }
+    case "set-pdf-color-mode": {
+      if (!isPdfColorMode(body.colorMode)) throw new Error("Unknown PDF color mode");
+      return hierarchy.updatePdfColorMode(
+        requiredString(body, "sectionId"),
+        requiredString(body, "pageId"),
+        body.colorMode,
+      );
+    }
+    case "duplicate-pdf-sheet":
+      return hierarchy.duplicatePdfSheet(
+        requiredString(body, "sectionId"),
+        requiredString(body, "pageId"),
+        requiredString(body, "slotId"),
+        requiredString(body, "newSlotId"),
+      );
     case "set-page-key": {
       const sectionId = requiredString(body, "sectionId");
       const pageId = requiredString(body, "pageId");

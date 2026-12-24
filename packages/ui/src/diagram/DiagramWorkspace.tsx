@@ -10,8 +10,8 @@ import {
   type PointerEvent,
 } from "react";
 import {
-  DIAGRAM_CATALOG,
-  DEFAULT_DIAGRAM_LIBRARY_STATE,
+  applyDiagramCommand,
+  DIAGRAM_AUTHORING_SCALE,
   DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
   DIAGRAM_CONNECTOR_TYPES,
   type DiagramConnectorPreferences,
@@ -21,19 +21,14 @@ import {
   formatShortcutChord,
   type ShortcutCommandId,
   shortcutCommandsByChord,
-  type DiagramLibraryState,
-  type DiagramCatalogCategory,
-  DIAGRAM_CATALOG_CATEGORIES,
-  type DiagramModuleDefinition,
   DIAGRAM_LIGHT_PALETTE,
-  emptyDiagram,
   instantiateDiagramPreset,
-  searchDiagramCatalog,
   type CanonicalPoint,
   type DiagramCatalogEntry,
   diagramCatalogEntry,
   diagramTranslation,
   diagramShapeStyle,
+  authoredDiagramStyle,
   DIAGRAM_IDENTITY,
   invertDiagramTransform,
   composeDiagramTransforms,
@@ -42,11 +37,18 @@ import {
   type DiagramBounds,
   type DiagramItem,
   type DiagramDocument,
+  type DiagramCommand,
 } from "@squillpad/core-model";
-import { DiagramModuleManager, useDiagramModuleLibrary } from "./DiagramModuleLibrary";
+import {
+  DiagramLibraryPanel,
+  pointerWithin,
+  presetPreview,
+  useDiagramLibrary,
+  type ModuleTileDrag,
+} from "./DiagramModuleLibrary";
 import type { DiagramModuleLibrary, DiagramLibraryPreferences } from "./diagram-editor-services";
 import { randomId } from "../random-id";
-import { diagramDrawing, DiagramPreview } from "./DiagramDrawing";
+import { diagramDrawing } from "./DiagramDrawing";
 
 import { ScrollFrame } from "../ScrollFrame";
 import { Dropdown } from "../Dropdown";
@@ -67,9 +69,11 @@ import {
 } from "../keyboard-shortcut-context";
 import { copyDiagramSelection, pasteDiagramSelection } from "./diagram-clipboard";
 import { DiagramInspector } from "./DiagramInspector";
+import { DiagramColorsMenu } from "./DiagramColors";
+import { InspectorSection, isFieldTarget } from "./DiagramFields";
 import { useConnections, Trace } from "./DiagramConnections";
 import { insertion } from "./diagram-connections";
-import { center, snap, union, type Commit, type Guide } from "./diagram-layout";
+import { center, DIAGRAM_GRID_SIZE, snap, union, type Commit, type Guide } from "./diagram-layout";
 import {
   Handles,
   previewDrag,
@@ -107,16 +111,6 @@ function zoomCamera(current: Camera, factor: number, x: number, y: number): Came
   };
 }
 
-const previewCache = new WeakMap<DiagramCatalogEntry, DiagramDocument>();
-function presetPreview(entry: DiagramCatalogEntry): DiagramDocument {
-  let preview = previewCache.get(entry);
-  if (preview === undefined) {
-    preview = { ...emptyDiagram(), items: instantiateDiagramPreset(entry).items };
-    previewCache.set(entry, preview);
-  }
-  return preview;
-}
-
 function itemName(item: DiagramDocument["items"][number]): string {
   if (item.kind === "connector") return item.label?.text.source || "Connector";
   return (
@@ -125,6 +119,10 @@ function itemName(item: DiagramDocument["items"][number]): string {
     item.labels.below?.source ||
     (item.kind === "group" ? "Module group" : item.geometry.kind)
   );
+}
+
+function itemKind(item: DiagramItem): string {
+  return item.kind === "node" ? item.geometry.kind : item.kind;
 }
 
 interface Props {
@@ -156,7 +154,8 @@ export function DiagramWorkspace({
   commit,
   travel,
 }: Props) {
-  const [query, setQuery] = useState("");
+  const moduleLibrary = useDiagramLibrary(library, libraryPreferences, targetId);
+  const { open: libraryOpen, setOpen: setLibraryOpen } = moduleLibrary;
   const [localConnectorPreferences, setLocalConnectorPreferences] = useState(
     DEFAULT_DIAGRAM_CONNECTOR_PREFERENCES,
   );
@@ -165,47 +164,6 @@ export function DiagramWorkspace({
     setLocalConnectorPreferences(next);
     onConnectorPreferencesChange?.(next);
   }
-  const [libraryState, setLibraryState] = useState(
-    () => libraryPreferences?.read(targetId) ?? DEFAULT_DIAGRAM_LIBRARY_STATE,
-  );
-  const libraryStateRef = useRef(libraryState);
-  const libraryOpen = libraryState.open;
-  useEffect(() => {
-    if (!libraryPreferences) return;
-    let active = true;
-    const before = libraryStateRef.current;
-    void libraryPreferences.load(targetId).then((state) => {
-      if (active && libraryStateRef.current === before) {
-        libraryStateRef.current = state;
-        setLibraryState(state);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [libraryPreferences, targetId]);
-
-  function changeLibraryState(state: DiagramLibraryState) {
-    libraryStateRef.current = state;
-    setLibraryState(state);
-    libraryPreferences?.save(targetId, state);
-  }
-
-  function setLibraryOpen(open: boolean) {
-    if (libraryStateRef.current.open !== open)
-      changeLibraryState({ ...libraryStateRef.current, open });
-  }
-
-  function toggleCategory(id: DiagramCatalogCategory) {
-    const expanded = libraryStateRef.current.expandedCategories;
-    changeLibraryState({
-      ...libraryStateRef.current,
-      expandedCategories: expanded.includes(id)
-        ? expanded.filter((category) => category !== id)
-        : [...expanded, id],
-    });
-  }
-
   const bindings = useShortcutBindings();
   const commandsByChord = useMemo(
     () =>
@@ -251,14 +209,43 @@ export function DiagramWorkspace({
   const [size, setSize] = useState({ width: 1, height: 1 });
   const [panning, setPanning] = useState(false);
   const surfaceRef = useRef<SVGSVGElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const panRef = useRef<{ pointerId: number; x: number; y: number; camera: Camera } | undefined>(
     undefined,
   );
   const [groupId, setGroup] = useState<string | null>(null);
   const group = document.items.find((i) => i.id === groupId && i.kind === "group");
   const scope = group?.id ?? null;
-  const drawing = useMemo(() => diagramDrawing(document, scope), [document, scope]);
+  const [labelPreview, setLabelPreview] = useState<{
+    base: DiagramDocument;
+    selection: readonly string[];
+    document: DiagramDocument;
+  }>();
+  const renderedDocument =
+    !disabled &&
+    inspectorOpen &&
+    labelPreview?.base === document &&
+    labelPreview.selection === selection
+      ? labelPreview.document
+      : document;
+  const drawing = useMemo(() => diagramDrawing(renderedDocument, scope), [renderedDocument, scope]);
+
+  function previewEdit(edit?: DiagramCommand | DiagramCommand[]) {
+    if (edit === undefined || disabled) {
+      setLabelPreview(undefined);
+      return;
+    }
+    try {
+      const next = (Array.isArray(edit) ? edit : [edit]).reduce(applyDiagramCommand, document);
+      setLabelPreview({ base: document, selection, document: next });
+    } catch {
+      // Invalid intermediate text is still editable. The committed change is validated on blur.
+      setLabelPreview(undefined);
+    }
+  }
+  useLayoutEffect(
+    () => setLabelPreview(undefined),
+    [document, selection, scope, inspectorOpen, disabled],
+  );
   const [snapping, setSnapping] = useState({ grid: false, align: true, ports: true });
   const [points, setPoints] = useState<CanonicalPoint[]>([]);
   const [hover, setHover] = useState<{
@@ -282,12 +269,6 @@ export function DiagramWorkspace({
     setPreview(undefined);
   }, [document, groupId, group]);
 
-  const custom = useDiagramModuleLibrary(library, libraryOpen);
-  const [managing, setManaging] = useState<DiagramModuleDefinition | "new">();
-  const entries = useMemo(
-    () => searchDiagramCatalog(query, [...custom.entries, ...DIAGRAM_CATALOG]),
-    [query, custom.entries],
-  );
   const roots = useMemo(() => diagramChildren(document, scope), [document, scope]);
   const selected = useMemo(() => {
     const ids = new Set(selection);
@@ -398,7 +379,10 @@ export function DiagramWorkspace({
     disabled,
     diagramCatalogEntry(connectorTypes.active)!,
     commit,
-    (id) => setSelection([id]),
+    (id, created) => {
+      setSelection([id]);
+      if (created) moduleLibrary.remember(created);
+    },
   );
   const split = preview?.split ?? hover?.split;
   const guide = preview?.guide ?? hover?.guide;
@@ -416,7 +400,10 @@ export function DiagramWorkspace({
     bounds?: DiagramBounds,
     ports: CanonicalPoint[] = [],
   ) {
-    if (bypass) return { point, guide: {} };
+    if (bypass) {
+      const free = { grid: false, align: false, ports: false };
+      return snap(point, free, camera.zoom, [], [], bounds);
+    }
     const excluded = new Set(exclude);
     const targets = roots.filter((i) => !excluded.has(i.id));
     return snap(
@@ -432,6 +419,7 @@ export function DiagramWorkspace({
   function fragmentAt(entry: DiagramCatalogEntry, at: CanonicalPoint) {
     return instantiateDiagramPreset(entry, {
       newId: randomId,
+      scale: DIAGRAM_AUTHORING_SCALE,
       parentId: scope,
       transform: composeDiagramTransforms(inverse, diagramTranslation(...at)),
     });
@@ -442,7 +430,11 @@ export function DiagramWorkspace({
     const hit = !bypass && !entry.connector && connections.targets.hitPath(point, camera.zoom);
     if (hit) {
       const [x, y] = center(source.boundsByRoot.get(items[0]!.id)!);
-      const at: CanonicalPoint = [hit.point[0] - x, hit.point[1] - y];
+      // Half units keep an odd-sized module centered on the path.
+      const at: CanonicalPoint = [
+        Math.round((hit.point[0] - x) * 2) / 2,
+        Math.round((hit.point[1] - y) * 2) / 2,
+      ];
       const fragment = fragmentAt(entry, at);
       const split = insertion(document, hit, fragment.rootId, {
         kind: "insert",
@@ -518,6 +510,7 @@ export function DiagramWorkspace({
     const result = placement(entry, point, bypass);
     const fragment = result.fragment ?? fragmentAt(entry, result.point);
     if (commit(result.split?.commands ?? { kind: "insert", items: fragment.items })) {
+      moduleLibrary.remember(entry);
       setSelection([fragment.rootId]);
       setPending(entry);
       setHover(undefined);
@@ -542,9 +535,9 @@ export function DiagramWorkspace({
             ports: [],
             labels: {},
             geometry: polyGeometry(local, closed),
-            style: diagramShapeStyle(
-              DIAGRAM_LIGHT_PALETTE,
-              closed ? DIAGRAM_LIGHT_PALETTE.fill : null,
+            style: authoredDiagramStyle(
+              diagramShapeStyle(DIAGRAM_LIGHT_PALETTE, closed ? DIAGRAM_LIGHT_PALETTE.fill : null),
+              DIAGRAM_AUTHORING_SCALE,
             ),
           },
         ],
@@ -805,23 +798,9 @@ export function DiagramWorkspace({
     if (event.type === "cut") remove();
   }
 
-  function focusSearch() {
-    setLibraryOpen(true);
-    requestAnimationFrame(() => {
-      searchRef.current?.focus();
-      searchRef.current?.select();
-    });
-  }
-
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     const target = event.target as Element;
-    if (
-      event.nativeEvent.isComposing ||
-      target.closest(
-        "input, textarea, select, [contenteditable], [role='combobox'], [role='listbox']",
-      )
-    )
-      return;
+    if (event.nativeEvent.isComposing || isFieldTarget(target)) return;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     const chord = chordFromKeyEvent(event.nativeEvent);
@@ -878,7 +857,7 @@ export function DiagramWorkspace({
     } else if (command === "edit.selectAll") setSelection(roots.map((item) => item.id));
     else if (command === "edit.duplicate") duplicate();
     else if (command === "edit.delete") remove();
-    else if (command === "view.search" || (plain && key === "/")) focusSearch();
+    else if (command === "view.search" || (plain && key === "/")) moduleLibrary.focusSearch();
     else if (command === "tool.select") {
       reset();
       surfaceRef.current?.focus();
@@ -936,6 +915,39 @@ export function DiagramWorkspace({
     } else return;
     event.preventDefault();
     event.stopPropagation();
+  }
+
+  /** Dragging a library tile onto the surface previews and places its module. */
+  function tileDrag(entry: DiagramCatalogEntry): ModuleTileDrag {
+    return {
+      onPointerDown: (event) => {
+        if (event.button === 0 && event.isPrimary) {
+          connections.cancel();
+          libraryDrag.current = entry;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+      },
+      onPointerMove: (event) => {
+        if (libraryDrag.current !== entry) return;
+        if (!pointerWithin(event, surfaceRef.current!)) {
+          setHover(undefined);
+          return;
+        }
+        setPending(entry);
+        setTool("select");
+        setPoints([]);
+        setHover(placement(entry, worldAt(event.clientX, event.clientY), event.altKey));
+      },
+      onPointerUp: (event) => {
+        if (libraryDrag.current !== entry) return;
+        libraryDrag.current = undefined;
+        if (pointerWithin(event, surfaceRef.current!)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+          place(worldAt(event.clientX, event.clientY), event.altKey, entry);
+        } else if (pending === entry) reset();
+      },
+      onPointerCancel: () => reset(),
+    };
   }
 
   return (
@@ -1116,6 +1128,9 @@ export function DiagramWorkspace({
             </button>
           ))}
         </div>
+        <div className="tool-group diagram-tool-group">
+          <DiagramColorsMenu document={document} commit={commit} disabled={disabled} />
+        </div>
         <div className="tool-group diagram-tool-group diagram-zoom-tools">
           <button
             type="button"
@@ -1168,171 +1183,17 @@ export function DiagramWorkspace({
         data-inspector={inspectorOpen}
       >
         {libraryOpen && (
-          <aside className="diagram-library" aria-label="Module library">
-            <header>
-              <h3>Module library</h3>
-              <input
-                ref={searchRef}
-                type="search"
-                aria-label="Search modules"
-                placeholder="Search modules…"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === "Enter" && query.trim() && entries[0] && !disabled) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    choose(entries[0]);
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (query) setQuery("");
-                    else surfaceRef.current?.focus();
-                  }
-                }}
-                title="Enter selects the first result. Escape clears search or returns to the drawing"
-              />
-            </header>
-            {library && (
-              <DiagramModuleManager
-                service={library}
-                disabled={disabled}
-                document={document}
-                selection={selectedIds}
-                definitions={custom.definitions}
-                loading={custom.loading}
-                error={custom.error}
-                refresh={custom.refresh}
-                managing={managing}
-                setManaging={setManaging}
-              />
-            )}
-            <div className="diagram-library-results">
-              {DIAGRAM_CATALOG_CATEGORIES.map((category) => {
-                const matching = entries.filter((entry) => entry.category === category.id);
-                const searching = query.trim().length > 0;
-                const expanded = searching || libraryState.expandedCategories.includes(category.id);
-                return (
-                  matching.length > 0 && (
-                    <section key={category.id}>
-                      <h4>
-                        <button
-                          type="button"
-                          className="diagram-library-category"
-                          aria-expanded={expanded}
-                          aria-controls={`diagram-category-${category.id}`}
-                          disabled={searching}
-                          onClick={() => toggleCategory(category.id)}
-                        >
-                          {category.name}
-                          <DiagramToolIcon name="chevron" />
-                        </button>
-                      </h4>
-                      <div
-                        id={`diagram-category-${category.id}`}
-                        className="diagram-preset-grid"
-                        hidden={!expanded}
-                      >
-                        {expanded &&
-                          matching.map((entry) => (
-                            <div className="diagram-preset-tile" key={entry.id}>
-                              <button
-                                key={entry.id}
-                                type="button"
-                                disabled={disabled}
-                                aria-pressed={(pending ?? connections.preset)?.id === entry.id}
-                                aria-label={entry.name}
-                                title={entry.description}
-                                onClick={(event) => {
-                                  // Pointer capture also sends the synthetic click after a drop to this button.
-                                  const rect = event.currentTarget.getBoundingClientRect();
-                                  if (
-                                    event.detail === 0 ||
-                                    (event.clientX >= rect.left &&
-                                      event.clientX <= rect.right &&
-                                      event.clientY >= rect.top &&
-                                      event.clientY <= rect.bottom)
-                                  )
-                                    choose(entry);
-                                }}
-                                onPointerDown={(event) => {
-                                  if (event.button === 0 && event.isPrimary) {
-                                    connections.cancel();
-                                    libraryDrag.current = entry;
-                                    event.currentTarget.setPointerCapture(event.pointerId);
-                                  }
-                                }}
-                                onPointerMove={(event) => {
-                                  if (libraryDrag.current !== entry) return;
-                                  const rect = surfaceRef.current!.getBoundingClientRect();
-                                  if (
-                                    event.clientX < rect.left ||
-                                    event.clientX > rect.right ||
-                                    event.clientY < rect.top ||
-                                    event.clientY > rect.bottom
-                                  ) {
-                                    setHover(undefined);
-                                    return;
-                                  }
-                                  setPending(entry);
-                                  setTool("select");
-                                  setPoints([]);
-                                  setHover(
-                                    placement(
-                                      entry,
-                                      worldAt(event.clientX, event.clientY),
-                                      event.altKey,
-                                    ),
-                                  );
-                                }}
-                                onPointerUp={(event) => {
-                                  if (libraryDrag.current !== entry) return;
-                                  libraryDrag.current = undefined;
-                                  const rect = surfaceRef.current!.getBoundingClientRect();
-                                  if (
-                                    event.clientX >= rect.left &&
-                                    event.clientX <= rect.right &&
-                                    event.clientY >= rect.top &&
-                                    event.clientY <= rect.bottom
-                                  ) {
-                                    event.currentTarget.releasePointerCapture(event.pointerId);
-                                    place(
-                                      worldAt(event.clientX, event.clientY),
-                                      event.altKey,
-                                      entry,
-                                    );
-                                  } else if (pending === entry) reset();
-                                }}
-                                onPointerCancel={() => reset()}
-                              >
-                                <DiagramPreview document={presetPreview(entry)} />
-                                <span>{entry.name}</span>
-                              </button>
-                              {entry.category === "custom" && library && (
-                                <button
-                                  type="button"
-                                  disabled={disabled}
-                                  aria-label={`Manage ${entry.name}`}
-                                  onClick={() =>
-                                    setManaging(
-                                      custom.definitions.find((def) => def.id === entry.id),
-                                    )
-                                  }
-                                >
-                                  Manage
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                      </div>
-                    </section>
-                  )
-                );
-              })}
-              {entries.length === 0 && <p>No matching modules.</p>}
-            </div>
-          </aside>
+          <DiagramLibraryPanel
+            service={library}
+            library={moduleLibrary}
+            disabled={disabled}
+            document={document}
+            selection={selectedIds}
+            activeId={(pending ?? connections.preset)?.id}
+            choose={choose}
+            tileDrag={tileDrag}
+            leaveSearch={() => surfaceRef.current?.focus()}
+          />
         )}
         <div className="diagram-stage">
           <svg
@@ -1387,8 +1248,8 @@ export function DiagramWorkspace({
             <defs>
               <pattern
                 id="diagram-editor-grid"
-                width="20"
-                height="20"
+                width={DIAGRAM_GRID_SIZE}
+                height={DIAGRAM_GRID_SIZE}
                 patternUnits="userSpaceOnUse"
               >
                 <circle r="0.9" cx="0" cy="0" className="diagram-grid-dot" />
@@ -1526,16 +1387,20 @@ export function DiagramWorkspace({
         {inspectorOpen && (
           <ScrollFrame className="diagram-inspector-frame" scrollbar>
             <aside className="diagram-inspector" aria-label="Diagram inspector">
-              <h3>Inspector</h3>
+              <header>
+                <h3>
+                  {single
+                    ? itemName(single)
+                    : selected.length
+                      ? `${selected.length} objects`
+                      : "Diagram"}
+                </h3>
+                {single && <small>{itemKind(single)}</small>}
+              </header>
               {selected.length === 0 ? (
-                <p>Select an object to inspect its properties.</p>
+                <p>Select an object to edit its properties.</p>
               ) : (
                 <div className="diagram-properties">
-                  <h4>
-                    {selected.length === 1
-                      ? itemName(selected[0]!)
-                      : `${selected.length} objects selected`}
-                  </h4>
                   <DiagramInspector
                     key={selectedIds.join(",")}
                     document={document}
@@ -1546,6 +1411,7 @@ export function DiagramWorkspace({
                     suggest={connections.suggest}
                     suggestion={connections.suggestion}
                     commit={commit}
+                    previewEdit={previewEdit}
                     enter={enter}
                     duplicate={duplicate}
                     groupSelection={groupSelection}
@@ -1555,22 +1421,26 @@ export function DiagramWorkspace({
                   />
                 </div>
               )}
-              <h4>Objects</h4>
-              <div className="diagram-object-list">
-                {roots.map((item, index) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    aria-pressed={selectedIds.includes(item.id)}
-                    onClick={(event) => {
-                      reset();
-                      select(item.id, event.shiftKey || event.ctrlKey || event.metaKey);
-                    }}
-                  >
-                    {itemName(item)} <small>#{index + 1}</small>
-                  </button>
-                ))}
-              </div>
+              <InspectorSection
+                title="Objects"
+                hint="Everything at this level of the diagram. Click to select, or Shift-click for several"
+              >
+                <div className="diagram-object-list">
+                  {roots.map((item, index) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      aria-pressed={selectedIds.includes(item.id)}
+                      onClick={(event) => {
+                        reset();
+                        select(item.id, event.shiftKey || event.ctrlKey || event.metaKey);
+                      }}
+                    >
+                      {itemName(item)} <small>#{index + 1}</small>
+                    </button>
+                  ))}
+                </div>
+              </InspectorSection>
             </aside>
           </ScrollFrame>
         )}

@@ -1,5 +1,6 @@
 import type { CanonicalPoint } from "./canonical-format.js";
 import { diagramEdgePorts } from "./diagram-catalog-shapes.js";
+import { setDiagramFill } from "./diagram-colors.js";
 import type { DiagramLabels, DiagramStyle } from "./diagram-model.js";
 import {
   DIAGRAM_LIGHT_PALETTE,
@@ -193,6 +194,38 @@ export function diagramMaskActive(mask: DiagramMatrixMask, row: number, column: 
   }
 }
 
+/** Color variables of the active and inactive cells for each mask pattern. */
+export const DIAGRAM_MASK_VARIABLES: Readonly<
+  Record<DiagramMaskPattern, { readonly active: string; readonly inactive: string }>
+> = {
+  causal: { active: "tril", inactive: "triu" },
+  upper: { active: "triu", inactive: "tril" },
+  diagonal: { active: "diagonal", inactive: "off-diagonal" },
+  band: { active: "band", inactive: "outside" },
+  block: { active: "block", inactive: "outside" },
+  prefix: { active: "visible", inactive: "masked" },
+};
+
+/** The cell's fill with the variable it follows, when the mask or the base style supplies one. */
+function matrixCellStyle(spec: DiagramMatrixSpec, row: number, column: number): DiagramStyle {
+  const color = diagramMatrixCellFill(spec, row, column);
+  if (color === null) return setDiagramFill(spec.style, null);
+  const override = spec.cells.find((cell) => cell.row === row && cell.column === column);
+  let variable: string | undefined;
+  if (override?.fill === undefined) {
+    const active = spec.mask && diagramMaskActive(spec.mask, row, column);
+    if (spec.mask && (active ? spec.mask.activeFill : spec.mask.inactiveFill) !== null)
+      variable = DIAGRAM_MASK_VARIABLES[spec.mask.pattern][active ? "active" : "inactive"];
+    else if (
+      spec.heatmap?.values[row]?.[column] === undefined &&
+      spec.rowFills[row] === undefined &&
+      spec.columnFills[column] === undefined
+    )
+      variable = spec.style.fillVariable;
+  }
+  return setDiagramFill(spec.style, { color, ...(variable === undefined ? {} : { variable }) });
+}
+
 function mix(low: string, high: string, t: number): string {
   const channel = (color: string, index: number) =>
     parseInt(color.slice(1 + index * 2, 3 + index * 2), 16);
@@ -312,7 +345,7 @@ function textNode(
     parent,
     at: rotated ? [0, -1, 1, 0, at[0], at[1] + width] : at,
     geometry: { kind: "text", width, height },
-    style: { ...spec.style, ...DIAGRAM_TEXT_STYLE_OVERRIDES },
+    style: setDiagramFill({ ...spec.style, ...DIAGRAM_TEXT_STYLE_OVERRIDES }, null),
     labels: {
       inside: {
         source,
@@ -333,7 +366,7 @@ function textNode(
 /** Approximate one-line label extent, used only to reserve axis-label space. */
 function textExtent(labels: readonly string[], fontSize: number): number {
   const longest = Math.max(0, ...labels.map((label) => label.replace(/\$/gu, "").length));
-  return longest === 0 ? 0 : Math.max(fontSize * 1.4, longest * fontSize * 0.62 + 4);
+  return longest === 0 ? 0 : Math.ceil(Math.max(fontSize * 1.4, longest * fontSize * 0.62 + 4));
 }
 
 interface MatrixPlan {
@@ -344,7 +377,7 @@ interface MatrixPlan {
 }
 
 function matrixPlan(spec: DiagramMatrixSpec): MatrixPlan {
-  const line = spec.fontSize * 1.6;
+  const line = Math.ceil(spec.fontSize * 1.6);
   const rowLabelWidth = textExtent(spec.rowLabels, spec.fontSize);
   const columnLabelHeight = spec.columnLabels.length ? line : 0;
   return {
@@ -418,7 +451,7 @@ export function buildDiagramMatrix(
           height: spec.cellHeight,
           radius: spec.cornerRadius,
         },
-        style: { ...spec.style, fillColor: diagramMatrixCellFill(spec, row, column) },
+        style: matrixCellStyle(spec, row, column),
         labels: override?.text
           ? {
               inside: {
@@ -438,7 +471,7 @@ export function buildDiagramMatrix(
       });
     }
   }
-  const line = spec.fontSize * 1.6;
+  const line = Math.ceil(spec.fontSize * 1.6);
   const rowLabelWidth = textExtent(spec.rowLabels, spec.fontSize);
   spec.rowLabels.forEach((source, row) => {
     if (source)
@@ -643,6 +676,7 @@ function contextSpec(
       cellHeight: Math.max(0.5, context.height / rows),
       style: diagramShapeStyle(context.palette, context.palette.data, {
         strokeWidth: 1,
+        fillVariable: "cell",
         ...context.style,
       }),
       textColor: context.palette.text,
@@ -727,7 +761,8 @@ export const DATA_PRESETS: readonly DiagramCatalogEntry[] = [
     (context) => {
       const tokens = (context.values.tokens as string).split(/\s+/u).filter(Boolean);
       const columns = context.values.columns as number;
-      const cellWidth = Math.max(0.5, (context.width - 4 * (columns - 1)) / columns);
+      const available = (context.width - 4 * (columns - 1)) / columns;
+      const cellWidth = available >= 2 ? Math.floor(available / 2) * 2 : Math.max(0.5, available);
       const cellHeight = Math.max(0.5, context.height);
       let spec = contextSpec(context, {
         rows: 1,

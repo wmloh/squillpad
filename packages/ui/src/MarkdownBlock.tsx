@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { markdownAppearanceVariables } from "./markdown-appearance";
 import { markdownBlockHeightFromContent } from "./markdown-layout";
 import { Dropdown } from "./Dropdown";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -456,6 +457,7 @@ export function MarkdownBlock({
   const editor = (
     <div
       ref={editorRef}
+      data-markdown-editor-surface
       className={`markdown-editor-popover is-${editorPhase}${editorLayout === undefined ? "" : " is-custom-layout"}`}
       style={
         editorLayout === undefined
@@ -523,15 +525,7 @@ export function MarkdownBlock({
       style={
         {
           "--markdown-box-opacity": boxOpacity,
-          "--markdown-font-size": `${fontSize}px`,
-          ...(colorStyle === undefined
-            ? {}
-            : Object.fromEntries(
-                Object.entries(colorStyle.colors).map(([key, value]) => [
-                  `--markdown-color-${key}`,
-                  value[theme],
-                ]),
-              )),
+          ...markdownAppearanceVariables(fontSize, colorStyle, theme),
         } as CSSProperties
       }
     >

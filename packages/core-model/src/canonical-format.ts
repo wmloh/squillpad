@@ -19,6 +19,7 @@ import {
   SOURCE_TAG_MIN_WIDTH,
   type SourceTagColor,
 } from "./page-tags.js";
+import { pdfBackgroundProblem, type PdfBackground } from "./pdf-background.js";
 import { isHexColor, isIntegerInRange } from "./value-normalization.js";
 import type { DiagramLabel, DiagramMarker, DiagramPathSegment } from "./diagram-model.js";
 import { assertDiagramDocument, DIAGRAM_LIMITS } from "./diagram-validation.js";
@@ -77,6 +78,8 @@ export interface PageManifest {
   readonly canvasSize?: CanvasPageSize;
   /** Omit for a fixed single page. */
   readonly canvasFlow?: CanvasFlow;
+  /** A PDF drawn behind the canvas; requires discrete pages. */
+  readonly pdf?: PdfBackground;
 }
 
 export type CanvasFlow = "scroll" | "pages";
@@ -205,7 +208,7 @@ export interface LabelGeometry {
   readonly width: number;
   readonly height: number;
   readonly rotation?: number;
-  readonly text: Omit<DiagramLabel, "frameScale">;
+  readonly text: Omit<DiagramLabel, "frameScale" | "colorVariable">;
   readonly region?: readonly CanonicalPoint[];
 }
 
@@ -477,6 +480,7 @@ export function validatePageManifest(value: unknown): ValidationResult<PageManif
   exactKeys(value, ["id", "metadata", "schemaVersion", "title"], "$", issues, [
     "canvasSize",
     "canvasFlow",
+    "pdf",
   ]);
   schemaVersion(value.schemaVersion, "$.schemaVersion", issues);
   stableId(value.id, "$.id", issues);
@@ -496,6 +500,10 @@ export function validatePageManifest(value: unknown): ValidationResult<PageManif
       issues.push({ path: "$.canvasFlow", message: "must be scroll or pages" });
     if (!("canvasSize" in value))
       issues.push({ path: "$.canvasFlow", message: "requires a canvas size" });
+  }
+  if ("pdf" in value) {
+    const problem = pdfBackgroundProblem(value.pdf, value.canvasSize, value.canvasFlow);
+    if (problem !== undefined) issues.push({ path: "$.pdf", message: problem });
   }
   return result<PageManifest>(value, issues);
 }

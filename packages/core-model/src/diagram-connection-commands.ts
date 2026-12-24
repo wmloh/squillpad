@@ -25,6 +25,7 @@ import {
   type DiagramPathPosition,
 } from "./diagram-path.js";
 import { defaultDiagramRoute, resolveDiagramConnector } from "./diagram-routing.js";
+import { diagramStrokeChoice, setDiagramFill } from "./diagram-colors.js";
 import { assertDiagramDocument } from "./diagram-validation.js";
 
 export interface DiagramConnection {
@@ -334,12 +335,10 @@ export function applyDiagramConnectionCommand(
       { id: "center", name: "Center", role: "either", location: { kind: "point", point: [0, 0] } },
     ],
     labels: {},
-    style: {
-      ...connector.style,
-      strokeWidth: 0,
-      fillColor: command.radius === 0 ? null : connector.style.strokeColor,
-      dash: [],
-    },
+    style: setDiagramFill(
+      { ...connector.style, strokeWidth: 0, dash: [] },
+      command.radius === 0 ? null : diagramStrokeChoice(connector.style),
+    ),
   };
   const endpoint: DiagramModuleEndpoint = { kind: "port", itemId: junction.id, portId: "center" };
   const expanded = { ...document, items: [...document.items, junction] };

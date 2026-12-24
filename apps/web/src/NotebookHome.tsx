@@ -12,6 +12,7 @@ import {
 
 import type { PageActivityEntry } from "./app-types";
 import { BoundedPageGlyph } from "./BoundedPageDialog";
+import { PdfPageGlyph } from "./PdfPageDialog";
 import { isPageHidden } from "./hierarchy-visibility";
 import { NotebookIconGlyph } from "./notebook-icons";
 import type { PageShortcut } from "./page-shortcuts";
@@ -34,6 +35,7 @@ export interface NotebookHomeProps {
   readonly todo: HomeTodoData | undefined;
   readonly onCreatePage: () => void;
   readonly onCreateBoundedPage: () => void;
+  readonly onCreatePdfPage: () => void;
   /** Opens the template picker to create a page in the selected section. */
   readonly onCreatePageFromTemplate: () => void;
   readonly onCreateSection: () => void;
@@ -62,6 +64,7 @@ export function NotebookHome({
   todo,
   onCreatePage,
   onCreateBoundedPage,
+  onCreatePdfPage,
   onCreatePageFromTemplate,
   onCreateSection,
   onOpenPage,
@@ -110,6 +113,16 @@ export function NotebookHome({
           >
             <BoundedPageGlyph />
             New bounded page
+          </button>
+          <button
+            className="notebook-home__action"
+            type="button"
+            aria-haspopup="dialog"
+            disabled={creationDisabled || selectedSection === undefined}
+            onClick={onCreatePdfPage}
+          >
+            <PdfPageGlyph />
+            From PDF
           </button>
           <button
             className="notebook-home__action"

@@ -65,6 +65,7 @@ import {
   HIGHLIGHTER_WIDTH_STEP,
   INK_WIDTH_MAX,
   INK_WIDTH_MIN,
+  PREDEFINED_COLOR_MATRIX,
   SHAPE_WIDTH_MAX,
   canAddPaletteSlot,
   canRemovePaletteSlot,
@@ -1689,115 +1690,6 @@ function PaletteEditor({
     </div>
   );
 }
-
-// Seven 12-swatch rows; columns of the hue rows share a hue family.
-const PREDEFINED_COLOR_MATRIX = [
-  // Grayscale ramp.
-  [
-    "#000000",
-    "#1f1f1f",
-    "#333333",
-    "#4a4a4a",
-    "#616161",
-    "#7a7a7a",
-    "#949494",
-    "#adadad",
-    "#c7c7c7",
-    "#dedede",
-    "#f0f0f0",
-    "#ffffff",
-  ],
-  // Deep hues: red, orange, amber, yellow, lime, green, teal, cyan, blue, indigo, violet, pink.
-  [
-    "#7f1d1d",
-    "#7c2d12",
-    "#78350f",
-    "#713f12",
-    "#365314",
-    "#14532d",
-    "#134e4a",
-    "#164e63",
-    "#1e3a8a",
-    "#312e81",
-    "#4c1d95",
-    "#831843",
-  ],
-  // Strong hues.
-  [
-    "#dc2626",
-    "#ea580c",
-    "#d97706",
-    "#ca8a04",
-    "#65a30d",
-    "#16a34a",
-    "#0d9488",
-    "#0891b2",
-    "#2563eb",
-    "#4f46e5",
-    "#7c3aed",
-    "#db2777",
-  ],
-  // Bright hues.
-  [
-    "#f87171",
-    "#fb923c",
-    "#fbbf24",
-    "#facc15",
-    "#a3e635",
-    "#4ade80",
-    "#2dd4bf",
-    "#22d3ee",
-    "#60a5fa",
-    "#818cf8",
-    "#a78bfa",
-    "#f472b6",
-  ],
-  // Soft hues.
-  [
-    "#fca5a5",
-    "#fdba74",
-    "#fcd34d",
-    "#fde047",
-    "#bef264",
-    "#86efac",
-    "#5eead4",
-    "#67e8f9",
-    "#93c5fd",
-    "#a5b4fc",
-    "#c4b5fd",
-    "#f9a8d4",
-  ],
-  // Earth and skin tones, dark to light.
-  [
-    "#3b2314",
-    "#5c3a21",
-    "#7b4b2a",
-    "#8b5a2b",
-    "#a0522d",
-    "#b5651d",
-    "#c68642",
-    "#d2a679",
-    "#e0ac69",
-    "#f1c27d",
-    "#ffdbac",
-    "#eac8a8",
-  ],
-  // Muted tones: burgundy, terracotta, ochre, mustard, olive, sage, slate, muted teal, navy, slate blue, plum, dusty rose.
-  [
-    "#800020",
-    "#e2725b",
-    "#cc7722",
-    "#c9a227",
-    "#6b8e23",
-    "#8a9a5b",
-    "#2f4f4f",
-    "#5f8a8b",
-    "#1f2a44",
-    "#4b5d8a",
-    "#6e4a7e",
-    "#b4838a",
-  ],
-] as const;
 
 const MARKDOWN_COLOR_LABELS: Readonly<Record<MarkdownColorKey, string>> = {
   text: "Body text",

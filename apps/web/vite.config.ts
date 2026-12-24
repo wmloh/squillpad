@@ -2,9 +2,11 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vitest/config";
 
+import { pdfjsAssets } from "./vite-pdfjs-assets";
+
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [react(), pdfjsAssets()],
   resolve: {
     alias: {
       "@squillpad/core-model": fileURLToPath(

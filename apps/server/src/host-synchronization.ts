@@ -72,9 +72,6 @@ import {
 } from "./live/canonical-file-watcher.js";
 import { EXTERNAL_CANONICAL_ORIGIN, PagePersistenceScheduler } from "./live/page-persistence.js";
 
-/** Origin of host edits that keep `[[Page]]` links pointing at renamed or moved pages. */
-const PAGE_LINK_REWRITE_ORIGIN = "page-link-rewrite";
-/** Origin of host edits made for a client outside the page, such as ticking a dashboard task. */
 import {
   capturePageRevision,
   clearIdleTimer,
@@ -121,6 +118,8 @@ import {
 export type { CanonicalMaterializationStatus } from "./live/page-room.js";
 export type { ProjectPresenceMember } from "./live/project-presence.js";
 
+/** Origin of host edits that keep `[[Page]]` links pointing at renamed or moved pages. */
+const PAGE_LINK_REWRITE_ORIGIN = "page-link-rewrite";
 const CANONICAL_RESCAN_DELAY_MS = 80;
 const IDLE_ROOM_RELEASE_MS = 30_000;
 const MAX_PENDING_INBOUND_BYTES = 8 * 1024 * 1024;
@@ -192,7 +191,10 @@ export class HostSynchronizationService {
   });
   readonly #watcher: CanonicalFileWatcher;
   readonly #persistence: PagePersistenceScheduler;
-  /** Project-wide or per-path reasons canonical saves are blocked, keyed by path or "project". */
+  /**
+   * Reasons canonical saves are blocked, keyed by path, or by "project" for an unreadable
+   * hierarchy and "rescan" for a failed scan.
+   */
   readonly #canonicalErrors = new Map<string, string>();
   readonly #presence = new ProjectPresenceRoster();
   readonly #watchReady: Promise<void>;
@@ -262,6 +264,7 @@ export class HostSynchronizationService {
         this.#canonicalChanged({ all: true });
         this.#projectChanged(["health", "persistence"]);
       },
+      onWatchRecovered: (directory) => this.#clearCanonicalError(directory),
     });
     this.#persistence = new PagePersistenceScheduler(
       {
@@ -402,8 +405,10 @@ export class HostSynchronizationService {
   async flush(): Promise<void> {
     await this.#watchReady.catch(() => undefined);
     await this.#hierarchyDeletion;
-    const rooms = await Promise.all(this.#rooms.values());
-    await Promise.all(rooms.map((room) => this.#persistence.flush(room)));
+    const rooms = await this.#loadedRooms();
+    // Wait for every room, so callers can release rooms even when one of them fails to save.
+    const saves = await Promise.allSettled(rooms.map((room) => this.#persistence.flush(room)));
+    for (const save of saves) if (save.status === "rejected") throw save.reason;
   }
 
   /** The legacy whole-page HTTP writer cannot overwrite a committed or newly inserted diagram. */
@@ -444,8 +449,7 @@ export class HostSynchronizationService {
       if (enabled === this.#sharingEnabled) return;
       if (!enabled) {
         this.#sharingEnabled = false;
-        for (const roomPromise of this.#rooms.values()) {
-          const room = await roomPromise;
+        for (const room of await this.#loadedRooms()) {
           for (const client of room.clients) {
             if (!room.localClients.has(client)) closeSharingClient(client);
           }
@@ -705,7 +709,7 @@ export class HostSynchronizationService {
     try {
       await this.#canonicalOperations;
       await this.#runtimeCleanup;
-      for (const room of await Promise.all(this.#rooms.values())) {
+      for (const room of await this.#loadedRooms()) {
         for (const client of room.clients) {
           client.close(REPOSITORY_OPERATION_CLOSE_CODE, REPOSITORY_OPERATION_CLOSE_REASON);
         }
@@ -730,7 +734,7 @@ export class HostSynchronizationService {
     this.#watcher.reset();
     this.#options.hierarchy.invalidateCachedHierarchy();
 
-    for (const room of await Promise.all(this.#rooms.values())) {
+    for (const room of await this.#loadedRooms()) {
       this.#persistence.stopTimers(room);
       for (const client of room.clients) client.terminate();
       room.clients.clear();
@@ -783,13 +787,13 @@ export class HostSynchronizationService {
     this.tagRegistry.close();
     await this.#canonicalOperations;
     this.#watcher.close();
-    for (const room of await Promise.all(this.#rooms.values())) {
+    for (const room of await this.#loadedRooms()) {
       for (const client of room.clients) this.#closeClient(client);
     }
     try {
       await this.flush();
     } finally {
-      for (const room of await Promise.all(this.#rooms.values())) disposeRoom(room);
+      for (const room of await this.#loadedRooms()) disposeRoom(room);
       this.#presence.clear();
       this.#webSockets.close();
     }
@@ -896,6 +900,7 @@ export class HostSynchronizationService {
     return result;
   }
 
+  /** Waits for rooms that are still loading and leaves out any that fail to load. */
   async #loadedRooms(): Promise<HostPageRoom[]> {
     const rooms = await Promise.all(
       [...this.#rooms.values()].map((room) => room.catch(() => undefined)),
@@ -1184,7 +1189,7 @@ export class HostSynchronizationService {
         const size = room.canvasSize;
         const before =
           size !== undefined && decoding.peekVarUint(decoder) !== syncProtocol.messageYjsSyncStep1
-            ? materializePageDocument(room.document)
+            ? capturePageRevision(room).content
             : undefined;
         const syncType = decoding.peekVarUint(decoder);
         if (syncType === syncProtocol.messageYjsSyncStep1) {
@@ -1210,7 +1215,7 @@ export class HostSynchronizationService {
           }
         } else throw new Error("Unknown synchronization message");
         if (before !== undefined && size !== undefined) {
-          const merged = materializePageDocument(room.document);
+          const merged = capturePageRevision(room).content;
           const fitted = reconcileBoundedPage(before, merged, size, room.canvasFlow);
           if (merged !== fitted)
             reconcilePageContentById(room.document, merged, fitted, "page-boundary");
@@ -1450,6 +1455,7 @@ export class HostSynchronizationService {
       const scan = await this.#watcher.scan(eventPaths);
       await this.#reconcileCanonicalChanges(scan.changed, scan.massChange);
       this.#watcher.accept(scan.current);
+      this.#clearCanonicalError("rescan");
       const health = healthChangeFromPaths(scan.changed, eventPaths, this.#options.projectRoot);
       if (health !== undefined) this.#canonicalChanged(health);
       if (scan.changed.length === 0 && health !== undefined) {
@@ -1472,7 +1478,7 @@ export class HostSynchronizationService {
         );
       }
     } catch (error) {
-      this.#canonicalErrors.set("project", errorMessage(error));
+      this.#canonicalErrors.set("rescan", errorMessage(error));
       this.#options.hierarchy.invalidateCachedHierarchy();
       this.#canonicalChanged({ all: true });
       this.#projectChanged(["hierarchy", "health", "persistence"]);
@@ -1584,11 +1590,12 @@ export class HostSynchronizationService {
     }
   }
 
+  /** The page's room once loaded; undefined when it has none or its room fails to load. */
   async #roomForPage(pageId: string): Promise<HostPageRoom | undefined> {
     for (const [roomId, roomPromise] of this.#rooms) {
       const identity = parsePageRoomId(roomId);
       if (identity?.pageId !== pageId) continue;
-      return roomPromise;
+      return roomPromise.catch(() => undefined);
     }
     return undefined;
   }
@@ -1603,6 +1610,11 @@ export class HostSynchronizationService {
       room.materializationError = message;
       this.#publishRoomStatus(room);
     });
+  }
+
+  /** Clears one save blocker; dirty rooms are rescheduled when the running rescan finishes. */
+  #clearCanonicalError(key: string): void {
+    if (this.#canonicalErrors.delete(key)) this.#projectChanged(["health", "persistence"]);
   }
 
   #clearPageErrors(pageId: string): void {

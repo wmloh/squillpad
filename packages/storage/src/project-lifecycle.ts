@@ -178,6 +178,11 @@ export class ProjectSession implements ProjectStorage {
     return this.#storage.loadImageAsset(sectionId, pageId, asset);
   }
 
+  loadPdfAsset(sectionId: string, pageId: string, asset: string): Promise<Uint8Array> {
+    this.#assertOpen();
+    return this.#storage.loadPdfAsset(sectionId, pageId, asset);
+  }
+
   saveNotebook(notebook: NotebookManifest): Promise<void> {
     return this.#trackWrite(() => this.#storage.saveNotebook(notebook));
   }
@@ -219,6 +224,10 @@ export class ProjectSession implements ProjectStorage {
 
   saveImageAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
     return this.#trackWrite(() => this.#storage.saveImageAsset(sectionId, pageId, bytes));
+  }
+
+  savePdfAsset(sectionId: string, pageId: string, bytes: Uint8Array): Promise<string> {
+    return this.#trackWrite(() => this.#storage.savePdfAsset(sectionId, pageId, bytes));
   }
 
   listDiagramModuleIds(): Promise<readonly string[]> {

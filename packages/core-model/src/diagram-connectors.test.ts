@@ -251,7 +251,8 @@ describe("diagram routes", () => {
       z: 0,
       createId: () => `part-${++id}`,
     });
-    expect(reconstructNativeDiagram(JSON.parse(JSON.stringify(records))).document).toEqual(split);
+    const saved = JSON.parse(JSON.stringify(records)) as typeof records;
+    expect(reconstructNativeDiagram(saved).document).toEqual(split);
   });
 
   it("keeps manual bends and curve handles through reconnection, movement, JSON and local/world resolution", () => {

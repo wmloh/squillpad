@@ -3,6 +3,7 @@ import {
   DIAGRAM_IDENTITY,
   defaultDiagramRoute,
   diagramDistance,
+  DIAGRAM_AUTHORING_SCALE,
   diagramPresetConnection,
   diagramPolylineRoute,
   diagramRouteHandles,
@@ -31,7 +32,7 @@ import {
   snapConnectionTarget,
   type Target,
 } from "./diagram-connections";
-import type { Commit } from "./diagram-layout";
+import { wholePoint, type Commit } from "./diagram-layout";
 import type { diagramDrawing } from "./DiagramDrawing";
 
 export function Trace({
@@ -100,7 +101,8 @@ export function useConnections(
   disabled: boolean,
   preferred: DiagramCatalogEntry,
   commit: Commit,
-  finish: (id: string) => void,
+  /** `created` is the library connector a new connection was drawn with. */
+  finish: (id: string, created?: DiagramCatalogEntry) => void,
 ) {
   const [preset, setPreset] = useState<DiagramCatalogEntry>();
   const [gesture, setGesture] = useState<Gesture>();
@@ -148,6 +150,7 @@ export function useConnections(
   function template() {
     const free = { kind: "free" as const, point: [0, 0] as CanonicalPoint };
     const options = diagramPresetConnection(preset ?? preferred, {
+      scale: DIAGRAM_AUTHORING_SCALE,
       id: "preview",
       parentId: scope,
       start: free,
@@ -174,6 +177,7 @@ export function useConnections(
     return options.routeKind === "polyline" ? { ...suggested, kind: "polyline" } : suggested;
   }
   function locate(p: CanonicalPoint, alt: boolean, handle = gesture?.handle): Target {
+    p = wholePoint(p);
     if (handle && edge && handle !== "start" && handle !== "end") {
       if (linearRoute && angleSnap && !alt) {
         const insert = handle.startsWith("insert:");
@@ -303,6 +307,7 @@ export function useConnections(
       commands.push({
         kind: "connect",
         ...diagramPresetConnection(preset ?? preferred, {
+          scale: DIAGRAM_AUTHORING_SCALE,
           id,
           parentId: scope,
           start: attach(source, commands),
@@ -328,7 +333,7 @@ export function useConnections(
       const route = movedRoute(to);
       if (route) commands.push({ kind: "route", id: edge.id, route });
     }
-    if (id && commands.length && commit(commands)) finish(id);
+    if (id && commands.length && commit(commands)) finish(id, source && (preset ?? preferred));
     cancelGesture();
   }
 

@@ -12,6 +12,7 @@ import {
   createDiagramMatrixSpec,
   createDiagramTensor,
   createDiagramMatrix,
+  DIAGRAM_AUTHORING_SCALE,
   DIAGRAM_CATALOG,
   DIAGRAM_CATALOG_CATEGORIES,
   diagramCatalogByCategory,
@@ -116,6 +117,34 @@ describe("diagram catalog", () => {
         expect(height, partKey).toBeGreaterThanOrEqual(native.geometry.text.minimumFontSize * 1.25);
       }
     }
+  });
+
+  it("authors clean, proportionally larger content without scaling transforms", () => {
+    const half = (value: number) => expect(value * 2).toBeCloseTo(Math.round(value * 2), 6);
+    for (const preset of DIAGRAM_CATALOG) {
+      const { items } = instantiateDiagramPreset(preset, { scale: DIAGRAM_AUTHORING_SCALE });
+      for (const item of items) {
+        expect(item.transform.slice(0, 4).map(Math.abs).sort()).toEqual([0, 0, 1, 1]);
+        if (item.kind !== "group") half(item.style.strokeWidth);
+        if (item.kind === "connector") continue;
+        for (const label of Object.values(item.labels)) {
+          half(label.fontSize);
+          half(label.minimumFontSize);
+          half(label.padding);
+        }
+        if (item.kind === "node" && item.geometry.kind === "rectangle") {
+          half(item.geometry.width);
+          half(item.geometry.height);
+        }
+      }
+    }
+    const { items } = instantiateDiagramPreset(entry("rectangle"), {
+      scale: DIAGRAM_AUTHORING_SCALE,
+    });
+    expect(items[0]).toMatchObject({
+      geometry: { width: 180, height: 90 },
+      style: { strokeWidth: 2 },
+    });
   });
 
   it("applies placement, identity, size, label, style and palette options", () => {

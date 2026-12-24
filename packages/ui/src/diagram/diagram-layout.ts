@@ -1,4 +1,5 @@
 import {
+  DIAGRAM_AUTHORING_SCALE,
   composeDiagramTransforms,
   diagramTranslation,
   diagramPointBounds,
@@ -10,6 +11,7 @@ import {
   type DiagramCommand,
 } from "@squillpad/core-model";
 
+export type PreviewEdit = (edit?: DiagramCommand | DiagramCommand[]) => void;
 export type Commit = (edit: DiagramCommand | DiagramCommand[]) => boolean;
 export type BoundsMap = ReadonlyMap<string, DiagramBounds>;
 export const width = (b: DiagramBounds) => b.right - b.left;
@@ -120,6 +122,15 @@ export function arrange(
   };
 }
 
+/** Most default module dimensions are multiples of half a cell. */
+export const DIAGRAM_GRID_SIZE = 20 * DIAGRAM_AUTHORING_SCALE;
+
+/** Pointer input lands on whole units, so freely placed items keep readable, alignable values. */
+export const wholePoint = ([x, y]: CanonicalPoint): CanonicalPoint => [
+  Math.round(x),
+  Math.round(y),
+];
+
 export interface SnapOptions {
   grid: boolean;
   align: boolean;
@@ -129,6 +140,7 @@ export interface Guide {
   x?: number;
   y?: number;
 }
+/** Snap to ports, guides or the grid; otherwise place the leading edge on a whole unit. */
 export function snap(
   point: CanonicalPoint,
   options: SnapOptions,
@@ -163,8 +175,10 @@ export function snap(
     const delta = point[axis];
     let best = tolerance,
       adjustment = options.grid
-        ? Math.round((values[0]! + delta) / 20) * 20 - values[0]! - delta
-        : 0;
+        ? Math.round((values[0]! + delta) / DIAGRAM_GRID_SIZE) * DIAGRAM_GRID_SIZE -
+          values[0]! -
+          delta
+        : Math.round(values[0]! + delta) - values[0]! - delta;
     if (options.align)
       for (const target of targets)
         for (const v of axes(target, axis))

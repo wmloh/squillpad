@@ -248,6 +248,7 @@ export class ProfileSettingsStore {
 
   /** Waits for all atomic profile writes already queued by this host. */
   async flush(): Promise<void> {
+    await this.#mutationQueue;
     await this.#writeQueue;
   }
 

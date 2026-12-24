@@ -137,8 +137,9 @@ function deleteByIndex(
   };
 }
 
-function imageAssets(page: PageData): ReadonlySet<string> {
+function pageAssets(page: PageData): ReadonlySet<string> {
   const assets = new Set<string>();
+  if (page.manifest.pdf !== undefined) assets.add(page.manifest.pdf.asset);
   for (const element of page.canvas) if (element.kind === "image") assets.add(element.asset);
   return assets;
 }
@@ -174,10 +175,10 @@ export class PageContentCache {
     );
   }
 
-  /** Stores a page copy and drops stored images it no longer references. */
+  /** Stores a page copy and drops stored files it no longer references. */
   writePage(pageId: string, page: PageData): Promise<void> {
     const pageKey = this.#pageKey(pageId);
-    const referenced = imageAssets(page);
+    const referenced = pageAssets(page);
     return withStores(
       "readwrite",
       (pages, assets) => {

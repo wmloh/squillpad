@@ -7,6 +7,7 @@ import type { RepositoryLineChanges } from "@squillpad/core-model";
 
 const GIT_OUTPUT_LIMIT = 128 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 120_000;
+const UNTRACKED_DIFF_CONCURRENCY = 8;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 
 export interface GitResult {
@@ -318,29 +319,22 @@ export class GitRepository {
       changes.set(path, { insertions: safeCount(insertions), deletions: safeCount(deletions) });
     }
     if (to !== undefined) return changes;
-    const untracked = await this.run([
-      "ls-files",
-      "--others",
-      "--exclude-standard",
-      "-z",
-      "--",
-      ".",
-    ]);
-    await Promise.all(
-      splitNull(untracked.stdout).map(async (path) => {
-        const added = await this.run(
-          ["diff", "--no-index", "--numstat", "--", "/dev/null", path],
-          [0, 1],
-        );
-        changes.set(path, { insertions: parseNumstat(added.stdout).insertions, deletions: 0 });
-      }),
-    );
+    for (const [path, insertions] of await this.#untrackedInsertions()) {
+      changes.set(path, { insertions, deletions: 0 });
+    }
     return changes;
   }
 
   /** Counts line changes from a commit to the working tree, including untracked files. */
   async workingTreeLineChanges(base: string): Promise<RepositoryLineChanges> {
     const changes = parseNumstat((await this.run(["diff", "--numstat", base, "--", "."])).stdout);
+    let insertions = changes.insertions;
+    for (const count of (await this.#untrackedInsertions()).values()) insertions += count;
+    return { insertions, deletions: changes.deletions };
+  }
+
+  /** Counts the lines of each untracked file, running a bounded number of Git processes. */
+  async #untrackedInsertions(): Promise<ReadonlyMap<string, number>> {
     const untracked = await this.run([
       "ls-files",
       "--others",
@@ -349,19 +343,19 @@ export class GitRepository {
       "--",
       ".",
     ]);
-    const additions = await Promise.all(
-      splitNull(untracked.stdout).map(async (path) => {
-        const result = await this.run(
+    const insertions = new Map<string, number>();
+    const paths = splitNull(untracked.stdout).values();
+    const countNext = async () => {
+      for (const path of paths) {
+        const added = await this.run(
           ["diff", "--no-index", "--numstat", "--", "/dev/null", path],
           [0, 1],
         );
-        return parseNumstat(result.stdout).insertions;
-      }),
-    );
-    return {
-      insertions: changes.insertions + additions.reduce((total, value) => total + value, 0),
-      deletions: changes.deletions,
+        insertions.set(path, parseNumstat(added.stdout).insertions);
+      }
     };
+    await Promise.all(Array.from({ length: UNTRACKED_DIFF_CONCURRENCY }, countNext));
+    return insertions;
   }
 
   async unresolvedConflicts(): Promise<string> {
@@ -562,6 +556,8 @@ function runGitInput(
       (error, stdout, stderr) =>
         settleGit(args, allowedCodes, error, stdout, stderr, resolve, reject),
     );
+    // Git can exit before reading its input; its exit status reports the failure.
+    child.stdin?.on("error", () => undefined);
     child.stdin?.end(input);
   });
 }

@@ -42,7 +42,9 @@ export async function openBrowser(url, options = {}) {
       const child = (options.spawn ?? spawn)(command, args, {
         ...(env && { env }),
         stdio: "ignore",
-        detached: true,
+        // On Windows, detaching gives PowerShell no console, and it then exits
+        // successfully without running the script.
+        detached: (options.platform ?? process.platform) !== "win32",
         windowsHide: true,
       });
       child.once("error", reject);

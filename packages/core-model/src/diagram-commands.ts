@@ -8,7 +8,6 @@ import {
   type DiagramEndpoint,
   type DiagramGroup,
   type DiagramItem,
-  type DiagramLabel,
   type DiagramModule,
   type DiagramTransform,
 } from "./diagram-model.js";
@@ -16,10 +15,18 @@ import {
   applyDiagramConnectionCommand,
   type DiagramConnectionCommand,
 } from "./diagram-connection-commands.js";
+import {
+  applyDiagramColorCommand,
+  releaseDiagramGroupColors,
+  resolveDiagramColors,
+  type DiagramColorCommand,
+} from "./diagram-colors.js";
+import { scaleDiagramLabel, scaleDiagramStyle } from "./diagram-scale.js";
 import { assertDiagramDocument } from "./diagram-validation.js";
 
 export type DiagramCommand =
   | DiagramConnectionCommand
+  | DiagramColorCommand
   | { readonly kind: "insert"; readonly items: readonly DiagramItem[] }
   | { readonly kind: "replace"; readonly items: readonly DiagramItem[] }
   | { readonly kind: "delete"; readonly ids: readonly string[] }
@@ -93,16 +100,6 @@ export function expandDiagramSelection(
   });
 }
 
-function scaleLabel(label: DiagramLabel, scale: number): DiagramLabel {
-  return {
-    ...label,
-    fontSize: label.fontSize * scale,
-    minimumFontSize: label.minimumFontSize * scale,
-    padding: label.padding * scale,
-    frameScale: (label.frameScale ?? 1) * scale,
-  };
-}
-
 /** Uniformly scale the diagram's geometry, typography, stroke widths and dash lengths. */
 export function scaleDiagramDocument(document: DiagramDocument, scale: number): DiagramDocument {
   if (scale === 1) return document;
@@ -117,11 +114,7 @@ export function scaleDiagramDocument(document: DiagramDocument, scale: number): 
         ? item
         : {
             ...item,
-            style: {
-              ...item.style,
-              strokeWidth: item.style.strokeWidth * scale,
-              dash: item.style.dash.map((length) => length * scale),
-            },
+            style: scaleDiagramStyle(item.style, scale),
           },
   );
   const result = { ...document, items };
@@ -132,13 +125,13 @@ export function scaleDiagramDocument(document: DiagramDocument, scale: number): 
 function scaleItemLabels(item: DiagramItem, scale: number): DiagramItem {
   if (item.kind === "connector") {
     return item.label
-      ? { ...item, label: { ...item.label, text: scaleLabel(item.label.text, scale) } }
+      ? { ...item, label: { ...item.label, text: scaleDiagramLabel(item.label.text, scale) } }
       : item;
   }
   return {
     ...item,
     labels: Object.fromEntries(
-      Object.entries(item.labels).map(([slot, label]) => [slot, scaleLabel(label, scale)]),
+      Object.entries(item.labels).map(([slot, label]) => [slot, scaleDiagramLabel(label, scale)]),
     ),
   };
 }
@@ -340,6 +333,7 @@ export function applyDiagramCommand(
   command: DiagramCommand,
 ): DiagramDocument {
   assertDiagramDocument(document);
+  let base = document;
   let items: readonly DiagramItem[];
   switch (command.kind) {
     case "connect":
@@ -348,6 +342,12 @@ export function applyDiagramCommand(
     case "insert-on-connector":
     case "junction":
       items = applyDiagramConnectionCommand(document, command);
+      break;
+    case "set-color":
+    case "rename-color":
+    case "remove-color":
+      base = applyDiagramColorCommand(document, command);
+      items = base.items;
       break;
     case "insert":
       items = [...document.items, ...command.items];
@@ -371,7 +371,7 @@ export function applyDiagramCommand(
       items = groupSelection(document, command.ids, command.group);
       break;
     case "ungroup":
-      items = ungroup(document, command.id);
+      items = ungroup(releaseDiagramGroupColors(document, command.id), command.id);
       break;
     case "duplicate":
       items = duplicate(document, command.ids, command.newId, command.delta ?? DIAGRAM_IDENTITY);
@@ -392,7 +392,7 @@ export function applyDiagramCommand(
       break;
     }
   }
-  const result = { ...document, items };
+  const result = resolveDiagramColors({ ...base, items });
   assertDiagramDocument(result);
   return result;
 }

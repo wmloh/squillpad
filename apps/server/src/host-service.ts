@@ -231,9 +231,13 @@ export async function startHostService(options: HostServiceOptions = {}): Promis
           await todoPass;
           await repositorySynchronization?.settled();
           await synchronization?.close({ notifyClients });
-          await profileSettings?.flush();
         } catch (error) {
           failure = error;
+        }
+        try {
+          await profileSettings?.flush();
+        } catch (error) {
+          failure ??= error;
         }
         try {
           if (server !== undefined) await closeServer(server);

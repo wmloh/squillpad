@@ -5,6 +5,7 @@ export * from "./card-templates.js";
 export * from "./canvas-elements.js";
 export * from "./canvas-stamps.js";
 export * from "./bounded-canvas.js";
+export * from "./pdf-background.js";
 export * from "./shape-geometry.js";
 export * from "./path-geometry.js";
 export * from "./label-geometry.js";
@@ -49,6 +50,7 @@ export * from "./canvas-measurement.js";
 
 export * from "./todo.js";
 export * from "./diagram-model.js";
+export * from "./diagram-colors.js";
 export * from "./diagram-validation.js";
 export * from "./diagram-commands.js";
 export * from "./diagram-anchors.js";
@@ -63,6 +65,7 @@ export type {
 export * from "./diagram-history.js";
 export * from "./diagram-projection.js";
 export * from "./diagram-preset-builder.js";
+export { DIAGRAM_AUTHORING_SCALE, authoredDiagramStyle } from "./diagram-scale.js";
 export * from "./diagram-catalog.js";
 export {
   diagramEdgePorts,
@@ -79,6 +82,7 @@ export {
   createDiagramMatrixSpec,
   createDiagramTensor,
   diagramMaskActive,
+  DIAGRAM_MASK_VARIABLES,
   diagramMatrixCellFill,
   resizeDiagramMatrix,
   updateDiagramMatrixCells,
@@ -92,6 +96,8 @@ export type {
   DiagramMatrixSpec,
   DiagramTensorSpec,
 } from "./diagram-matrices.js";
+
+export { minimalTextChange, type TextChange } from "./text-change.js";
 
 export * from "./diagram-modules.js";
 export * from "./diagram-native.js";

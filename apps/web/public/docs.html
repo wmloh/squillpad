@@ -1293,6 +1293,16 @@
             archived pages stay and are marked as archived.
           </li>
           <li>
+            <strong>To-Do due dates and reminders:</strong> choose <em>Due date</em> while adding a
+            personal task, or right-click a task and choose <em>Set due date</em>. At that time a
+            reminder appears above whatever is open in the notebook. Mark the task as complete, see
+            it, change its date and time, or snooze it for 5, 15, or 30 minutes, 1 or 3 hours, or
+            until tomorrow. Minutes and hours count from when you choose them, so you can snooze again;
+            tomorrow keeps the reminder's time of day.
+            Closing the reminder keeps the due date on the task. Reminders need the notebook open in
+            a browser; one that came due while it was closed appears when you next open it.
+          </li>
+          <li>
             <strong>Write Markdown:</strong> choose <strong>Text</strong>, click the canvas, and
             type. Double-click or tap a Markdown box to edit its source. The editor supports
             GitHub-flavored Markdown, links, tables, checklists, mathematics, and highlighted code.
@@ -1420,7 +1430,8 @@
           </li>
           <li>
             <strong>Use images:</strong> paste supported PNG, JPEG, GIF, or WebP images onto the
-            canvas. Images are stored with the page and travel with the project folder.
+            canvas. Drag a corner to scale an image proportionately, or an edge to stretch it in one
+            direction. Images are stored with the page and travel with the project folder.
           </li>
           <li>
             <strong>Select and move:</strong> tap an object to select it or drag across blank canvas
@@ -1458,7 +1469,19 @@
             <strong>Markdown text box</strong>, <strong>Table</strong>, <strong>Board</strong>, or
             <strong>Template…</strong> to place it with its top-left corner where you clicked. A
             table placed this way uses the current table settings. Use the arrow keys to move
-            through the menu and <kbd>Escape</kbd> to close it.
+            through the menu and <kbd>Escape</kbd> to close it. Right-clicking an object instead
+            selects it and shows only the commands that work on it, such as
+            <strong>Create temporary stamp</strong> for a drawing. Objects without commands of their
+            own, such as images and boards, show no menu.
+          </li>
+          <li>
+            <strong>Read as a document:</strong> right-click a Markdown text box and choose
+            <strong>Document view</strong> to open it in a large window. A box in a text box group
+            opens the whole group in order. Turn <strong>Read</strong> and
+            <strong>Edit</strong> on or off; with both on, the source is on the left and the
+            rendered text updates on the right as you type. There,
+            <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+click text in either pane to highlight the matching
+            passage in the other. Edits save to the text boxes as usual.
           </li>
           <li>
             <strong>Draw a table:</strong> open <strong>More tools</strong>, choose
@@ -1696,7 +1719,7 @@
           </li>
           <li>
             <strong>Edit a source tag:</strong> double-click it with <strong>Select</strong>, or
-            select it, right-click the canvas and choose <strong>Edit source tag…</strong>.
+            right-click it and choose <strong>Edit source tag…</strong>.
             Header and color changes can be undone like other canvas edits.
           </li>
         </ul>
@@ -1832,6 +1855,16 @@
             Turning snapping on or off never moves what is already placed.
           </li>
           <li>
+            <strong>Recolor with variables:</strong> modules come with named colors, such as
+            <code>#triu</code> and <code>#tril</code> for the two sides of an attention mask or
+            <code>#attention</code> in a transformer layer. Select the module and change a name under
+            <strong>Colors</strong> to recolor everything that uses it. Add shared names under
+            <strong>Diagram colors</strong> in the toolbar, then pick one in any color popup,
+            including for a module's own color, so that both change together. Picking a fixed color unlinks only that
+            item. Removing a name keeps the current colors. In a matrix, <strong>Apply mask</strong>
+            assigns the two colors of the chosen pattern, and added rows and columns continue it.
+          </li>
+          <li>
             <strong>Preview in light or dark:</strong> toggle <strong>Dark view</strong> in the
             diagram toolbar. The drawing and module previews adapt their colors automatically, as
             the diagram does on the page, while the original colors remain available in the
@@ -1871,8 +1904,8 @@
           </li>
           <li>
             <strong>Reuse a module:</strong> select a composition and choose
-            <strong>Save selection as module</strong>. Saved modules appear in the library for
-            everyone using the notebook. Each placed copy is independent, so changing or deleting the
+            <strong>Save selection as module</strong>, the box icon at the top of the module
+            library. Saved modules appear in the library for everyone using the notebook. Each placed copy is independent, so changing or deleting the
             saved module does not change diagrams that already use it.
           </li>
           <li>
@@ -1898,9 +1931,9 @@
           <li>
             <strong>Editing with others:</strong> while you edit a diagram, it is reserved for you.
             Others can still view and copy it but cannot change it until you apply or close the
-            editor. If a tab closes or reloads with the editor open, its reservation ends by itself
-            within about 30 seconds; your draft is kept, and <em>Diagram reserved for editing</em>
-            appears when you can apply. If someone changed the diagram meanwhile, choose
+            editor. Closing or reloading the tab also ends the reservation. If the browser crashes
+            or loses its connection, the reservation ends by itself within about 30 seconds. Your
+            draft is kept either way. If someone changed the diagram meanwhile, choose
             <strong>Save as new draft</strong> to keep your version.
           </li>
           <li>
@@ -1994,6 +2027,18 @@
           <li><strong>Export SVG:</strong> save the selected region as editable vector artwork.</li>
           <li><strong>Export PNG:</strong> save the selected region as a shareable image.</li>
         </ul>
+        <h3>Annotate a PDF</h3>
+        <p>
+          Choose <strong>From PDF</strong> on Home to make a new page with a PDF of up to 50 MiB as
+          its background. Pick the PDF pages to include, such as <code>1-3, 5-9</code>, and how much
+          blank margin to add on both sides. The margin cannot be changed later. Use
+          <strong>PDF colors</strong> in the page heading to invert the paper for everyone, and hold
+          the plus button between sheets to insert a blank one. Hold the duplicate button in a
+          sheet's top-right corner to add a copy of its PDF page below it, without your annotations.
+          Hold the minus button beside it to delete the sheet with its annotations, or choose a new
+          position from its page number to move both. Undo restores a deleted sheet. Exports contain
+          your annotations without the PDF.
+        </p>
       </section>
 
       <section class="card" aria-labelledby="saves-and-health">

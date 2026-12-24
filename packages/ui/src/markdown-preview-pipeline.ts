@@ -120,12 +120,14 @@ function remarkMarkdownEditPositions() {
 }
 
 function addMarkdownEditPositions(node: MarkdownAstNode): void {
+  const startOffset = node.position?.start?.offset;
   const endOffset = node.position?.end?.offset;
   if (MARKDOWN_CARET_TARGET_TYPES.has(node.type) && endOffset !== undefined) {
     node.data = {
       ...node.data,
       hProperties: {
         ...node.data?.hProperties,
+        ...(startOffset === undefined ? {} : { "data-markdown-source-start": String(startOffset) }),
         "data-markdown-source-end": String(endOffset),
       },
     };
@@ -133,7 +135,7 @@ function addMarkdownEditPositions(node: MarkdownAstNode): void {
   node.children?.forEach(addMarkdownEditPositions);
 }
 
-/** KaTeX replaces math nodes, so retain their source ends on a surrounding element. */
+/** KaTeX replaces math nodes, so retain their source range on a surrounding element. */
 function rehypeWrapMarkdownMath() {
   return (tree: MarkdownAstNode): void => {
     wrapMarkdownMath(tree);
@@ -149,12 +151,16 @@ function wrapMarkdownMath(node: MarkdownAstNode): void {
     const endOffset =
       child.properties?.["data-markdown-source-end"] ??
       mathCode?.properties?.["data-markdown-source-end"];
+    const startOffset =
+      child.properties?.["data-markdown-source-start"] ??
+      mathCode?.properties?.["data-markdown-source-start"];
     if (mathCode !== undefined && endOffset !== undefined) {
       return {
         type: "element",
         tagName: child.tagName === "pre" ? "div" : "span",
         properties: {
           className: ["markdown-math-source-position"],
+          ...(startOffset === undefined ? {} : { "data-markdown-source-start": startOffset }),
           "data-markdown-source-end": endOffset,
         },
         children: [child],

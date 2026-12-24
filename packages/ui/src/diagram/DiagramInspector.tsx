@@ -1,6 +1,13 @@
 import { useState } from "react";
 import {
+  availableDiagramColors,
+  DIAGRAM_AUTHORING_SCALE,
   diagramLabel,
+  diagramStrokeChoice,
+  setDiagramFill,
+  setDiagramLabelColor,
+  setDiagramStroke,
+  type DiagramColorOption,
   DIAGRAM_LIGHT_PALETTE,
   diagramTranslation,
   expandDiagramSelection,
@@ -32,12 +39,42 @@ import {
   union,
   type BoundsMap,
   type Commit,
+  type PreviewEdit,
 } from "./diagram-layout";
-import { Choice, ColorField, NumberField, TextField } from "./DiagramFields";
+import {
+  Choice,
+  ColorField,
+  IconButton,
+  InspectorSection,
+  NumberField,
+  TextField,
+} from "./DiagramFields";
+import { ColorVariables } from "./DiagramColors";
 import { routeSuggestion, tidyConnector } from "./diagram-connections";
 import { MatrixFields } from "./MatrixFields";
 
-function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModule) => void }) {
+const NEW_LABEL_SIZE = 16 * DIAGRAM_AUTHORING_SCALE;
+
+/** A new color replaces the previous variable instead of inheriting it. */
+function mergeLabel(label: DiagramLabel, change: Partial<DiagramLabel>): DiagramLabel {
+  if (change.color === undefined) return { ...label, ...change };
+  const { colorVariable: _previous, ...rest } = label;
+  return { ...rest, ...change };
+}
+
+function Labels({
+  item,
+  save,
+  preview,
+  colors,
+  disabled,
+}: {
+  item: DiagramModule;
+  colors: readonly DiagramColorOption[];
+  save: (item: DiagramModule) => void;
+  preview: (item?: DiagramModule) => void;
+  disabled: boolean;
+}) {
   const [slot, setSlot] = useState<DiagramLabelSlot>(
     item.labels.inside
       ? "inside"
@@ -47,23 +84,35 @@ function Labels({ item, save }: { item: DiagramModule; save: (item: DiagramModul
           ? "below"
           : "inside",
   );
-  const label = item.labels[slot] ?? diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16);
-  function patch(change: Partial<DiagramLabel>) {
-    const labels = { ...item.labels, [slot]: { ...label, ...change } };
+  const label = item.labels[slot] ?? diagramLabel("", DIAGRAM_LIGHT_PALETTE, NEW_LABEL_SIZE);
+  function patched(change: Partial<DiagramLabel>) {
+    const labels = { ...item.labels, [slot]: mergeLabel(label, change) };
     if (change.source === "") delete labels[slot];
-    save({ ...item, labels });
+    return { ...item, labels };
   }
   return (
-    <>
-      <h4>Labels</h4>
-      <Choice name="Position" choices={["inside", "above", "below"]} value={slot} set={setSlot} />
+    <InspectorSection
+      title="Labels"
+      hint="Text and math shown in, above or below the selected object"
+    >
+      <Choice
+        name="Position"
+        hint="Which label to edit: inside, above or below the object. Each can hold its own text"
+        choices={["inside", "above", "below"]}
+        value={slot}
+        set={setSlot}
+      />
       <LabelFields
         label={label}
         present={!!item.labels[slot]}
-        patch={patch}
+        key={slot}
+        patch={(change) => save(patched(change))}
+        preview={(source) => preview(source === undefined ? undefined : patched({ source }))}
+        colors={colors}
+        disabled={disabled}
         rotate={slot === "inside"}
       />
-    </>
+    </InspectorSection>
   );
 }
 
@@ -71,22 +120,35 @@ function LabelFields({
   label,
   present,
   patch,
+  preview,
+  colors,
+  disabled,
   rotate = false,
 }: {
+  colors: readonly DiagramColorOption[];
   label: DiagramLabel;
   present: boolean;
   patch: (change: Partial<DiagramLabel>) => void;
+  preview: (source?: string) => void;
+  disabled: boolean;
   rotate?: boolean;
 }) {
   return (
     <>
-      {" "}
-      <TextField name="Label text" multi value={label.source} set={(source) => patch({ source })} />
+      <TextField
+        name="Label text"
+        hint="Text to show. Put math between $ signs. Ctrl/Cmd+Enter applies it"
+        multi
+        value={label.source}
+        set={(source) => patch({ source })}
+        preview={preview}
+      />
       {present && (
         <>
           <div className="diagram-fields">
             <NumberField
               name="Font size"
+              hint="Text size, in diagram units"
               min={0.1}
               value={label.fontSize}
               set={(fontSize) =>
@@ -95,34 +157,54 @@ function LabelFields({
             />
             <NumberField
               name="Minimum"
+              hint="Smallest text size Auto fit may shrink to"
               min={0.1}
               max={label.fontSize}
               value={label.minimumFontSize}
               set={(minimumFontSize) => patch({ minimumFontSize })}
             />
-            <ColorField name="Text color" value={label.color} set={(color) => patch({ color })} />
             <NumberField
               name="Padding"
+              hint="Space kept clear between the text and the edges of its area"
               min={0}
               value={label.padding}
               set={(padding) => patch({ padding })}
             />
+            <ColorField
+              name="Text color"
+              hint="Color of this label. Follow a named color to change them together"
+              disabled={disabled}
+              value={label.color}
+              variable={label.colorVariable}
+              options={colors}
+              set={(choice) => choice && patch(setDiagramLabelColor(label, choice))}
+            />
+            <Choice
+              name="Alignment"
+              hint="Horizontal alignment of the text"
+              choices={["left", "center", "right"]}
+              value={label.alignment}
+              set={(alignment) => patch({ alignment })}
+            />
           </div>
-          <Choice
-            name="Alignment"
-            choices={["left", "center", "right"]}
-            value={label.alignment}
-            set={(alignment) => patch({ alignment })}
-          />
           <div className="diagram-actions">
-            <button aria-pressed={label.wrap} onClick={() => patch({ wrap: !label.wrap })}>
+            <button
+              title="Break long text onto several lines"
+              aria-pressed={label.wrap}
+              onClick={() => patch({ wrap: !label.wrap })}
+            >
               Wrap
             </button>
-            <button aria-pressed={label.fit} onClick={() => patch({ fit: !label.fit })}>
+            <button
+              title="Shrink text that does not fit, down to the minimum size"
+              aria-pressed={label.fit}
+              onClick={() => patch({ fit: !label.fit })}
+            >
               Auto fit
             </button>
             {rotate && (
               <button
+                title="Turn the label with the object instead of keeping it upright"
                 aria-pressed={label.rotateWithItem}
                 onClick={() => patch({ rotateWithItem: !label.rotateWithItem })}
               >
@@ -178,15 +260,24 @@ function Ports({
     save({ ...item, ports: item.ports.map((p) => (p === port ? { ...p, ...change } : p)) });
   }
   return (
-    <>
-      <h4>External ports</h4>
+    <InspectorSection
+      title="Ports"
+      hint="Named points where connectors attach to this object"
+      defaultOpen={false}
+    >
       <div className="diagram-actions">
         {item.ports.map((p) => (
-          <button key={p.id} aria-pressed={p === port} onClick={() => choose(p.id)}>
+          <button
+            key={p.id}
+            title={`Edit the port “${p.name}”`}
+            aria-pressed={p === port}
+            onClick={() => choose(p.id)}
+          >
             {p.name}
           </button>
         ))}
         <button
+          title="Add a connection point to this object"
           onClick={() => {
             const id = randomId();
             save({
@@ -209,17 +300,26 @@ function Ports({
       </div>
       {port && (
         <>
-          <TextField name="Port name" value={port.name} set={(name) => patch({ name })} />
-          <Choice
-            name="Role"
-            choices={["input", "output", "either"]}
-            value={port.role}
-            set={(role) => patch({ role })}
-          />
+          <div className="diagram-fields diagram-fields--single">
+            <TextField
+              name="Port name"
+              hint="Name shown for this port in lists"
+              value={port.name}
+              set={(name) => patch({ name })}
+            />
+            <Choice
+              name="Role"
+              hint="Whether connectors usually end here (input), start here (output) or both (either). Used to choose between equally close ports"
+              choices={["input", "output", "either"]}
+              value={port.role}
+              set={(role) => patch({ role })}
+            />
+          </div>
           {port.direction ? (
             <div className="diagram-fields">
               <NumberField
                 name="Direction °"
+                hint="Direction a connector leaves the port: 0 is right, 90 is down"
                 value={(Math.atan2(port.direction[1], port.direction[0]) * 180) / Math.PI}
                 set={(v) =>
                   patch({
@@ -228,6 +328,7 @@ function Ports({
                 }
               />
               <button
+                title="Let connectors leave this port in any direction"
                 onClick={() =>
                   save({
                     ...item,
@@ -243,13 +344,19 @@ function Ports({
               </button>
             </div>
           ) : (
-            <button onClick={() => patch({ direction: [1, 0] })}>Set direction</button>
+            <button
+              title="Fix the direction connectors leave this port"
+              onClick={() => patch({ direction: [1, 0] })}
+            >
+              Set direction
+            </button>
           )}
           {item.kind === "group" && targets.length > 0 && (
             <div className="diagram-choice">
-              <span>Bind to internal port</span>
+              <span title={bindHint}>Bind to internal port</span>
               <Dropdown
                 ariaLabel="Bind to internal port"
+                title={bindHint}
                 options={targets}
                 value={
                   port.location.kind === "binding"
@@ -274,6 +381,11 @@ function Ports({
                   <NumberField
                     key={axis}
                     name={axis === 0 ? "Port X %" : "Port Y %"}
+                    hint={
+                      axis === 0
+                        ? "Horizontal position across the object: 0 is the left edge, 100 the right"
+                        : "Vertical position down the object: 0 is the top edge, 100 the bottom"
+                    }
                     min={0}
                     max={100}
                     value={location.point[axis] * 100}
@@ -293,22 +405,28 @@ function Ports({
               })}
             </div>
           ) : (
-            <button onClick={() => patch({ location: { kind: "relative", point: [0.5, 0.5] } })}>
+            <button
+              title="Place this port by its position within the object"
+              onClick={() => patch({ location: { kind: "relative", point: [0.5, 0.5] } })}
+            >
               Set custom position
             </button>
           )}
           <button
             disabled={referenced}
-            title={referenced ? "This port is in use" : undefined}
+            title={referenced ? "This port is in use" : "Delete this port"}
             onClick={() => save({ ...item, ports: item.ports.filter((p) => p !== port) })}
           >
             Remove port
           </button>
         </>
       )}
-    </>
+    </InspectorSection>
   );
 }
+
+const bindHint =
+  "Place this port on a port of an object inside the group, so that it follows the object";
 
 interface Props {
   document: DiagramDocument;
@@ -319,6 +437,7 @@ interface Props {
   suggest: (route?: DiagramRoute) => void;
   suggestion: DiagramRoute | undefined;
   commit: Commit;
+  previewEdit: PreviewEdit;
   enter: (id: string) => void;
   duplicate: () => void;
   groupSelection: () => void;
@@ -333,6 +452,7 @@ export function DiagramInspector({
   zoom,
   world,
   commit,
+  previewEdit,
   suggest,
   suggestion,
   enter,
@@ -354,6 +474,9 @@ export function DiagramInspector({
   function save(item: DiagramItem) {
     commit({ kind: "replace", items: [item] });
   }
+  function previewItem(item?: DiagramItem) {
+    previewEdit(item ? { kind: "replace", items: [item] } : undefined);
+  }
   const shapes = selected.filter(
     (i) => i.kind === "connector" || (i.kind === "node" && i.geometry.kind !== "text"),
   );
@@ -361,47 +484,74 @@ export function DiagramInspector({
   const canFill = shapes.some(
     (i) => i.kind === "node" && (i.geometry.kind !== "path" || i.geometry.closed),
   );
-  function paint(patch: Partial<DiagramStyle>) {
+  function paint(change: (style: DiagramStyle) => DiagramStyle, fill = false) {
     commit({
       kind: "replace",
       items: shapes.map((i) =>
-        i.kind === "connector"
-          ? patch.fillColor === undefined
-            ? { ...i, style: { ...i.style, ...patch } }
-            : i
-          : i.kind === "node" &&
-              !(patch.fillColor !== undefined && i.geometry.kind === "path" && !i.geometry.closed)
-            ? { ...i, style: { ...i.style, ...patch } }
-            : i,
+        i.kind === "group" ||
+        (fill && (i.kind === "connector" || (i.geometry.kind === "path" && !i.geometry.closed)))
+          ? i
+          : { ...i, style: change(i.style) },
       ),
     });
   }
+  const colors = availableDiagramColors(document, first.parentId);
   return (
     <fieldset disabled={disabled}>
-      <div className="diagram-actions">
+      <div className="diagram-icon-row" role="group" aria-label="Selection actions">
         {single?.kind === "group" && (
           <>
-            <button onClick={() => enter(single.id)}>Enter group</button>
-            <button
-              title="Ungroup (Ctrl/Cmd+Shift+G), removing group labels and unbound ports"
+            <IconButton
+              icon="enter"
+              name="Enter group"
+              title="Enter group to edit the objects inside it"
+              onClick={() => enter(single.id)}
+            />
+            <IconButton
+              icon="ungroup"
+              name="Ungroup"
+              title="Ungroup (Ctrl/Cmd+Shift+G), removing group labels, colors and unbound ports"
               onClick={ungroupSelection}
-            >
-              Ungroup
-            </button>
+            />
           </>
         )}
         {ids.length > 1 && (
-          <button title="Group (Ctrl/Cmd+G)" onClick={groupSelection}>
-            Group
-          </button>
+          <IconButton
+            icon="group"
+            name="Group"
+            title="Group (Ctrl/Cmd+G)"
+            onClick={groupSelection}
+          />
         )}
-        <button onClick={duplicate}>Duplicate</button>
-        <button title="To back ([)" onClick={() => stackSelection(false)}>
-          To back
-        </button>
-        <button title="To front (])" onClick={() => stackSelection(true)}>
-          To front
-        </button>
+        <IconButton icon="duplicate" name="Duplicate" onClick={duplicate} />
+        <IconButton
+          icon="to-back"
+          name="To back"
+          title="To back ([)"
+          onClick={() => stackSelection(false)}
+        />
+        <IconButton
+          icon="to-front"
+          name="To front"
+          title="To front (])"
+          onClick={() => stackSelection(true)}
+        />
+        {single?.kind !== "connector" && (
+          <>
+            <IconButton
+              icon="mirror-x"
+              name="Mirror X"
+              title="Mirror X: flip left to right"
+              onClick={() => transform(around(pivot, 0, -1, 1))}
+            />
+            <IconButton
+              icon="mirror-y"
+              name="Mirror Y"
+              title="Mirror Y: flip top to bottom"
+              onClick={() => transform(around(pivot, 0, 1, -1))}
+            />
+          </>
+        )}
       </div>
       {single?.kind === "connector" ? (
         <ConnectorFields
@@ -412,24 +562,28 @@ export function DiagramInspector({
           suggestion={suggestion}
           suggest={suggest}
           save={save}
+          preview={previewItem}
+          disabled={disabled}
         />
       ) : (
-        <>
-          {" "}
+        <InspectorSection title="Layout" hint="Position, size and rotation of the selection">
           <div className="diagram-fields">
             <NumberField
               name="X"
+              hint="Left edge of the selection, in diagram units"
               value={box.left}
               set={(x) => transform(diagramTranslation(x - box.left, 0))}
             />
             <NumberField
               name="Y"
+              hint="Top edge of the selection, in diagram units. Larger values are lower"
               value={box.top}
               set={(y) => transform(diagramTranslation(0, y - box.top))}
             />
             {width(box) > 0 && (
               <NumberField
                 name="Width"
+                hint="Width of the selection. Labels keep their text size"
                 min={0.01}
                 value={width(box)}
                 set={(w) => transform(around([box.left, box.top], 0, w / width(box), 1))}
@@ -438,6 +592,7 @@ export function DiagramInspector({
             {height(box) > 0 && (
               <NumberField
                 name="Height"
+                hint="Height of the selection. Labels keep their text size"
                 min={0.01}
                 value={height(box)}
                 set={(h) => transform(around([box.left, box.top], 0, 1, h / height(box)))}
@@ -445,114 +600,164 @@ export function DiagramInspector({
             )}
             <NumberField
               name="Angle °"
+              hint="Clockwise rotation, in degrees"
               value={angle}
               set={(v) => transform(around(pivot, ((v - angle) * Math.PI) / 180))}
             />
             <NumberField
               name="Scale by %"
+              hint="Resize the selection and its label text together. 100 keeps the current size"
               min={0.01}
               value={100}
               set={(v) => transform(around(pivot, 0, v / 100, v / 100), v / 100)}
             />
           </div>
-          <div className="diagram-actions">
-            <button onClick={() => transform(around(pivot, 0, -1, 1))}>Mirror X</button>
-            <button onClick={() => transform(around(pivot, 0, 1, -1))}>Mirror Y</button>
-          </div>
-        </>
-      )}
-      {single?.kind === "node" && single.geometry.kind === "junction" && (
-        <button
-          aria-pressed={single.geometry.radius > 0}
-          onClick={() => {
-            if (single.geometry.kind !== "junction") return;
-            const radius = single.geometry.radius ? 0 : 4;
-            save({
-              ...single,
-              geometry: { kind: "junction", radius },
-              style: { ...single.style, fillColor: radius ? single.style.strokeColor : null },
-            });
-          }}
-        >
-          Junction dot
-        </button>
-      )}
-      {ids.length > 1 && (
-        <>
-          <h4>Align and size</h4>
-          <div className="diagram-actions">
-            {arrangements.map((mode) => (
+          {single?.kind === "node" && single.geometry.kind === "junction" && (
+            <div className="diagram-actions">
               <button
-                key={mode}
-                disabled={mode.startsWith("Space") && ids.length < 3}
-                onClick={() => commit(arrange(selected, bounds, world, mode))}
+                title="Show or hide a dot where the connectors meet"
+                aria-pressed={single.geometry.radius > 0}
+                onClick={() => {
+                  if (single.geometry.kind !== "junction") return;
+                  const radius = single.geometry.radius ? 0 : 4;
+                  save({
+                    ...single,
+                    geometry: { kind: "junction", radius },
+                    style: setDiagramFill(
+                      single.style,
+                      radius ? diagramStrokeChoice(single.style) : null,
+                    ),
+                  });
+                }}
               >
-                {mode}
+                Junction dot
               </button>
-            ))}
-          </div>
-        </>
+            </div>
+          )}
+          {ids.length > 1 && (
+            <div
+              className="diagram-icon-row diagram-align-row"
+              role="group"
+              aria-label="Align and size"
+            >
+              {arrangements.map((mode) => (
+                <IconButton
+                  key={mode}
+                  icon={mode}
+                  name={mode}
+                  title={arrangementTitles[mode]}
+                  disabled={mode.startsWith("Space") && ids.length < 3}
+                  onClick={() => commit(arrange(selected, bounds, world, mode))}
+                />
+              ))}
+            </div>
+          )}
+        </InspectorSection>
       )}
       {single?.kind === "group" && (
-        <MatrixFields document={document} group={single} commit={commit} />
+        <>
+          <InspectorSection
+            title="Colors"
+            hint="Named colors of this module. Changing one recolors every part that uses it"
+          >
+            <ColorVariables
+              document={document}
+              owner={single.id}
+              variables={single.colors ?? []}
+              commit={commit}
+              disabled={disabled}
+            />
+          </InspectorSection>
+          <MatrixFields
+            document={document}
+            group={single}
+            commit={commit}
+            previewEdit={previewEdit}
+            disabled={disabled}
+          />
+        </>
       )}
       {style && (
-        <>
-          <h4>Appearance</h4>
+        <InspectorSection title="Appearance" hint="Fill, outline and transparency of the selection">
           <div className="diagram-fields">
-            <ColorField
-              name="Stroke"
-              value={style.strokeColor}
-              set={(strokeColor) => paint({ strokeColor })}
-            />
-            <NumberField
-              name="Stroke width"
-              min={0}
-              value={style.strokeWidth}
-              set={(strokeWidth) => paint({ strokeWidth })}
-            />
             {canFill && (
               <ColorField
                 name="Fill"
-                value={style.fillColor ?? "#ffffff"}
-                set={(fillColor) => paint({ fillColor })}
+                hint="Color inside the shape"
+                disabled={disabled}
+                value={style.fillColor}
+                variable={style.fillVariable}
+                options={colors}
+                allowNone
+                set={(choice) => paint((current) => setDiagramFill(current, choice), true)}
               />
             )}
+            <ColorField
+              name="Stroke"
+              hint="Color of the outline or line"
+              disabled={disabled}
+              value={style.strokeColor}
+              variable={style.strokeVariable}
+              options={colors}
+              set={(choice) => choice && paint((current) => setDiagramStroke(current, choice))}
+            />
+            <NumberField
+              name="Stroke width"
+              hint="Thickness of the outline or line, in diagram units"
+              min={0}
+              value={style.strokeWidth}
+              set={(strokeWidth) => paint((current) => ({ ...current, strokeWidth }))}
+            />
             <NumberField
               name="Opacity %"
+              hint="0 is fully transparent and 100 is solid"
               min={0}
               max={100}
               value={style.opacity * 100}
-              set={(v) => paint({ opacity: v / 100 })}
+              set={(v) => paint((current) => ({ ...current, opacity: v / 100 }))}
             />
           </div>
           <div className="diagram-actions">
-            {canFill && (
-              <button
-                aria-pressed={!style.fillColor}
-                onClick={() => paint({ fillColor: style.fillColor ? null : "#ffffff" })}
-              >
-                No fill
-              </button>
-            )}
             <button
+              title="Draw the outline or line with dashes"
               aria-pressed={!!style.dash.length}
-              onClick={() => paint({ dash: style.dash.length ? [] : [6, 4] })}
+              onClick={() =>
+                paint((current) => ({ ...current, dash: style.dash.length ? [] : [6, 4] }))
+              }
             >
               Dashed
             </button>
           </div>
-        </>
+        </InspectorSection>
       )}
       {single && single.kind !== "connector" && (
         <>
-          <Labels item={single} save={save} />
+          <Labels
+            item={single}
+            save={save}
+            preview={previewItem}
+            colors={single.kind === "group" ? availableDiagramColors(document, single.id) : colors}
+            disabled={disabled}
+          />
           <Ports item={single} document={document} save={save} />
         </>
       )}
     </fieldset>
   );
 }
+
+const arrangementTitles: Record<(typeof arrangements)[number], string> = {
+  Left: "Align left edges",
+  "Center X": "Align horizontal centers",
+  Right: "Align right edges",
+  Top: "Align top edges",
+  "Center Y": "Align vertical centers",
+  Bottom: "Align bottom edges",
+  "Space X": "Space evenly across (3 or more objects)",
+  "Space Y": "Space evenly down (3 or more objects)",
+  "Equal width": "Equal width",
+  "Equal height": "Equal height",
+};
 
 const markers = ["none", "arrow", "triangle", "circle", "diamond", "bar"] as const;
 function ConnectorFields({
@@ -563,9 +768,13 @@ function ConnectorFields({
   suggestion,
   suggest,
   save,
+  preview,
+  disabled,
 }: Pick<Props, "document" | "bounds" | "zoom" | "suggestion" | "suggest"> & {
   edge: DiagramConnector;
   save: (e: DiagramConnector) => void;
+  preview: (e?: DiagramConnector) => void;
+  disabled: boolean;
 }) {
   const [blocked, setBlocked] = useState<DiagramConnector>();
   const path = resolveDiagramConnector(document, edge).localPath;
@@ -573,137 +782,150 @@ function ConnectorFields({
   const { route, label, ...rest } = edge;
   const annotation = label ?? {
     t: 0.5,
-    offset: [0, -14] as const,
-    text: diagramLabel("", DIAGRAM_LIGHT_PALETTE, 16),
+    offset: [0, -14 * DIAGRAM_AUTHORING_SCALE] as const,
+    text: diagramLabel("", DIAGRAM_LIGHT_PALETTE, NEW_LABEL_SIZE),
   };
+  function patched(change: Partial<DiagramLabel>): DiagramConnector {
+    return change.source === ""
+      ? { ...rest, route }
+      : { ...edge, label: { ...annotation, text: mergeLabel(annotation.text, change) } };
+  }
   function change(route: DiagramRoute) {
     save({ ...edge, route });
   }
   return (
     <>
-      <h4>Connection</h4>
-      <p>
-        Start · {edge.start.kind} / End · {edge.end.kind}
-      </p>
-      <Choice
-        name="Route"
-        value={route.kind}
-        choices={["straight", "polyline", "orthogonal", "curved"]}
-        set={(kind) => {
-          if (kind !== route.kind)
-            change(
-              kind === "polyline" && route.kind !== "curved"
-                ? diagramPolylineRoute(path)
-                : defaultDiagramRoute(kind, path.start, end),
-            );
-        }}
-      />
-      {route.kind !== "curved" && (
-        <p>
-          Drag midpoint handles to add bends. Double-click a bend to remove it. Alt bypasses angle
-          snapping.
-        </p>
-      )}
-      <div className="diagram-actions">
-        {(route.kind === "orthogonal" || route.kind === "polyline") && (
-          <>
-            <button
-              disabled={route.bends.length >= DIAGRAM_LIMITS.pathSegments - 1}
-              onClick={() =>
-                change({
-                  ...route,
-                  bends: [
-                    ...route.bends,
-                    interpolateDiagramPoint(route.bends.at(-1) ?? path.start, end, 0.5),
-                  ],
-                })
-              }
-            >
-              Add bend
-            </button>
-            <button
-              disabled={!route.bends.length}
-              onClick={() => change({ ...route, bends: route.bends.slice(0, -1) })}
-            >
-              Remove last bend
-            </button>
-          </>
-        )}
+      <InspectorSection title="Connection" hint="Path and ends of this connector">
+        <Choice
+          name="Route"
+          hint="How the connector travels between its ends: directly, through bends, in right angles or along a curve"
+          value={route.kind}
+          choices={["straight", "polyline", "orthogonal", "curved"]}
+          set={(kind) => {
+            if (kind !== route.kind)
+              change(
+                kind === "polyline" && route.kind !== "curved"
+                  ? diagramPolylineRoute(path)
+                  : defaultDiagramRoute(kind, path.start, end),
+              );
+          }}
+        />
         {route.kind !== "curved" && (
-          <button
-            title="Straighten small offsets and remove tiny jogs"
-            onClick={() => save(tidyConnector(document, edge, zoom))}
-          >
-            Snap to best
-          </button>
+          <p>
+            Drag midpoint handles to add bends. Double-click a bend to remove it. Alt bypasses angle
+            snapping.
+          </p>
         )}
-        {suggestion ? (
-          <>
-            <button onClick={() => change(suggestion)}>Accept route</button>
-            <button onClick={() => suggest()}>Dismiss</button>
-          </>
-        ) : (
-          <button
-            disabled={route.kind === "curved"}
-            title="Preview an orthogonal route through existing bends"
-            onClick={() => {
-              const next = routeSuggestion(document, edge, bounds);
-              setBlocked(next ? undefined : edge);
-              suggest(next);
-            }}
-          >
-            Suggest route
-          </button>
-        )}
-      </div>
-      {blocked === edge && <p>No clear route through these points.</p>}
-      <div className="diagram-fields">
-        <Choice
-          name="Start marker"
-          choices={markers}
-          value={edge.startMarker}
-          set={(startMarker) => save({ ...edge, startMarker })}
-        />
-        <Choice
-          name="End marker"
-          choices={markers}
-          value={edge.endMarker}
-          set={(endMarker) => save({ ...edge, endMarker })}
-        />
-      </div>
-      <h4>Annotation</h4>
-      <LabelFields
-        label={annotation.text}
-        present={!!label}
-        patch={(patch) =>
-          save(
-            patch.source === ""
-              ? { ...rest, route }
-              : { ...edge, label: { ...annotation, text: { ...annotation.text, ...patch } } },
-          )
-        }
-      />
-      {label && (
+        <div className="diagram-actions">
+          {(route.kind === "orthogonal" || route.kind === "polyline") && (
+            <>
+              <button
+                title="Add a corner near the end of the connector"
+                disabled={route.bends.length >= DIAGRAM_LIMITS.pathSegments - 1}
+                onClick={() =>
+                  change({
+                    ...route,
+                    bends: [
+                      ...route.bends,
+                      interpolateDiagramPoint(route.bends.at(-1) ?? path.start, end, 0.5),
+                    ],
+                  })
+                }
+              >
+                Add bend
+              </button>
+              <button
+                title="Remove the corner nearest the end of the connector"
+                disabled={!route.bends.length}
+                onClick={() => change({ ...route, bends: route.bends.slice(0, -1) })}
+              >
+                Remove last bend
+              </button>
+            </>
+          )}
+          {route.kind !== "curved" && (
+            <button
+              title="Straighten small offsets and remove tiny jogs"
+              onClick={() => save(tidyConnector(document, edge, zoom))}
+            >
+              Snap to best
+            </button>
+          )}
+          {suggestion ? (
+            <>
+              <button title="Use the previewed route" onClick={() => change(suggestion)}>
+                Accept route
+              </button>
+              <button title="Discard the previewed route" onClick={() => suggest()}>
+                Dismiss
+              </button>
+            </>
+          ) : (
+            <button
+              disabled={route.kind === "curved"}
+              title="Preview an orthogonal route through existing bends"
+              onClick={() => {
+                const next = routeSuggestion(document, edge, bounds);
+                setBlocked(next ? undefined : edge);
+                suggest(next);
+              }}
+            >
+              Suggest route
+            </button>
+          )}
+        </div>
+        {blocked === edge && <p>No clear route through these points.</p>}
         <div className="diagram-fields">
-          <NumberField
-            name="Position %"
-            min={0}
-            max={100}
-            value={100 * label.t}
-            set={(t) => save({ ...edge, label: { ...label, t: t / 100 } })}
+          <Choice
+            name="Start marker"
+            hint="Symbol drawn where the connector starts"
+            choices={markers}
+            value={edge.startMarker}
+            set={(startMarker) => save({ ...edge, startMarker })}
           />
-          <NumberField
-            name="Offset X"
-            value={label.offset[0]}
-            set={(x) => save({ ...edge, label: { ...label, offset: [x, label.offset[1]] } })}
-          />
-          <NumberField
-            name="Offset Y"
-            value={label.offset[1]}
-            set={(y) => save({ ...edge, label: { ...label, offset: [label.offset[0], y] } })}
+          <Choice
+            name="End marker"
+            hint="Symbol drawn where the connector ends"
+            choices={markers}
+            value={edge.endMarker}
+            set={(endMarker) => save({ ...edge, endMarker })}
           />
         </div>
-      )}
+      </InspectorSection>
+      <InspectorSection title="Annotation" hint="Text attached to this connector">
+        <LabelFields
+          label={annotation.text}
+          present={!!label}
+          patch={(change) => save(patched(change))}
+          preview={(source) => preview(source === undefined ? undefined : patched({ source }))}
+          colors={availableDiagramColors(document, edge.parentId)}
+          disabled={disabled}
+        />
+        {label && (
+          <div className="diagram-fields">
+            <NumberField
+              name="Position %"
+              hint="Where the text sits along the connector: 0 is the start, 100 the end"
+              min={0}
+              max={100}
+              value={100 * label.t}
+              set={(t) => save({ ...edge, label: { ...label, t: t / 100 } })}
+            />
+            <NumberField
+              name="Offset X"
+              hint="Moves the text right of its point on the connector. Negative values move it left"
+              value={label.offset[0]}
+              set={(x) => save({ ...edge, label: { ...label, offset: [x, label.offset[1]] } })}
+            />
+            <NumberField
+              name="Offset Y"
+              hint="Moves the text below its point on the connector. Negative values move it up"
+              value={label.offset[1]}
+              set={(y) => save({ ...edge, label: { ...label, offset: [label.offset[0], y] } })}
+            />
+          </div>
+        )}
+      </InspectorSection>
     </>
   );
 }

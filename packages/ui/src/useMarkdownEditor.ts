@@ -28,6 +28,7 @@ import {
   outdentMarkdownLines,
   toggleMarkdownInlineFormatting,
 } from "./markdown-formatting";
+import { externalSourceEdit, isExternalEdit } from "./markdown-external-edit";
 import { lintMarkdown } from "./markdown-lint";
 import {
   markdownIssueExtension,
@@ -48,6 +49,11 @@ import {
   tableMetadataIndicator,
   type TableEditorRequest,
 } from "./markdown-table-editor";
+import {
+  markdownPassageExtension,
+  setMarkdownPassage,
+  type MarkdownPassage,
+} from "./markdown-passages";
 import { tagCompletionSource, type TagCompletionSource } from "./markdown-tag-completion";
 import { shortcutHint, useShortcutBindings } from "./keyboard-shortcut-context";
 import { useMarkdownTemplates } from "./markdown-template-context";
@@ -106,6 +112,15 @@ interface MarkdownEditorOptions {
   readonly onCommit: (source: string) => void;
   readonly onFinishEditing: () => void;
   readonly source: string;
+  /** Takes focus when mounted. */
+  readonly autoFocus?: boolean;
+  /** Finishes editing when an emptied editor loses focus. */
+  readonly finishWhenEmptied?: boolean;
+  /** Called with the source offset of a Ctrl/Cmd+click instead of the usual press handling. */
+  readonly onLinkedPress?: ((offset: number) => void) | undefined;
+  /** Source range to mark, scrolled into view when `revealPassage` is set. */
+  readonly passage?: MarkdownPassage | undefined;
+  readonly revealPassage?: boolean;
 }
 
 export function useMarkdownEditor({
@@ -115,6 +130,11 @@ export function useMarkdownEditor({
   onCommit,
   onFinishEditing,
   source,
+  autoFocus = true,
+  finishWhenEmptied = true,
+  onLinkedPress,
+  passage,
+  revealPassage = false,
 }: MarkdownEditorOptions) {
   const hostRef = useRef<HTMLDivElement>(null);
   const initialSourceRef = useRef(source);
@@ -128,6 +148,8 @@ export function useMarkdownEditor({
     canUndo: false,
   });
   callbacksRef.current = { onChange, onCommit, onFinishEditing };
+  const behaviorRef = useRef({ autoFocus, finishWhenEmptied, onLinkedPress });
+  behaviorRef.current = { autoFocus, finishWhenEmptied, onLinkedPress };
   const [markdownCheck, setMarkdownCheck] = useState<MarkdownCheckStatus | undefined>(undefined);
   const pageLinks = usePageLinks();
   const pageLinksRef = useRef(pageLinks);
@@ -198,8 +220,8 @@ export function useMarkdownEditor({
 
   useEffect(() => {
     const view = viewRef.current;
-    if (view === undefined || view.state.doc.toString() === source) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+    const edit = view === undefined ? undefined : externalSourceEdit(view.state, source);
+    if (edit !== undefined) view?.dispatch(edit);
   }, [source]);
 
   useLayoutEffect(() => {
@@ -262,15 +284,23 @@ export function useMarkdownEditor({
           }),
           completionTabKeymap,
           markdownIssueExtension,
-          // The editor clips overflow, so completion menus flip or shrink to fit inside it.
-          tooltips({ tooltipSpace: (currentView) => currentView.dom.getBoundingClientRect() }),
+          markdownPassageExtension,
+          // The editor, or the document pane holding it, clips overflow, so completion menus flip
+          // or shrink to fit inside it.
+          tooltips({
+            tooltipSpace: (currentView) =>
+              (
+                currentView.dom.closest(".markdown-document__source") ?? currentView.dom
+              ).getBoundingClientRect(),
+          }),
           EditorView.lineWrapping,
           EditorView.updateListener.of((update) => {
             const issues = update.state.field(markdownIssueField);
             if (issues !== update.startState.field(markdownIssueField)) {
               setMarkdownCheck((check) => check && { ...check, remaining: issues.length });
             }
-            if (update.docChanged) {
+            // The owner already has a source that came from it.
+            if (update.docChanged && !isExternalEdit(update.transactions)) {
               callbacksRef.current.onChange(update.state.doc.toString());
               const historyCommand = update.transactions.some(
                 (transaction) => transaction.isUserEvent("undo") || transaction.isUserEvent("redo"),
@@ -291,9 +321,21 @@ export function useMarkdownEditor({
             });
           }),
           EditorView.domEventHandlers({
+            mousedown: (event, currentView) => {
+              const linkedPress = behaviorRef.current.onLinkedPress;
+              if (linkedPress === undefined || event.button !== 0) return false;
+              if (!event.ctrlKey && !event.metaKey) return false;
+              const offset = currentView.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+              event.preventDefault();
+              currentView.dispatch({ selection: { anchor: offset } });
+              currentView.focus();
+              linkedPress(offset);
+              return true;
+            },
             blur: (event, currentView) => {
               if (destroyingRef.current || tableEditorOpenRef.current) return false;
-              const editor = currentView.dom.closest(".markdown-editor-popover");
+              if (!behaviorRef.current.finishWhenEmptied) return false;
+              const editor = currentView.dom.closest("[data-markdown-editor-surface]");
               if (
                 footerPointerDownRef.current ||
                 (event.relatedTarget instanceof Node && editor?.contains(event.relatedTarget))
@@ -334,7 +376,7 @@ export function useMarkdownEditor({
       canRedo: redoDepth(view.state) > 0,
       canUndo: undoDepth(view.state) > 0,
     });
-    view.focus();
+    if (behaviorRef.current.autoFocus) view.focus();
     return () => {
       destroyingRef.current = true;
       viewRef.current = undefined;
@@ -342,6 +384,23 @@ export function useMarkdownEditor({
       destroyingRef.current = false;
     };
   }, []);
+
+  const passageFrom = passage?.from;
+  const passageTo = passage?.to;
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view === undefined || passageFrom === undefined || passageTo === undefined) return;
+    const from = Math.min(passageFrom, view.state.doc.length);
+    view.dispatch({
+      effects: [
+        setMarkdownPassage.of({ from, to: passageTo }),
+        ...(revealPassage ? [EditorView.scrollIntoView(from, { y: "center" })] : []),
+      ],
+    });
+    return () => {
+      viewRef.current?.dispatch({ effects: setMarkdownPassage.of(undefined) });
+    };
+  }, [passageFrom, passageTo, revealPassage]);
 
   useLayoutEffect(() => {
     const view = viewRef.current;
@@ -418,7 +477,7 @@ export function useMarkdownEditor({
     if (view === undefined) return;
     view.dispatch({ effects: lockCompartmentRef.current.reconfigure([]) });
     // Unlock now rather than after the next render, so the caret can return at once.
-    const popover = view.dom.closest(".markdown-editor-popover");
+    const popover = view.dom.closest("[data-markdown-editor-surface]");
     if (popover instanceof HTMLElement) popover.inert = false;
     const change = tableEditorChange(view.state, current.request, lines);
     if (change !== undefined) view.dispatch(change);

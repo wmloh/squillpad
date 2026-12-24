@@ -457,7 +457,7 @@
   gap: var(--ui-space-8);
 }
 .todo-task {
-  padding: var(--ui-space-9) var(--ui-space-11);
+  padding: var(--ui-space-5) var(--ui-space-11);
   border: 1px solid var(--app-neutral-border-color);
   border-radius: var(--ui-radius-card);
   background: var(--app-background);
@@ -505,6 +505,286 @@
   font-size: var(--type-body-size);
   font-weight: var(--type-weight-medium);
   line-height: var(--todo-row);
+}
+/* Labels keep to the right, next to the row's state buttons. */
+.todo-task-labels {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-space-3) var(--ui-space-4);
+  min-height: var(--todo-row);
+  max-width: 45%;
+  margin-inline-start: var(--ui-space-6);
+}
+.todo-label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+  padding: 1px var(--ui-space-5);
+  border: 1px solid color-mix(in srgb, var(--todo-label-color) 55%, var(--app-neutral-border-color));
+  border-radius: var(--ui-radius-action);
+  background: color-mix(in srgb, var(--todo-label-color) 14%, var(--app-surface));
+  color: var(--app-text);
+  font-size: var(--type-secondary-size);
+  line-height: var(--type-secondary-leading);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.todo-label-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--todo-label-color);
+}
+/* A label that can be switched on for a task: tinted at rest, outlined and filled when on. */
+.todo-composer-labels,
+.todo-menu-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-4);
+}
+.todo-composer-labels {
+  padding-inline-start: calc(1.75rem + var(--ui-space-6));
+}
+.todo-menu-labels {
+  max-height: 14rem;
+  padding: var(--ui-space-2) var(--ui-space-5) var(--ui-space-3);
+  overflow-y: auto;
+}
+.todo-workspace button.todo-label-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+  width: auto;
+  max-width: 100%;
+  min-height: 1.65rem;
+  padding: 0 var(--ui-space-6);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  background: color-mix(in srgb, var(--todo-label-color) 12%, transparent);
+  color: var(--app-text);
+  font: inherit;
+  font-size: var(--type-secondary-size);
+  overflow-wrap: anywhere;
+  transition:
+    background var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease;
+}
+.todo-workspace button.todo-label-toggle:not(:disabled):is(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--todo-label-color) 60%, transparent);
+  background: color-mix(in srgb, var(--todo-label-color) 20%, transparent);
+  color: var(--app-text);
+}
+.todo-workspace button.todo-label-toggle.is-on,
+.todo-workspace button.todo-label-toggle.is-on:not(:disabled):is(:hover, :focus-visible) {
+  border-color: var(--todo-label-color);
+  background: color-mix(in srgb, var(--todo-label-color) 28%, transparent);
+  font-weight: var(--type-weight-strong);
+}
+
+/* Task context menu: labels, editing and history. */
+.todo-task-menu {
+  width: min(19rem, calc(100vw - 1rem));
+}
+.todo-menu-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-1) var(--ui-space-1) var(--ui-space-1) var(--ui-space-7);
+}
+.todo-menu-heading:has(> button:first-child) {
+  padding-inline-start: var(--ui-space-1);
+}
+.todo-menu-heading strong {
+  flex: 1;
+  color: var(--app-muted);
+  font-weight: var(--type-weight-strong);
+}
+.todo-task-menu button.todo-menu-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
+  color: var(--app-muted);
+}
+.todo-task-menu button.todo-menu-quiet {
+  color: var(--app-muted);
+}
+.todo-new-label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-4);
+}
+.todo-workspace .todo-new-label input[type="color"] {
+  width: 2.2rem;
+  height: 2rem;
+  padding: var(--ui-space-1);
+}
+.todo-task-menu .todo-new-label button {
+  width: auto;
+}
+.todo-new-label p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.todo-timeline {
+  max-height: min(22rem, 60vh);
+  margin: 0;
+  padding: var(--ui-space-4) var(--ui-space-7) var(--ui-space-5);
+  overflow-y: auto;
+  list-style: none;
+}
+.todo-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--ui-space-8);
+  padding-bottom: var(--ui-space-9);
+}
+.todo-timeline li:last-child {
+  padding-bottom: 0;
+}
+/* Thread between consecutive marks. */
+.todo-timeline li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 1.9rem;
+  bottom: 0.15rem;
+  left: calc(0.875rem - 0.5px);
+  width: 1px;
+  background: var(--app-neutral-border-color);
+}
+.todo-timeline-mark {
+  grid-row: 1 / 3;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--app-neutral-border-color);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--app-text) 5%, transparent);
+  color: var(--app-muted);
+}
+.todo-timeline-mark .todo-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.todo-timeline li:first-child .todo-timeline-mark {
+  border-color: var(--app-accent-border);
+  background: var(--app-accent-soft);
+  color: var(--app-accent-foreground);
+}
+.todo-timeline-text {
+  font-weight: var(--type-weight-medium);
+}
+.todo-timeline-ago,
+.todo-timeline time {
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+}
+.todo-timeline time {
+  grid-column: 2 / -1;
+}
+
+/* In-place task editing keeps the title's own type and position. */
+.todo-task-editor {
+  display: grid;
+  gap: var(--ui-space-4);
+  padding-bottom: var(--ui-space-4);
+}
+.todo-workspace .todo-task-editor .todo-task-editor-title {
+  width: 100%;
+  height: var(--todo-row);
+  margin-inline-start: calc(-1 * var(--ui-space-5));
+  padding: 0 calc(var(--ui-space-5) - 1px);
+  background: var(--app-surface);
+  font-size: var(--type-body-size);
+  font-weight: var(--type-weight-medium);
+}
+.todo-workspace .todo-task-editor .todo-task-editor-description {
+  display: block;
+  width: 100%;
+  margin-inline-start: calc(-1 * var(--ui-space-5));
+  padding: var(--ui-space-4) calc(var(--ui-space-5) - 1px);
+  resize: vertical;
+  background: var(--app-surface);
+  font-size: var(--type-label-size);
+  line-height: var(--type-body-leading);
+}
+.todo-workspace .todo-task-editor :is(input, textarea):focus-visible {
+  border-color: var(--app-accent-border);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-accent) 16%, transparent);
+}
+.todo-task-editor-hint {
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+}
+.todo-group-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+}
+.todo-group-menu {
+  overflow-y: auto;
+}
+.todo-group-menu--labels {
+  width: min(23rem, calc(100vw - 1rem));
+}
+.todo-group-menu-form {
+  display: grid;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-4);
+}
+.todo-group-menu-form p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.todo-group-menu-form label {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.todo-group-menu-form input:not([type="color"]) {
+  width: 100%;
+}
+.todo-group-menu-form .todo-label-color {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.todo-group-menu-form input[type="color"] {
+  padding: var(--ui-space-2);
+  width: 3rem;
+  height: 2rem;
+}
+.todo-label-set {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.todo-label-set-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+.todo-label-set-row .todo-label-chip {
+  justify-self: start;
+  max-width: 100%;
+}
+.todo-group-menu .todo-label-set-row button {
+  width: auto;
 }
 .todo-task--done .todo-task-copy h4,
 .todo-task--archived .todo-task-copy h4 {
@@ -594,88 +874,190 @@
   fill: color-mix(in srgb, var(--app-accent) 40%, transparent);
 }
 
-/* In-progress task: a glittering highlight travels around the border. */
-@property --todo-spin {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-.todo-task {
+.todo-task,
+.todo-group {
   position: relative;
 }
-.todo-task.is-working {
-  --todo-glint: color-mix(in srgb, var(--app-accent) 55%, #fff);
-  border-color: color-mix(in srgb, var(--app-accent) 40%, var(--app-neutral-border-color));
-  box-shadow: 0 0 1.1rem -0.35rem color-mix(in srgb, var(--app-accent) 55%, transparent);
+.todo-task:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
-.todo-task.is-working::before,
-.todo-task.is-working::after {
+
+/* Working on this: two comets chase each other around the card at constant speed while light in
+   the same two hues drifts behind the text. */
+.todo-task.is-working {
+  --todo-comet-a: var(--app-accent);
+  --todo-comet-b: var(--app-accent);
+  border-color: color-mix(in srgb, var(--app-accent) 35%, var(--app-neutral-border-color));
+  box-shadow: 0 0 1.4rem -0.4rem color-mix(in srgb, var(--todo-comet-a) 60%, transparent);
+}
+@supports (color: oklch(from red l c h)) {
+  .todo-task.is-working {
+    --todo-comet-a: oklch(from var(--app-accent) max(l, 0.62) max(c, 0.14) h);
+    --todo-comet-b: oklch(from var(--app-accent) max(l, 0.62) max(c, 0.15) calc(h + 110));
+  }
+}
+.todo-task.is-working > .todo-task-line {
+  position: relative;
+}
+.todo-working-aura {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: calc(var(--ui-radius-card) - 1px);
+  pointer-events: none;
+  animation: todo-working-appear 500ms ease both;
+}
+.todo-working-aura::before,
+.todo-working-aura::after {
   content: "";
   position: absolute;
+  top: -100%;
+  left: 0;
+  width: 50%;
+  height: 300%;
+  opacity: 0.2;
+  background: radial-gradient(closest-side, var(--todo-comet-a), transparent);
+  animation: todo-aura-drift 7s ease-in-out infinite alternate;
+}
+.todo-working-aura::after {
+  background: radial-gradient(closest-side, var(--todo-comet-b), transparent);
+  animation-duration: 9.5s;
+  animation-direction: alternate-reverse;
+}
+.todo-working-border {
+  position: absolute;
   inset: -1px;
-  padding: 2px;
-  border-radius: inherit;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  overflow: visible;
   pointer-events: none;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
+  fill: none;
+  stroke-linecap: round;
+  animation: todo-working-appear 500ms ease both;
 }
-/* A bright comet sweeping around the border. */
-.todo-task.is-working::before {
-  background: conic-gradient(
-    from var(--todo-spin),
-    transparent 0 52%,
-    color-mix(in srgb, var(--app-accent) 70%, transparent) 70%,
-    var(--todo-glint) 82%,
-    var(--app-accent) 90%,
-    transparent 100%
-  );
-  animation: todo-spin 2.8s linear infinite;
+.todo-comet {
+  --todo-comet-delay: 0s;
+  stroke: var(--todo-comet-a);
 }
-/* Fine specks that twinkle as they drift the other way. */
-.todo-task.is-working::after {
-  background: repeating-conic-gradient(
-    from calc(0deg - var(--todo-spin)),
-    transparent 0 9deg,
-    var(--todo-glint) 9deg 10deg,
-    transparent 10deg 23deg,
-    color-mix(in srgb, var(--app-accent) 80%, transparent) 23deg 23.6deg
-  );
-  animation:
-    todo-spin 9s linear infinite reverse,
-    todo-twinkle 1.6s ease-in-out infinite alternate;
+.todo-comet--chase {
+  --todo-comet-delay: -3s;
+  stroke: var(--todo-comet-b);
 }
-/* An idle browser freezes the effect where it is, keeping its appearance without repainting. */
-:root[data-activity="idle"] .todo-task.is-working::before,
-:root[data-activity="idle"] .todo-task.is-working::after {
+/* Every layer's dash ends at the same head, so shorter layers taper the tail behind it. */
+.todo-comet rect {
+  x: 1px;
+  y: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  rx: calc(var(--ui-radius-card) - 1px);
+  stroke-width: 2px;
+  stroke-dasharray: var(--todo-comet-length) calc(100px - var(--todo-comet-length));
+  animation: todo-comet-travel 6s linear var(--todo-comet-delay) infinite;
+}
+.todo-comet .todo-comet-glow {
+  --todo-comet-length: 14px;
+  stroke-width: 6px;
+  opacity: 0.4;
+  filter: blur(4px);
+}
+.todo-comet .todo-comet-tail {
+  --todo-comet-length: 26px;
+  opacity: 0.25;
+}
+.todo-comet .todo-comet-body {
+  --todo-comet-length: 15px;
+  opacity: 0.5;
+}
+.todo-comet .todo-comet-head {
+  --todo-comet-length: 5px;
+  stroke-width: 2.5px;
+}
+.todo-working[aria-pressed="true"] .todo-icon {
+  animation: todo-sparkle 3s ease-in-out infinite;
+}
+:root[data-activity="idle"] .todo-working-aura::before,
+:root[data-activity="idle"] .todo-working-aura::after,
+:root[data-activity="idle"] .todo-comet rect,
+:root[data-activity="idle"] .todo-working .todo-icon {
   animation-play-state: paused;
 }
-@keyframes todo-spin {
-  to {
-    --todo-spin: 360deg;
-  }
-}
-@keyframes todo-twinkle {
+@keyframes todo-working-appear {
   from {
-    opacity: 0.25;
+    opacity: 0;
+  }
+}
+@keyframes todo-aura-drift {
+  from {
+    transform: translateX(-40%);
   }
   to {
-    opacity: 0.85;
+    transform: translateX(140%);
   }
 }
-.todo-task .todo-task-form {
-  margin-top: var(--ui-space-9);
+@keyframes todo-comet-travel {
+  from {
+    stroke-dashoffset: var(--todo-comet-length);
+  }
+  to {
+    stroke-dashoffset: calc(var(--todo-comet-length) - 100px);
+  }
 }
-.todo-history {
-  margin: var(--ui-space-8) 0 0;
-  padding-inline-start: calc(2rem + var(--ui-space-11));
+@keyframes todo-sparkle {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  35% {
+    transform: scale(1.2) rotate(18deg);
+  }
+  65% {
+    transform: scale(0.92) rotate(-8deg);
+  }
+}
+
+.todo-group-grip,
+.todo-task-grip {
+  flex: none;
   color: var(--app-muted);
-  font-size: var(--type-secondary-size);
-  line-height: var(--type-body-leading);
+}
+.todo-group-grip {
+  display: inline-flex;
+  align-items: center;
+}
+.todo-group[data-reorderable],
+.todo-task-grip[data-reorderable] {
+  cursor: grab;
+  touch-action: none;
+}
+.todo-group[data-reorderable]:active,
+.todo-task-grip[data-reorderable]:active {
+  cursor: grabbing;
+}
+.todo-group-name {
+  flex: 1;
+}
+:is(.todo-group, .todo-task)[data-reordering] {
+  opacity: 0.55;
+}
+.todo-group-list {
+  padding-block: 4px;
+}
+:is(.todo-group, .todo-task)[data-drop-position]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--app-accent);
+  pointer-events: none;
+  z-index: 1;
+}
+:is(.todo-group, .todo-task)[data-drop-position="before"]::after {
+  top: -4px;
+}
+:is(.todo-group, .todo-task)[data-drop-position="after"]::after {
+  bottom: -4px;
 }
 /* One archive action: a labelled tray of the tasks it moved. */
 .todo-archive-batch {
@@ -733,11 +1115,6 @@
   padding-top: var(--ui-space-9);
   border-top: 1px solid var(--app-neutral-border-color);
 }
-.todo-settings .todo-button--danger {
-  order: -1;
-  margin-inline-end: auto;
-  color: var(--app-status-error);
-}
 .todo-empty {
   display: grid;
   place-items: center;
@@ -747,13 +1124,210 @@
   color: var(--app-status-warning);
   margin: 0;
 }
+.todo-composer-due {
+  padding-inline-start: calc(1.75rem + var(--ui-space-6));
+}
+.todo-due-input {
+  min-width: 0;
+  border: 1px solid var(--app-neutral-border-color);
+  border-radius: var(--ui-radius-action);
+  background: var(--app-background);
+  color: var(--app-text);
+  font: inherit;
+  padding: var(--ui-space-6) var(--ui-space-8);
+}
+.todo-due-form {
+  display: grid;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-4);
+}
+.todo-due-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-4);
+}
+.todo-task-menu .todo-due-form-actions button {
+  width: auto;
+}
+.todo-task-menu .todo-due-form-actions button.todo-button--primary:not(:disabled) {
+  border-color: var(--app-accent);
+  background: var(--app-accent);
+  color: var(--app-accent-contrast);
+}
+.todo-task-line > button.todo-due-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+  align-self: flex-start;
+  min-height: 1.5rem;
+  height: 1.5rem;
+  margin-block: 0.25rem;
+  padding: 0 var(--ui-space-5);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-action);
+  background: color-mix(in srgb, var(--app-text) 6%, transparent);
+  color: var(--app-muted);
+  font: inherit;
+  font-size: var(--type-secondary-size);
+  white-space: nowrap;
+  transition:
+    background var(--ui-motion-feedback) ease,
+    border-color var(--ui-motion-feedback) ease;
+}
+.todo-task-line > button.todo-due-chip.is-overdue {
+  background: color-mix(in srgb, var(--app-status-error) 14%, transparent);
+  color: color-mix(in srgb, var(--app-status-error) 70%, var(--app-text));
+}
+.todo-task-line > button.todo-due-chip:hover:not(:disabled) {
+  border-color: var(--app-accent-border);
+}
+.todo-due-chip .todo-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+/* Due reminder: a popover above every other surface, including dialogs and fullscreen. */
+.todo-reminder-host {
+  position: fixed;
+  inset: 4.25rem 1rem auto auto;
+  z-index: 1000;
+  width: min(26rem, calc(100vw - 2rem));
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+  color: var(--app-text);
+  font-size: var(--type-body-size);
+  text-align: start;
+}
+.todo-reminder {
+  border: var(--ui-control-border-width) solid var(--app-glass-border-color);
+  border-radius: var(--ui-radius-popover);
+  background: var(--app-surface);
+  background: var(--app-glass-surface);
+  box-shadow: var(--app-glass-shadow);
+  -webkit-backdrop-filter: var(--app-glass-backdrop);
+  backdrop-filter: var(--app-glass-backdrop);
+}
+.todo-reminder[data-phase="opening"] {
+  animation: todo-reminder-in var(--ui-motion-menu-in) var(--ui-motion-snappy) both;
+}
+.todo-reminder[data-phase="closing"] {
+  pointer-events: none;
+  animation: todo-reminder-out var(--ui-motion-menu-out) var(--ui-motion-exit) both;
+}
+.todo-reminder:focus {
+  outline: none;
+}
+.todo-reminder :is(button, input):focus-visible,
+.todo-reminder:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.todo-reminder button:disabled {
+  opacity: 0.5;
+}
+.todo-reminder-card {
+  display: grid;
+  gap: var(--ui-space-9);
+  padding: var(--ui-space-11);
+}
+.todo-reminder-card > header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-8);
+}
+.todo-reminder-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--ui-control-height-action);
+  height: var(--ui-control-height-action);
+  border-radius: 50%;
+  background: var(--app-accent-soft);
+  color: var(--app-accent-foreground);
+}
+.todo-reminder-copy {
+  display: grid;
+  flex: 1;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.todo-reminder-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: var(--type-weight-strong);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.todo-reminder-copy span,
+.todo-reminder-note {
+  color: var(--app-muted);
+  font-size: var(--type-secondary-size);
+}
+.todo-reminder-note {
+  margin: 0;
+}
+.todo-reminder-actions,
+.todo-reminder-snooze {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-6);
+}
+.todo-reminder :is(.todo-reminder-actions, .todo-reminder-snooze) .todo-button {
+  justify-content: center;
+}
+.todo-reminder .todo-button:not(.todo-button--primary, .todo-button--quiet) {
+  background: color-mix(in srgb, var(--app-text) 6%, transparent);
+}
+.todo-reminder .todo-button:not(.todo-button--primary):hover:not(:disabled) {
+  border-color: var(--app-accent-border);
+  background: var(--floating-control-fill-strong);
+}
+.todo-reminder-snooze .todo-button {
+  flex-direction: column;
+  gap: 0;
+  padding-block: var(--ui-space-4);
+}
+.todo-reminder-snooze small {
+  color: var(--app-muted);
+  font-size: var(--type-caption-size);
+}
+.todo-reminder .todo-due-form {
+  padding: 0;
+}
+@keyframes todo-reminder-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.75rem) scale(0.96);
+  }
+}
+@keyframes todo-reminder-out {
+  to {
+    opacity: 0;
+    transform: translateY(-0.75rem) scale(0.96);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .todo-split,
   .todo-pane {
     transition: none;
   }
-  .todo-task.is-working::before,
-  .todo-task.is-working::after {
+  .todo-working-aura,
+  .todo-working-aura::before,
+  .todo-working-aura::after,
+  .todo-working-border,
+  .todo-comet rect,
+  .todo-working[aria-pressed="true"] .todo-icon {
     animation: none;
+  }
+  /* The still light rests at opposite ends instead of stacking on the left. */
+  .todo-working-aura::after {
+    transform: translateX(100%);
+  }
+  .todo-comet--chase rect {
+    stroke-dashoffset: -50px;
   }
 }

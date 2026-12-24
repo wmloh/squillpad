@@ -14,8 +14,6 @@ import {
   type RefObject,
 } from "react";
 import {
-  BUILT_IN_NOTEBOOK_ICONS,
-  isEmojiIcon,
   readArchived,
   readNotebookIcon,
   readPageKey,
@@ -30,6 +28,7 @@ import { useEscapeLayer } from "@squillpad/ui";
 import { EditableTitle, MoonIcon, PanelsIcon, SunIcon } from "./AppChrome";
 import { AppSettings, type AppSettingsProps } from "./AppSettings";
 import { BoundedPageGlyph } from "./BoundedPageDialog";
+import { PdfPageGlyph } from "./PdfPageDialog";
 import { RecycleBin, type RecycleBinProps } from "./RecycleBin";
 import { ScrollFrame } from "./ScrollFrame";
 import type { Selection } from "./app-types";
@@ -41,7 +40,12 @@ import {
   listedSections,
   type HierarchyFilter,
 } from "./hierarchy-visibility";
-import { BUILT_IN_ICON_DEFINITIONS, NotebookIconGlyph, notebookIconLabel } from "./notebook-icons";
+import {
+  BUILT_IN_ICON_DEFINITIONS,
+  NotebookIconGlyph,
+  NotebookIconPicker,
+  notebookIconLabel,
+} from "./notebook-icons";
 import { navigateToPage } from "./page-routing";
 import { PageShortcuts } from "./PageShortcuts";
 import type { PageShortcuts as PageShortcutsState } from "./usePageShortcuts";
@@ -68,21 +72,6 @@ const NAVIGATION_SECTIONS_DEFAULT_SHARE = 1 / 3;
 const NAVIGATION_SPLIT_HANDLE_HEIGHT = 12;
 const NAVIGATION_RESIZE_KEY_STEP = 16;
 const SECTION_COLOR_PICKER_FALLBACK = "#7656b3";
-const SUGGESTED_EMOJI_ICONS = [
-  "📚",
-  "📝",
-  "💡",
-  "✅",
-  "📌",
-  "🎯",
-  "🧪",
-  "🎨",
-  "💼",
-  "🏠",
-  "⭐",
-  "🔒",
-];
-
 type PageMoveMenuPhase = "closed" | "opening" | "open" | "closing";
 
 interface PageMoveMenuPosition {
@@ -203,6 +192,7 @@ export interface AppNavigationProps {
   readonly onCreateSection: (targetIndex?: number) => void;
   readonly onCreatePage: (targetIndex?: number) => void;
   readonly onCreateBoundedPage: () => void;
+  readonly onCreatePdfPage: () => void;
   /** Opens the template picker to create a page in the selected section. */
   readonly onCreatePageFromTemplate: () => void;
   readonly onRenameSection: (title: string) => void;
@@ -262,6 +252,7 @@ export function AppNavigation({
   onCreatePage,
   onCreatePageFromTemplate,
   onCreateBoundedPage,
+  onCreatePdfPage,
   homeActive,
   onOpenHome,
   todoActive,
@@ -1483,6 +1474,19 @@ export function AppNavigation({
                 <button
                   className="new-navigation-button"
                   type="button"
+                  title="New page from PDF"
+                  aria-haspopup="dialog"
+                  disabled={
+                    creationDisabled || selectedSection === undefined || !selectedSectionListed
+                  }
+                  onClick={onCreatePdfPage}
+                >
+                  <PdfPageGlyph />
+                  <span className="visually-hidden">New page from PDF</span>
+                </button>
+                <button
+                  className="new-navigation-button"
+                  type="button"
                   title="New page from template"
                   disabled={
                     creationDisabled || selectedSection === undefined || !selectedSectionListed
@@ -2357,116 +2361,6 @@ const NavigationContextMenu = (props: {
     </div>
   );
 };
-
-/** Searchable built-in icons, emoji entry and clearing, shown in place of the menu actions. */
-function NotebookIconPicker({
-  icon,
-  disabled,
-  onChoose,
-  onBack,
-}: {
-  readonly icon: NotebookIcon | undefined;
-  readonly disabled: boolean;
-  readonly onChoose: (icon: string | undefined) => void;
-  readonly onBack?: (() => void) | undefined;
-}) {
-  const [query, setQuery] = useState("");
-  const searchRef = useRef<HTMLInputElement>(null);
-  // Focus before paint: the trigger that opened the picker is gone, and focus must stay inside.
-  useLayoutEffect(() => {
-    searchRef.current?.focus({ preventScroll: true });
-  }, []);
-  const trimmed = query.trim();
-  const terms = trimmed.toLowerCase().split(/\s+/u).filter(Boolean);
-  const matches = BUILT_IN_NOTEBOOK_ICONS.filter((name) => {
-    const definition = BUILT_IN_ICON_DEFINITIONS[name];
-    const haystack = `${name} ${definition.label} ${definition.keywords}`.toLowerCase();
-    return terms.every((term) => haystack.includes(term));
-  });
-  const typedEmoji = isEmojiIcon(trimmed) ? trimmed : undefined;
-  const emojiChoices =
-    typedEmoji !== undefined ? [typedEmoji] : trimmed === "" ? SUGGESTED_EMOJI_ICONS : [];
-  const current = icon === undefined ? undefined : icon.kind === "emoji" ? icon.emoji : icon.name;
-  return (
-    <div
-      className="notebook-icon-picker"
-      role="group"
-      aria-label="Choose icon"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || onBack === undefined) return;
-        // Escape returns to the actions instead of closing the whole menu.
-        event.preventDefault();
-        event.stopPropagation();
-        onBack();
-      }}
-    >
-      {onBack !== undefined && (
-        <button type="button" role="menuitem" onClick={onBack}>
-          <NavigationIcon name="back" /> Back to actions
-        </button>
-      )}
-      <input
-        ref={searchRef}
-        className="notebook-icon-picker__search"
-        type="search"
-        aria-label="Search icons or enter an emoji"
-        placeholder="Search icons or enter an emoji"
-        value={query}
-        disabled={disabled}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
-          event.preventDefault();
-          const first = typedEmoji ?? matches[0];
-          if (first !== undefined && !disabled) onChoose(first);
-        }}
-      />
-      <ScrollFrame className="notebook-icon-picker__grid-frame">
-        <div className="notebook-icon-picker__grid">
-          {matches.map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="menuitemradio"
-              aria-checked={current === name}
-              aria-label={BUILT_IN_ICON_DEFINITIONS[name].label}
-              title={BUILT_IN_ICON_DEFINITIONS[name].label}
-              disabled={disabled}
-              onClick={() => onChoose(name)}
-            >
-              <NotebookIconGlyph icon={{ kind: "built-in", name }} />
-            </button>
-          ))}
-          {emojiChoices.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              role="menuitemradio"
-              aria-checked={current === emoji}
-              aria-label={`Emoji ${emoji}`}
-              title={emoji}
-              disabled={disabled}
-              onClick={() => onChoose(emoji)}
-            >
-              <NotebookIconGlyph icon={{ kind: "emoji", emoji }} />
-            </button>
-          ))}
-        </div>
-      </ScrollFrame>
-      {matches.length === 0 && emojiChoices.length === 0 && (
-        <p className="notebook-icon-picker__empty">No matching icons. Enter a single emoji.</p>
-      )}
-      <button
-        type="button"
-        role="menuitem"
-        disabled={disabled || icon === undefined}
-        onClick={() => onChoose(undefined)}
-      >
-        <NavigationIcon name="reset" /> Remove icon
-      </button>
-    </div>
-  );
-}
 
 const navigationPaths = {
   reset: "M4 5v6h6M4 11a8 8 0 1 1 2 7",

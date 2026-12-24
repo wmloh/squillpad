@@ -1,5 +1,6 @@
 import {
   countCanvasWork,
+  minimalTextChange,
   packInkPoints,
   unpackInkPoints,
   type InkPoint,
@@ -28,8 +29,9 @@ export function pageSlotArray(document: Y.Doc): Y.Array<string> {
   return document.getArray<string>("pageSlots");
 }
 
+/** Two people moving the same page at once both insert its slot; only the first one counts. */
 export function readPageSlots(document: Y.Doc): readonly string[] | undefined {
-  const slots = pageSlotArray(document).toArray();
+  const slots = [...new Set(pageSlotArray(document).toArray())];
   return slots.length === 0 ? undefined : slots;
 }
 
@@ -287,24 +289,12 @@ export function setMarkdownText(textMap: Y.Map<Y.Text>, id: string, source: stri
     text = new Y.Text();
     textMap.set(id, text);
   }
-  const current = text.toJSON();
-  if (current === source) return;
-  let prefix = 0;
-  while (prefix < current.length && prefix < source.length && current[prefix] === source[prefix]) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < current.length - prefix &&
-    suffix < source.length - prefix &&
-    current[current.length - suffix - 1] === source[source.length - suffix - 1]
-  ) {
-    suffix += 1;
-  }
-  const deleteLength = current.length - prefix - suffix;
-  if (deleteLength > 0) text.delete(prefix, deleteLength);
-  const insertion = source.slice(prefix, source.length - suffix);
-  if (insertion.length > 0) text.insert(prefix, insertion);
+  // A minimal edit merges with concurrent typing and never splits a surrogate pair, whose halves
+  // Yjs would replace with U+FFFD.
+  const change = minimalTextChange(text.toJSON(), source);
+  if (change === undefined) return;
+  if (change.to > change.from) text.delete(change.from, change.to - change.from);
+  if (change.insert.length > 0) text.insert(change.from, change.insert);
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {

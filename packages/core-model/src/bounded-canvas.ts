@@ -1,5 +1,6 @@
 import { canonicalCoordinate, type CanvasFlow, type CanvasPageSize } from "./canonical-format.js";
 import {
+  deleteElements,
   elementBounds,
   TEXT_BOX_GROUP_PADDING,
   type CanvasBounds,
@@ -58,15 +59,27 @@ export function pageIsEmpty(
   index: number,
 ): boolean {
   const page = pageRectangle(layout, index);
-  return elements.every((element) => {
-    const bounds = placementBounds(element);
-    return (
-      bounds.y + bounds.height < page.y ||
-      bounds.y > page.y + page.height ||
-      bounds.x + bounds.width < page.x ||
-      bounds.x > page.x + page.width
-    );
-  });
+  return !elements.some((element) => touchesPage(element, page));
+}
+
+/** The elements on any layer that intersect a page. */
+export function pageElements(
+  elements: readonly CanvasElement[],
+  layout: CanvasPageLayout,
+  index: number,
+): readonly CanvasElement[] {
+  const page = pageRectangle(layout, index);
+  return elements.filter((element) => touchesPage(element, page));
+}
+
+function touchesPage(element: CanvasElement, page: CanvasBounds): boolean {
+  const bounds = placementBounds(element);
+  return (
+    bounds.y + bounds.height >= page.y &&
+    bounds.y <= page.y + page.height &&
+    bounds.x + bounds.width >= page.x &&
+    bounds.x <= page.x + page.width
+  );
 }
 
 export interface PageStackEdit<T extends CanvasElement> {
@@ -79,19 +92,18 @@ function effectiveSlots(slots: readonly string[] | undefined, createId: () => st
   return slots !== undefined && slots.length > 0 ? slots : [createId()];
 }
 
-function shiftPagesFrom<T extends CanvasElement>(
+/** Moves each element with its page, given how many places that page moves. */
+function shiftPages<T extends CanvasElement>(
   elements: readonly T[],
   layout: CanvasPageLayout,
-  first: number,
-  dy: number,
+  placesFor: (page: number) => number,
 ): readonly T[] {
   return elements.map((element) => {
     const bounds = placementBounds(element);
-    if (nearestPageIndex(layout, bounds.y + bounds.height / 2) < first) return element;
-    return {
-      ...element,
-      position: [element.position[0], canonicalCoordinate(element.position[1] + dy)] as const,
-    };
+    const places = placesFor(nearestPageIndex(layout, bounds.y + bounds.height / 2));
+    if (places === 0) return element;
+    const y = element.position[1] + places * (layout.size.height + PAGE_GAP);
+    return { ...element, position: [element.position[0], canonicalCoordinate(y)] as const };
   });
 }
 
@@ -107,7 +119,7 @@ export function insertPage<T extends CanvasElement>(
   const at = Math.max(0, Math.min(current.length, index));
   const counted = { ...layout, pageCount: current.length };
   return {
-    elements: shiftPagesFrom(elements, counted, at, layout.size.height + PAGE_GAP),
+    elements: shiftPages(elements, counted, (page) => (page < at ? 0 : 1)),
     pageSlots: [...current.slice(0, at), createId(), ...current.slice(at)],
   };
 }
@@ -124,9 +136,39 @@ export function removePage<T extends CanvasElement>(
   const counted = { ...layout, pageCount: slots.length };
   if (!pageIsEmpty(elements, counted, index)) return undefined;
   return {
-    elements: shiftPagesFrom(elements, counted, index + 1, -(layout.size.height + PAGE_GAP)),
+    elements: shiftPages(elements, counted, (page) => (page > index ? -1 : 0)),
     pageSlots: slots.filter((_, i) => i !== index),
   };
+}
+
+/** Removes a page with everything on it, keeping at least one page. */
+export function deletePage(
+  elements: readonly CanvasElement[],
+  layout: CanvasPageLayout,
+  slots: readonly string[] | undefined,
+  index: number,
+): PageStackEdit<CanvasElement> | undefined {
+  const removed = new Set(pageElements(elements, layout, index).map((element) => element.id));
+  const kept = removed.size === 0 ? elements : deleteElements(elements, removed);
+  return removePage(kept, layout, slots, index);
+}
+
+/** Moves a page and its content to another place in the stack, shifting the pages between. */
+export function movePage<T extends CanvasElement>(
+  elements: readonly T[],
+  layout: CanvasPageLayout,
+  slots: readonly string[] | undefined,
+  from: number,
+  to: number,
+): PageStackEdit<T> | undefined {
+  const slot = slots?.[from];
+  if (slots === undefined || slot === undefined || slots[to] === undefined || from === to)
+    return undefined;
+  const pageSlots = slots.filter((_, index) => index !== from);
+  pageSlots.splice(to, 0, slot);
+  const places = slots.map((id, index) => pageSlots.indexOf(id) - index);
+  const counted = { ...layout, pageCount: slots.length };
+  return { elements: shiftPages(elements, counted, (page) => places[page] ?? 0), pageSlots };
 }
 
 /** The lowest placement edge of any element, or zero for an empty canvas. */
@@ -159,6 +201,17 @@ export function nearestPageIndex(layout: CanvasPageLayout, y: number): number {
     0,
     Math.min((layout.pageCount ?? 1) - 1, Math.floor((y + PAGE_GAP / 2) / stride)),
   );
+}
+
+/** The first and last (inclusive) discrete pages that touch a vertical span. */
+export function pageIndexesInSpan(
+  layout: CanvasPageLayout,
+  top: number,
+  bottom: number,
+): readonly [first: number, last: number] {
+  const stride = layout.size.height + PAGE_GAP;
+  const clamp = (index: number) => Math.max(0, Math.min((layout.pageCount ?? 1) - 1, index));
+  return [clamp(Math.floor((top + PAGE_GAP) / stride)), clamp(Math.floor(bottom / stride))];
 }
 
 /** Looks up the page containing a point, excluding the gaps and off-page background. */

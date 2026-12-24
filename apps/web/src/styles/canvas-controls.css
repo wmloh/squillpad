@@ -1703,6 +1703,27 @@ details[data-menu-phase="closing"] > [data-animated-menu] {
   outline-offset: 2px;
   opacity: 1;
 }
+.canvas-page-move {
+  position: absolute;
+  opacity: 0.45;
+  transition: opacity var(--ui-motion-feedback) ease;
+}
+.canvas-page-move:hover,
+.canvas-page-move:focus-within {
+  opacity: 1;
+}
+.canvas-page-move .dropdown {
+  --dropdown-height: 2rem;
+  width: 100%;
+  font-size: var(--type-label-size);
+}
+.canvas-page-move
+  .dropdown:not(.is-open)
+  > .dropdown__trigger[role="combobox"][aria-haspopup]:not(:hover, :focus-visible) {
+  border-color: transparent;
+  color: var(--app-muted);
+  background: color-mix(in srgb, var(--canvas-background) 70%, transparent);
+}
 .hold-to-confirm__ring {
   position: absolute;
   inset: -3px;

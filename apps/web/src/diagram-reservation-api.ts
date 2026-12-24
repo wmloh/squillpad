@@ -33,6 +33,7 @@ export function openDiagramEditingReservation(
 ): DiagramEditingReservation {
   let lease: DiagramLease | undefined;
   let closed = false;
+  let suspended = false;
   let refreshing: Promise<DiagramLease> | undefined;
   let pending:
     | {
@@ -82,8 +83,23 @@ export function openDiagramEditingReservation(
   }
 
   const refresh = () => {
-    if (!closed && !applying && !pending) void ensure().catch(() => undefined);
+    if (!closed && !suspended && !applying && !pending) void ensure().catch(() => undefined);
   };
+  // Release before a reload or navigation so the next tab need not wait for expiry. The host
+  // answers with a change notice, which must not reacquire the lease for the departing page.
+  const suspend = () => {
+    suspended = true;
+    if (lease) void release(lease);
+    lease = undefined;
+  };
+  // A page restored from the back/forward cache is still editing.
+  const resume = () => {
+    if (!suspended) return;
+    suspended = false;
+    refresh();
+  };
+  window.addEventListener("pagehide", suspend);
+  window.addEventListener("pageshow", resume);
   const timer = setInterval(refresh, DIAGRAM_LEASE_RENEW_MS);
   const unsubscribe = client()?.subscribe((status) => {
     if (status === "synchronized") refresh();
@@ -166,6 +182,8 @@ export function openDiagramEditingReservation(
     close() {
       closed = true;
       clearInterval(timer);
+      window.removeEventListener("pagehide", suspend);
+      window.removeEventListener("pageshow", resume);
       unsubscribe?.();
       unsubscribeReservations?.();
       if (lease) void release(lease);

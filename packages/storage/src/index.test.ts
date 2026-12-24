@@ -356,6 +356,18 @@ describe("filesystem canonical persistence", () => {
     await session.close();
   });
 
+  it("keeps a loaded room's files and their pending replacements during cache cleanup", async () => {
+    const syncPath = join(projectRoot, ".squillpad-runtime", "sync");
+    await mkdir(syncPath, { recursive: true });
+    const kept = ["room.snapshot", "room.snapshot.12.345.tmp"];
+    for (const name of [...kept, "old.snapshot", "old.snapshot.12.345.tmp"])
+      await writeFile(join(syncPath, name), "state", "utf8");
+
+    const cleanup = await cleanupRuntimeCache(projectRoot, new Set(["room.snapshot"]));
+    expect(cleanup.removedFileCount).toBe(2);
+    expect((await readdir(syncPath)).sort()).toEqual(kept);
+  });
+
   it("materializes page content incrementally without rewriting unrelated Markdown", async () => {
     const writes: string[] = [];
     storage = new FileSystemProjectStorage(projectRoot, {
@@ -1003,6 +1015,22 @@ describe("project hierarchy", () => {
 
   beforeEach(async () => {
     projectRoot = await temporaryProjectRoot("squillpad-hierarchy-");
+  });
+
+  it("does not keep a hierarchy that was read while a mutation was running", async () => {
+    const session = await createProject(projectRoot);
+    const hierarchy = new ProjectHierarchyService(session);
+    const before = await hierarchy.loadCached();
+    const save = session.saveNotebook.bind(session);
+    vi.spyOn(session, "saveNotebook").mockImplementation(async (notebook) => {
+      // Stands in for a read that passed `settled` just before this mutation was queued.
+      vi.spyOn(hierarchy, "settled").mockResolvedValueOnce(undefined);
+      expect((await hierarchy.loadCached()).notebook.title).toBe(before.notebook.title);
+      return save(notebook);
+    });
+    expect((await hierarchy.renameProject("Renamed")).notebook.title).toBe("Renamed");
+    expect((await hierarchy.loadCached()).notebook.title).toBe("Renamed");
+    await session.close();
   });
 
   it("creates, renames, orders, and moves stable section and page identities", async () => {
